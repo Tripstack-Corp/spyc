@@ -11,8 +11,9 @@ const SCREEN: (usize, usize) = (30, 120);
 
 const LINES: &[u8] = b"\x1b[200~echo one >> $RAN\necho two >> $RAN\n\x1b[201~";
 
-/// Programs that leave a terminal's paste marks to whoever comes next.
-const STAND_INS: [(&str, &str); 5] = [
+/// Programs that leave a terminal's paste marks to whoever comes next, and one
+/// that only reads.
+const STAND_INS: [(&str, &str); 6] = [
     // A far shell that asks for them, its connection then lost.
     (
         "ssh",
@@ -26,6 +27,11 @@ const STAND_INS: [(&str, &str); 5] = [
     (
         "early",
         "printf '\\033[?2004hstarting'; read x < $GO; printf '\\033[?2004lstarted'; read x < $ON",
+    ),
+    // Three lines read from the terminal.
+    (
+        "reads",
+        "echo reading; read a; read b; read c; echo \"got-$a-$b-$c\"; read x < $GO",
     ),
     // A job behind the shell, once it is let go.
     ("late", "read x < $ON; printf '\\033[?2004hasked behind'"),
@@ -294,6 +300,84 @@ fn a_zsh_that_is_up_never_holds_a_paste() {
     sh.quit();
 }
 
+/// macOS's bash and sh run from a zsh, or in its place, would run a paste
+/// though the zsh had asked: it waits, and the zsh's own goes in once it is back.
+#[test]
+fn macoss_bash_run_from_a_zsh_holds_a_paste() {
+    run_from_a_zsh(true);
+}
+
+#[test]
+fn macoss_bash_run_from_a_zsh_holds_a_paste_without_a_jar() {
+    run_from_a_zsh(false);
+}
+
+fn run_from_a_zsh(jars: bool) {
+    let _turn = Turn::take();
+    let sh = Shell::open(jars, "zsh", "PROMPT='P1%# '\n");
+    sh.shows("P1%");
+    for (at, (runs, up)) in [("/bin/bash --norc", "bash-3.2$"), ("sh", "sh-3.2$")]
+        .into_iter()
+        .enumerate()
+    {
+        sh.a.type_keys(format!("{runs}\r").as_bytes());
+        sh.shows(up);
+        sh.is_back(2 * at);
+        sh.holds(runs);
+        sh.a.type_keys(b"exit\r");
+        sh.is_back(2 * at + 1);
+        sh.a.type_keys(LINES);
+        sh.shows("P1% echo one");
+        sh.shows("echo two");
+        assert_eq!(sh.file("ran"), "", "a line ran by itself after {runs}");
+        sh.a.type_keys(b"\x03clear\r");
+        eventually(
+            "the screen is clear",
+            || !sh.screen().contains("echo two"),
+            || sh.screen(),
+        );
+    }
+    sh.a.type_keys(b"exec /bin/bash --norc\r");
+    sh.shows("bash-3.2$");
+    sh.is_back(4);
+    sh.holds("exec bash");
+    sh.quit();
+}
+
+/// A bash that runs a script or a command isn't at a prompt, and what it runs
+/// is in its group: a script that reads gets its paste at once, and so does an
+/// editor behind one that asked.
+#[test]
+fn what_a_macos_bash_was_given_to_run_has_its_paste() {
+    given_to_run(true);
+}
+
+#[test]
+fn what_a_macos_bash_was_given_to_run_has_its_paste_without_a_jar() {
+    given_to_run(false);
+}
+
+fn given_to_run(jars: bool) {
+    let _turn = Turn::take();
+    let sh = Shell::open(jars, "zsh", "PROMPT='P1%# '\n");
+    sh.shows("P1%");
+    sh.a.type_keys(b"/bin/bash $BIN/reads\r");
+    sh.shows("reading");
+    sh.a.type_keys(b"\x1b[200~three\nfour\nfive\n\x1b[201~");
+    sh.shows("got-three-four-five");
+    sh.lets_go("go");
+    sh.is_back(0);
+    sh.a.type_keys(b"/bin/bash -c 'vim -u NONE new-file; true'\r");
+    sh.shows("\"new-file\"");
+    sh.a.type_keys(b"i");
+    sh.a.type_keys(LINES);
+    sh.shows("echo two");
+    assert!(!sh.a.text().contains("lines held"), "{}", sh.screen());
+    sh.a.type_keys(b"\x1b:q!\r");
+    sh.is_back(1);
+    sh.quit();
+}
+
 #[test]
 fn lines_pasted_into_macoss_bash_wait_for_the_chord_alone() {
     let _turn = Turn::take();
@@ -344,4 +428,122 @@ fn lines_pasted_into_macoss_bash_wait_for_the_chord_alone() {
     shows("[exited");
     a.type_keys(b"\x01k:q\r");
     assert!(a.exit().success(), "the quit failed: {}", a.tail());
+}
+
+/// What the prompt of macOS's bash runs, as `PS1='$(git branch)'` does, is in its
+/// group for a moment. Lines pasted just then are for the bash, which would run them.
+#[test]
+fn macoss_bash_holds_a_paste_while_its_prompt_is_made() {
+    pasted_as_a_prompt_is_made(true);
+}
+
+#[test]
+fn macoss_bash_holds_a_paste_while_its_prompt_is_made_without_a_jar() {
+    pasted_as_a_prompt_is_made(false);
+}
+
+fn pasted_as_a_prompt_is_made(jars: bool) {
+    let _turn = Turn::take();
+    let sh = Shell::open(jars, "zsh", "PROMPT='P1%# '\n");
+    sh.shows("P1%");
+    let made = "PROMPT_COMMAND='x=$(echo made-$((1+1)) >&2; cat $GO)' /bin/bash --norc\r";
+    sh.a.type_keys(made.as_bytes());
+    sh.shows("made-2");
+    sh.holds("a program its prompt runs");
+    sh.lets_go("go");
+    sh.shows("bash-3.2$");
+    sh.a.type_keys(b"exit\r");
+    sh.quit();
+}
+
+/// A part of a line that macOS's bash runs in a process of its own, with no
+/// program started, looks like that bash in all but this. It reads its paste.
+#[test]
+fn what_reads_in_a_part_of_macoss_bash_has_its_paste() {
+    read_in_a_part(true);
+}
+
+#[test]
+fn what_reads_in_a_part_of_macoss_bash_has_its_paste_without_a_jar() {
+    read_in_a_part(false);
+}
+
+fn read_in_a_part(jars: bool) {
+    let _turn = Turn::take();
+    let sh = Shell::open(jars, "zsh", "PROMPT='P1%# '\n");
+    sh.shows("P1%");
+    sh.a.type_keys(b"/bin/bash --norc\r");
+    sh.shows("bash-3.2$");
+    for (at, reads) in [
+        "(echo up-$((0+1)); read a; read b; echo \"got-$a-$b-1\")",
+        "{ echo up-$((1+1)); read a; read b; echo \"got-$a-$b-2\"; } | cat",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        sh.a.type_keys(format!("{reads}\r").as_bytes());
+        sh.shows(&format!("up-{}", at + 1));
+        sh.a.type_keys(b"\x1b[200~three\nfour\n\x1b[201~");
+        sh.shows(&format!("got-three-four-{}", at + 1));
+        assert!(!sh.a.text().contains("lines held"), "{}", sh.screen());
+    }
+    sh.a.type_keys(b"exit\r");
+    sh.quit();
+}
+
+/// `cat` prints nothing as it starts, so its jar hasn't said that it is in front.
+#[test]
+fn a_silent_program_run_from_macoss_bash_has_its_paste() {
+    pasted_at_a_silent_program(true);
+}
+
+#[test]
+fn a_silent_program_run_from_macoss_bash_has_its_paste_without_a_jar() {
+    pasted_at_a_silent_program(false);
+}
+
+fn pasted_at_a_silent_program(jars: bool) {
+    let _turn = Turn::take();
+    let sh = Shell::open(jars, "zsh", "PROMPT='P1%# '\n");
+    sh.shows("P1%");
+    sh.a.type_keys(b"/bin/bash --norc\r");
+    sh.shows("bash-3.2$");
+    sh.a.type_keys(b"cat > $GOT\r");
+    let got = sh.world.root.join("got");
+    eventually("cat has its file", || got.exists(), || sh.screen());
+    sh.a.type_keys(b"\x1b[200~three\nfour\n\x1b[201~");
+    sh.a.type_keys(b"\x04");
+    sh.wrote("got", "three\nfour\n");
+    assert!(!sh.a.text().contains("lines held"), "{}", sh.screen());
+    sh.is_back(0);
+    sh.a.type_keys(b"exit\r");
+    sh.quit();
+}
+
+/// macOS's bash, in its startup file still, has printed nothing, so its jar hasn't
+/// said that it is in front of the zsh.
+#[test]
+fn macoss_bash_holds_a_paste_before_it_has_printed() {
+    pasted_before_it_has_printed(true);
+}
+
+#[test]
+fn macoss_bash_holds_a_paste_before_it_has_printed_without_a_jar() {
+    pasted_before_it_has_printed(false);
+}
+
+fn pasted_before_it_has_printed(jars: bool) {
+    let _turn = Turn::take();
+    let sh = Shell::open(jars, "zsh", "PROMPT='P1%# '\n");
+    let starts = sh.world.root.join("bin/starts");
+    std::fs::write(starts, "echo x > $BEGAN\n: < $GO\n").unwrap();
+    sh.shows("P1%");
+    sh.a.type_keys(b"/bin/bash --rcfile $BIN/starts\r");
+    sh.wrote("began", "x\n");
+    sh.holds("a bash that starts");
+    sh.lets_go("go");
+    sh.shows("bash-3.2$");
+    sh.holds("the same at its prompt");
+    sh.a.type_keys(b"exit\r");
+    sh.quit();
 }

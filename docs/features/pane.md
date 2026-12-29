@@ -166,17 +166,25 @@ in marked.
   killed or a job in the background can.
 - After `exec zsh` typed in a bash, the tab can say that lines are held till zsh asks
   though it has asked. `^a >` sends them.
+- On macOS, lines you paste in the system's own bash or `sh` wait as well when you run it
+  from a zsh, or put it in the zsh's place with `exec bash`. The tab goes on naming the
+  zsh. The lines go on its prompt once you leave the bash, and `^a >` sends them to the
+  bash now. spyc can't tell lines for a here-document, a `read` or `$(cat)` typed there
+  from lines for the prompt, so those wait too.
 
 **Some pasted lines still run:**
 
 - **In a zsh, fish or recent bash while a command runs.** They go to the terminal at
   once, as in any terminal. A program that reads them, such as `cat`, gets them. If none
   does, as with `sleep` or a build, the shell runs them at its next prompt.
-- **In a bash 3.2 or `sh`** that you run from a zsh or an editor, that is at the far end
-  of an `ssh` where another program asked for marks, or whose own command substitution,
-  such as `$(fzf)`, asked for them.
-- **In a bash 3.2 where a lost `ssh` left its marks on,** once you have used `^d` and
-  `spyc attach`, or spyc has crashed. It can run the second line of a paste.
+- **In a bash 3.2 or `sh`** that is at the far end of an `ssh` or behind `sudo`, where
+  another program asked for marks, or whose own command substitution, such as `$(fzf)`,
+  asked for them and still runs.
+- **In a tab on another host,** in such a shell that you run from a zsh or an editor
+  there.
+- **In another shell that never asks,** such as `dash`, `ksh` or `tcsh`, that you run from
+  a bash, a zsh or an editor, or where a lost `ssh` left its marks on before you used `^d`
+  and `spyc attach`.
 
 ## Suspend a program
 
