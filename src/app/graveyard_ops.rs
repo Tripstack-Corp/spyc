@@ -42,7 +42,7 @@ pub(super) struct GraveyardWork {
 impl GraveyardWork {
     /// Whether a worker changes files or the graveyard: every one does but
     /// those that count for a question.
-    pub(super) fn changes_files(&self) -> bool {
+    pub(super) const fn changes_files(&self) -> bool {
         self.results.awaited() > self.counts.out()
     }
 }
