@@ -157,10 +157,20 @@ impl FarSeek {
     /// as long as the host takes, up to the limit of each step.
     fn look_for(&self, ask: Ask) -> Result<Led> {
         let host = &self.host;
+        // A host the user has disconnected may be connected for a while yet: it
+        // isn't asked, and an answer lost by that isn't one the link lost.
+        let cut_off = || ssh::hosts().is_cut_off(host);
+        let led = (!cut_off()).then(|| self.look_there(ask));
+        match led {
+            Some(led) if led.is_ok() || !cut_off() => led,
+            _ => bail!("you disconnected {host}: :remote connect {host} first, to read its files"),
+        }
+    }
+
+    /// [`Self::look_for`], over the connection there is.
+    fn look_there(&self, ask: Ask) -> Result<Led> {
+        let host = &self.host;
         let Some((link, ready)) = ssh::hosts().connected(host) else {
-            if ssh::hosts().is_cut_off(host) {
-                bail!("you disconnected {host}: :remote connect {host} first, to read its files");
-            }
             bail!(
                 "spyc has no link to {host} now, so its files can't be read: try again once a tab \
                  there has one, or after :remote connect {host}"

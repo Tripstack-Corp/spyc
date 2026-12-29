@@ -521,6 +521,7 @@ mod tests {
             Message::Wake(Wake::JumpDefault),
             Message::Wake(Wake::PaneStart),
             Message::Wake(Wake::Autosave),
+            Message::Wake(Wake::Visits),
             Message::Wake(Wake::SessionsJudged),
             Message::Wake(Wake::ClosedRows),
             Message::Wake(Wake::WorktreeRows),
