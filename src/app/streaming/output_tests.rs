@@ -388,10 +388,10 @@ fn a_capture_with_no_pager_left_touches_no_other() {
     });
 }
 
-/// The start of a large capture is put above a reader who has scrolled up, and
-/// what they selected and searched for stays on its lines.
+/// The start of a large capture is put above what there was, and what is
+/// selected and searched for stays on its lines.
 #[test]
-fn a_large_captures_start_goes_above_a_reader_who_scrolled_up() {
+fn a_large_captures_start_goes_above_what_is_selected_and_searched_for() {
     with_app(|app| {
         large(app);
         let view = pager(app);
@@ -413,7 +413,6 @@ fn a_large_captures_start_goes_above_a_reader_who_scrolled_up() {
         finish(app);
         let view = pager(app);
         is_whole(view, "[EOF — exit 0]");
-        assert_eq!(text(&view.lines[view.scroll]), top, "the top line stays");
         let hit = view.current_match_line().expect("a hit");
         assert!(text(&view.lines[hit]).contains(&top), "the hit stays");
         let selected = view.visual.expect("the selection stays");
@@ -422,11 +421,12 @@ fn a_large_captures_start_goes_above_a_reader_who_scrolled_up() {
     });
 }
 
-/// One who is at the end stays there, and so does anyone when no start was
-/// missing, as each did when the pager was filled anew.
+/// A capture that ends shows its end, where its exit is said. No key or wheel
+/// scrolls a running one: its view is off the end (`up`) once the terminal has
+/// become shorter.
 #[test]
-fn a_reader_at_the_end_or_of_a_small_capture_is_shown_the_end() {
-    for (lines, up) in [(LINES, false), (200, false), (200, true)] {
+fn a_capture_that_ends_shows_its_end() {
+    for (lines, up) in [(LINES, false), (LINES, true), (200, false), (200, true)] {
         with_app(|app| {
             start(app, lines);
             if up {
@@ -511,6 +511,30 @@ fn a_task_is_parsed_once_someone_looks() {
         let mut shown = Vec::from(pager(app).lines.clone());
         assert!(text(&shown.pop().unwrap()).starts_with("[EOF — exit 0 ("));
         assert_eq!(shown, task(app));
+    });
+}
+
+/// One interrupted past its limit has its start in place of what was shown: the
+/// view goes to where that is said.
+#[test]
+fn a_capture_interrupted_past_its_limit_shows_that_its_tail_is_omitted() {
+    with_app(|app| {
+        app.start_landed_capture("stty -echo; seq 1 200; read -r go", "seq", "seq");
+        let view = pager(app);
+        view.output = Some(Output::kept_up_to(100, MIB).showing(40));
+        view.last_viewport_h.set(10);
+        until(app, "the last number", |app| {
+            pager(app).lines.back().is_some_and(|l| text(l) == "200")
+        });
+        app.apply_pager_action(PagerAction::Kill);
+        let view = pager(app);
+        assert_eq!(text(&view.lines[0]), "1");
+        assert_eq!(
+            text(view.lines.back().unwrap()),
+            "[EOF \u{2014} capture exceeded 64 MiB \u{2014} tail omitted]"
+        );
+        assert!(view.scroll_max(10) > 0, "premise: more than a screen");
+        assert_eq!(view.scroll, view.scroll_max(10));
     });
 }
 
