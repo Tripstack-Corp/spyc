@@ -499,6 +499,36 @@ fn a_debug_log_in_a_watched_folder_does_not_feed_itself() {
     assert_eq!(heard(&own), 0, "lines in {own} about itself");
 }
 
+/// A copy of that log has its name, as `cp` gives it, and is the user's own file:
+/// spyc hears of it, or its list would go without.
+#[test]
+fn a_copy_of_the_debug_log_is_heard_of() {
+    let (_dir, root) = scratch();
+    let spyc = Spyc::start(&root, Kind::KeepsRgb, &[("SPYC_DEBUG", "1")]);
+    let state = root.join("state/spyc");
+    let own = || {
+        let files = std::fs::read_dir(&state).ok()?.flatten();
+        let mut logs = files.map(|e| e.path());
+        logs.find(|log| log.to_string_lossy().contains("spyc-debug-"))
+    };
+    patience::until("spyc to log", Duration::from_millis(50), || own().is_some());
+    let own = own().unwrap();
+    let name = own.file_name().unwrap().to_str().unwrap();
+    let folder = root.file_name().unwrap().to_str().unwrap();
+    let about = format!("/{folder}/{name} (listing=");
+    patience::until_seen(
+        "spyc to hear of the copy",
+        Duration::from_millis(200),
+        || {
+            std::fs::write(root.join(name), "a copy").unwrap();
+            let log = std::fs::read_to_string(&own).unwrap();
+            log.lines()
+                .any(|l| l.starts_with("watcher event: ") && l.contains(&about))
+        },
+        || spyc.text(),
+    );
+}
+
 /// Whether SGR parameter `p` sets a colour. `39`, `49` and `59` set the
 /// terminal's own.
 fn sets_a_colour(p: &str) -> bool {

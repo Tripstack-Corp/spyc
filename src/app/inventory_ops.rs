@@ -3,8 +3,9 @@
 
 use std::path::{Path, PathBuf};
 
+use super::clipboard::PUT_WAITS;
 use super::landing::spawn_worker;
-use super::{App, Wake};
+use super::{App, Effect, Wake};
 use crate::state::inventory::{Inventory, NotPut, Refused};
 
 /// Inventory operations that involve filesystem IO.
@@ -238,7 +239,7 @@ impl App {
         let results = self
             .runtime
             .inventory_results
-            .sender(self.runtime.pane_wake_tx.clone(), Wake::Inventory);
+            .sender_awaited(self.loop_waker(Wake::Inventory));
         let cooking = self.start_file_work(self.named_inventory_op(&op));
         let what = match &op {
             InventoryOp::Yank { .. } => "yank",
@@ -248,10 +249,10 @@ impl App {
         let work = self.inventory_work(op);
         spawn_worker(
             results,
-            move || {
+            crate::state::on_this_root(move || {
                 let _cooking = cooking;
                 (origin, work())
-            },
+            }),
             move |why| (origin, InventoryOutcome::Failed(format!("{what}: {why}"))),
         );
     }
@@ -320,6 +321,29 @@ impl App {
             }
         }
         true
+    }
+
+    /// The put of a `p` pressed while the inventory was still being changed,
+    /// once all of that has landed: into the folder it was pressed in. One that
+    /// has nothing to put leaves the word on what landed: why the yank failed,
+    /// or that another `p` put it all.
+    pub(super) fn take_due_put(&mut self) -> Vec<Effect> {
+        if self.runtime.inventory_results.awaited() > 0 {
+            return Vec::new();
+        }
+        let Some((project, dest)) = self.state.put_waits.take() else {
+            return Vec::new();
+        };
+        if project != self.state.active {
+            self.state
+                .flash_error("nothing was put: you left the project before the yank was done");
+            return Vec::new();
+        }
+        let said = self.state.flash.as_ref();
+        if said.is_some_and(|said| said.text != PUT_WAITS) && self.state.inventory.is_empty() {
+            return Vec::new();
+        }
+        self.put_inventory_in(dest)
     }
 
     fn apply_one_inventory_outcome(&mut self, outcome: InventoryOutcome) {

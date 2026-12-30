@@ -135,6 +135,7 @@ impl App {
             scope_registry: Vec::new(),
             codex_recovery: std::collections::HashMap::new(),
             board_posts: crate::agent::board_posts::Posts::default(),
+            put_waits: None,
             pending_new_tab_cmd: None,
             last_captured_cmd: None,
             pending_projects: None,
