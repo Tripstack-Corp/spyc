@@ -7,8 +7,32 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Context as _;
 
+use super::Reached;
 use crate::pane::jar::{Place, place, take};
-use crate::remote::{Ready, Target};
+use crate::remote::{ForwardRequest, ForwardSpec, Ready, Target};
+
+impl Reached<'_> {
+    /// Where the forward to the jar at `socket` there listens here.
+    pub(super) fn forward_of(&self, socket: &str) -> anyhow::Result<PathBuf> {
+        ready(&self.start.place, &self.start.tab.host, socket)
+    }
+
+    /// Have the master forward `local` here to `socket` there; one it
+    /// forwards already stays, unless what it listens on here has been tidied
+    /// away, as macOS does in `$TMPDIR` after three days.
+    pub(super) fn forward(&self, local: &Path, socket: &str) -> Result<(), String> {
+        let spec = spec(local, socket)?;
+        let ask = |request| {
+            (self.link.ask_forward(request, ForwardSpec::Local(&spec))).map_err(|e| e.to_string())
+        };
+        ask(ForwardRequest::Forward)?;
+        if local.symlink_metadata().is_err() {
+            ask(ForwardRequest::Cancel)?;
+            ask(ForwardRequest::Forward)?;
+        }
+        Ok(())
+    }
+}
 
 /// The directory of the forwards, for a place whose socket directories are
 /// `dirs`.

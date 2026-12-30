@@ -20,9 +20,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use super::super::{OWNER_MCP, tokens};
 use super::images::Images;
-use super::{FarTab, ForwardRequest, ForwardSpec, Jarred, Link, Msg, Reached, forwards, ssh};
+use super::{FarTab, Jarred, Link, Msg, Reached, forwards, ssh};
 use crate::mcp::far::{Door, FarCaller, no_tools};
 use crate::mcp_cmd::McpRequest;
+use crate::remote::{ForwardRequest, ForwardSpec};
 
 /// What a remote tab has of its agent's tools.
 #[derive(Debug, Clone, Default)]
