@@ -45,6 +45,18 @@ pub(super) struct WiringOutcome {
     after: Result<Status, String>,
 }
 
+/// Held while a codex home is wired: one at a time.
+#[cfg(test)]
+static CODEX_HOMES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Hold up the wiring of every codex home until what this gives drops.
+#[cfg(test)]
+pub(super) fn none_wired() -> std::sync::MutexGuard<'static, ()> {
+    CODEX_HOMES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// Why nothing can be wired without a home.
 fn no_home() -> String {
     "no $HOME, so nothing to wire".to_string()
@@ -687,6 +699,25 @@ mod tests {
                 !app.apply_wiring_outcomes(),
                 "an unchanged home reports nothing"
             );
+        });
+    }
+
+    /// Its files are synced, which may take long on a slow disk (#2552): spyc
+    /// goes on meanwhile, and hears of them once they are there.
+    #[test]
+    fn a_codex_home_is_wired_on_a_worker() {
+        with_app(|app, root| {
+            wiring_consent::set(AgentKind::Codex, Some(true));
+            let other = root.join("work-codex");
+            let held = none_wired();
+            app.wire_codex_home(&other);
+            let hooks = other.join("hooks.json");
+            assert!(!hooks.exists(), "wired on spyc's first thread");
+            drop(held);
+            let look = std::time::Duration::from_millis(2);
+            crate::patience::until("the wiring lands", look, || app.apply_wiring_outcomes());
+            let hooks = std::fs::read_to_string(hooks).unwrap();
+            assert!(hooks.contains("--report-status"), "{hooks}");
         });
     }
 
