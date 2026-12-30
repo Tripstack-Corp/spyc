@@ -625,7 +625,7 @@ impl Reached<'_> {
                 Err(Unsettled::Fails(anyhow::anyhow!(
                     "{} didn't start it: {}",
                     tab.host,
-                    spyc_jar::clean::shown(&why, spyc_jar::client::SHOWN_AT_MOST)
+                    shown(&why)
                 )))
             }
             // SPYC-TRAP(remote-start-once): the start was sent, so its host
@@ -876,7 +876,7 @@ impl Reached<'_> {
                     "This tab's jar on {host} refused this spyc ({}), so its program was neither \
                      taken back nor started again, and may run on there.\n^a x ends it, if the \
                      jar lets it, and closes this tab.",
-                    spyc_jar::clean::shown(&refusal.why, spyc_jar::client::SHOWN_AT_MOST)
+                    shown(&refusal.why)
                 )));
             }
             let holder = take::holder_far(forward);
