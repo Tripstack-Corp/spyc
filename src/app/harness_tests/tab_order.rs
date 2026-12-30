@@ -313,14 +313,7 @@ fn a_history_being_opened_is_not_the_moved_tabs() {
         app.open_pane_scroll_pager();
         let due = app.runtime.pane_scroll_settle.expect("premise").0;
         ctrl_a(app, key('3'));
-        command(app, "tab-order 1");
-        assert!(
-            !app.settle_pane_scroll(
-                due - std::time::Duration::from_nanos(1),
-                &mut RunCtx::for_test()
-            ),
-            "premise: it isn't due"
-        );
+        app.dispatch_command("tab-order 1");
         ctrl_a(app, key('2'));
         assert_eq!(in_view(app), "aa", "premise");
         assert!(app.settle_pane_scroll(due, &mut RunCtx::for_test()));

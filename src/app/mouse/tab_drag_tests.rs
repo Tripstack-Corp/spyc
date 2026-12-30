@@ -506,9 +506,9 @@ fn the_held_tab_alone_moves_as_others_open_and_restart() {
 #[test]
 fn a_label_is_dragged_wherever_a_press_would_find_one() {
     use crate::keymap::Action;
-    // What is up, whether it comes up before the press, and whether the label
-    // then moves.
-    let cases: [(&str, fn(&mut App), bool, bool); 6] = [
+    // What is up, how, whether before the press, and whether the label then moves.
+    type Case = (&'static str, fn(&mut App), bool, bool);
+    let cases: [Case; 6] = [
         (
             "a prompt",
             |app| {
