@@ -66,6 +66,19 @@ enum Over {
     GivenUp(Vec<String>),
 }
 
+impl Over {
+    /// What came of the wait for `first`, whose tab may have closed, in words.
+    fn said(&self, first: &str) -> String {
+        match self {
+            Self::Read => format!("{first} has no input left to read"),
+            Self::GivenUp(left) => {
+                let first = left.first().map_or(first, String::as_str);
+                format!("{first} hasn't read all its input")
+            }
+        }
+    }
+}
+
 impl App {
     const fn read_wait(&mut self) -> &mut ReadWait {
         &mut self.runtime.handover_state.read_wait
@@ -175,26 +188,24 @@ impl App {
             }
             return;
         }
-        let over = match over {
-            Over::Read => format!("{} has read its input", on.first),
-            Over::GivenUp(left) => {
-                self.read_wait().given_up = on.reads.map(|(_, reads)| reads);
-                self.state.note_event(&format!(
-                    "detach: went on with input unread: {}",
-                    left.join(", ")
-                ));
-                format!("{} hasn't read all its input", on.first)
-            }
-        };
+        if let Over::GivenUp(left) = &over {
+            self.read_wait().given_up = on.reads.map(|(_, reads)| reads);
+            self.state.note_event(&format!(
+                "detach: went on with input unread: {}",
+                left.join(", ")
+            ));
+        }
         self.runtime.handover_state.asked = true;
-        self.begun_by_the_wait(Leaving::Detach, over);
+        self.begun_by_the_wait(Leaving::Detach, over.said(&on.first));
     }
 
     /// End the wait, spyc staying: what it waited for, when one was on.
     pub(super) fn ends_read_wait(&mut self) -> Option<String> {
         let on = self.read_wait().on.take()?;
         self.withdraw_agreement();
-        Some(format!("{} hasn't read all its input", on.first))
+        // One that ended as this came says how.
+        let over = on.over.unwrap_or(Over::GivenUp(Vec::new()));
+        Some(over.said(&on.first))
     }
 
     /// The prompt row's line while a `^d` waits for a program to read. How to
