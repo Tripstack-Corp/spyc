@@ -54,6 +54,9 @@ The keyboard stays where it was, and `^a j` and `^a k` do nothing while you are 
 **`:tab-order N`** moves the tab you are in to place `N`, and the tabs between move up or
 down one. `:tab-order` alone shows the order.
 
+The actions `pane_tab_move_left` and `pane_tab_move_right` move it one place, and have no
+key until you give them one with a [`map` line](../config/keymap.md#action-names).
+
 A tab's number is its place, so `^a 1` goes to whichever tab is first now. The files an
 agent claimed show its new number at once, and so do the agent board and the questions
 about tabs. The programs run on meanwhile. The saved session keeps the order, and a tab

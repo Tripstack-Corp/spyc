@@ -1,5 +1,6 @@
-//! `:tab-order`: the tab in view moves to another place in its project (#1679).
-//! Whatever moves a tab goes through [`App::move_tab`].
+//! `:tab-order`, `pane_tab_move_left` and `pane_tab_move_right`: the tab in view
+//! moves to another place in its project (#1679). Whatever moves a tab goes
+//! through [`App::move_tab`].
 //!
 //! The order is the project's own: tab numbers and the saved session read the
 //! list itself, and what outlives a pass goes by a tab's id. What keeps an
@@ -47,6 +48,17 @@ impl App {
             None => self.state.flash_error(format!("tab-order: {NO_PANE}")),
         }
         None
+    }
+
+    /// Move the tab in view one place left or right. At that end it stays, and
+    /// the message says where it is all the same.
+    pub(in crate::app) fn step_tab(&mut self, right: bool) -> Vec<Effect> {
+        if let Some((_, at)) = self.tabs_to_order() {
+            let to = if right { at + 1 } else { at.saturating_sub(1) };
+            self.move_tab(at, to);
+            self.say_tab_place();
+        }
+        Vec::new()
     }
 }
 

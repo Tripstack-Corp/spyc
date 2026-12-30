@@ -478,6 +478,8 @@ impl App {
             Action::PaneContextMenu => self.open_tab_menu(),
             Action::PaneInfo => self.open_pane_info(),
             Action::PaneStartHeld => self.ask_to_start_held(),
+            Action::PaneTabMoveLeft => self.step_tab(false),
+            Action::PaneTabMoveRight => self.step_tab(true),
             Action::PaneSendEsc => self.send_esc_to_pane(),
             Action::PaneSendCtrlW => self.send_prefix_to_pane(PanePrefix::CtrlW),
             Action::PaneSendHeld => self.send_held_to_pane(),
@@ -513,6 +515,8 @@ impl App {
                 | Action::PaneNextTab
                 | Action::PanePrevTab
                 | Action::PaneLastTab
+                | Action::PaneTabMoveLeft
+                | Action::PaneTabMoveRight
                 | Action::PaneRenameTab
                 | Action::PaneRestartTab
                 | Action::PaneForkTab
