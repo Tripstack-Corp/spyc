@@ -1,0 +1,19 @@
+---
+source: src/app/render/other_column_tests.rs
+expression: before
+---
+80 columns
+ 🌶️   /home/me/web                        other-gone:/srv
+                                          ~~~~~~~~~~~~~~~
+  app/                                 │  lib.rs
+  notes.txt                            │  main.rs
+120 columns
+ 🌶️   /home/me/web                                            other-gone:/srv
+                                                              ~~~~~~~~~~~~~~~
+  app/                                                     │  lib.rs
+  notes.txt                                                │  main.rs
+200 columns
+ 🌶️   /home/me/web                                                                                    other-gone:/srv
+                                                                                                      ~~~~~~~~~~~~~~~
+  app/                                                                                             │  lib.rs
+  notes.txt                                                                                        │  main.rs

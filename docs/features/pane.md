@@ -1463,6 +1463,12 @@ The setting `preview_pasted_images` has no say in this: it is about the copies t
 there. The top line then says `buildbox:/srv/app`, and `[read only]` beside it: spyc looks at
 files there and changes nothing. A [production host](#production-hosts) says `PRODUCTION host` too.
 
+With two columns the top line is about the one you work in. If the other one is on a host, that
+stands dimly over it: `buildbox:/srv/app`. With less room the path is cut from its start
+(`buildbox:…/app`), and with too little nothing is shown, as what the line says of your own column
+comes first. Over the left column there is seldom room, as the line starts there. A second column
+at full height has no top line. Go to the other column to see where it is.
+
 The host is one of [yours](#your-hosts-space-h). When it isn't connected, a `:cd` that names it
 connects it, as `c` in `Space h` does. An unknown name is refused with the `:remote add` that adds
 it. A file or folder here that is really named `buildbox:` comes first, and `:cd ./buildbox:`

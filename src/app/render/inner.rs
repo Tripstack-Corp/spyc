@@ -504,6 +504,7 @@ impl App {
         } else {
             self.record_status_bar_tasks(rect, line.suffix_at, claimed);
         }
+        self.name_other_host(&mut line, frame.area(), layout);
         *self.view.status_row.borrow_mut() = Some(crate::app::mouse::StatusRow {
             y: rect.y,
             x: rect.x,

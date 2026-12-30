@@ -518,8 +518,8 @@ fn a_worktree_a_far_column_was_last_in_isnt_removed() {
 }
 
 /// Screens of two columns, one there and one here, at 80 and 200 columns: the
-/// top line is of the one with the keys, and names the host only for the one
-/// that is there.
+/// top line is of the one with the keys, and names the host of the other one too
+/// where it has the room, as it has at 200.
 #[test]
 fn the_screen_says_which_of_two_columns_is_there() {
     with_column("buildbox", |on| {
@@ -543,7 +543,8 @@ fn the_screen_says_which_of_two_columns_is_there() {
                     println!("{}", row(y).trim_end());
                 }
                 let top = row(0);
-                assert_eq!(top.contains("buildbox:/"), there, "{top}");
+                let named = top.contains("buildbox:/");
+                assert!(named || !(there || width == 200), "{top}");
                 assert_eq!(top.contains("read only"), there, "{top}");
             }
         }

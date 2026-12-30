@@ -62,6 +62,25 @@ pub struct StatusLine {
     pub segments: Vec<SegmentSpan>,
     /// Where the suffix's own text was drawn; `None` when it wasn't.
     pub suffix_at: Option<SuffixAt>,
+    /// The columns its segments take, before the blanks that fill the row.
+    pub end: usize,
+}
+
+impl StatusLine {
+    /// Draw `text` in `style` from column `at`, past [`Self::end`], where the
+    /// row was blank. It is no segment.
+    pub fn put(&mut self, at: usize, text: String, style: Style) {
+        let mut spans = std::mem::take(&mut self.line.spans);
+        let mut width: usize = spans.iter().map(|s| dw(&s.content)).sum();
+        while width > self.end
+            && let Some(blanks) = spans.pop()
+        {
+            width -= dw(&blanks.content);
+        }
+        spans.push(Span::raw(" ".repeat(at.saturating_sub(width))));
+        spans.push(Span::styled(text, style));
+        self.line = Line::from(spans);
+    }
 }
 
 /// Where the suffix's text starts on the bar, and which form of it was drawn,
@@ -82,6 +101,8 @@ struct Bar {
     segments: Vec<SegmentSpan>,
     width: usize,
     suffix_at: Option<SuffixAt>,
+    /// The blanks at its end.
+    blanks: usize,
 }
 
 impl Bar {
@@ -132,6 +153,7 @@ impl Bar {
             line: Line::from(self.spans),
             segments: self.segments,
             suffix_at: self.suffix_at,
+            end: self.width - self.blanks,
         }
     }
 }
@@ -501,6 +523,7 @@ impl StatusBar<'_> {
         let used: usize =
             emoji_w + project_w + session_w + dw(&path_text) + 1 + git_w + agent_w + suffix_w;
         if used < avail {
+            bar.blanks = avail - used;
             bar.push(Span::styled(
                 " ".repeat(avail - used),
                 Style::default().bg(term_bg),

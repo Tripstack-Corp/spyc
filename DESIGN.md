@@ -72,6 +72,12 @@ These are the names. Use them in code and when writing.
   cuts the label before it loses that `■`. Each step holds its width as
   the agents change: a glyph's place stays, blank, while there is nothing
   to show, so the segments after it never shift.
+- **The other column's host** — with two columns the bar describes the one
+  with the keys. When the other one is on another host, `buildbox:/srv` is
+  drawn over that column's own part of the bar, in `status_suffix` (DIM in
+  mono), on no segment. It takes only what the segments leave blank, so none
+  is cut for it. The host is whole or absent; the path gives way first, from
+  its start: `buildbox:/srv/app`, `buildbox:…/app`, `buildbox:…`, nothing.
 - **List** — the file area. Vi-navigated. Each row is a gutter of two
   cells, then the name with its kind's suffix (`/`, `*`). The gutter holds
   Git's pair, staged then unstaged, or `*` for a picked row or `+` for one
