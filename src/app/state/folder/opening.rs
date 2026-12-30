@@ -21,6 +21,7 @@ use crate::app::route::InputSink;
 use crate::app::state::worked_on::{Work, WorkedOn};
 use crate::app::state::{AppState, Focus, ProjectId, Side};
 use crate::app::{ActivateIntent, Effect};
+use crate::fs::entry::Seen;
 use crate::lua::LuaRequest;
 use crate::pane::pathref::PathRef;
 use crate::state::sessions::SavedColumn;
@@ -165,7 +166,9 @@ pub(in crate::app) struct Folders {
     /// What the prompt being answered was opened on.
     pub answering: Option<Box<AskedOn>>,
     /// What a `dd` half typed removes, as its first `d` was typed.
-    pub removing: Option<Vec<PathBuf>>,
+    pub removing: Option<(Vec<PathBuf>, Seen)>,
+    /// What the question before a removal was asked of.
+    pub asked_to_remove: Seen,
     /// What the copies and moves asked for work on, until each starts.
     pub work: Work,
     /// That of the one now at the archive screen.

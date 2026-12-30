@@ -797,6 +797,7 @@ fn keys_typed_after_a_quit_are_dropped() {
 }
 
 mod agents;
+mod asked_about;
 mod asks;
 mod beside;
 mod check10;

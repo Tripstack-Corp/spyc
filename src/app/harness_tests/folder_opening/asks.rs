@@ -33,12 +33,12 @@ fn all_in(at: &Path) -> Vec<(PathBuf, String, u64)> {
     found
 }
 
-fn write(at: &Path, text: &str) {
+pub(super) fn write(at: &Path, text: &str) {
     std::fs::create_dir_all(at.parent().unwrap()).unwrap();
     std::fs::write(at, text).unwrap();
 }
 
-fn read(at: impl AsRef<Path>) -> String {
+pub(super) fn read(at: impl AsRef<Path>) -> String {
     std::fs::read_to_string(at).unwrap()
 }
 
@@ -58,7 +58,7 @@ fn two_of_one_name(on: &mut Loop) -> PathBuf {
     to
 }
 
-fn question(on: &Loop) -> Option<String> {
+pub(super) fn question(on: &Loop) -> Option<String> {
     match &on.app.state.mode {
         Mode::Prompting(prompt) => Some(prompt.prefix.clone()),
         Mode::Normal => None,
@@ -66,7 +66,7 @@ fn question(on: &Loop) -> Option<String> {
 }
 
 /// Take what lands until the copy asks or says that it is done or failed. What it asked.
-fn asked(on: &mut Loop) -> Option<String> {
+pub(super) fn asked(on: &mut Loop) -> Option<String> {
     crate::patience::until("a question or an end", Duration::from_millis(2), || {
         on.pass();
         question(on).is_some() || !on.said().is_empty()
@@ -75,7 +75,7 @@ fn asked(on: &mut Loop) -> Option<String> {
 }
 
 /// A frame shows what is up.
-fn seen(on: &mut Loop) {
+pub(super) fn seen(on: &mut Loop) {
     on.app.note_frame_drawn(on.app.runtime.inputs_handled);
 }
 
@@ -105,7 +105,7 @@ fn a_wait_ends(on: &mut Loop) -> bool {
 }
 
 /// A frame shows what is up, and the user presses `code` when they have read it.
-fn answer(on: &mut Loop, code: KeyCode) {
+pub(super) fn answer(on: &mut Loop, code: KeyCode) {
     seen(on);
     while a_wait_ends(on) {}
     on.press(code);
@@ -122,7 +122,7 @@ fn counted(on: &mut Loop) {
 }
 
 /// Take what lands until something is said of it.
-fn said(on: &mut Loop) -> String {
+pub(super) fn said(on: &mut Loop) -> String {
     crate::patience::until("its word", Duration::from_millis(2), || {
         on.pass();
         !on.said().is_empty()

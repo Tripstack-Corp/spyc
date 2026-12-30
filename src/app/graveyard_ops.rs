@@ -26,6 +26,7 @@ use super::state::removal::Removal;
 use super::state::worked_on::WorkedOn;
 use super::state::{ProjectId, Side};
 use super::{App, View, Wake};
+use crate::fs::entry::{AsSeen, Seen};
 use crate::state::graveyard::{Entry, Graveyard, Purge};
 
 /// The graveyard's work off the loop.
@@ -125,15 +126,15 @@ impl GraveyardOutcome {
     }
 }
 
-/// Remove `paths` for [`GraveyardOp::Archive`]: what came of it, and those that aren't
-/// removed, or not whole.
-fn remove_each(paths: &[PathBuf]) -> (GraveyardOutcome, Vec<PathBuf>) {
+/// Remove `paths` for [`GraveyardOp::Archive`], each only while it is what was `seen` there:
+/// what came of it, and those that aren't removed, or not whole.
+fn remove_each(paths: &[PathBuf], seen: &Seen) -> (GraveyardOutcome, Vec<PathBuf>) {
     let mut left = Vec::new();
     let mut failures = Vec::new();
     for p in paths {
         let done = match left_alone(p) {
             Some(why) => Err(format!("{}: {why} — NOT removed", p.display())),
-            None => bury(p),
+            None => bury(p, seen.get(p)),
         };
         if let Err(said) = done {
             // On one row, whatever the names in it hold.
@@ -145,14 +146,15 @@ fn remove_each(paths: &[PathBuf]) -> (GraveyardOutcome, Vec<PathBuf>) {
     (GraveyardOutcome::Archived { archived, failures }, left)
 }
 
-/// [`run_graveyard_op`], of `picks` when it is a removal: those it leaves are picked again.
-fn run_for(op: GraveyardOp, picks: Option<WorkedOn>) -> GraveyardOutcome {
-    match (op, picks) {
-        (GraveyardOp::Archive { paths }, Some(picks)) => {
-            let (outcome, left) = remove_each(&paths);
-            outcome.of(picks.left_by_removal(&left))
+/// [`run_graveyard_op`], of `picks` and of what was `seen` when it is a removal: the picks
+/// it leaves are picked again.
+fn run_for(op: GraveyardOp, picks: Option<WorkedOn>, seen: &Seen) -> GraveyardOutcome {
+    match op {
+        GraveyardOp::Archive { paths } => {
+            let (outcome, left) = remove_each(&paths, seen);
+            outcome.of(picks.and_then(|picks| picks.left_by_removal(&left)))
         }
-        (op, _) => run_graveyard_op(op),
+        op => run_graveyard_op(op),
     }
 }
 
@@ -164,7 +166,7 @@ pub fn run_graveyard_op(op: GraveyardOp) -> GraveyardOutcome {
             ask,
             removal: Removal::count(&paths, &AtomicBool::new(false)),
         },
-        GraveyardOp::Archive { paths } => remove_each(&paths).0,
+        GraveyardOp::Archive { paths } => remove_each(&paths, &Seen::new()).0,
         GraveyardOp::Restore { entry, dest } => {
             let result = Graveyard::restore(&entry, &dest).map_err(|e| e.to_string());
             if result.is_ok() {
@@ -220,12 +222,24 @@ fn left_alone(path: &std::path::Path) -> Option<String> {
     too_deep_to_remove(path).then(|| "too many read-only folders, one in another".into())
 }
 
-/// Put `path` in the graveyard and remove it, or what is said when either fails.
-fn bury(path: &std::path::Path) -> Result<(), String> {
+/// Put `path` in the graveyard and remove it, or what is said when either fails, or when it
+/// isn't what was `seen` there. That is asked again before the removal: a large folder is
+/// long on its way to the graveyard.
+fn bury(path: &std::path::Path, seen: Option<&AsSeen>) -> Result<(), String> {
+    let another = || seen.and_then(|seen| seen.another_at(path));
+    if let Some(why) = another() {
+        return Err(format!("{}: {why} — NOT removed", path.display()));
+    }
     Graveyard::write_entry(path).map_err(|e| {
         let at = path.display();
         format!("{at}: graveyard archive failed: {e} — file NOT removed")
     })?;
+    if let Some(why) = another() {
+        let at = path.display();
+        return Err(format!(
+            "{at}: {why} — NOT removed; a copy is in the graveyard"
+        ));
+    }
     crate::fs::ops::remove_tree(path).map_err(|e| half_done(path, &e))
 }
 
@@ -291,17 +305,19 @@ impl App {
             GraveyardOp::Restore { .. } => "undo",
             _ => "graveyard",
         };
-        let (picks, removes) = match &op {
+        let (picks, seen, removes) = match &op {
             GraveyardOp::Archive { paths } => {
                 let removes: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
-                (self.state.folders.work.take(&removes), paths.clone())
+                let work = &mut self.state.folders.work;
+                let seen = work.take_seen(removes.iter().copied());
+                (work.take(&removes), seen, paths.clone())
             }
-            _ => (None, Vec::new()),
+            _ => (None, Seen::new(), Vec::new()),
         };
         let at_a_stop = picks.clone();
         let work = crate::state::on_this_root(move || {
             let _cooking = cooking;
-            (origin, run_for(op, picks))
+            (origin, run_for(op, picks, &seen))
         });
         spawn_worker(results, work, move |why| {
             let picks = at_a_stop.and_then(|picks| picks.left_by_removal(&removes));
@@ -607,7 +623,7 @@ mod tests {
         }
         set_mode(&closed, 0o555);
         let (done, kept) = crate::state::with_state_root(&tmp.path().join("state"), || {
-            let done = [&folder, &file].map(|at| super::bury(at));
+            let done = [&folder, &file].map(|at| super::bury(at, None));
             (done, Graveyard::load().entries.len())
         });
         set_mode(&closed, 0o755);
@@ -824,7 +840,7 @@ mod tests {
             let op = GraveyardOp::Archive {
                 paths: paths.clone(),
             };
-            app.file_graveyard_outcome(super::run_for(op, picks));
+            app.file_graveyard_outcome(super::run_for(op, picks, &super::Seen::new()));
             app.apply_graveyard_outcomes();
             let there: Vec<_> = paths.iter().map(|path| path.exists()).collect();
             assert_eq!(there, [false, true, false], "{:?}", app.flash_text());

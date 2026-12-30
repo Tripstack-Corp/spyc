@@ -13,6 +13,7 @@ use super::state::folder::{FolderOpen, Found};
 use super::state::worked_on::WorkedOn;
 use super::state::{PagerRequest, ProjectId, Side};
 use super::{App, Effect, PaneInput, PaneTarget, Wake, pager_handler};
+use crate::fs::entry::Seen;
 use crate::fs::listing::Listing;
 use crate::state::inventory::Inventory;
 use crate::ui::pager::PagerView;
@@ -400,7 +401,7 @@ pub fn run_file_op(op: FileOp) -> FileOutcome {
         | FileOp::CopyOut(_)
         | FileOp::Move { .. }
         | FileOp::RenameEach { .. }
-        | FileOp::Allowed(_) => asks::run(op, &Count::default()),
+        | FileOp::Allowed(_) => asks::run(op, &Count::default(), Seen::new()),
         FileOp::GitRestore {
             repo_root,
             rela_path,
@@ -949,9 +950,12 @@ impl App {
         impl FnOnce() -> Landed + Send + use<>,
         impl FnOnce(String) -> Landed + Send + use<>,
     ) {
-        let work = op
-            .reads()
-            .and_then(|reads| self.state.folders.work.take(&reads));
+        let mut seen = Seen::new();
+        let work = op.reads().and_then(|reads| {
+            let work = &mut self.state.folders.work;
+            seen = work.take_seen(reads.iter().copied());
+            work.take(&reads)
+        });
         let picks = work.and_then(|on| self.state.unpick_worked_on(on));
         let at_a_stop = picks.clone();
         let origin = self.state.active;
@@ -976,7 +980,7 @@ impl App {
         let work = move || {
             let outcome = match copy_in {
                 Some(copy_in) => run_copy_in(&op, &copy_in),
-                None if op.reads().is_some() => asks::run(op, &held.0),
+                None if op.reads().is_some() => asks::run(op, &held.0, seen),
                 None => run_file_op(op),
             };
             (origin, outcome.of(picks))

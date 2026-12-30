@@ -34,6 +34,87 @@ impl FileId {
             made: (md.created().ok()).filter(|at| *at > SystemTime::UNIX_EPOCH)?,
         })
     }
+
+    /// Whether `now`, at the same path, may be this file. macOS moves the time a file was
+    /// made back when it is given an older time, as `touch -t` does. One that takes the
+    /// number of a file that is gone was made later.
+    fn may_be(self, now: Self) -> bool {
+        self.disk == now.disk && self.number == now.number && now.made <= self.made
+    }
+}
+
+/// What the user saw at a path as they were asked about it: its kind, and which file it is
+/// where the disk tells. An answer is for that one, and not for what is there by then.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AsSeen {
+    /// `None` for nothing, as in the row of a file that git knows and that is gone. Never
+    /// [`EntryKind::Executable`]: `chmod` makes no other file of one.
+    kind: Option<EntryKind>,
+    id: Option<FileId>,
+    disk: Option<u64>,
+}
+
+/// [`AsSeen`], by path. A path that isn't here goes by itself.
+pub type Seen = std::collections::HashMap<PathBuf, AsSeen>;
+
+impl AsSeen {
+    /// Nothing was there.
+    pub const NOTHING: Self = Self {
+        kind: None,
+        id: None,
+        disk: None,
+    };
+
+    const fn of(kind: EntryKind, id: Option<FileId>, disk: Option<u64>) -> Self {
+        let kind = match kind {
+            EntryKind::Executable => EntryKind::File,
+            kind => kind,
+        };
+        Self {
+            kind: Some(kind),
+            id,
+            disk,
+        }
+    }
+
+    /// What is at `path` now; `None` for nothing. Blocks.
+    pub fn now(path: &Path) -> Option<Self> {
+        let md = std::fs::symlink_metadata(path).ok()?;
+        let disk = std::os::unix::fs::MetadataExt::dev(&md);
+        Some(Self::of(classify(&md), FileId::of(&md), Some(disk)))
+    }
+
+    /// That something else is at `path` now, in words. `None` when this still is, and when
+    /// nothing is, which what is to be done there says by itself. Where the disk doesn't
+    /// say which file it is, only its kind and its disk tell. Blocks.
+    pub fn another_at(&self, path: &Path) -> Option<String> {
+        let now = Self::now(path)?;
+        let same = self.kind == now.kind
+            && (self.id.zip(now.id)).is_none_or(|(was, is)| was.may_be(is))
+            && (self.disk.zip(now.disk)).is_none_or(|(was, is)| was == is);
+        let word = |kind| match kind {
+            None => "nothing",
+            Some(EntryKind::Dir) => "folder",
+            Some(EntryKind::Symlink) => "link",
+            Some(_) => "file",
+        };
+        (!same).then(|| {
+            let (was, is) = (word(self.kind), word(now.kind));
+            if self.kind.is_none() {
+                format!("a {is} is there now, and nothing was as you were asked")
+            } else if was == is {
+                format!("another {is} is there now than the one you were asked about")
+            } else {
+                format!("a {is} is there now, and you were asked about a {was}")
+            }
+        })
+    }
+}
+
+impl From<&Entry> for AsSeen {
+    fn from(entry: &Entry) -> Self {
+        Self::of(entry.kind, entry.id, entry.disk)
+    }
 }
 
 #[derive(Debug, Clone)]

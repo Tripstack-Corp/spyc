@@ -34,6 +34,8 @@ symlinks and files each have a colour. `hjkl` or the arrows move the cursor.
   removes the entry under the cursor and the two below it, picks or no picks. What you
   remove goes to the [graveyard](#graveyard--soft-delete-recovery). Another key after the
   first `d` cancels. If the files to remove change after the first `d`, nothing is removed.
+  Your `y` is for the files you saw. If another file or a folder has come to the path of one
+  since, spyc leaves it there and says so. A file that was only written to is removed.
 
 The cursor stays on its file when the list changes around it: an agent writes a file
 above it, one is deleted, or you `:sort`. If its own file goes, it stays on its row.
@@ -478,6 +480,13 @@ meant for the list. After a `y` the pause is a little longer, as a `y` may be he
 **Your `y` is for the files as they were when spyc looked.** One that came or changed since is
 left as it is, and what was to go there is skipped: `1 not copied: src/a.txt (one came there
 since spyc looked)`. The next `c` asks about it.
+
+It is for the files you picked too. If another file or a folder has come to the path of one of
+them since, spyc copies or moves nothing: `nothing moved: src/a.txt: another file is there now
+than the one you were asked about`. `M` looks at this from when its prompt opened, also where it
+would replace nothing. Press the key again to take what is there now.
+
+In the inventory and the graveyard spyc doesn't look which file is at the path.
 
 A new folder that `c` makes has the mode of the one you copied, less your umask, as `cp -R`
 gives it: the copy of a folder that only you can list is yours alone, from the start. One out
