@@ -252,7 +252,7 @@ enum Reached {
 }
 
 /// The proxy's state between events.
-struct Proxy<'a, W: Write> {
+pub(super) struct Proxy<'a, W: Write> {
     out: W,
     upstream: Option<Upstream>,
     /// Until a spyc has the agent's pane, when it started with none.
@@ -281,7 +281,7 @@ impl<W: Write> Proxy<'_, W> {
     /// which MCP lets no client cancel and which binds the session. An
     /// `initialize` given up here is still the session's bind
     /// ([`Binding::let_go`]).
-    fn on_agent(&mut self, msg: &str) -> io::Result<()> {
+    pub(super) fn on_agent(&mut self, msg: &str) -> io::Result<()> {
         if log_bodies() {
             mcp_log(&format!(
                 "proxy: stdin → socket ({} bytes): {msg}",
@@ -687,6 +687,44 @@ impl<W: Write> Proxy<'_, W> {
         });
         writeln!(self.out, "{err}")?;
         self.out.flush()
+    }
+}
+
+#[cfg(test)]
+impl<'a, W: Write> Proxy<'a, W> {
+    /// A proxy at the spyc at `stream`, following `jar`, for a test that
+    /// takes what wakes it from the other end of `tx` ([`Self::takes`]).
+    pub(super) fn at(
+        out: W,
+        stream: UnixStream,
+        jar: &'a Path,
+        tx: Sender<Event>,
+        io_timeout: Duration,
+    ) -> Self {
+        let mut upstream = Upstream::new(stream, io_timeout).unwrap();
+        upstream.listen(0, tx.clone());
+        Self {
+            out,
+            upstream: Some(upstream),
+            alone: None,
+            conn: 0,
+            tx,
+            binding: Binding::default(),
+            jar: Some(PaneJar::new(jar)),
+            io_timeout,
+            pending: VecDeque::new(),
+            cancels: Cancels::default(),
+            held_back: Vec::new(),
+        }
+    }
+
+    /// Act on `event`, a spyc's, as the loop does.
+    pub(super) fn takes(&mut self, event: Event) -> io::Result<()> {
+        match event {
+            Event::Spyc { conn, msg } if conn == self.conn => self.on_spyc(&msg),
+            Event::SpycGone { conn, error } if conn == self.conn => self.gone(&error),
+            _ => Ok(()),
+        }
     }
 }
 

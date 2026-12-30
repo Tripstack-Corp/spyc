@@ -542,6 +542,7 @@ mod tests {
     mod last_messages;
     mod late_initialize;
     mod lost_calls;
+    mod unsent;
 
     /// A jar's kind version 1 doesn't know, in the range kept for kinds no
     /// release knows.
