@@ -887,7 +887,8 @@ impl App {
                     side: ahead.side,
                     dir: ahead.dir,
                     events: events.collect(),
-                    to: ahead.to,
+                    // A `q` before the removal has closed the view they began in.
+                    to: self.keys_go_to(),
                     after_a_chord: false,
                     after_a_removal: true,
                 });
