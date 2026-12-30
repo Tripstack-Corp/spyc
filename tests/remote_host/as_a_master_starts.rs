@@ -102,6 +102,36 @@ fn a_quit_as_a_master_starts_leaves_no_ssh() {
     ended_as_its_master_starts(&End::Quit);
 }
 
+/// The thread that started the `ssh` never comes to noting it, as when it waits for a
+/// lock of a thread that the signal has stopped: the `ssh` ends too.
+#[test]
+fn an_ssh_that_spyc_never_came_to_noting_ends_with_it() {
+    let Some(host) = SshHost::start() else { return };
+    let (_dir, root) = scratch();
+    let _ends = EndsSshs(&root);
+    let (spyc, pid, held) = held_as_it_starts(&root, &host);
+    assert_eq!(masters_under(&root).len(), 1, "premise: its ssh runs");
+    rustix::process::kill_process(pid, Signal::TERM).expect("signal spyc");
+    spyc.wait_shown(ENDED);
+    drop(held);
+    patience::until_seen(
+        "its ssh to end",
+        Duration::from_millis(50),
+        || sshs_under(&root).is_empty(),
+        || format!("{:?}", sshs_under(&root)),
+    );
+    assert!(!logged(&root).contains("may run on"), "{}", logged(&root));
+}
+
+/// All that spyc's log holds.
+fn logged(root: &Path) -> String {
+    let logs: PathBuf = root.join("state/spyc/stderr");
+    names_in(&logs)
+        .iter()
+        .map(|name| std::fs::read_to_string(logs.join(name)).expect("spyc's log"))
+        .collect()
+}
+
 /// A start that doesn't finish: spyc ends all the same, and its log says that
 /// an `ssh` may run on.
 #[test]
