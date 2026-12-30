@@ -126,6 +126,10 @@ fn size_terminal((cols, rows): (u16, u16)) {
 fn with_spyc(protocol: ProtocolType, size: (u16, u16), body: impl FnOnce(&mut Spyc)) {
     let _lock = crate::mouse_test_lock();
     crate::terminal::held_images::another_terminal();
+    // Whichever terminal the tests are run from.
+    crate::terminal::named::attached(Some(crate::terminal::Named::from_text(
+        "TERM=xterm-256color",
+    )));
     let tmp = tempfile::tempdir().unwrap();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         crate::set_mouse_capture_for_test(true);

@@ -93,6 +93,8 @@ mod tests {
     #[test]
     fn an_image_that_may_be_lost_is_sent_again_and_still_deleted() {
         another_terminal();
+        // As the terminal the tests are run from has it.
+        let in_tmux = named::images_in_tmux();
         sent(7);
         sent(8);
         assert!(has(7) && has(8) && !has(9));
@@ -100,13 +102,14 @@ mod tests {
         assert!(!has(7) && !has(8));
         sent(7);
         assert!(has(7));
-        assert_eq!(delete_unless(|id| id == 7), delete(8, false));
-        assert_eq!(delete_all(), "\x1b_Ga=d,d=I,i=7,q=2\x1b\\");
+        assert_eq!(delete_unless(|id| id == 7), delete(8, in_tmux));
+        assert_eq!(delete_all(), delete(7, in_tmux));
         assert_eq!(delete_all(), "");
     }
 
     #[test]
     fn a_delete_goes_through_tmux_to_the_terminal_outside_it() {
+        assert_eq!(delete(7, false), "\x1b_Ga=d,d=I,i=7,q=2\x1b\\");
         assert_eq!(
             delete(7, true),
             "\x1bPtmux;\x1b\x1b_Ga=d,d=I,i=7,q=2\x1b\x1b\\\x1b\\"
