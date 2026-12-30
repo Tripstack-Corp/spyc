@@ -45,6 +45,50 @@ macro_rules! line_preview {
     };
 }
 
+/// What a search tool's description says of what isn't on the Mac yet (#2837),
+/// which there is none of elsewhere.
+#[cfg(any(test, target_os = "macos"))]
+macro_rules! not_on_this_mac {
+    () => {
+        " What is on this Mac in name only, as a file or folder in iCloud can be, isn't searched, as that would download it: the array then ends with `{not_on_this_mac: {files, folders}}`, how many were passed by."
+    };
+}
+#[cfg(not(any(test, target_os = "macos")))]
+macro_rules! not_on_this_mac {
+    () => {
+        ""
+    };
+}
+
+/// And `get_file_content`'s, which is asked for a file by its name.
+#[cfg(any(test, target_os = "macos"))]
+macro_rules! downloads_it {
+    () => {
+        " A file that isn't on this Mac yet, as one in iCloud may be, is downloaded first, which can take a while."
+    };
+}
+#[cfg(not(any(test, target_os = "macos")))]
+macro_rules! downloads_it {
+    () => {
+        ""
+    };
+}
+
+/// And those of the tools that ask Git what changed, which it may have to read
+/// a file to tell.
+#[cfg(any(test, target_os = "macos"))]
+macro_rules! may_download {
+    () => {
+        " This can download a file that isn't on this Mac yet, as one in iCloud may be, to tell whether it changed."
+    };
+}
+#[cfg(not(any(test, target_os = "macos")))]
+macro_rules! may_download {
+    () => {
+        ""
+    };
+}
+
 /// What `wait_for_scope_clear`'s description says of its connection, which is
 /// read on as the call waits (#817).
 macro_rules! read_on {
@@ -263,7 +307,7 @@ pub fn tools() -> Value {
             },
             {
                 "name": "get_file_content",
-                "description": concat!("Read the text contents of a file (up to 100KB). Binary files are rejected. Relative paths resolved against the project root (the focused commander's worktree root, else PROJECT_HOME, else cwd) — the same scope as search_paths/search_content, so their results can be read back. Pass `root` to resolve against a different worktree you're working in.", file_bytes!()),
+                "description": concat!("Read the text contents of a file (up to 100KB). Binary files are rejected. Relative paths resolved against the project root (the focused commander's worktree root, else PROJECT_HOME, else cwd) — the same scope as search_paths/search_content, so their results can be read back. Pass `root` to resolve against a different worktree you're working in.", downloads_it!(), file_bytes!()),
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -281,7 +325,7 @@ pub fn tools() -> Value {
             },
             {
                 "name": "search_paths",
-                "description": concat!("Project-wide fuzzy filename search. Walks the focused commander's worktree root (its repo root, else PROJECT_HOME, else cwd) honoring .gitignore, scores candidates against the query with fzf-style ranking (basename hits beat parent-dir hits). Returns a JSON array of repo-relative paths, best match first. Empty query returns paths in walk order, truncated. Pass `root` to walk a different worktree you're working in.", others_text!()),
+                "description": concat!("Project-wide fuzzy filename search. Walks the focused commander's worktree root (its repo root, else PROJECT_HOME, else cwd) honoring .gitignore, scores candidates against the query with fzf-style ranking (basename hits beat parent-dir hits). Returns a JSON array of repo-relative paths, best match first. Empty query returns paths in walk order, truncated. Pass `root` to walk a different worktree you're working in.", not_on_this_mac!(), others_text!()),
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -304,7 +348,7 @@ pub fn tools() -> Value {
             },
             {
                 "name": "search_content",
-                "description": concat!("Project-wide content search using ripgrep's matcher (gitignore-aware, smart-case, binary files skipped). Walks the focused commander's worktree root (its repo root, else PROJECT_HOME, else cwd). Returns a JSON array of {path, line, col, text, cut} match objects. Pass `root` to search a different worktree you're working in.", line_preview!(), others_text!()),
+                "description": concat!("Project-wide content search using ripgrep's matcher (gitignore-aware, smart-case, binary files skipped). Walks the focused commander's worktree root (its repo root, else PROJECT_HOME, else cwd). Returns a JSON array of {path, line, col, text, cut} match objects. Pass `root` to search a different worktree you're working in.", line_preview!(), not_on_this_mac!(), others_text!()),
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -327,7 +371,7 @@ pub fn tools() -> Value {
             },
             {
                 "name": "search_picks",
-                "description": concat!("Search content within ONLY the user's currently-picked files (multi-select state). Picks are spyc UI state Claude can't see directly, so this is the only way to grep the user's intended subset. Returns a JSON array of {path, line, col, text, cut} match objects.", line_preview!(), others_text!()),
+                "description": concat!("Search content within ONLY the user's currently-picked files (multi-select state). Picks are spyc UI state Claude can't see directly, so this is the only way to grep the user's intended subset. Returns a JSON array of {path, line, col, text, cut} match objects.", line_preview!(), not_on_this_mac!(), others_text!()),
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -346,7 +390,7 @@ pub fn tools() -> Value {
             },
             {
                 "name": "search_inventory",
-                "description": concat!("Search content within the user's persistent inventory cache (yanked-into-cache files that survive across sessions). Like search_picks but spans sessions, so it's the way to grep accumulated 'interesting files'. Returns a JSON array of {path, line, col, text, cut} match objects.", line_preview!(), others_text!()),
+                "description": concat!("Search content within the user's persistent inventory cache (yanked-into-cache files that survive across sessions). Like search_picks but spans sessions, so it's the way to grep accumulated 'interesting files'. Returns a JSON array of {path, line, col, text, cut} match objects.", line_preview!(), not_on_this_mac!(), others_text!()),
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -396,7 +440,7 @@ pub fn tools() -> Value {
             },
             {
                 "name": "git_status",
-                "description": concat!("Working-tree status of the focused column's worktree, gitignore-aware and in-process (don't shell out to `git status`). Returns a JSON array, one object per changed path: {path, staged, unstaged, untracked} — `staged`/`unstaged` are the change kind ('modified'|'added'|'deleted'|'renamed'|'conflicted') or null. Empty array when the tree is clean; a `root` in no git repository is an error. Every `path` is by the repository's top. Pass `root` to inspect a different worktree you're working in; a folder below a worktree's top answers for all of it.", others_text!()),
+                "description": concat!("Working-tree status of the focused column's worktree, gitignore-aware and in-process (don't shell out to `git status`). Returns a JSON array, one object per changed path: {path, staged, unstaged, untracked} — `staged`/`unstaged` are the change kind ('modified'|'added'|'deleted'|'renamed'|'conflicted') or null. Empty array when the tree is clean; a `root` in no git repository is an error. Every `path` is by the repository's top. Pass `root` to inspect a different worktree you're working in; a folder below a worktree's top answers for all of it.", may_download!(), others_text!()),
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -423,7 +467,7 @@ pub fn tools() -> Value {
             },
             {
                 "name": "git_diff",
-                "description": concat!("Unified diff of the focused column's worktree, in-process (don't shell out to `git diff` — and the production guard forbids it). Four scopes: default = the working tree (staged + unstaged + untracked) vs HEAD; `cached:true` = staged vs HEAD (what would commit); `unstaged:true` = the index vs the working tree (plain `git diff` — only what changed SINCE you staged), the read you want when someone stages a checkpoint and then keeps editing; `base:\"main\"` = what this branch has changed since it left `main` (its commits plus its uncommitted and untracked work, without what landed on `main` after it forked), the answer to \"what has this branch changed?\". Returns `git diff`-style unified text (empty when it has no change to show, which says nothing of an ignored file, a new link to a folder, what is behind a link, what a submodule hasn't committed or another worktree inside this one; a call that can't be answered is an error that says why). Pass `root` for a different worktree: a folder below its top answers for all of it, and `paths` then go by that folder. Pass `paths` to restrict to specific files/subtrees. The headers' names are by the repository's top, whatever `root` is.", patch_bytes!()),
+                "description": concat!("Unified diff of the focused column's worktree, in-process (don't shell out to `git diff` — and the production guard forbids it). Four scopes: default = the working tree (staged + unstaged + untracked) vs HEAD; `cached:true` = staged vs HEAD (what would commit); `unstaged:true` = the index vs the working tree (plain `git diff` — only what changed SINCE you staged), the read you want when someone stages a checkpoint and then keeps editing; `base:\"main\"` = what this branch has changed since it left `main` (its commits plus its uncommitted and untracked work, without what landed on `main` after it forked), the answer to \"what has this branch changed?\". Returns `git diff`-style unified text (empty when it has no change to show, which says nothing of an ignored file, a new link to a folder, what is behind a link, what a submodule hasn't committed or another worktree inside this one; a call that can't be answered is an error that says why). Pass `root` for a different worktree: a folder below its top answers for all of it, and `paths` then go by that folder. Pass `paths` to restrict to specific files/subtrees. The headers' names are by the repository's top, whatever `root` is.", may_download!(), patch_bytes!()),
                 "inputSchema": {
                     "type": "object",
                     "properties": {

@@ -43,6 +43,15 @@ impl BeforeB {
         self.preview.as_mut()
     }
 
+    /// Keep the split's file, which came as `b` opens over it, in the shape it
+    /// `opens` with if there was no split. Another commander has the column else.
+    pub fn keep_preview(&mut self, view: PagerView, opens: Option<VSplit>) {
+        if self.commander.is_none() {
+            self.preview = Some(view);
+            self.shape = self.shape.or(opens);
+        }
+    }
+
     /// Where the `b` it covers is.
     pub fn folder(&self) -> Option<&Path> {
         self.commander.as_ref().map(|b| b.listing.dir.as_path())
@@ -214,6 +223,8 @@ impl App {
             project.focus = before.focus;
         }
         self.view.project_mut().right_pager = before.preview;
+        // A restored split's file may have failed to come meanwhile.
+        self.drop_blank_split();
         self.view.needs_full_repaint = true;
         // The preview's file may have changed while nothing showed it.
         self.kick_preview_reload();

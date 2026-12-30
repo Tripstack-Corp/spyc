@@ -241,7 +241,9 @@ prompt](#edit-a-line) does, with a history of its own: `Up` and `Down` step thro
   `path:line:col: text` as it finds them. It looks through the column's worktree, or else
   `PROJECT_HOME`, or else the current directory. It leaves out what `.gitignore` names. The
   pattern is a regular expression, and ignores case unless it holds a capital. It
-  stops at 5,000 matches, so make the pattern narrower if you reach that. If you have
+  stops at 5,000 matches, so make the pattern narrower if you reach that. It passes over
+  files that [aren't on your Mac](browsing.md#files-that-arent-on-your-mac), and then the
+  title and the last line say how many. If you have
   ripgrep installed, `! rg foo` gives you all its options.
 - **`:bprev`** opens the last pager you closed, and **`:bnext`** goes forward again while one
   is open. In the pager itself, use `[b` and `]b`.

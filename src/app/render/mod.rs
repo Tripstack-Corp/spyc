@@ -1191,6 +1191,7 @@ mod render_tests {
                 display: "run*".to_string(), // ls -F decoration for an executable
                 kind: EntryKind::Executable,
                 deleted: false,
+                away: false,
                 entry_id: None,
             },
             RowData {
@@ -1198,6 +1199,7 @@ mod render_tests {
                 display: "a.rs".to_string(),
                 kind: EntryKind::File,
                 deleted: false,
+                away: false,
                 entry_id: None,
             },
         ];

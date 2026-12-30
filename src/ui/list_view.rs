@@ -13,7 +13,8 @@
 //! The marker prefix is Git's pair of cells, and left of it one for the mark of
 //! a file an agent claimed (#2443), there only while the list has marks to
 //! show or may get some (`app::claimed_files`): [`gutter`] is its width, for the
-//! grid, the pages and the hit-test alike.
+//! grid, the pages and the hit-test alike. What isn't on this Mac yet has a mark
+//! after its name (#2837), which none of them counts.
 
 use ratatui::{
     buffer::Buffer,
@@ -89,6 +90,8 @@ pub struct Row {
     /// A git-deleted file that no longer exists on disk — rendered
     /// struck-through. The path is its would-be location (for restore).
     pub deleted: bool,
+    /// It is here in name only: opening it downloads it. Marked with [`AWAY`].
+    pub away: bool,
     pub git_status: GitFileStatus,
     /// True while this entry is among the targets of an active
     /// `RemoveConfirm` prompt. Drives the warning-colour row
@@ -316,6 +319,9 @@ const MARKER_W: u16 = 2;
 /// And for a claim's mark.
 const CLAIM_W: u16 = 1;
 const MIN_NAME_WIDTH: u16 = 8;
+/// The mark of what isn't on this Mac yet, right after its name (#2837). It is
+/// one cell wide in every terminal, as its East Asian width is neutral.
+const AWAY: &str = "⇣";
 
 /// The width of the marker prefix of a list `width` wide, with the cell of the
 /// claims' marks or without. One too narrow for a short name beside it has none.
@@ -629,7 +635,11 @@ impl Widget for ListView<'_> {
                 apply_row_style(name_style)
             };
 
-            let name_w = cell_w.saturating_sub(marker_w) as usize;
+            // The mark is in the gap after the column where its name is the
+            // longest, so that no column is wider for it. A name that goes to
+            // the list's edge gives it a cell.
+            let at_edge = row.away && x + cell_w >= area.right();
+            let name_w = cell_w.saturating_sub(marker_w + u16::from(at_edge)) as usize;
             let drawn = super::display_truncate(&row.display, name_w);
             let drawn_w = super::display_width(drawn) as u16;
             // A git-deleted "ghost" row (the file is gone from disk) strikes
@@ -647,6 +657,14 @@ impl Widget for ListView<'_> {
             if used < cell_w {
                 let pad: String = " ".repeat((cell_w - used) as usize);
                 buf.set_string(x + used, y, &pad, final_name_style);
+            }
+            if row.away && x + used < area.right() {
+                let style = if cursor_bg.is_some() {
+                    final_name_style
+                } else {
+                    apply_row_style(self.theme.other_style())
+                };
+                buf.set_string(x + used, y, AWAY, style);
             }
         }
     }
@@ -754,6 +772,7 @@ mod tests {
             picked: false,
             taken: false,
             deleted: false,
+            away: false,
             git_status: GitFileStatus::clean(),
             pending_delete: false,
         }
@@ -979,6 +998,7 @@ mod tests {
                 picked: true,
                 taken: false,
                 deleted: false,
+                away: false,
                 git_status: GitFileStatus::clean(),
                 pending_delete: false,
             },
@@ -988,6 +1008,7 @@ mod tests {
                 picked: false,
                 taken: true,
                 deleted: false,
+                away: false,
                 git_status: GitFileStatus::clean(),
                 pending_delete: false,
             },
@@ -997,6 +1018,7 @@ mod tests {
                 picked: false,
                 taken: false,
                 deleted: false,
+                away: false,
                 git_status: GitFileStatus::unstaged(GitChange::Modified),
                 pending_delete: false,
             },
@@ -1161,6 +1183,134 @@ mod tests {
         assert!(hidden.is_empty(), "{hidden:?}");
     }
 
+    /// The mark of what isn't here is right after the name, can be told from
+    /// every bar a row can have, and leaves the rest of the row as it was: a
+    /// name's own cells but the last at the list's edge, the pick, Git's marks
+    /// and a claim's.
+    #[test]
+    fn what_isnt_here_is_marked_after_its_name_on_every_bar() {
+        use crate::ui::color_depth::strip_buffer;
+        let (theme, mono) = (Theme::default(), Theme::default().toggled());
+        let list = |away: bool, w, claims, focused, selection, theme: &Theme| {
+            let mut rows = marked_rows();
+            for row in &mut rows {
+                row.away = away;
+            }
+            let area = Rect::new(0, 0, w, rows.len() as u16);
+            let mut buf = Buffer::empty(area);
+            ListView {
+                rows: &rows,
+                claims,
+                cursor: 3,
+                view_top: 0,
+                empty_marker: true,
+                focused,
+                theme,
+                selection,
+            }
+            .render(area, &mut buf);
+            buf
+        };
+        for (w, claims) in [(60, None), (40, None), (40, Some(&MARKS[..])), (6, None)] {
+            for (focused, selection) in [(true, None), (false, None), (true, Some((1, 3)))] {
+                let drawn = |away, theme| list(away, w, claims, focused, selection, theme);
+                let (was, is, mut bare) = (
+                    drawn(false, &theme),
+                    drawn(true, &theme),
+                    drawn(true, &mono),
+                );
+                strip_buffer(&mut bare);
+                assert_eq!(shown(&is), shown(&bare));
+                for y in 0..5 {
+                    let marks: Vec<u16> = (0..w).filter(|x| is[(*x, y)].symbol() == AWAY).collect();
+                    let [at] = marks[..] else {
+                        panic!("{w}: {marks:?}\n{}", shown(&is));
+                    };
+                    let ends = (0..w).rfind(|x| was[(*x, y)].symbol() != " ").unwrap();
+                    assert_eq!(at, (ends + 1).min(w - 1), "{w}:\n{}", shown(&is));
+                    assert_ne!(is[(at, y)].fg, is[(at, y)].bg, "row {y}");
+                    for x in (0..w).filter(|x| *x != at) {
+                        assert_eq!(is[(x, y)], was[(x, y)], "{w}: ({x}, {y})");
+                    }
+                }
+            }
+        }
+    }
+
+    /// Whatever its name is made of and however narrow the list, a row that isn't
+    /// here has its mark once, right after what is drawn of the name, and no
+    /// other row or column has anything of it.
+    #[test]
+    fn the_mark_is_after_any_name_at_any_width() {
+        let theme = Theme::default();
+        let names = [
+            "a",
+            "日本語のとても長い名前.txt",
+            "e\u{301}te\u{301}.txt",
+            "👩‍👩‍👧‍👦.png",
+            "ｗｉｄｅ",
+            "🇨🇦🇨🇦",
+            "a name as long as it can be.pdf",
+            "नमस्ते.txt",
+            "\u{200b}",
+            "x\u{fe0f}",
+            "❤️",
+            "日",
+        ];
+        let draw = |away: bool, w: u16, h: u16, claims: bool| {
+            let rows: Vec<Row> = (names.iter().enumerate())
+                .map(|(n, name)| Row {
+                    away: away && n % 3 != 2,
+                    picked: n % 4 == 0,
+                    ..row(name)
+                })
+                .collect();
+            let area = Rect::new(0, 0, w + 3, h);
+            let mut buf = Buffer::empty(area);
+            let marks = [None; 12];
+            let view = ListView {
+                rows: &rows,
+                claims: claims.then_some(&marks[..]),
+                cursor: 1,
+                view_top: 0,
+                empty_marker: true,
+                focused: true,
+                theme: &theme,
+                selection: None,
+            };
+            let area = Rect::new(0, 0, w, h);
+            let grid = view.grid(area);
+            view.render(area, &mut buf);
+            (buf, grid)
+        };
+        for w in 1..=70 {
+            for h in [1, 2, 5, 12] {
+                for claims in [false, true] {
+                    let (was, grid) = draw(false, w, h, claims);
+                    let (is, _) = draw(true, w, h, claims);
+                    let on_screen = grid.items_per_page().min(names.len());
+                    let want = (0..on_screen).filter(|n| n % 3 != 2).count();
+                    let at = |buf: &Buffer, x, y| buf[(x, y)].symbol().to_owned();
+                    let cells = (0..h).flat_map(|y| (0..w + 3).map(move |x| (x, y)));
+                    let marks: Vec<_> = cells.filter(|(x, y)| at(&is, *x, *y) == AWAY).collect();
+                    // Two cells are Git's marks alone.
+                    let want = if w > 3 { want } else { marks.len().min(want) };
+                    assert_eq!(marks.len(), want, "{w}x{h}:\n{}", shown(&is));
+                    for y in 0..h {
+                        for x in 0..w + 3 {
+                            let edge = marks.contains(&(x, y)) || (x + 2 >= w && x < w);
+                            assert!(
+                                edge || at(&is, x, y) == at(&was, x, y),
+                                "{w}x{h} ({x}, {y}):\n{}",
+                                shown(&is)
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /// The pages are measured again when the marks come and go: four columns of
     /// one-letter names fit in 20 columns, and three with a mark each.
     #[test]
@@ -1193,6 +1343,7 @@ mod tests {
                 picked: false,
                 taken: false,
                 deleted: true,
+                away: false,
                 git_status: GitFileStatus {
                     staged: None,
                     unstaged: Some(GitChange::Deleted),
@@ -1254,6 +1405,7 @@ mod row_at_tests {
                 picked: false,
                 taken: false,
                 deleted: false,
+                away: false,
                 git_status: GitFileStatus::clean(),
                 pending_delete: false,
             })

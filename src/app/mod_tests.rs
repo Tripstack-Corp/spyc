@@ -2402,6 +2402,7 @@ mod git_key_tests {
             display: display.to_string(),
             kind,
             deleted: false,
+            away: false,
             entry_id: None,
         }
     }

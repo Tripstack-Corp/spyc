@@ -545,7 +545,8 @@ fn enter_on_a_highlighted_row_names_its_key() {
         press(&mut app, '.');
         special(&mut app, KeyCode::Down);
 
-        special(&mut app, KeyCode::Enter);
+        let fx = special(&mut app, KeyCode::Enter);
+        app.open_folders(fx);
 
         assert!(
             app.view.project().pager.is_some(),

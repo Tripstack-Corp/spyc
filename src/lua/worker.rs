@@ -952,6 +952,40 @@ mod tests {
         assert_eq!(notify_text(&outcome), "a.txt:2:NEEDLE here");
     }
 
+    /// Neither search reads what isn't on this Mac, and the table says how much
+    /// that was beside its rows (#2837).
+    #[test]
+    fn a_search_says_what_wasnt_on_this_mac() {
+        let dir = tempfile::tempdir().unwrap();
+        let (file, folder) = (dir.path().join("a.txt"), dir.path().join("d"));
+        std::fs::create_dir_all(dir.path().join(".git")).unwrap();
+        std::fs::write(&file, "NEEDLE\n").unwrap();
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("a.txt"), "NEEDLE\n").unwrap();
+        std::fs::write(
+            dir.path().join("t.lua"),
+            "local said = {}\n\
+             for _, t in ipairs({ spyc.search_content('^NEEDLE'), spyc.search_paths('a.txt') }) do\n\
+               local away = t.not_on_this_mac\n\
+               said[#said + 1] = #t .. (away and (':' .. away.files .. ':' .. away.folders) or '')\n\
+             end\n\
+             spyc.notify(table.concat(said, ' '))",
+        )
+        .unwrap();
+        let said = || {
+            let outcome = run_one(LuaJob::RunFile {
+                name: "t".to_string(),
+                lua_dir: dir.path().to_path_buf(),
+                snapshot: snapshot_at(dir.path()),
+            });
+            notify_text(&outcome).to_owned()
+        };
+
+        assert_eq!(said(), "2 2");
+        let _away = [&file, &folder].map(|path| crate::fs::not_here::stand_in::NotHere::of(path));
+        assert_eq!(said(), "0:1:1 1:0:1");
+    }
+
     /// `spyc.search_content` with an invalid regex raises (aborting the run).
     #[test]
     fn spyc_search_content_bad_regex_raises() {

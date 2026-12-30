@@ -127,6 +127,7 @@ impl AppState {
                     ),
                     kind: crate::fs::EntryKind::File,
                     deleted: false,
+                    away: false,
                     entry_id: Some(item.id.clone()),
                 })
                 .collect(),
@@ -160,6 +161,7 @@ impl AppState {
                         display: format!("{glyph} {}{count_tag} ({age})  ← {parent}", e.filename),
                         kind,
                         deleted: false,
+                        away: false,
                         entry_id: Some(e.id.clone()),
                     }
                 })
@@ -579,7 +581,7 @@ impl AppState {
     /// or one whose archive is only being read again (#2596), is in none, and
     /// one that is opening a folder leaves its own whatever became of it.
     pub fn dir_on_disk(&self, side: Side) -> Option<PathBuf> {
-        let col = self.get_col(side).filter(|col| col.opening.is_none())?;
+        let col = self.get_col(side).filter(|col| !col.is_leaving())?;
         let dir = &col.listing.dir;
         let archived = self.mounts.contains(dir) || self.mounts.is_reading_again(dir);
         (!archived).then(|| dir.clone())

@@ -813,6 +813,47 @@ it opens. spyc says `<Empty>` only of a folder it has read that holds nothing.
   What one that failed or was refused left undone is picked again, unless you have picked
   other files or left the folder by then.
 
+### Files that aren't on your Mac
+
+macOS can keep a file in iCloud, or in a service like it, and leave only its name on your
+Mac. The list shows a dim `⇣` right after such a name, as in `report.pdf⇣`. A directory
+can be like that too. The mark never moves the list.
+
+- **To open it downloads it.** So does anything else that reads it. `L` on the file says
+  `(not on this Mac)`, and `:filetype` how much there is to download.
+- **The mark goes** once the file is there: when you open it, or when the list next looks,
+  as it does at `^L`.
+- **Searches pass over it.** `:grep` and the agents' searches don't read such a file or go
+  into such a directory. `F` lists the file, but doesn't go into the directory. If something
+  was passed over, the search says so: `3 files not on this Mac weren't searched`.
+- **The [tree that `L` shows](#see-sizes-and-details)** does go into such a directory. That
+  fetches the names in it, but no file.
+- **Git may download it.** The list shows no Git marker for such a file, so as not to
+  download it. `gd`, and an agent's `git_status` or `git_diff`, read a file that may have
+  changed, and so can download it.
+
+A link to such a file has no mark. On Linux there are none.
+
+### When a file is slow to come
+
+A file in iCloud that isn't on your Mac is downloaded when you open it. That can take
+minutes, and nothing else waits for it. The prompt row says `downloading` with the file's
+size, or `reading` for a file on a slow disk, and the file opens once it is all there.
+
+- **`Esc`** gives up at once, and the file then stays closed. macOS may still finish the
+  download.
+- **What you type meanwhile** is for the file: `Enter` and then `G` goes to its end. An image
+  takes no keys until it shows. If you go to the pane, the other column or another project
+  first, the file stays closed.
+- **`^s |`** leaves the list's keys to the list. The split opens once its file is there, and
+  the same key on the same file gives up too. `^s f`, `^a +` and `^a l` work on the split
+  before it opens. What you type after `^a l` waits for it.
+- **`m`** in a table keeps the table until its text is there. A second `m` gives up.
+
+This goes for `Enter`, `D`, `gF`, `^s |`, `m` in a table and the way back from your editor.
+An archive says `reading` and leaves the list its keys, but `Esc` doesn't give it up: you go
+into it once it is there.
+
 ### On a disk that stops answering
 
 The markers and the branch stay as they were until it answers again. The panes, `Esc` and a
@@ -821,7 +862,6 @@ few seconds, without what is said of its own tab.
 
 Some things do wait for the disk, and all of spyc with them:
 
-- `Enter` on a file there, `D`, `gb` (Git blame) and `^s |`
 - a start in a folder there, before spyc has drawn anything
 - restoring a session with a folder or a tab there
 

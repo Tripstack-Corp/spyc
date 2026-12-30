@@ -52,7 +52,7 @@ fn left_by(set_up: fn(&mut Loop), keys: &str, ahead: bool) -> Left {
         drawn(&mut on.app);
         on.keys("\n");
         if !ahead {
-            on.land();
+            super::jumps::land_all(on);
             drawn(&mut on.app);
         }
         for key in keys.chars() {
@@ -66,7 +66,7 @@ fn left_by(set_up: fn(&mut Loop), keys: &str, ahead: bool) -> Left {
             drawn(&mut on.app);
         }
         if ahead {
-            on.land();
+            super::jumps::land_all(on);
         }
         drawn(&mut on.app);
         let names = |files: &[PathBuf]| {

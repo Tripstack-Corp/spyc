@@ -25,7 +25,8 @@ fn double_clicking_a_file_opens_it_in_the_pager() {
     listing(|app, work| {
         let notes = drawn_at(app, "notes.txt");
 
-        double_click(app, notes);
+        let effects = double_click(app, notes);
+        change_dirs(app, effects);
 
         assert_eq!(paged(app), Some(work.join("notes.txt")));
         assert_eq!(app.state.cur().listing.dir, work);

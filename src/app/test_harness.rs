@@ -201,6 +201,7 @@ impl App {
                 display: (*n).to_string(),
                 kind: EntryKind::File,
                 deleted: false,
+                away: false,
                 entry_id: None,
             })
             .collect();
@@ -275,7 +276,12 @@ impl App {
         loop {
             self.settle_gone_columns();
             let looking = |p: &runtime::ProjectRuntime| !p.gone_looks.is_empty();
-            if !self.state.a_folder_is_opening() && !self.runtime.projects.values().any(looking) {
+            let mut views = self.view.projects.values();
+            let beside = views.any(|v| v.beside.is_some() || v.turning.is_some());
+            if !beside
+                && !self.state.a_folder_is_opening()
+                && !self.runtime.projects.values().any(looking)
+            {
                 self.settle_folder_answers();
                 return follows;
             }
@@ -285,8 +291,28 @@ impl App {
                 std::time::Duration::from_millis(1),
                 || !results.is_empty(),
             );
+            for effect in self.apply_file_outcomes().1 {
+                // A path that led to a file: what reads it is next.
+                match effect {
+                    Effect::FileOp(op @ file_ops::FileOp::OpenFolder(_)) => self.spawn_file_op(op),
+                    effect => follows.push(effect),
+                }
+            }
+        }
+    }
+
+    /// Wait for the members a landed extraction pages to be read and shown, as
+    /// the loop's drain lands them. Returns what is to follow.
+    pub(crate) fn land_paged_files(&mut self) -> Vec<Effect> {
+        let mut follows = Vec::new();
+        while self.runtime.listing_refresh.paging > 0 {
+            let results = &mut self.runtime.file_results;
+            crate::patience::until("a page", std::time::Duration::from_millis(1), || {
+                !results.is_empty()
+            });
             follows.extend(self.apply_file_outcomes().1);
         }
+        follows
     }
 
     /// `^s n` with home at `dir`, once column `b` has opened.

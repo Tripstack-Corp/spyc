@@ -16,7 +16,9 @@ use crossterm::event::Event;
 
 use super::seek::Place;
 use super::{AskedOn, FolderRead, FolderRequest, Seek};
+use crate::app::file_ops::PagerDest;
 use crate::app::navigate::{FarFile, FarWant};
+use crate::app::pager_handler::{FileAsked, FoundFile, Tell};
 use crate::app::route::InputSink;
 use crate::app::state::worked_on::{Work, WorkedOn};
 use crate::app::state::{AppState, Focus, ProjectId, Side};
@@ -79,6 +81,8 @@ pub(in crate::app) enum After {
     /// The folder the column was in has gone. What was typed at its rows is for
     /// neither.
     SentHome,
+    /// It is a file: show it there.
+    Shows(PagerDest),
     /// An agent or a script navigated: say so, and write the context it reads.
     Navigated,
     /// Go to the project it is, if the user is still where they asked: with this
@@ -99,6 +103,8 @@ pub(in crate::app) struct Opening {
     pub asked: Instant,
     /// The prompt row says so.
     pub shown: bool,
+    /// It is a file that has to be downloaded first, this large.
+    pub to_download: Option<u64>,
     /// Something changed on disk since, or the user was in another project,
     /// whose folders alone are watched. The read may lack it.
     pub unheard: bool,
@@ -133,6 +139,16 @@ impl Opening {
         }
     }
 
+    /// Whether it is a file, which leaves the column in its folder.
+    pub const fn is_file(&self) -> bool {
+        matches!(self.want.after, After::Shows(_))
+    }
+
+    /// What it is, for a sentence about it.
+    pub const fn what(&self) -> &'static str {
+        if self.is_file() { "a file" } else { "a folder" }
+    }
+
     /// Whether the user, or a script of theirs, asked for it. Nobody asked for
     /// a column to be sent home, and a session's column is put back as soon as
     /// what took its place fails.
@@ -147,7 +163,7 @@ impl Opening {
 }
 
 /// Said when what waited for a folder won't be run.
-pub(in crate::app) const DROPPED: &str = "what was asked for while a folder opened was dropped";
+pub(in crate::app) const DROPPED: &str = "what was asked for while it opened was dropped";
 
 /// What the openings of folders keep between them.
 #[derive(Default)]
@@ -181,8 +197,8 @@ pub(in crate::app) struct TypedAhead {
     pub side: Side,
     pub dir: PathBuf,
     pub events: Vec<Event>,
-    /// A file was opened, not a folder: they are for its pager.
-    pub to_pager: bool,
+    /// What is to take them: the list, or the view of a file that was opened.
+    pub to: InputSink,
     /// A chord was under way as the folder opened, and goes first.
     pub after_a_chord: bool,
     /// The last key given removes files, or brings some back, and goes first
@@ -201,6 +217,8 @@ pub struct Found {
     pub said: Option<String>,
     /// The file it is on another host.
     pub(in crate::app) far: Option<Box<FarFile>>,
+    /// The file it is here.
+    pub(in crate::app) file: Option<Box<FoundFile>>,
 }
 
 impl Found {
@@ -211,6 +229,7 @@ impl Found {
             printed: None,
             said: None,
             far: None,
+            file: None,
         }
     }
 }
@@ -228,15 +247,29 @@ pub struct FolderOpen {
 pub struct FolderAsked {
     path: PathBuf,
     how: std::mem::Discriminant<Seek>,
+    file: Option<FileAsked>,
 }
 
 impl FolderOpen {
     /// What it asks for, unless that hangs on more than the path.
     pub fn asked(&self) -> Option<FolderAsked> {
-        matches!(self.seek, Seek::Folder | Seek::OrFile | Seek::LeadsTo).then(|| FolderAsked {
+        let file = match &self.seek {
+            Seek::Folder | Seek::OrFile | Seek::LeadsTo => None,
+            Seek::File(seek) => Some(seek.asked()),
+            _ => return None,
+        };
+        Some(FolderAsked {
             path: self.request.path.clone(),
             how: std::mem::discriminant(&self.seek),
+            file,
         })
+    }
+
+    /// Have a file's read `tell` that it has to download it.
+    pub(in crate::app) fn tells(&mut self, tell: Tell) {
+        if let Seek::File(seek) = &mut self.seek {
+            seek.tells(tell);
+        }
     }
 
     /// Blocks for as long as the disk takes.
@@ -262,12 +295,19 @@ impl FolderOpen {
                     printed: Some(printed),
                     said,
                     far: None,
+                    file: None,
                 });
             }
             Place::NotAFolder => return Ok(Found::only(FolderRead::NotAFolder)),
             Place::Far(file) => {
                 return Ok(Found {
                     far: Some(file),
+                    ..Found::only(FolderRead::NotAFolder)
+                });
+            }
+            Place::File(file) => {
+                return Ok(Found {
+                    file: Some(file),
                     ..Found::only(FolderRead::NotAFolder)
                 });
             }
@@ -280,6 +320,7 @@ impl FolderOpen {
             printed,
             said,
             far: None,
+            file: None,
         })
     }
 }
@@ -318,6 +359,7 @@ impl AppState {
             from_pane: false,
             asked,
             shown: false,
+            to_download: None,
             unheard: false,
             relisted: false,
             typed: Vec::new(),
@@ -328,6 +370,22 @@ impl AppState {
             number,
             seek,
             request,
+        }
+    }
+
+    /// A read of the file at `path` for a place beside the list, numbered as an
+    /// opening is. `side` goes on as it is.
+    pub(in crate::app) fn read_beside(
+        &mut self,
+        side: Side,
+        path: &Path,
+        seek: Seek,
+    ) -> FolderOpen {
+        self.folders.asked += 1;
+        FolderOpen {
+            number: self.folders.asked,
+            seek,
+            request: self.folder_request(side, path),
         }
     }
 

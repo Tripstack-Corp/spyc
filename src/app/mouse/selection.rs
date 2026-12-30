@@ -1058,6 +1058,7 @@ mod tests {
                 picked: false,
                 taken: false,
                 deleted: false,
+                away: false,
                 git_status: crate::ui::list_view::GitFileStatus::clean(),
                 pending_delete: false,
             })
@@ -1085,6 +1086,7 @@ mod tests {
                         display: (*n).to_string(),
                         kind: crate::fs::EntryKind::File,
                         deleted: false,
+                        away: false,
                         entry_id: None,
                     })
                     .collect();
@@ -1145,6 +1147,7 @@ mod tests {
                     display: format!("f{i}"),
                     kind: crate::fs::EntryKind::File,
                     deleted: false,
+                    away: false,
                     entry_id: None,
                 })
                 .collect();

@@ -18,7 +18,7 @@ fn opened<T>(name: &str, text: &str, test: impl FnOnce(&mut App, &Path) -> T) ->
 }
 
 fn open(app: &mut App, path: &Path) {
-    let view = app.build_pager_view_for_file(path, None).expect("it opens");
+    let view = app.view_of_file_now(path, None);
     app.set_pager(view);
 }
 
@@ -39,6 +39,9 @@ fn press(app: &mut App, keys: &str) -> Vec<Effect> {
             c => KeyCode::Char(c),
         };
         effects = app.handle_pager_key(KeyEvent::new(code, KeyModifiers::NONE));
+        if app.is_turning() {
+            app.land_open_folders();
+        }
     }
     effects
 }
@@ -171,9 +174,9 @@ fn a_long_file_goes_to_the_pager_only_as_a_table() {
     ] {
         let path = tmp.path().join(name);
         std::fs::write(&path, text).unwrap();
-        assert_eq!(has_room_for(&path, long), room, "{name}");
-        assert!(has_room_for(&path, limits.bytes));
-        assert!(!has_room_for(&path, limits.table + 1));
+        assert_eq!(has_room_for(&path, long, limits), room, "{name}");
+        assert!(has_room_for(&path, limits.bytes, limits));
+        assert!(!has_room_for(&path, limits.table + 1, limits));
     }
 }
 
@@ -182,7 +185,7 @@ fn a_long_file_goes_to_the_pager_only_as_a_table() {
 fn a_preview_read_again_stays_on_its_record() {
     use crate::app::preview_ops::{PreviewReloadReq, reload};
     opened("a.csv", TEXT, |app, path| {
-        assert!(app.load_right_preview(path));
+        app.show_preview_now(path);
         let on_preview = |app: &mut App| {
             let view = app.view.project_mut().right_pager.as_mut();
             let table = view.expect("a preview").table.as_mut();
@@ -210,7 +213,7 @@ fn a_preview_read_again_stays_on_its_record() {
 fn a_preview_turned_to_text_stays_text_when_its_file_changes() {
     opened("a.csv", TEXT, |app, path| {
         press(app, "q");
-        assert!(app.load_right_preview(path));
+        app.show_preview_now(path);
         let preview = app.view.project_mut().right_pager.take();
         app.set_pager(preview.expect("a preview"));
         press(app, "m");
