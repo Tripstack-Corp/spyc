@@ -1613,7 +1613,7 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/pane/jar/place.rs",
-        "prepare",
+        "prepare_dirs",
         "makes the jars' directories, private: it writes no session, token or socket",
     ),
     (
