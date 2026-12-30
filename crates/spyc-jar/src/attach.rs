@@ -280,10 +280,9 @@ fn relay(
             Ended::Lost(_, Some(met)) => met.to_string().into(),
             Ended::Lost(_, None) => {
                 let again = (left > 0).then(|| with_left("attached again", left));
-                // Before it is: the session looks for the line as it hears of
-                // the connection.
-                let told = again.as_deref().is_some_and(tells);
-                match reconnect(socket, token, &ended) {
+                let mut told = false;
+                let tell = || told = again.as_deref().is_some_and(tells);
+                match reconnect(socket, token, &ended, tell) {
                     Ok(next) => {
                         if let Some(line) = again.filter(|_| !told) {
                             say_raw(&line);
@@ -681,10 +680,15 @@ fn relay_size(link: &Link) -> anyhow::Result<()> {
 /// whole deadline of silence, and the reconnects can't spin. A connection
 /// that meets a critical kind the client doesn't know ends it, naming the
 /// kind (the client rule).
+///
+/// `tell` is called just before it connects, and only once the jar says that no
+/// other terminal has attached since: the session looks for what it leaves as it
+/// hears of the connection, and what another terminal left there must stand.
 fn reconnect(
     socket: &Path,
     token: &[u8],
     ended: &mpsc::Receiver<Ended>,
+    tell: impl FnOnce(),
 ) -> Result<Client, Cow<'static, str>> {
     let left = described(socket, ended)?.and_then(|fields| {
         fields
@@ -697,6 +701,7 @@ fn reconnect(
         Some(OwnerLeft::Detached) => return Err("detached".into()),
         Some(OwnerLeft::Closed) | None => return Err("the connection closed".into()),
     }
+    tell();
     // The jar names the reason before it releases the lease, so it may still
     // hold this client's for a moment.
     let until = Instant::now() + ATTACH_WAIT;
