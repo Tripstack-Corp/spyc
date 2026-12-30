@@ -511,4 +511,59 @@ mod tests {
             });
         }
     }
+
+    /// Else the end of spyc says that a copy is lost which the terminal has.
+    #[test]
+    fn an_older_copy_still_made_as_spyc_ends_is_no_loss() {
+        let copies = Arc::<Copies>::default();
+        let _image = copies.begin();
+        assert!(copies.end(), "premise: the newest copy isn't done");
+        let copies = Arc::<Copies>::default();
+        let _image = copies.begin();
+        copies.overtake();
+        assert!(!copies.end(), "the newest copy is on the clipboard");
+    }
+
+    #[test]
+    fn a_copy_that_a_newer_one_overtakes_as_it_is_made_isnt_put_there() {
+        for sent in [true, false] {
+            let copies = Arc::<Copies>::default();
+            let (mut image, mut newer) = (copies.begin(), None);
+            let make = || {
+                if sent {
+                    copies.overtake();
+                } else {
+                    newer = Some(copies.begin());
+                }
+                Ok(())
+            };
+            let put = |()| panic!("the older copy came after the newer one");
+            let copied = image.without_a_helper(make, put);
+            assert_eq!(copied.unwrap(), Copied::GivenUp);
+        }
+    }
+
+    /// The helper that serves an earlier text ends once an image is on the clipboard, and
+    /// goes on when the image can't be put there.
+    #[test]
+    fn a_text_goes_on_unless_the_image_after_it_is_on_the_clipboard() {
+        for is_put in [true, false] {
+            let copies = Arc::<Copies>::default();
+            let mut text = copies.begin();
+            assert!(text.take_a_turn());
+            text.is_read();
+            let mut image = copies.begin();
+            let stands = std::thread::spawn(move || text.stands_aside());
+            let put = |()| {
+                if is_put {
+                    Ok(())
+                } else {
+                    Err(io::Error::other("no clipboard"))
+                }
+            };
+            assert_eq!(image.without_a_helper(|| Ok(()), put).is_ok(), is_put);
+            drop(image);
+            assert_eq!(stands.join().unwrap(), !is_put);
+        }
+    }
 }
