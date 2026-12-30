@@ -42,7 +42,7 @@ impl Told {
 
     /// Answer all that was read. Called under the lock, so an answer never
     /// follows a later one.
-    fn tell(&mut self, now: Duration, out: &Outbox) {
+    fn ack_all(&mut self, now: Duration, out: &Outbox) {
         let _ = out.send(&Msg::Ack { offset: self.read });
         self.told = Some((self.read, now));
     }
@@ -50,30 +50,30 @@ impl Told {
 
 impl Acks {
     /// The output is read through `end`.
-    pub(in crate::pane::jar) fn read(&self, end: u64, now: Duration, out: &Outbox) {
+    pub(in crate::pane::jar) fn read_through(&self, end: u64, now: Duration, out: &Outbox) {
         let mut st = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         st.read = end;
         if st.told.is_none() || st.due(now) {
-            st.tell(now, out);
+            st.ack_all(now, out);
         }
     }
 
     /// Answer what earlier pieces left, if it is time.
-    pub(in crate::pane::jar) fn look(&self, now: Duration, out: &Outbox) {
+    pub(in crate::pane::jar) fn ack_if_due(&self, now: Duration, out: &Outbox) {
         let mut st = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         if st.due(now) {
-            st.tell(now, out);
+            st.ack_all(now, out);
         }
     }
 
     /// Answer all that was read, whatever the time: another frame goes now,
     /// or the connection is about to end.
-    pub(in crate::pane::jar) fn settle(&self, out: &Outbox) {
+    pub(in crate::pane::jar) fn ack_the_rest(&self, out: &Outbox) {
         let mut st = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some((through, at)) = st.told
             && st.read > through
         {
-            st.tell(at, out);
+            st.ack_all(at, out);
         }
     }
 }

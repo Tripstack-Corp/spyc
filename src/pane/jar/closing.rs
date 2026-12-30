@@ -10,7 +10,7 @@ impl Link {
     /// End the connection, the output that was read answered, once all that is
     /// queued is written, or after `bound`; what wasn't, by kind.
     pub(super) fn close_and_wait(&self, bound: Duration) -> spyc_jar::client::Unsent {
-        self.acks.settle(&self.out);
+        self.acks.ack_the_rest(&self.out);
         self.out.close_and_wait(bound)
     }
 }

@@ -47,22 +47,27 @@ struct Copied {
 /// What decides when a jar on another host is sent its next snapshot.
 #[derive(Default)]
 pub(super) struct Copies {
-    /// How much the jar's log keeps, by the start this spyc sent for it or by
-    /// its description; 0 until either is known.
-    ring: AtomicU64,
+    pub ring: Ring,
     last: Mutex<Copied>,
 }
 
-impl Copies {
+/// How much the jar's log keeps, by the start this spyc sent for it or by its
+/// description; 0 until either is known.
+#[derive(Clone, Default)]
+pub(super) struct Ring(Arc<AtomicU64>);
+
+impl Ring {
     /// The jar described itself.
     pub(super) fn described(&self, fields: &[(String, String)]) {
         let kept = fields
             .iter()
             .find(|(k, _)| k == "log")
             .and_then(|(_, log)| log.split(' ').nth(2)?.parse().ok());
-        self.ring.store(kept.unwrap_or(0), Ordering::Release);
+        self.0.store(kept.unwrap_or(0), Ordering::Release);
     }
+}
 
+impl Copies {
     /// The tab was taken back from `chosen`, one of the jar's snapshots.
     pub(super) fn taken_back(&self, chosen: Option<&Snapshot>, fetched: &[Snapshot]) {
         if let Some(s) = chosen {
@@ -92,7 +97,7 @@ impl Copies {
     /// [`FAR_BEHIND`] more.
     fn wants(&self, offset: u64, size: (u16, u16)) -> bool {
         let last = *self.last.lock().unwrap_or_else(PoisonError::into_inner);
-        self.ring.load(Ordering::Acquire) < far_jar::RING
+        self.ring.0.load(Ordering::Acquire) < far_jar::RING
             || last.size != Some(size)
             || offset.saturating_sub(last.offset) >= last.bytes.min(FAR_BEHIND)
     }
@@ -103,7 +108,7 @@ impl super::Jarred {
     /// that start asked for ([`far_jar::RING`]).
     pub(super) fn just_started_far(self) -> Self {
         if let Some(sink) = &self.snapshots {
-            sink.0.copies.ring.store(far_jar::RING, Ordering::Release);
+            (sink.0.copies.ring.0).store(far_jar::RING, Ordering::Release);
         }
         self
     }
@@ -206,7 +211,7 @@ impl SnapshotSink {
     /// How much the jar's log keeps, as far as this knows; 0 for not at all.
     #[cfg(test)]
     pub fn log_keeps(&self) -> u64 {
-        self.0.copies.ring.load(Ordering::Acquire)
+        self.0.copies.ring.0.load(Ordering::Acquire)
     }
 
     /// Whether the pane has parsed up to the jar's head at take-back.

@@ -431,11 +431,11 @@ pub(super) fn read_frames(
     loop {
         let now = Instant::now();
         if repaint.ran_out(now) {
-            link.acks.settle(&link.out);
+            link.acks.ack_the_rest(&link.out);
             link.resize_pty_back();
         }
         let since = now.duration_since(began);
-        link.acks.look(since, &link.out);
+        link.acks.ack_if_due(since, &link.out);
         if silence.ping_due(since) {
             pings += 1;
             let _ = link.out.send(&Msg::Ping { n: pings });
@@ -477,7 +477,7 @@ pub(super) fn read_frames(
                 if !live.is_empty() && pane_gone(bytes.send(live.to_vec())) {
                     break;
                 }
-                link.acks.read(end, began.elapsed(), &link.out);
+                (link.acks).read_through(end, began.elapsed(), &link.out);
             }
             Ok(Some(Msg::Exited { code, signaled })) => {
                 let status = if signaled {
@@ -493,7 +493,7 @@ pub(super) fn read_frames(
                 // Before the exit is told: a quit closes the connection once
                 // it has it, and an ack sent after that is refused, so a jar
                 // that keeps its exit until it is read would stay for good.
-                link.acks.settle(&link.out);
+                link.acks.ack_the_rest(&link.out);
                 let _ = link.out.send(&Msg::AckExit);
                 link.set_exit(status);
                 break;

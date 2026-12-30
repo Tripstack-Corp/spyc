@@ -39,7 +39,7 @@ impl Copied {
         };
         let sink = host.snapshot_sink().expect("a host around a jar has one");
         if let Some(ring) = ring {
-            sink.0.copies.described(&log_of(ring));
+            sink.0.copies.ring.described(&log_of(ring));
         }
         let snapshotter = Snapshotter::new(sink);
         let past = (snapshotter.last_taken.checked_sub(WHILE_FLOWING))
@@ -156,7 +156,7 @@ fn a_far_jar_that_keeps_less_has_a_snapshot_due_for_a_byte_more() {
 #[test]
 fn a_far_tabs_snapshot_is_never_more_than_two_mebibytes_behind() {
     let copies = Copies::default();
-    copies.described(&log_of(FAR_RING));
+    copies.ring.described(&log_of(FAR_RING));
     copies.sent(100, 6 << 20, (24, 80));
     let after = |n: u64| copies.wants(100 + n, (24, 80));
     assert!(!after((2 << 20) - 1));
