@@ -319,8 +319,7 @@ fn the_boards_rows_follow() {
         }
         board(t);
         t.app.dispatch_command("tab-order 1");
-        t.app
-            .settle_agent_board(std::time::Instant::now(), &mut RunCtx::for_test());
+        t.app.settle_agent_board(t.at(5), &mut RunCtx::for_test());
         let lines = board_lines(&t.app).expect("the board stays open");
         for (label, place) in [("zoe", "aproj:1"), ("ada", "aproj:2"), ("bob", "aproj:3")] {
             let row = lines.iter().find(|l| l.contains(label)).expect("a row");

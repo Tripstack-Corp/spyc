@@ -276,17 +276,14 @@ fn text_beside_the_labels_is_still_selected() {
         drag(app, (from.0 + 3, from.1));
         assert_eq!(copied(release(app, (from.0 + 3, from.1))), "work");
 
-        let t0 = std::time::Instant::now();
         app.view.last_chrome_click = None;
-        let mut effects = Vec::new();
-        for _ in 0..2 {
-            divider(app);
-            let down = at(MouseEventKind::Down(MouseButton::Left), from.0, from.1);
-            app.handle_mouse_at(down, t0);
-            let up = at(MouseEventKind::Up(MouseButton::Left), from.0, from.1);
-            effects = app.handle_mouse_at(up, t0);
-        }
-        let line = copied(effects);
+        press(app, from);
+        release(app, from);
+        // The second press was made when the first was.
+        let (_, first) = app.view.last_chrome_click.expect("premise");
+        let down = at(MouseEventKind::Down(MouseButton::Left), from.0, from.1);
+        app.handle_mouse_at(down, first);
+        let line = copied(release(app, from));
         assert!(
             ["aa", "bb", "cc", "work"].iter().all(|w| line.contains(w)),
             "{line}"
@@ -303,15 +300,19 @@ fn a_wheel_gesture_goes_on_over_a_moved_tab() {
         let pane = app.frame_layout(Rect::new(0, 0, 120, 24)).pane;
         let pane = pane.expect("a pane");
         let point = (pane.x + 2, pane.y + 1);
-        for _ in 1..super::route::OPEN_AFTER_UP_TICKS {
+        // No gap between two ticks is long enough to end the gesture.
+        let tick = |app: &mut App| {
+            if let Some(streak) = app.view.pane_scroll_streak.as_mut() {
+                streak.last_at += std::time::Duration::from_secs(3600);
+            }
             send(app, MouseEventKind::ScrollUp, point);
+        };
+        for _ in 1..super::route::OPEN_AFTER_UP_TICKS {
+            tick(app);
         }
         assert!(app.runtime.pane_scroll_settle.is_none(), "premise");
         app.dispatch_command("tab-order 1");
-        // One clock for both: the gap between two ticks isn't what is tested.
-        let streak = app.view.pane_scroll_streak.as_mut().expect("premise");
-        streak.last_at = std::time::Instant::now();
-        send(app, MouseEventKind::ScrollUp, point);
+        tick(app);
         assert!(
             app.runtime.pane_scroll_settle.is_some(),
             "the gesture began again"
