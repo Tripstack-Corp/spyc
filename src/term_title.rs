@@ -50,7 +50,12 @@ pub fn push() -> io::Result<()> {
 /// handler can't call `in_tmux` (it takes a lock and reads the environment), so the
 /// tmux wrapping has to be resolved before the signal arrives.
 pub fn pop_sequence() -> String {
-    wrap("\x1b[23;0t", in_tmux())
+    pop_sequence_in(in_tmux())
+}
+
+/// [`pop_sequence`] for a terminal that is tmux, or isn't.
+pub fn pop_sequence_in(tmux: bool) -> String {
+    wrap("\x1b[23;0t", tmux)
 }
 
 /// OSC 2 — set the *window* title only. We deliberately avoid OSC 0

@@ -43,6 +43,9 @@ pub(in crate::app) struct BoardFiles {
     has_said: bool,
     /// What agents asked to read, until the thread has looked at the board.
     pub(super) reads: Reads,
+    /// The board that `:board` asked for with none of it known: shown once it has
+    /// been looked at.
+    asked: Option<Whose>,
 }
 
 impl BoardFiles {
@@ -145,6 +148,7 @@ impl App {
                 }
                 Note::Looked(number, looked) => self.answer_read(number, looked),
                 Note::WentOn(whose, root, went) => self.note_went_on(&whose, root, went),
+                Note::LookedFor(whose) => self.note_looked(&whose),
                 Note::TakenOff(thread, gone) => self.note_taken_off(&thread, gone),
                 Note::Cleared(whose, Ok(in_file)) => {
                     let gone = in_file.max(posts.on(&whose).count());
@@ -156,6 +160,62 @@ impl App {
                     .state
                     .flash_error(format!("board: nothing was taken off: {why}")),
             }
+        }
+    }
+
+    /// The board of `whose`, that `:board` asked for, was looked at: its page, if it is
+    /// still in view, has what came, and one with nothing to show till now opens.
+    fn note_looked(&mut self, whose: &Whose) {
+        let files = &mut self.runtime.pickers.boards.files;
+        let asked = files.asked.take_if(|asked| asked == whose).is_some();
+        if self.board_of(self.state.active) != *whose {
+            return;
+        }
+        match self.view.project().pager.as_ref() {
+            Some(view) if view.board_page.as_ref() == Some(whose) => {
+                let posts = self.state.board_posts.on(whose);
+                let same = posts
+                    .map(|post| line_of(post, true))
+                    .eq(view.lines.iter().cloned());
+                if !same && self.state.board_posts.on(whose).next().is_some() {
+                    self.reopen_in_place(|app| app.show_board(false));
+                }
+            }
+            None if asked && matches!(self.state.mode, Mode::Normal) => self.show_board(false),
+            _ => return,
+        }
+        self.runtime.pickers.boards.files.has_said = true;
+    }
+
+    /// Show the project's board, the latest post first, or say that there is nothing
+    /// on it. `more` is whether it is being looked at.
+    fn show_board(&mut self, more: bool) {
+        let project = self.state.active_project();
+        let (id, label) = (project.id, spyc_jar::clean::shown_name(&project.label()));
+        let whose = self.board_of(id);
+        let posts = self.state.board_posts.on(&whose);
+        let posts: Vec<Line<'static>> = posts.map(|post| line_of(post, true)).collect();
+        let files = &mut self.runtime.pickers.boards.files;
+        let why = files.unread.get(&whose).cloned();
+        let empty = posts.is_empty();
+        files.asked = (empty && more).then(|| whose.clone());
+        if !empty {
+            let title = format!("the board of {label}, newest first \u{2014} q to close");
+            let mut view = page(title, posts);
+            view.board_page = Some(whose);
+            self.set_pager(view);
+        }
+        match why {
+            Some(why) => self.state.flash_error(format!("board: {why}")),
+            None if empty && more => {
+                let said = format!("reading the board of {label}");
+                self.state.flash_info(said);
+            }
+            None if empty => {
+                let said = format!("nothing is on the board of {label}");
+                self.state.flash_info(said);
+            }
+            None => {}
         }
     }
 
@@ -223,7 +283,15 @@ impl App {
     /// The tab `was` goes on under the id `tab`, as `^a R` has it: so do its
     /// posts, here and in the files.
     pub(in crate::app) fn rename_poster(&mut self, was: &str, tab: &str) {
-        for whose in self.state.board_posts.renamed(was, tab) {
+        let mut on = self.state.board_posts.renamed(was, tab);
+        // A post of its that waits for the disk is on no board here yet. Whether
+        // there is one the thread sees, once it has written it.
+        let own = self.board_of(self.state.active);
+        let writes = self.runtime.pickers.boards.files.writer.is_some();
+        if writes && matches!(own, Whose::Home(_)) && !on.contains(&own) {
+            on.push(own);
+        }
+        for whose in on {
             // One that isn't written costs its old posts their place on the
             // row after a restart of spyc, not the posts.
             let _ = self.write_on_board(Write::Renamed {
@@ -274,37 +342,25 @@ pub(in crate::app) fn cmd_board(app: &mut App, args: &str) -> Vec<Effect> {
             .flash_error(format!("usage: :board [clear]  (got `{got}`)"));
         return Vec::new();
     }
-    // The watcher tells of another spyc's posts; without one this does.
-    app.look_at_boards();
-    let project = app.state.active_project();
-    let (id, label) = (project.id, spyc_jar::clean::shown_name(&project.label()));
-    let whose = app.board_of(id);
-    let posts = app.state.board_posts.on(&whose);
-    let posts: Vec<Line<'static>> = posts.map(|post| line_of(post, true)).collect();
-    let empty = posts.is_empty();
+    let whose = app.board_of(app.state.active);
     if args == "clear" {
+        // The watcher tells of another spyc's posts; without one this does.
+        app.look_at_boards();
+        let label = spyc_jar::clean::shown_name(&app.state.active_project().label());
+        let posts = app.state.board_posts.on(&whose).count();
         // Asked with nothing read, too: a file may hold what this spyc can't
         // show.
         app.state.mode = Mode::Prompting(Prompt::simple(
             PromptKind::BoardClearConfirm(whose),
             format!(
                 "take {} off the board of {label}, for every agent and for good? [y/N] ",
-                counted(posts.len(), "post")
+                counted(posts, "post")
             ),
         ));
         return Vec::new();
     }
-    let why = app.runtime.pickers.boards.files.unread.get(&whose).cloned();
-    if !posts.is_empty() {
-        let title = format!("the board of {label}, newest first \u{2014} q to close");
-        app.set_pager(page(title, posts));
-    }
-    match why {
-        Some(why) => app.state.flash_error(format!("board: {why}")),
-        None if empty => app
-            .state
-            .flash_info(format!("nothing is on the board of {label}")),
-        None => {}
-    }
+    let in_a_file = matches!(whose, Whose::Home(_));
+    let more = in_a_file && app.write_on_board(Write::LookFor(whose)).is_ok();
+    app.show_board(more);
     Vec::new()
 }

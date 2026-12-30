@@ -308,6 +308,7 @@ fn an_archive_written_inside_another_is_a_change_to_write_there() {
     };
     // It is refused while spyc reads the inner one again, so ask until it isn't.
     let refused = |shown: &str| shown.contains("is being read after its write");
+    let mut read_again = patience::Patience::new("the inner one to be read again");
     loop {
         spyc.type_keys(b":archive unmount");
         shows("the command", &|now| now.contains(":archive unmount"));
@@ -319,6 +320,7 @@ fn an_archive_written_inside_another_is_a_change_to_write_there() {
         if !refused(&screen()) {
             break;
         }
+        read_again.tick(screen);
     }
     at("inner.zip");
     spyc.type_keys(b":archive write\r");

@@ -427,7 +427,7 @@ pub struct Posts {
     /// When each post of the last [`HOUR`] came, by its tab's id, oldest
     /// first.
     lately: HashMap<String, VecDeque<Instant>>,
-    /// The id a tab goes on under, by the one it had: a post on its way to the
+    /// The id a tab goes on under now, by each it had: a post on its way to the
     /// file as its tab was restarted lands under the old one.
     renamed: HashMap<String, String>,
     /// Counts each change of a board.
@@ -471,12 +471,14 @@ impl Posts {
         for said in said {
             match said {
                 Said::Post(mut post) => {
-                    while let Some(tab) = self.renamed.get(&post.tab) {
+                    if let Some(tab) = self.renamed.get(&post.tab) {
                         post.tab.clone_from(tab);
                     }
                     board.add(post);
                 }
-                Said::Renamed { was, tab } => board.renamed(&was, &tab),
+                Said::Renamed { was, tab } => {
+                    board.renamed(&was, self.renamed.get(&tab).unwrap_or(&tab));
+                }
                 Said::Passed { number, answers } => {
                     board.answers.entry(number).or_insert(answers);
                 }
@@ -625,8 +627,12 @@ impl Posts {
         }
         if let Some(lately) = self.lately.remove(from) {
             self.lately.insert(to.to_owned(), lately);
-            self.renamed.insert(from.to_owned(), to.to_owned());
         }
+        for tab in self.renamed.values_mut().filter(|tab| *tab == from) {
+            to.clone_into(tab);
+        }
+        self.renamed.remove(to);
+        self.renamed.insert(from.to_owned(), to.to_owned());
         self.readers.renamed(from, to);
         let mut on = Vec::new();
         for (whose, board) in &mut self.boards {
@@ -771,6 +777,55 @@ mod tests {
         posts.add(&web, vec![was]);
         assert_eq!(numbers(&posts, "b2"), [2]);
         assert_eq!(posts.newest("b"), None);
+    }
+
+    /// A tab restarted twice while its post was on its way has it, though its first two
+    /// ids are no open tab's.
+    #[test]
+    fn a_post_on_its_way_follows_two_restarts() {
+        let (mut posts, web) = (Posts::default(), home("/web"));
+        posts.may_post("a", start()).unwrap();
+        posts.renamed("a", "b");
+        posts.renamed("b", "c");
+        posts.keep_only(&set(&["c".to_owned()]), &set(std::slice::from_ref(&web)));
+        posts.add(&web, vec![post(1, "a")]);
+        assert_eq!(numbers(&posts, "c"), [1]);
+        // An id that comes back is that tab's again.
+        posts.renamed("c", "a");
+        posts.add(&web, vec![post(2, "a"), post(3, "b")]);
+        assert_eq!(numbers(&posts, "a"), [3, 2, 1]);
+    }
+
+    /// A tab whose posts were read from the file, not made since spyc started, is
+    /// restarted: the file read whole again before it says so gives none of them back
+    /// to its old id.
+    #[test]
+    fn a_board_read_again_keeps_a_restarted_tabs_posts() {
+        let (mut posts, web) = (Posts::default(), home("/web"));
+        posts.replace(&web, vec![post(1, "a")]);
+        posts.renamed("a", "b");
+        posts.replace(&web, vec![post(1, "a")]);
+        assert_eq!(numbers(&posts, "b"), [1]);
+        assert_eq!(numbers(&posts, "a"), [0; 0]);
+    }
+
+    /// The same where the file says of a restart before it: what goes on under the id
+    /// that it names goes on under the last one.
+    #[test]
+    fn a_board_read_again_follows_a_restart_in_it_and_one_since() {
+        let (mut posts, web) = (Posts::default(), home("/web"));
+        let in_file = || {
+            let (was, tab) = ("a".to_owned(), "b".to_owned());
+            vec![post(1, "a"), Said::Renamed { was, tab }, post(2, "b")]
+        };
+        posts.replace(&web, in_file());
+        for tab in ["c", "a"] {
+            let was = posts.on(&web).next().unwrap().tab.clone();
+            posts.renamed(&was, tab);
+            posts.replace(&web, in_file());
+            assert_eq!(numbers(&posts, tab), [2, 1], "{tab}");
+            assert_eq!(numbers(&posts, "b"), [0; 0], "{tab}");
+        }
     }
 
     /// A board goes from memory once no project here has it and no tab here

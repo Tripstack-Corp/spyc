@@ -94,12 +94,17 @@ extern "C" fn signal_terminate(sig: libc::c_int) {
             libc::alarm(1);
         }
     }
-    let mut words = LastWords::of(sig);
+    let mut words = None;
     // 128 + signum is the shell's own convention for death by signal.
     let status = 128 + sig;
     let mut given = false;
     for looks in 0_u32.. {
-        if !given && last_word::is_ours(looks >= CUT_AFTER.load(Ordering::SeqCst)) && words.said() {
+        // What a client's terminal is sent goes by what the writer's last frame left
+        // on its stacks, so it is put together once that has ended.
+        if !given
+            && last_word::is_ours(looks >= CUT_AFTER.load(Ordering::SeqCst))
+            && words.get_or_insert_with(|| LastWords::of(sig)).said()
+        {
             put_the_settings_back();
             given = true;
         }
@@ -163,8 +168,9 @@ const MOST: usize = 9;
 struct ClientRestore {
     /// Up to the alternate screen's end, and after it.
     parts: [String; 2],
-    /// [`MOST`] pops of the keyboard's stack, and of the title's.
-    pops: [String; 2],
+    /// [`MOST`] pops of the keyboard's stack, of the title's, and of the title's on
+    /// the terminal that tmux is in.
+    pops: [String; 3],
 }
 
 static CLIENT_RESTORE: std::sync::OnceLock<ClientRestore> = std::sync::OnceLock::new();
@@ -173,24 +179,26 @@ const POP_KEYBOARD: &str = "\x1b[<1u";
 const LEAVE: &str = "\x1b[?1049l";
 
 /// Have the handler give the terminal back as a `spyc attach`'s: `restore`, which ends
-/// with `pop_title`.
-pub(super) fn restore_as_client(restore: &str, pop_title: &str) {
+/// with one of `pop_title`, the terminal's own and that of the one tmux is in.
+pub(super) fn restore_as_client(restore: &str, pop_title: [&str; 2]) {
     let (first, rest) = restore
         .split_once(&format!("{POP_KEYBOARD}{LEAVE}"))
         .expect("the restore pops the keyboard's entry and leaves the screen");
+    let [title, around_tmux] = pop_title;
     let rest = rest
-        .strip_suffix(pop_title)
+        .strip_suffix(around_tmux)
+        .or_else(|| rest.strip_suffix(title))
         .expect("the restore pops the title last");
     let _ = CLIENT_RESTORE.set(ClientRestore {
         parts: [first, rest].map(String::from),
-        pops: [POP_KEYBOARD, pop_title].map(|pop| pop.repeat(MOST)),
+        pops: [POP_KEYBOARD, title, around_tmux].map(|pop| pop.repeat(MOST)),
     });
 }
 
 impl ClientRestore {
-    fn words(&self, left: spyc_jar::attach::Left) -> [&str; 6] {
+    fn words(&self, left: spyc_jar::attach::Left) -> [&str; 7] {
         let [first, rest] = &self.parts;
-        let [keyboard, title] = &self.pops;
+        let [keyboard, title, around_tmux] = &self.pops;
         let many = |pops: &'_ str, many: u8| pops.len() / MOST * usize::from(many).min(MOST);
         [
             first,
@@ -199,6 +207,7 @@ impl ClientRestore {
             &keyboard[..many(keyboard, left.keyboard_below)],
             rest,
             &title[..many(title, left.title)],
+            &around_tmux[..many(around_tmux, left.title_around_tmux)],
         ]
     }
 }
@@ -207,7 +216,7 @@ impl ClientRestore {
 /// ended by SIGTERM why.
 struct LastWords<const N: usize>([&'static [u8]; N]);
 
-impl LastWords<7> {
+impl LastWords<8> {
     /// Nothing for a signal that comes before the terminal is taken.
     fn of(sig: libc::c_int) -> Self {
         let in_tmux = super::RESTORE_IN_TMUX.load(Ordering::SeqCst);
@@ -216,11 +225,13 @@ impl LastWords<7> {
             .get()
             .filter(|_| sig == libc::SIGTERM);
         let said = said.map_or("", String::as_str);
-        let [first, keyboard, leave, below, rest, titles] = CLIENT_RESTORE.get().map_or_else(
-            || [restore.map_or("", String::as_str), "", "", "", "", ""],
+        let gives_back = CLIENT_RESTORE.get().map_or_else(
+            || [restore.map_or("", String::as_str), "", "", "", "", "", ""],
             |client| client.words(spyc_jar::attach::left()),
         );
-        Self([first, keyboard, leave, below, rest, titles, said].map(str::as_bytes))
+        let mut words = [said; 8];
+        words[..7].copy_from_slice(&gives_back);
+        Self(words.map(str::as_bytes))
     }
 }
 

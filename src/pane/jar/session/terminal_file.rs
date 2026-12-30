@@ -83,7 +83,8 @@ fn tellable(cwd_file: &Path) -> anyhow::Result<&str> {
 pub(super) fn said_by(socket: &Path, client: i32) -> Option<Said> {
     let text = crate::state::private::read_to_string(&path(socket)?).ok()?;
     let (pid, vars) = text.split_once('\n')?;
-    let left = |what| vars.lines().find_map(|line| line.strip_prefix(what));
+    // Not by `lines`, which takes a path's own `\r` for the line's end.
+    let left = |what| vars.split('\n').find_map(|line| line.strip_prefix(what));
     (pid.parse::<i32>() == Ok(client)).then(|| Said {
         named: Named::from_text(vars),
         line: left(SAYS).map(|line| spyc_jar::clean::shown(line, usize::MAX)),
@@ -136,7 +137,11 @@ mod tests {
             let socket = Path::new("/nowhere/SAGE_TERMINAL.sock");
             let me = i32::try_from(std::process::id()).unwrap();
             assert_eq!(said_by(socket, me), None);
-            for (line, cwd_file) in [(Some("SAGE is open"), None), (None, Some("/tmp/a b=c"))] {
+            for (line, cwd_file) in [
+                (Some("SAGE is open"), None),
+                (None, Some("/tmp/a b=c")),
+                (None, Some("/tmp/cwd\r")),
+            ] {
                 let said = Said {
                     named: Named::from_text("TERM_PROGRAM=ghostty\n"),
                     line: line.map(String::from),
