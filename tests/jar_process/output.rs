@@ -244,3 +244,62 @@ fn a_log_that_starts_inside_an_event_is_replayed_from_there_to_everyone() {
     let text = String::from_utf8_lossy(&rest.text);
     assert_eq!(text.matches('b').count(), 1_000_000);
 }
+
+/// A reader that has read up to one event as the log is cut inside the next
+/// is told what it missed, less than an event though it is, and goes on from the
+/// cut. The jar's writers are held meanwhile, as behind a reader that takes
+/// nothing.
+#[test]
+fn a_reader_left_behind_by_less_than_an_event_is_told_what_it_missed() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let [hold, more, go] = ["hold", "more", "go"].map(|f| dir.path().join(f));
+    let event = format!("head -c {EVENT} /dev/zero | tr '\\0' a");
+    let mut jar = Jar::spawn_with(
+        None,
+        &[("SPYC_JAR_HOLD_WRITERS", &hold)],
+        None,
+        &["--ring", &RING.to_string(), "--window", "32768"],
+        &sh(&format!(
+            "{event}; {}; {event}; {}; {MILLION_BS}; echo; echo END",
+            test_programs::held_until(&more),
+            test_programs::held_until(&go)
+        )),
+        Some(spyc_jar::cli::UNTIL_READ),
+    );
+    let mut reader = jar.connect(Role::Reader);
+    reader.send(&Msg::Replay { from: 0 }).expect("replay");
+    read_while_it_comes(&mut reader, false, |s| s.next_offset == Some(EVENT));
+    let owner = jar.connect(Role::Owner);
+    std::fs::write(&hold, "").expect("hold the writers");
+    std::fs::write(&more, "").expect("let the program print an event more");
+    let printed = |jar: &Jar| printed_in(&described(jar, "log"));
+    eventually("the second event", || printed(&jar) == 2 * EVENT);
+    let read = EVENT + ACKED;
+    owner.send(&Msg::Ack { offset: read }).expect("ack");
+    let (key, value) = ("behind".into(), "kept".into());
+    owner.send(&Msg::SetInfo { key, value }).expect("a pair");
+    eventually("the ack to be taken", || {
+        described(&jar, "behind") == "kept"
+    });
+    owner.drop_connection();
+    eventually("the owner's lease to end", || {
+        described(&jar, "owner") != "connected"
+    });
+    std::fs::write(&go, "").expect("let the program print");
+    while_it_grows(
+        "the jar to fill its ring",
+        || printed(&jar),
+        |n| n > read + RING - 8_192,
+    );
+    std::fs::remove_file(&hold).expect("let the writers go");
+    // Its coming wakes them.
+    let _owner = jar.connect(Role::Owner);
+    let seen = read_while_it_comes(&mut reader, false, |s| s.text.len() > 50_000);
+    let gaps = (seen.frames.iter()).filter(|f| matches!(f, Msg::Gap { .. }));
+    let gap = Msg::Gap {
+        from: EVENT,
+        to: read,
+    };
+    assert_eq!(gaps.collect::<Vec<_>>(), [&gap]);
+    assert_eq!(seen.first_offset, Some(read));
+}

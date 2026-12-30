@@ -552,6 +552,54 @@ mod tests {
         assert!(cut_inside > 100, "premise: {cut_inside} cuts in an event");
     }
 
+    /// Room is made only of what was read, and of no more of it than is needed
+    /// but for the event its end is inside: from that byte on every byte stays,
+    /// and a resize at it.
+    #[test]
+    fn room_is_made_only_of_what_was_read() {
+        // Bytes wanted, the byte read to; the log's first byte and its events.
+        for (n, read, base, left) in [
+            (0, 18, 10, 3),
+            (1, 0, 10, 3),
+            (1, 10, 10, 3),
+            (1, 11, 11, 3),
+            (1, 13, 13, 3),
+            (1, 14, 14, 2),
+            (8, 14, 14, 2),
+            (1, 15, 14, 2),
+            (5, 15, 15, 1),
+            (8, 17, 17, 1),
+            (8, 18, 18, 0),
+            (8, u64::MAX, 18, 0),
+        ] {
+            let mut log = Log {
+                events: VecDeque::from([
+                    (3, Event::Out(10, b"abcd".to_vec())),
+                    (4, Event::Resized(14, 30, 90)),
+                    (5, Event::Out(14, b"efgh".to_vec())),
+                ]),
+                next_seq: 6,
+                head: 18,
+                base: 10,
+                held: 8,
+                cap: 8,
+            };
+            log.make_room(n, read);
+            let case = format!("room for {n}, read to {read}");
+            assert_eq!((log.base, log.events.len()), (base, left), "{case}");
+            let mut kept = Vec::<u8>::new();
+            for (_, e) in &log.events {
+                assert_eq!(e.offset(), base + kept.len() as u64, "{case}");
+                if let Event::Out(_, b) = e {
+                    kept.extend(b);
+                }
+            }
+            let from = usize::try_from(base - 10).unwrap();
+            assert_eq!(kept, b"abcdefgh"[from..], "{case}");
+            assert_eq!(log.held, kept.len(), "{case}");
+        }
+    }
+
     /// A jar that waits fills its 4 MiB, by reads as a Linux terminal hands
     /// them over, with the owner's place inside the first event: that event's end
     /// is moved once, and nothing after it.
