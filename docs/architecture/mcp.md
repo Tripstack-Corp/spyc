@@ -23,8 +23,11 @@ it wrote whole (`Upstream::end`), and a spyc runs only a message it has all of.
 So a call the agent makes just after its spyc went, before the proxy has word of
 that, runs in the next spyc. Written whole and never read, it can't be told from
 one that ran, and its outcome is unknown. To count, the proxy shuts the
-connection first, so a write that a spyc reading nothing holds up ends with it.
-Guarded by `a_call_taken_up_just_after_its_spyc_went_reaches_the_next_one_once`,
+connection first, so a write that a spyc reading nothing holds up ends with it:
+each way by itself, as macOS shuts neither of both once the spyc's side has
+ended. A writer that still doesn't end counts as having written all it was given.
+Guarded by `no_order_of_calls_and_ends_runs_a_call_twice_or_tells_the_agent_wrong`,
+`a_call_taken_up_just_after_its_spyc_went_reaches_the_next_one_once`,
 `a_call_its_spyc_had_part_of_reaches_the_next_one_once`,
 `a_call_written_whole_and_never_read_is_told_its_outcome_is_unknown` and
 `a_call_sent_on_whose_next_spyc_goes_too_reaches_no_third`. The agent hears at once, before the proxy
