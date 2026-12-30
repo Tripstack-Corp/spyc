@@ -302,7 +302,7 @@ mod tests {
     #[test]
     fn what_a_lost_connection_left_is_counted_once() {
         const NEVER: Duration = Duration::from_secs(3600);
-        let (client, jar) = pair();
+        let (client, _jar) = pair();
         let (_rx, tx) = client.split_queued(NEVER, NEVER).unwrap();
         let typed = Typed::default();
         // More than a socket holds, so its writer waits in the write of it.
@@ -320,7 +320,8 @@ mod tests {
             );
         });
         assert_eq!(typed.lock().going, CHUNK, "premise");
-        jar.shutdown(std::net::Shutdown::Both).unwrap();
+        // At this end: macOS leaves a write under way waiting when its peer shuts.
+        tx.cut();
         assert_eq!(typed.finish(NEVER), CHUNK + b"behind".len());
         tx.close_and_wait(NEVER);
         assert_eq!(

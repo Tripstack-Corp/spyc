@@ -185,6 +185,7 @@ fn what_a_lost_connection_left_is_said_by_the_session_once() {
         || term.text()[from..].to_string(),
     );
     assert_eq!(said(), 2, "{}", log());
-    term.type_keys(b"\x1b");
+    // Not by `Esc`, which `:` straight behind it would make `Alt-:`.
+    term.type_keys(b"q");
     term.quit_spyc();
 }
