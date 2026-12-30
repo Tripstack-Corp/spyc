@@ -133,6 +133,23 @@ Wait for the shell's prompt before you type. What you type or paste right behind
 lost. spyc keeps no line of the screen for a reminder, since `less`, `man` and `clear` would
 then have a smaller screen to draw in.
 
+### When a shell's tab ends
+
+A tab that runs `bash`, `zsh` or `fish` ends as a terminal window that you close does. That
+holds for `^a x`, `^a R`, `:q`, a closed project and `spyc shutdown`, and for a tab on another
+host.
+
+- The shell saves its history and tells its background jobs to end.
+- A job you began with `nohup`, or let go of with `disown`, goes on. spyc doesn't list it.
+- If you have a program in front of the shell, spyc ends both, so a server that ignores a
+  closed terminal doesn't run on unseen. The shell can't save its history then. End the
+  program first to keep it.
+- A shell that isn't done after a quarter of a second is killed, as any program is. So is
+  one you moved to the tasks and paused.
+
+spyc knows such a tab by its command: `zsh`, `bash -l` and the like. A shell that you reach
+another way, such as with `sudo -s`, ends as any other program does.
+
 ### `^Z` in a program on spyc's screen
 
 Your editor takes the whole screen, and so does a command you bound to a key with

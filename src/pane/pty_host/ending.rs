@@ -1,6 +1,15 @@
 //! How a [`PtyHost`] ends its program: asked to end, given a moment to, then
 //! killed, its output read to the end and thrown away.
 //!
+//! A program is asked with `SIGTERM`, which a shell at its prompt ignores. So
+//! a shell that is itself in front is asked with `SIGHUP` too, as its closing
+//! terminal would ask it: it saves its history and hangs up its jobs (#2650).
+//! It goes at once then, its jar with it, and no kill follows. So with another
+//! program in front the shell isn't hung up on: that program, should it ignore
+//! the hangup its shell passes on, would run on where nobody sees it. The
+//! `SIGTERM` and the kill that reach them both end it. The `SIGTERM` before a
+//! hangup is for what a shell runs in its own group, as in `x=$(server)`.
+//!
 //! The loop alone takes a capture's and a task's output, and at a quit it has
 //! stopped; a tab being closed has lost its parser. Left at a full channel,
 //! the reader would keep the program's exit from spyc, with a jar or without:
@@ -20,6 +29,20 @@ use spyc_jar::proto::JarSignal;
 use super::reap::END_GRACE;
 use super::{ProgramEnd, PtyHost};
 use crate::pane::jar::Lost;
+
+/// What asks the program of a pane that runs `command` to end while it is a
+/// shell itself in front of its terminal: empty when it is no shell at a
+/// prompt. fish, which a `SIGTERM` ends before it hangs up its jobs, gets the
+/// hangup alone.
+pub(in crate::pane) fn asks_at_prompt(command: &str) -> &'static [JarSignal] {
+    if !crate::shell::command_is_shell_prompt(command) {
+        &[]
+    } else if crate::shell::command_is_fish(command) {
+        &[JarSignal::Hangup]
+    } else {
+        &[JarSignal::Terminate, JarSignal::Hangup]
+    }
+}
 
 /// While it lives, the reader of a host whose output nobody takes reads on.
 /// It goes once the program has ended: a job the program left on its terminal
@@ -48,10 +71,10 @@ impl PtyHost {
         ReadsOn(Arc::clone(&self.untaken))
     }
 
-    /// Orderly shutdown: SIGTERM the child's process group (SIGHUP
-    /// for a program whose terminal has closed, which it outlived), wait up
-    /// to `grace` for voluntary exit, then SIGKILL the group and
-    /// reap. The negative-pid signal reaches grandchildren too
+    /// Orderly shutdown: SIGTERM the child's process group (SIGHUP for a
+    /// shell that is itself in front, and for a program whose terminal has
+    /// closed, which it outlived), wait up to `grace` for voluntary exit, then
+    /// SIGKILL the group and reap. The negative-pid signal reaches grandchildren too
     /// (`native::spawn` calls `setsid`, so child PID == process-group
     /// leader on Unix).
     pub fn shutdown(&mut self, grace: Duration) {
@@ -122,16 +145,17 @@ impl PtyHost {
             self.closed = true;
             return;
         }
-        let (first, killed_wait) = if self.closed {
-            if !self.outlived_its_terminal() {
-                return;
-            }
-            // Its reader has gone, and macOS holds a program that prints to
-            // its terminal again in its exit until that is read: never wait
-            // for it without a limit.
-            (JarSignal::Hangup, Some(KILLED_WAIT))
+        let outlived = self.closed;
+        if outlived && !self.outlived_its_terminal() {
+            return;
+        }
+        // Its reader has gone, and macOS holds a program that prints to its
+        // terminal again in its exit until that is read: never wait for it
+        // without a limit.
+        let killed_wait = if outlived {
+            Some(KILLED_WAIT)
         } else {
-            (JarSignal::Terminate, killed_wait)
+            killed_wait
         };
         #[cfg(test)]
         let grace = self.end_grace.unwrap_or(grace);
@@ -146,9 +170,19 @@ impl PtyHost {
             return;
         }
 
+        // The jar's answer comes behind the output, which is read on for it.
         let _reads_on = self.drop_output();
+        let asks: &[JarSignal] = if outlived {
+            &[JarSignal::Hangup]
+        } else if self.shell_is_in_front(grace) {
+            self.at_prompt
+        } else {
+            &[JarSignal::Terminate]
+        };
         #[cfg(unix)]
-        self.signal_group(pid, first);
+        for signal in asks {
+            self.signal_group(pid, *signal);
+        }
         if self.ends_within(grace, on_linger) {
             return;
         }
@@ -164,6 +198,20 @@ impl PtyHost {
             self.exit_status = Some(status);
         }
         self.closed = true;
+    }
+
+    /// Whether the program is a shell the user types at and is itself in front
+    /// of its terminal, as its jar, asked for at most `wait`, says it is now.
+    /// "Can't tell" is no.
+    fn shell_is_in_front(&self, wait: Duration) -> bool {
+        if self.at_prompt.is_empty() {
+            return false;
+        }
+        if let Some(jar) = &self.jar {
+            return jar.program_is_in_front(wait);
+        }
+        let front = self.foreground_pgrp();
+        front.is_some() && front == self.process_id()
     }
 
     /// Whether the program's exit comes within `wait`, which closes the host;

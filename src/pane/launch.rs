@@ -198,6 +198,7 @@ impl Pane {
         wake: PaneWake,
     ) -> anyhow::Result<Self> {
         let mut host = PtyHost::around_jar(jar, (rows, cols))?;
+        host.at_prompt = super::pty_host::asks_at_prompt(command);
         let (snapshot, kitty_owner) = host.take_adoption().map_or((None, None), |a| {
             let _ = a.kitty_wake.set(std::sync::Arc::clone(&wake));
             (a.snapshot, Some(a.kitty_owner))

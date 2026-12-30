@@ -50,6 +50,7 @@ mod reap_tests;
 mod shell_tests;
 #[cfg(test)]
 mod stray_tests;
+pub(super) use ending::asks_at_prompt;
 pub use exit::ExitOutcome;
 use exit::digest_exit;
 use input_writer::InputWriter;
@@ -225,6 +226,9 @@ pub struct PtyHost {
     /// The host is being ended and nobody takes its output: the reader reads
     /// on all the same (`ending.rs`).
     untaken: Arc<AtomicBool>,
+    /// What asks its program to end while that is a shell itself in front of
+    /// its terminal; empty for any other program (`ending.rs`).
+    pub(super) at_prompt: &'static [JarSignal],
     /// How long a test gives the program to end once asked, in place of the
     /// grace its caller gives.
     #[cfg(test)]
@@ -328,6 +332,9 @@ impl PtyHost {
         let mut host = Self::running(Some(reads), spawned, size, spec.debug_dump);
         host.launch_env = launch_env;
         host.forget = spec.forget.clone();
+        if spec.exec_replace {
+            host.at_prompt = ending::asks_at_prompt(spec.command);
+        }
         if let Some(jar) = jar {
             host.set_jar(jar);
         } else {
@@ -444,6 +451,7 @@ impl PtyHost {
             bell,
             closed_atomic,
             untaken,
+            at_prompt: &[],
             #[cfg(test)]
             end_grace: None,
             closed: false,
