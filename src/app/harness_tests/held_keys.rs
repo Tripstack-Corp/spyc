@@ -42,6 +42,14 @@ fn reader(dir: &Path, name: &str, asks: &str) -> String {
         .to_string()
 }
 
+/// [`reader`] as an agent, whose early keys wait until it asks however slow the
+/// machine is: any other program's plain keys go after a second.
+fn agent_reader(dir: &Path, name: &str, asks: &str) -> String {
+    let go = dir.join(format!("{name}.go"));
+    let body = asks_once_let_and_copies_to(&go, asks, &dir.join(name));
+    script(dir, "claude", &body).display().to_string()
+}
+
 fn is_raw(dir: &Path, name: &str) {
     let raw = dir.join(format!("{name}.raw"));
     eventually("the program to set its terminal", || raw.exists());
@@ -177,7 +185,7 @@ fn a_starting_tab_whose_project_is_left_gets_what_was_typed() {
     });
 }
 
-/// An arrow and Shift+Enter typed before the program runs wait for it to say
+/// An arrow and Shift+Enter typed before an agent runs wait for it to say
 /// how it wants its keys: it turns the kitty keyboard flags on well after its
 /// tab has landed, and gets Shift+Enter as `CSI 13;2u`, never as the newline
 /// of the legacy encoding.
@@ -186,7 +194,7 @@ fn keys_typed_early_are_encoded_as_the_program_asks_once_it_runs() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         let mut app = gated(dir.path());
-        let program = reader(dir.path(), "a", "\\033[?2004h\\033[>1u");
+        let program = agent_reader(dir.path(), "a", "\\033[?2004h\\033[>1u");
         assert!(app.open_pane_tab_in(&program, dir.path()));
         press(&mut app, (KeyCode::Up, KeyModifiers::empty()));
         press(&mut app, SHIFT_ENTER);
@@ -234,6 +242,8 @@ fn more_keys_than_the_queue_takes_all_arrive() {
         types(&mut app, &typed);
         types(&mut app, ".");
         open_gate(dir.path());
+        // Its tab lands at the next pass: a terminal not yet raw would cut the line.
+        is_raw(dir.path(), "a");
         let read = read_to(&mut app, dir.path(), "a", b".");
         end(&mut app);
         assert_eq!(read, typed + ".");
@@ -254,6 +264,8 @@ fn an_interrupt_drops_what_was_held_and_goes_on() {
         press(&mut app, CTRL_C);
         types(&mut app, "right.");
         open_gate(dir.path());
+        // Its tab lands at the next pass: a terminal not yet raw would take the `^c`.
+        is_raw(dir.path(), "a");
         let read = read_to(&mut app, dir.path(), "a", b".");
         end(&mut app);
         assert_eq!(read, "\x03right.");
@@ -565,16 +577,15 @@ fn a_tab_that_holds_input_isnt_made_a_task() {
     });
 }
 
-/// `^c` in a tab that has landed, its program yet to ask for anything, goes at
+/// `^c` in a tab that has landed, its agent yet to ask for anything, goes at
 /// once; what is typed after it waits still, and is encoded as asked.
 #[test]
 fn what_follows_an_interrupt_in_a_landed_tab_still_waits() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         let mut app = gated(dir.path());
-        let program = reader(dir.path(), "a", "\\033[?2004h\\033[>1u");
+        let program = agent_reader(dir.path(), "a", "\\033[?2004h\\033[>1u");
         assert!(app.open_pane_tab_in(&program, dir.path()));
-        // Waited for until the program asks, as a plain key isn't.
         press(&mut app, SHIFT_ENTER);
         open_gate(dir.path());
         all_land(&mut app);
