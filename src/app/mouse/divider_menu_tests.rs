@@ -116,6 +116,7 @@ pub(super) fn app_with_split(tmp: &TestDir) -> App {
     cursor_on(&mut app, "notes.txt");
     ctrl_a(&mut app);
     press(&mut app, '|');
+    app.land_open_folders();
     assert!(
         split_mode(&app).is_some(),
         "premise: `^a |` opened the split"

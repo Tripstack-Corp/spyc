@@ -25,7 +25,7 @@ pub(super) mod shell_tab;
 pub(super) mod start_held;
 mod take;
 pub(super) mod unlearned;
-mod unsent;
+pub(super) mod unsent;
 
 use plans::{TabPlans, restore_plans};
 use shell_tab::{
@@ -687,11 +687,14 @@ impl App {
         let spawned = match back {
             _ if far => {
                 let copy = from.copy().map(|copy| copy.host.as_str());
-                self.restore_far_tab(tab, copy, matches!(from, BackFrom::Handover))
+                self.restore_far_tab(tab, copy, from.why_there(tab))
             }
             ComesBack::FromItsJar => self.take_back_restored_tab(&plan.command, cwd, tab),
             ComesBack::Unstarted => self.open_unstarted_for_its_prompt(tab, &plan, cwd),
-            ComesBack::Ended => self.open_ended(tab, cwd),
+            ComesBack::Ended => self.open_ended(tab, cwd, from),
+            ComesBack::ByItsPlan if from.starts_nothing(tab) => {
+                self.take_back_restored_tab(&plan.command, cwd, tab)
+            }
             _ => self.spawn_restored_tab(&plan.command, cwd, tab, from.copy()),
         };
         if spawned
@@ -717,6 +720,7 @@ impl App {
             }
             entry.info.claude_home.clone_from(&tab.claude_home);
             entry.info.built_by_spyc = tab.built_by_spyc;
+            entry.info.left_if_ended = from.leaves_ended(tab);
             entry.info.carried_live.clone_from(&tab.live);
             // Any other save may be older than the prompt's mode.
             entry.info.carried_vim = tab.vim.filter(|_| matches!(from, BackFrom::Handover));
@@ -841,17 +845,9 @@ impl App {
                 Focus::FileList
             };
         } else {
-            self.state.active_project_mut().vsplit = Some(shape);
-            // Re-load the previewed file if it still exists (wraps to the
-            // restored column width).
-            if let Some(path) = sv.preview_path.as_ref().filter(|p| p.exists()) {
-                self.load_right_preview(path);
-            }
-            // Don't restore a blank split: if the preview file is gone or
-            // failed to load, there'd be a carved, empty right column with no
-            // content. Match `cycle_vsplit`'s open-branch guard.
-            if self.view.project().right_pager.is_none() {
-                self.state.active_project_mut().vsplit = None;
+            // Its file is read behind it, and it closes again if that fails.
+            if let Some(path) = &sv.preview_path {
+                self.restore_preview(path, shape);
             }
         }
     }

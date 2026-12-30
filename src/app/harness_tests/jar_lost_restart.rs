@@ -591,8 +591,8 @@ fn a_tab_whose_jar_couldnt_reap_its_program_says_its_exit_is_unknown() {
 
 /// #1792 at `spyc -r`: spyc crashed, the tab's program then ended with no
 /// spyc there, and its user ended its jar with `SIGTERM`. Nothing failed, and
-/// the jar's record says how the program ended, so the restore, starting the
-/// tab afresh, says that, never that its last jar failed.
+/// the jar's record says how the program ended, so the restore, which leaves
+/// the command ended (#2788), says that, never that its last jar failed.
 #[test]
 fn a_restore_after_a_jar_ended_by_hand_says_how_its_program_ended() {
     use rustix::process::{Pid, Signal, kill_process};
@@ -630,21 +630,22 @@ fn a_restore_after_a_jar_ended_by_hand_says_how_its_program_ended() {
         app.restore_session(&newest);
         // The screen as one line: a long path wraps.
         let mut shown = String::new();
-        eventually("the tab to say where its last jar's record went", || {
+        eventually("the tab to show what its restore came to", || {
             app.drain_pane_output();
             shown = tabs(&mut app)
                 .active()
                 .with_screen(crate::pane::engine::TerminalScreen::contents)
                 .replace('\n', "");
-            shown.contains(".1.log")
+            shown.contains("^a R runs it again")
         });
+        assert!(shown.contains("its record is"), "{shown}");
         assert!(!shown.contains("failed"), "{shown}");
+        assert!(!shown.contains("how it ended"), "it was kept: {shown}");
+        assert_eq!(starts(dir.path()), [first], "it ran again: {shown}");
         assert!(
             shown.contains(&format!("signal {}", Signal::TERM.as_raw())),
             "the tab doesn't say how its program ended: {shown}"
         );
-        land(&mut app);
-        super::jar_start::end(&mut app);
     });
 }
 

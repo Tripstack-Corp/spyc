@@ -13,7 +13,8 @@
 //! repo's, so the repo's doesn't count either: what is in force is what the user's
 //! `~/.spycrc.toml` says, or the default. One of the user's own that isn't TOML has every
 //! setting in doubt. So nothing is loaded where it is this project's, and where that can't
-//! be told the repo's may not turn the question before a delete off (`project_file::Found`).
+//! be told the repo's may not turn the question before a delete off (`project_file::Found`), and no
+//! agent reads the board (`board`).
 //! A project that keeps its config over such a file asks that question again too
 //! ([`Config::is_to_ask_again`]).
 
@@ -173,6 +174,10 @@ impl Config {
         cfg.warnings.extend(found.warnings);
         if let Some((file, text)) = own {
             cfg.load_text(&text, &file.path, Trust::Trusted, true, &[])?;
+            if cfg.board.agents_read {
+                // This file has the last word.
+                cfg.warnings.retain(|w| w != super::board::KEPT_OFF);
+            }
             cfg.project = Some(file);
         }
         Ok(cfg)
@@ -193,6 +198,7 @@ impl Config {
         let named = super::agent_hud::named_in;
         let own = super::project_file::find(files, anchor).0;
         let mut cfg = Self::default();
+        cfg.board.agents_read = false;
         let of_home = home.map_or(Ok(None), |h| named(&h.join(".spycrc.toml")));
         let doubt = &mut cfg.pane.agent_hud_doubt;
         (doubt.files, doubt.home) = match (&of_home, home) {
@@ -272,11 +278,26 @@ impl Config {
         let asks = cfg.delete.confirm;
         if !user.is_some_and(|u| same_file(u, project)) {
             // One that fails has set nothing: it is merged once all of it is read.
-            if let Err(e) = cfg.load_file(project, Trust::Project, false, but) {
-                cfg.warnings.push(format!("skipped: {e:#}"));
+            let unread = match (
+                cfg.load_file(project, Trust::Project, false, but),
+                out_of_reach(project),
+            ) {
+                (Err(e), _) => Some(format!("skipped: {e:#}")),
+                (Ok(()), Some(why)) => {
+                    let at = crate::paths::display_tilde(project);
+                    Some(format!("{at} is skipped: reading it: {why}"))
+                }
+                (Ok(()), None) => None,
+            };
+            if let Some(why) = unread {
+                cfg.warnings.push(why);
+                // It may have said that they don't.
+                cfg.board.agents_read = false;
+                cfg.warnings.push(super::board::KEPT_OFF.to_owned());
             }
         }
         cfg.delete.confirm |= in_doubt && asks;
+        cfg.board.agents_read &= !in_doubt;
         Ok(cfg)
     }
 
@@ -382,6 +403,11 @@ impl Config {
             ));
         }
         self.merge_file(file, bindings, path, trust);
+        // It may have said that they don't.
+        if (mistakes.iter()).any(|m| matches!(m.at.as_str(), "board" | "board.agents_read")) {
+            self.board.agents_read = false;
+            self.warnings.push(super::board::KEPT_OFF.to_owned());
+        }
         Ok(())
     }
 
@@ -671,6 +697,8 @@ impl Config {
         }
 
         self.delete.merge(&file.delete, trust == Trust::Project);
+        let ignored = self.board.merge(&file.board, source, trust);
+        self.warnings.extend(ignored);
 
         // Archive: per-field merge.
         if let Some(b) = file.archive.enable {

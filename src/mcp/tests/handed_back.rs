@@ -36,6 +36,7 @@ fn with_project_at(root: &Path, files: &[(&str, &str)], test: impl FnOnce(&Path)
             git_branch: None,
             project_home: Some(root.clone()),
             search_root: Some(root),
+            on_another_host: None,
             session_name: String::new(),
             pid: 0,
             version: String::new(),

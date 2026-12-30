@@ -48,10 +48,11 @@ struct Began {
 }
 
 impl Began {
-    /// `tab`, saved as it started, as it was left. Whether it was one.
+    /// `tab`, saved as it started, as it was left; or, saved as taken back and
+    /// told to end since, as that. Whether it was either.
     fn name(self, tab: &mut SavedTab) -> bool {
         if !jar::start_mark::mid_start(tab) {
-            return false;
+            return self.told && self.program == tab.jar_program && told_to_end(tab);
         }
         tab.jar_socket = self.socket;
         tab.jar_process = self.process;
@@ -65,8 +66,36 @@ impl Began {
     }
 }
 
+/// `tab`, saved with a program that ran, as one whose program a quit, or its
+/// project's closing, told to end (#2788). Whether it was one.
+fn told_to_end(tab: &mut SavedTab) -> bool {
+    let ran = tab.program_state == SavedProgramState::Running;
+    if ran {
+        tab.program_state = SavedProgramState::ToldToEnd;
+    }
+    ran
+}
+
+/// The program `start` was to take back or to end first, still in its own jar,
+/// where the caller ends it (`jar::LeftJar`): told to. One that has ended there
+/// ended by itself, and the jar has only its exit.
+fn left_running(start: &PaneStart) -> Option<Began> {
+    let (_, left) = start.left.as_ref()?;
+    jar::held(Some(&left.socket), left.process)?;
+    let program = left.program.filter(|p| jar::runs(*p))?;
+    Some(Began {
+        socket: Some(left.socket.clone()),
+        process: left.process,
+        program: Some(program),
+        told: true,
+    })
+}
+
 /// The start of a tab whose project closed meanwhile.
 pub(in crate::app) struct ClosedStart {
+    /// Which start: a project closed again as its tab starts again has another
+    /// under the tab's id, and the earlier one may land first.
+    start: Option<jar::Watch>,
     forget: Forget,
     /// What it began, once it has landed.
     began: Option<Began>,
@@ -88,8 +117,8 @@ impl App {
         let mut left: Vec<(String, Began)> = Vec::new();
         let mut said = false;
         loop {
-            for start in self.runtime.pane_starts.drain() {
-                left.extend(self.what_began(&start).map(|b| (start.tab.clone(), b)));
+            for mut start in self.runtime.pane_starts.drain() {
+                left.extend(self.what_began(&mut start).map(|b| (start.tab.clone(), b)));
                 ended.extend(self.end_landed_start(start));
             }
             let waiting = self.runtime.pane_starts.awaited();
@@ -126,18 +155,28 @@ impl App {
         }
     }
 
-    /// What a restore is to know of the tab `start` is for: the program its
-    /// pane runs, as any save of a landed tab names it, one a failed start told
-    /// to end, or that the start ran nothing in the place of a tab that had
-    /// nothing before it either. `None` where nothing says.
-    fn what_began(&self, start: &PaneStart) -> Option<Began> {
-        if let Ok(pane) = &start.pane {
+    /// What a restore is to know of the tab `start` is for, whose program the
+    /// caller tells to end next: the program its pane runs, told so unless its
+    /// end is in already, one a failed start told to end, or that the start
+    /// ran nothing in the place of a tab that had nothing before it either.
+    /// `None` where nothing says.
+    fn what_began(&self, start: &mut PaneStart) -> Option<Began> {
+        if self.a_later_start_has_its_tab(start) {
+            return None;
+        }
+        if start.pane.as_ref().is_ok_and(Pane::detached)
+            && let Some(left) = left_running(start)
+        {
+            return Some(left);
+        }
+        if let Ok(pane) = &mut start.pane {
+            let told = pane.has_one_to_end();
             let facts = pane.host.jar_facts();
             return Some(Began {
                 socket: pane.jar_socket().map(std::path::Path::to_path_buf),
                 process: facts.process,
                 program: Some(facts.program()?),
-                told: false,
+                told,
             });
         }
         let stands = |e: &&crate::pane::TabEntry| e.pane.stands_in_for(&start.start);
@@ -152,6 +191,9 @@ impl App {
                 told: true,
             });
         }
+        if let Some(left) = left_running(start) {
+            return Some(left);
+        }
         let had = forget.still_goes_by();
         let nothing = forget.ran_nothing() || matches!(had, Some(Earlier::None | Earlier::Ended));
         nothing.then_some(Began {
@@ -160,6 +202,20 @@ impl App {
             program: None,
             told: false,
         })
+    }
+
+    /// Whether a later start has the tab of `start`: its open tab stands in for
+    /// that one, or its project was closed on it. That one says what the tab had,
+    /// whichever lands first.
+    fn a_later_start_has_its_tab(&self, start: &PaneStart) -> bool {
+        let is_it = |own: Option<&jar::Watch>| own.is_some_and(|own| own.same_start(&start.start));
+        let tabs = self.runtime.every_tab_set().flat_map(|(_, t)| t.tabs());
+        let open = tabs.filter(|e| e.info.id == start.tab);
+        let closed = self.runtime.closed.starts.get(&start.tab);
+        let mut its_own = (open.map(|e| is_it(e.pane.watched_by())))
+            .chain(closed.map(|c| is_it(c.start.as_ref())))
+            .peekable();
+        its_own.peek().is_some() && !its_own.any(|own| own)
     }
 
     /// Note which of project `id`'s tabs still start, as it closes. One on
@@ -175,6 +231,7 @@ impl App {
                 (
                     e.info.id.clone(),
                     ClosedStart {
+                        start: e.pane.watched_by().cloned(),
                         forget,
                         began: None,
                     },
@@ -182,6 +239,23 @@ impl App {
             })
             .collect();
         self.runtime.closed.starts.extend(starting);
+    }
+
+    /// Say in `saved`, project `id` as closing it keeps it, which of its tabs'
+    /// programs that tells to end.
+    pub(in crate::app) fn say_what_closing_tells(
+        &mut self,
+        id: ProjectId,
+        saved: &mut SavedProject,
+    ) {
+        let sets = (self.runtime.every_tab_set_mut()).filter(|(p, _)| *p == id);
+        for entry in sets.flat_map(|(_, tabs)| tabs.tabs_mut()) {
+            if entry.pane.has_one_to_end()
+                && let Some(tab) = (saved.tabs.iter_mut()).find(|t| t.pane_id == entry.info.id)
+            {
+                told_to_end(tab);
+            }
+        }
     }
 
     /// `saved`, a project closed here, with each tab it caught starting named
@@ -211,10 +285,12 @@ impl App {
     }
 
     /// End what `start`, which no tab waits for, has, and note what it began
-    /// for the project its tab was closed with.
-    pub(super) fn end_closed_start(&mut self, start: PaneStart) {
-        let began = self.what_began(&start);
-        if let Some(closed) = self.runtime.closed.starts.get_mut(&start.tab) {
+    /// for the project its tab was closed with, unless a later start has the tab.
+    pub(super) fn end_closed_start(&mut self, mut start: PaneStart) {
+        let later = self.a_later_start_has_its_tab(&start);
+        let began = self.what_began(&mut start);
+        let closed = self.runtime.closed.starts.get_mut(&start.tab);
+        if let Some(closed) = closed.filter(|_| !later) {
             closed.began.clone_from(&began);
             if let Some(began) = began {
                 let projects = self.state.closed_projects.iter_mut();
@@ -233,15 +309,29 @@ impl App {
     /// nothing of what those starts began: save what each has said since, or
     /// `spyc -r` could start none of them again.
     fn save_what_a_quit_ended(&mut self, left: &[(String, Began)]) {
+        self.save_again_at_quit(|tab| {
+            (left.iter().find(|(id, _)| *id == tab.pane_id))
+                .is_some_and(|(_, began)| began.clone().name(tab))
+        });
+    }
+
+    /// The quit's save was made with the tabs `told` running: save that this
+    /// quit told them to end, once it has. A spyc killed between the two leaves
+    /// them saved as running, so nothing says it ended a program that it never
+    /// told, and that may have ended by itself since (#2788).
+    pub(in crate::app) fn save_what_a_quit_told(&mut self, told: &[String]) {
+        self.save_again_at_quit(|tab| told.contains(&tab.pane_id) && told_to_end(tab));
+    }
+
+    /// Save the quit's save again with each tab that `says` changes.
+    fn save_again_at_quit(&mut self, mut says: impl FnMut(&mut SavedTab) -> bool) {
         let Some(mut manifest) = self.runtime.autosave.at_quit.take() else {
             return;
         };
         let closed = (manifest.closed_projects.iter_mut()).map(|c| &mut c.project);
         let mut changed = false;
         for tab in (manifest.projects.iter_mut().chain(closed)).flat_map(|p| &mut p.tabs) {
-            if let Some((_, began)) = left.iter().find(|(id, _)| *id == tab.pane_id) {
-                changed |= began.clone().name(tab);
-            }
+            changed |= says(tab);
         }
         if changed && crate::state::sessions::save_session(&manifest).is_ok() {
             self.listed_in_a_save(&manifest);

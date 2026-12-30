@@ -9,7 +9,9 @@
 //! program and the screen scan have already put on each tab, and no screen or
 //! transcript. The branch each agent is on it has looked up off the loop
 //! ([`places`]), and what each agent has posted itself is in the Model
-//! ([`posts`]), which a thread keeps on disk ([`files`]).
+//! ([`posts`]), which a thread keeps on disk ([`files`]) and other agents may
+//! read ([`reads`]). Under the agents come
+//! the threads of the board of the project in view ([`thread`]).
 //!
 //! The board is kept on its pager ([`PagerView::agent_board`]) beside the
 //! lines drawn from it. A project switched away from keeps its pager, so rows
@@ -33,15 +35,20 @@ use crate::agent::board_posts::{Kind, Posts};
 use crate::agent::status_hook::Background;
 use crate::pane::{AgentActivity, PaneTabs, TabEntry, TabInfo};
 use crate::state::sessions::AgentKind;
-use crate::ui::agent_board::{Board, Dot, Group, Row, Says, age, next_age};
+use crate::ui::agent_board::{At, Board, Dot, Group, Row, Says, age, next_age};
 use crate::ui::pager::{PickerKind, pager_inner_area};
 use crate::ui::project_chips::ProjectAttention;
 
 pub(super) mod files;
 pub(super) mod places;
 mod posts;
+mod reads;
+mod thread;
 
+/// The title with an agent highlighted, and with a thread, whose keys are others.
 const TITLE: &str = "agents — Enter to go, s seen, < later, u posts, / search, q to close";
+const THREAD_TITLE: &str = "agents — Enter opens it, x takes off, / search, q to close";
+const STOPPED_TITLE: &str = "agents — Enter opens it, + lets it go on, x takes off, q to close";
 
 /// What of the boards isn't the Model's.
 #[derive(Default)]
@@ -185,6 +192,15 @@ impl Rows<'_> {
     }
 }
 
+/// The title of `board` with the highlight on `line`.
+fn title(board: &Board, line: Option<usize>) -> &'static str {
+    match board.at(line.unwrap_or(0)) {
+        Some(At::Thread(row)) if row.stopped => STOPPED_TITLE,
+        Some(At::Thread(_)) => THREAD_TITLE,
+        _ => TITLE,
+    }
+}
+
 fn with_ctrl_or_alt(key: KeyEvent) -> bool {
     key.modifiers
         .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
@@ -240,22 +256,26 @@ impl App {
         (Board::new(rows.list), rows.next_age)
     }
 
-    /// `Space b`: open the board, the most urgent agent highlighted, or say
-    /// that no agent runs.
+    /// `Space b`: open the board, the most urgent agent highlighted, or with none
+    /// the first thread, or say that no agent runs.
     pub(super) fn open_agent_board(&mut self) {
-        let (board, _) = self.agent_board(Instant::now());
+        let now = Instant::now();
+        let mut view = PagerView::new_styled(TITLE, Vec::new());
+        let room = self.board_room(&view);
+        let (board, _) = self.agent_board(now);
+        let board = board.with(self.board_threads(room, None, now).0);
         if board.is_empty() {
             self.state.flash_info("no agents are running");
             return;
         }
         self.clear_pending_pickers();
-        let mut view = PagerView::new_styled(TITLE, Vec::new());
         view.picker = Some(PickerKind::Agents);
         view.no_history = true;
         view.show_line_numbers = false;
         view.wrap = false;
-        view.lines = board.lines(self.board_room(&view), &self.view.theme).into();
+        view.lines = board.lines(room, &self.view.theme).into();
         view.picker_cursor = board.step(0, false);
+        title(&board, view.picker_cursor).clone_into(&mut view.title);
         view.agent_board = Some(board);
         self.set_pager(view);
     }
@@ -267,7 +287,8 @@ impl App {
         usize::from(frame.width.saturating_sub(2))
     }
 
-    /// Bring a board in view up to date with its agents, and arm the wake for
+    /// Bring a board in view up to date with its agents and its threads, or a
+    /// thread's page in view with its thread, and arm the wake for
     /// its next change of age; disarm it with none in view. Runs after the
     /// activity walk, whose states it shows. Returns whether the frame changed.
     pub(super) fn settle_agent_board(&mut self, now: Instant, ctx: &mut RunCtx) -> bool {
@@ -275,37 +296,59 @@ impl App {
         self.settle_board_places(shown, now);
         if !shown {
             ctx.scheduler.disarm(Deadline::AgentBoard);
-            return false;
-        }
-        let (board, next_age) = self.agent_board(now);
-        match next_age {
-            Some(at) => ctx.scheduler.arm(Deadline::AgentBoard, at),
-            None => ctx.scheduler.disarm(Deadline::AgentBoard),
+            return self.picker_in_view(PickerKind::Thread) && self.settle_thread_page();
         }
         let Some(view) = self.view.project().pager.as_ref() else {
             return false;
         };
         let room = self.board_room(view);
+        let threads = view.agent_board.as_ref().and_then(Board::threads);
+        let (threads, thread_age) = self.board_threads(room, threads, now);
+        let (board, agent_age) = self.agent_board(now);
+        let board = board.with(threads);
+        match agent_age.into_iter().chain(thread_age).min() {
+            Some(at) => ctx.scheduler.arm(Deadline::AgentBoard, at),
+            None => ctx.scheduler.disarm(Deadline::AgentBoard),
+        }
         let cursor = view.picker_cursor.unwrap_or(0);
         let viewport = view.last_viewport_h.get().max(1);
         let shown = (view.scroll..view.scroll + usize::from(viewport)).contains(&cursor);
         let old = view.agent_board.as_ref();
-        let on = old.and_then(|old| Some((old, old.row_at(cursor)?.pane.clone())));
-        let (board, line) = match on {
-            Some((old, pane)) => {
-                let open = self.runtime.tab_of_pane(&pane).is_some();
-                let board = board.keeping(old, &pane, open);
-                let line = board.line_of(&pane);
+        let (board, line) = match old.and_then(|old| Some((old, old.at(cursor)?))) {
+            Some((old, At::Agent(row))) => {
+                let open = self.runtime.tab_of_pane(&row.pane).is_some();
+                let board = board.keeping(old, &row.pane, open);
+                let line = board.line_of(&row.pane);
+                (board, line)
+            }
+            Some((old, At::Thread(row))) => {
+                // One taken off leaves the highlight to the thread in its place.
+                let place = old.place_of_thread(row.root).unwrap_or(0);
+                let place = board.place_of_thread(row.root).unwrap_or(place);
+                let line = board.line_of_nth_thread(place);
                 (board, line)
             }
             None => (board, None),
         };
         let line = line.or_else(|| board.step(0, false));
-        let lines = board.lines(room, &self.view.theme);
-        if old == Some(&board) && view.lines == lines && view.picker_cursor == line {
+        let title = title(&board, line);
+        // The threads' lines are equal where the boards are: there may be
+        // thousands, and this runs at each pass.
+        let agents = board.agent_lines(room, &self.view.theme);
+        if old == Some(&board)
+            && view.picker_cursor == line
+            && view.title == title
+            && agents.iter().eq(view.lines.iter().take(agents.len()))
+        {
+            // Kept all the same: it knows until when its rows are right.
+            if let Some(view) = self.view.project_mut().pager.as_mut() {
+                view.agent_board = Some(board);
+            }
             return false;
         }
+        let lines = board.with_threads(agents);
         if let Some(view) = self.view.project_mut().pager.as_mut() {
+            title.clone_into(&mut view.title);
             view.lines = lines.into();
             view.agent_board = Some(board);
             view.picker_cursor = line;
@@ -320,10 +363,11 @@ impl App {
         true
     }
 
-    /// The board's keys: `j`/`k` (or arrows) step from agent to agent, over
-    /// the headings, Enter goes to the one highlighted, `u` shows what it has
-    /// posted, `s` marks its finished turn seen and `<` puts it off, the
-    /// highlight going on to the next that needs the user. Other keys fall
+    /// The board's keys: `j`/`k` (or arrows) step from agent to agent, and on to
+    /// the threads, over the headings. Enter goes to the agent highlighted, `u`
+    /// shows what it has posted, `s` marks its finished turn seen and `<` puts it
+    /// off, the highlight going on to the next that needs the user. On a thread
+    /// Enter opens it, `x` takes it off and `+` lets it go on. Other keys fall
     /// through to the pager's; one that leaves the cursor on a heading stands
     /// for the agent under it, which the next settle highlights.
     pub(super) fn handle_pager_agent_board(
@@ -332,7 +376,21 @@ impl App {
         viewport: u16,
     ) -> Option<Vec<Effect>> {
         self.picker_in_view(PickerKind::Agents).then_some(())?;
+        let thread = self.thread_highlighted();
         match key.code {
+            KeyCode::Enter if let Some(root) = thread => self.open_thread(root),
+            KeyCode::Char('x') if !with_ctrl_or_alt(key) => {
+                let whose = self.board_of(self.state.active_project().id);
+                self.ask_to_take_off(whose, thread?);
+            }
+            KeyCode::Char('+') if !with_ctrl_or_alt(key) => {
+                let whose = self.board_of(self.state.active_project().id);
+                self.let_go_on(whose, thread?);
+            }
+            KeyCode::Char('u' | 's' | '<') if thread.is_some() && !with_ctrl_or_alt(key) => {
+                let view = self.view.project_mut().pager.as_mut()?;
+                view.flash = Some("that key is an agent's: Enter opens the thread".to_owned());
+            }
             KeyCode::Char('j' | 'k') | KeyCode::Down | KeyCode::Up => {
                 let down = matches!(key.code, KeyCode::Char('j') | KeyCode::Down);
                 let view = self.view.project_mut().pager.as_mut()?;

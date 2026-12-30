@@ -132,6 +132,7 @@ mod effect;
 mod esc_guard;
 mod events;
 mod far_agent;
+mod far_images;
 mod file_ops;
 mod find_picker;
 mod focus;
@@ -185,6 +186,7 @@ mod pane_starts;
 mod pane_tabs;
 mod pane_wake;
 mod paste_capture;
+mod paste_preview;
 mod pre_recv;
 mod preview_ops;
 mod proc;
@@ -381,6 +383,8 @@ pub struct RowData {
     /// `path` is the would-be location; opening it is guarded, and a future
     /// restore (`gr`) brings it back. `false` for every real on-disk row.
     pub deleted: bool,
+    /// It is here in name only ([`crate::fs::not_here`]).
+    pub away: bool,
     /// The graveyard entry or inventory item the row shows, by its id, since
     /// several can have one path. `None` in a directory.
     pub entry_id: Option<String>,
@@ -496,6 +500,7 @@ pub fn row_from_entry(e: &Entry) -> RowData {
         display: e.display_name(),
         kind: e.kind,
         deleted: false,
+        away: e.away,
         entry_id: None,
     }
 }

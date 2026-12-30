@@ -32,33 +32,25 @@ pub(super) fn place_pty_cursor_from_screen<S: crate::pane::engine::TerminalScree
     frame.set_cursor_position((x, y));
 }
 
-/// How long after a focus-switch chord (`^a-j` / `^a-k`) a same-key
-/// Press/Repeat is treated as a stray bounce and dropped. Covers
-/// system key-repeat (~30-50 ms) and kitty-keyboard Repeat events.
-pub(super) const POST_CHORD_BOUNCE_WINDOW: Duration = Duration::from_millis(60);
-
-/// Whether `key` is a stray bounce of a just-completed focus-switch
-/// chord that should be swallowed (rather than leaked to the now-
-/// focused pane child).
+/// Whether `key` is the last key of a just completed focus-switch chord
+/// (`^a j`, `^a k`), still held: it goes nowhere, not to the pane the chord
+/// went to.
+///
+/// Only a repeat that the terminal calls one is dropped. One that comes as a
+/// press can't be told from a letter typed fast, and no held key repeats as
+/// soon as a hand types the next letter, so by its timing only typed letters
+/// were lost (#2796).
 ///
 /// `resolver_pending` is the resolver's state *before* this key is
 /// fed: when a chord is already mid-flight (the user pressed `^a`
-/// again), `key` is a legitimate chord completion, not a bounce — so
-/// we must not swallow it. Without this clause, rapid repeated
-/// `^a-j` / `^a-k` lost every chord after the first (the second `j`/`k`
-/// landed inside the bounce window and was dropped before reaching the
-/// resolver).
+/// again), `key` completes that one.
 pub(super) fn is_post_chord_bounce(
     stamp: Option<(std::time::Instant, KeyCode)>,
     key: KeyEvent,
     resolver_pending: bool,
 ) -> bool {
-    let Some((at, code)) = stamp else {
-        return false;
-    };
-    at.elapsed() < POST_CHORD_BOUNCE_WINDOW
-        && key.code == code
-        && matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat)
+    stamp.is_some_and(|(_, code)| key.code == code)
+        && key.kind == KeyEventKind::Repeat
         && key.modifiers.is_empty()
         && !resolver_pending
 }

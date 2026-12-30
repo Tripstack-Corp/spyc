@@ -151,6 +151,8 @@ pub enum Action {
     PaneNextTab,        // ^W ] — next tab
     PanePrevTab,        // ^W [ — previous tab
     PaneLastTab,        // ^a ^a — jump to the previously-active tab (screen/tmux last-window)
+    PaneTabMoveLeft,    // no default key — the active tab moves one place left
+    PaneTabMoveRight,   // no default key — the active tab moves one place right
     PaneRenameTab,      // ^W r — rename the active tab
     PaneRestartTab,     // ^W R — restart the active tab's command
     PaneForkTab,        // ^W F — fork the active tab's conversation into a new tab
@@ -165,6 +167,7 @@ pub enum Action {
 
     // Vertical (left/right) split — columns a and b.
     VsplitToggle,       // ^s | / ^a | — open (a preview) or close the split
+    VsplitReopen,       // ^s r — open what was closed last on the right as it was
     VsplitToggleHeight, // ^s f / ^a f — flip an open split full-height ⇄ top-only
     VsplitFocusLeft,    // ^a a / ^a h — focus the left region (a)
     VsplitFocusRight,   // ^a b / ^a l — focus the right region (b)
@@ -341,6 +344,8 @@ impl Action {
             | Self::PaneNextTab
             | Self::PanePrevTab
             | Self::PaneLastTab
+            | Self::PaneTabMoveLeft
+            | Self::PaneTabMoveRight
             | Self::PaneRenameTab
             | Self::PaneRestartTab
             | Self::PaneForkTab
@@ -354,6 +359,7 @@ impl Action {
             | Self::PaneSendHeld
             | Self::PaneDropHeld
             | Self::VsplitToggle
+            | Self::VsplitReopen
             | Self::VsplitToggleHeight
             | Self::VsplitFocusLeft
             | Self::VsplitFocusRight
@@ -446,8 +452,7 @@ impl Action {
             Self::PaneFocusUp => "focus list (up)",
             Self::PaneSendSelection => "send selection to pane",
             Self::PaneSendPrefix | Self::PaneSendEsc | Self::PaneSendCtrlW => self.describe_send(),
-            Self::PaneGrow => "grow pane",
-            Self::PaneShrink => "shrink pane",
+            Self::PaneGrow | Self::PaneShrink => self.describe_resize(),
             Self::TogglePaneZoom => "zoom pane (toggle fullscreen)",
             Self::PaneScrollEnter => "scroll pane history",
             Self::PaneScrollSave => "save pane scrollback",
@@ -455,13 +460,14 @@ impl Action {
             Self::PaneCloseTab => "close pane tab",
             Self::PaneTabByIndex(_) => "switch pane tab",
             Self::PaneNextTab | Self::PanePrevTab | Self::PaneLastTab => self.describe_tab_step(),
+            Self::PaneTabMoveLeft | Self::PaneTabMoveRight => self.describe_tab_move(),
             Self::PaneRenameTab => "rename pane tab",
             Self::PaneRestartTab | Self::PaneStartHeld => self.describe_start_again(),
             Self::PaneForkTab => "fork pane tab's conversation",
             Self::PaneToggleSuspend | Self::PaneToTask | Self::PaneInfo => self.describe_aside(),
             Self::PanePipeContent | Self::PanePipeInventory => self.describe_pipe(),
             Self::PaneSendHeld | Self::PaneDropHeld => self.describe_held(),
-            Self::VsplitToggle => "vertical split: open / close",
+            Self::VsplitToggle | Self::VsplitReopen => self.describe_split(),
             Self::VsplitToggleHeight => "vertical split: full-height / top-only",
             Self::VsplitFocusLeft => "focus column a (left)",
             Self::VsplitFocusRight => "focus column b (right)",
@@ -612,8 +618,7 @@ impl Action {
             Self::PaneFocusUp => "pane_focus_up",
             Self::PaneSendSelection => "pane_send_selection",
             Self::PaneSendPrefix | Self::PaneSendEsc | Self::PaneSendCtrlW => self.pane_send_name(),
-            Self::PaneGrow => "pane_grow",
-            Self::PaneShrink => "pane_shrink",
+            Self::PaneGrow | Self::PaneShrink => self.resize_name(),
             Self::TogglePaneZoom => "toggle_pane_zoom",
             Self::PaneScrollEnter => "pane_scroll_enter",
             Self::PaneScrollSave => "pane_scroll_save",
@@ -621,6 +626,7 @@ impl Action {
             Self::PaneCloseTab => "pane_close_tab",
             Self::PaneTabByIndex(_) => "pane_tab_by_index",
             Self::PaneNextTab | Self::PanePrevTab | Self::PaneLastTab => self.tab_step_name(),
+            Self::PaneTabMoveLeft | Self::PaneTabMoveRight => self.tab_move_name(),
             Self::PaneRenameTab => "pane_rename_tab",
             Self::PaneRestartTab | Self::PaneStartHeld => self.start_again_name(),
             Self::PaneForkTab => "pane_fork_tab",
@@ -628,7 +634,7 @@ impl Action {
             Self::PanePipeContent | Self::PanePipeInventory => self.pipe_name(),
             Self::PaneSendHeld | Self::PaneDropHeld => self.held_name(),
             // Vertical split.
-            Self::VsplitToggle => "vsplit_toggle",
+            Self::VsplitToggle | Self::VsplitReopen => self.split_name(),
             Self::VsplitToggleHeight => "vsplit_toggle_height",
             Self::VsplitFocusLeft => "vsplit_focus_left",
             Self::VsplitFocusRight => "vsplit_focus_right",
@@ -774,6 +780,23 @@ impl Action {
                 | Self::GitDiffBranch
                 | Self::GitDiffWholeBranch
         )
+    }
+
+    /// The arm of [`Self::describe`], which is at its length pin, for the
+    /// split opened, closed and opened again.
+    const fn describe_split(&self) -> &'static str {
+        match self {
+            Self::VsplitReopen => "vertical split: open what was closed last again",
+            _ => "vertical split: open / close",
+        }
+    }
+
+    /// [`Self::describe_split`], for [`Self::canonical_name`].
+    const fn split_name(&self) -> &'static str {
+        match self {
+            Self::VsplitReopen => "vsplit_reopen",
+            _ => "vsplit_toggle",
+        }
     }
 
     /// The git diffs' arm of [`Self::describe`], which is at its length pin.

@@ -130,6 +130,10 @@ impl AgentProfile for ClaudeProfile {
         const KEYS: &[KeyEvent] = &[KeyEvent::new(KeyCode::Char('v'), KeyModifiers::CONTROL)];
         KEYS
     }
+    /// It counts up for as long as a conversation lasts.
+    fn renumbers_images(&self) -> bool {
+        false
+    }
     fn status_hooks(&self) -> Option<StatusHookSupport> {
         Some(StatusHookSupport { live_reload: true })
     }

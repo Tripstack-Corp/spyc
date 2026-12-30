@@ -652,8 +652,12 @@ impl PagerView {
         std::mem::replace(&mut self.visual, copy.selects)
     }
 
-    /// Put the reader where they were in `old`, the same file as it was.
+    /// Be as `old` was, the same file as it was, with the reader where they were
+    /// in it: as wide, folded and searched, as far as the file still has it.
     pub fn go_on_from(&mut self, old: &Self) {
+        self.look_like(old);
+        // The next frame says how much room this has.
+        self.last_body_w.set(0);
         if let Some(table) = &mut self.table {
             match &old.table {
                 Some(old) => table.stay_on(old),
@@ -661,11 +665,20 @@ impl PagerView {
             }
             return;
         }
+        self.fold_as(old);
         let last = self.lines.len().saturating_sub(1);
-        self.scroll = old.reading_line().min(last);
+        self.scroll = self.row_read_in(old).min(last);
         self.inside = old.inside.filter(|inside| inside.line == self.scroll);
         self.settle_inside();
         self.take_the_outline_of(old);
+        let same_side = self.markdown_rendered == old.markdown_rendered;
+        self.saved_alt_scroll = old.saved_alt_scroll.filter(|_| same_side);
+        if let Search::Typing { query, backward } = &old.search {
+            let (query, backward) = (query.clone(), *backward);
+            self.search = Search::Typing { query, backward };
+        } else if let Some(searched) = old.searched() {
+            self.search_again(searched);
+        }
     }
 
     /// What a search that found nothing says, or has yet to find something.

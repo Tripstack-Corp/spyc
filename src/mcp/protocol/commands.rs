@@ -67,8 +67,16 @@ fn report_status_command(
     })
 }
 
-/// The tools whose command acts for the caller's own tab, each from its
-/// arguments. `None` for any other tool.
+/// The tools whose command acts for the caller's own tab.
+pub(super) const OWN_TAB: [&str; 5] = [
+    "report_status",
+    "register_scope",
+    "wait_for_scope_clear",
+    "post_to_board",
+    "read_board",
+];
+
+/// The command of a tool of [`OWN_TAB`] from its arguments. `None` for any other.
 pub(super) fn own_tab_command(
     tool: &str,
     args: &Value,
@@ -80,6 +88,7 @@ pub(super) fn own_tab_command(
         "register_scope" => register_scope_command(args, caller, tx),
         "wait_for_scope_clear" => wait_for_scope_clear_command(args, caller, tx),
         "post_to_board" => post_to_board_command(args, caller),
+        "read_board" => read_board_command(args, caller),
         _ => return None,
     })
 }
@@ -87,17 +96,21 @@ pub(super) fn own_tab_command(
 /// `post_to_board`'s arguments. Who posts is the connection's own tab: one
 /// with none is refused, and there is no argument to name another.
 fn post_to_board_command(args: &Value, caller: &Caller) -> Result<McpCommand, String> {
-    use crate::agent::board_posts::{Kind, line};
+    use crate::agent::board_posts::{Kind, body, line};
     let refuse = |why: String| format!("post_to_board: {why}. Nothing was posted.");
     let given = args.as_object().into_iter().flat_map(|args| args.keys());
     // What a client adds of its own accord: a name with `_` before it, and the
     // two labels agy has its model give its own tools' calls.
     let unknown = given.map(String::as_str).find(|name| {
-        !name.starts_with('_') && !matches!(*name, "text" | "kind" | "toolAction" | "toolSummary")
+        !name.starts_with('_')
+            && !matches!(
+                *name,
+                "text" | "kind" | "body" | "answers" | "toolAction" | "toolSummary"
+            )
     });
     if let Some(name) = unknown {
         return Err(refuse(format!(
-            "it doesn't take `{name}`. It takes `text`, one line, and `kind`"
+            "it doesn't take `{name}`. It takes `text`, one line, `body`, `kind` and `answers`"
         )));
     }
     let text = line(args["text"].as_str().unwrap_or_default()).map_err(refuse)?;
@@ -108,6 +121,20 @@ fn post_to_board_command(args: &Value, caller: &Caller) -> Result<McpCommand, St
             refuse(format!("`kind` must be one of: {names}"))
         })?,
     };
+    let body = match &args["body"] {
+        Value::Null => String::new(),
+        given => {
+            let given = given.as_str();
+            body(given.ok_or_else(|| refuse("`body` must be a string".to_owned()))?)
+                .map_err(refuse)?
+        }
+    };
+    let answers = match &args["answers"] {
+        Value::Null => None,
+        given => Some(given.as_u64().ok_or_else(|| {
+            refuse("`answers` must be a post's number, as 38 for #38".to_owned())
+        })?),
+    };
     let Some(pane_id) = caller.own_tab().map(String::from) else {
         let why = "this connection has no tab in spyc, so there is no agent to name";
         return Err(refuse(why.to_owned()));
@@ -116,7 +143,35 @@ fn post_to_board_command(args: &Value, caller: &Caller) -> Result<McpCommand, St
         pane_id,
         kind,
         text,
+        body,
+        answers,
     })
+}
+
+/// `read_board`'s arguments: a post's number, or the one after which to read.
+/// Who reads is the connection's own tab, as for a post, and no argument names a
+/// project.
+fn read_board_command(args: &Value, caller: &Caller) -> Result<McpCommand, String> {
+    let number = |name: &str| match &args[name] {
+        Value::Null => Ok(None),
+        given => given
+            .as_u64()
+            .map(Some)
+            .ok_or_else(|| format!("read_board: `{name}` must be a post's number, as 38 for #38")),
+    };
+    let asked = crate::agent::board_reads::Asked {
+        id: number("id")?,
+        since: number("since")?,
+    };
+    if asked.id.is_some() && asked.since.is_some() {
+        return Err("read_board: give `id` or `since`, not both".to_owned());
+    }
+    let pane_id = caller.own_tab().map(String::from);
+    let pane_id = pane_id.ok_or(
+        "read_board: this connection has no tab in spyc, so there is no project whose board it \
+         could be",
+    )?;
+    Ok(McpCommand::ReadBoard { pane_id, asked })
 }
 
 /// `register_scope`'s arguments; its claim is the target tab's.

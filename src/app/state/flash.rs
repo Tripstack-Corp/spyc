@@ -72,6 +72,11 @@ impl AppState {
         self.flash_noted(EventKind::Error, text.into());
     }
 
+    /// [`Self::flash_info_noting`], as an error.
+    pub fn flash_error_noting(&mut self, text: String, kept: &str) {
+        self.flash_as(EventKind::Error, text, kept);
+    }
+
     fn flash_noted(&mut self, kind: EventKind, text: String) {
         let kept = text.clone();
         self.flash_as(kind, text, &kept);

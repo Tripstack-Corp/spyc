@@ -26,7 +26,7 @@ use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use spyc_jar::client::{Client, Refusal};
 use spyc_jar::proto::{Msg, reason};
@@ -37,23 +37,26 @@ use crate::handover_fault::{self, Point};
 use crate::pane::pty_host::PtyHost;
 use crate::remote::far_jar::{self, Began, Word};
 use crate::remote::given_up::Wanting;
-use crate::remote::{Failure, ForwardRequest, ForwardSpec, Link, Ready, ssh};
-use crate::state::sessions::{SavedProgramState, SavedRemote};
+use crate::remote::{Failure, Link, Ready, ssh};
 
 mod back;
 mod doubt;
 mod end;
 pub mod folder;
 mod forwards;
+mod images;
 pub mod kept;
-mod mark;
+pub mod mark;
 mod pace;
+mod saved;
 mod tools;
 
 use back::passing;
 pub use doubt::{Doubt, PROGRAM_NOT_TOLD, held_for_its_prompt};
 pub use end::end_there;
+pub use images::GivenUp;
 use pace::{Pace, wanted};
+use tools::far_env;
 
 /// A tab whose program runs on another host.
 #[derive(Debug, Clone)]
@@ -101,6 +104,11 @@ pub struct FarJar {
     /// Its jar was heard, or a save says its program ran: a host with no
     /// record of it has lost it, not never had it.
     heard: bool,
+    /// This spyc told its program to end over a connection of its own.
+    pub ended_from_here: bool,
+    /// A signal such as a quit's that ended its program starts it again: a quit told
+    /// it to end, says the save it comes from, or it is no command (#2788).
+    signal_restarts: bool,
     /// Why its host couldn't say that it has gone.
     pub doubt: Option<Doubt>,
     /// The doubt `^a R` last asked the user about, for a yes to answer that one
@@ -174,38 +182,6 @@ impl FarTab {
             made: Arc::default(),
             login: None,
             tools: tools::Tools::default(),
-        }
-    }
-
-    /// The tab `id` a saved session records as `saved`, in the far directory
-    /// `cwd`, its program `ran` so.
-    pub fn from_saved(id: &str, saved: &SavedRemote, cwd: &Path, ran: SavedProgramState) -> Self {
-        let tab = Self::new(id, &saved.host, cwd.to_str());
-        *tab.lock() = FarJar {
-            socket: saved.socket.clone(),
-            instance: saved.instance.clone(),
-            gone: ran == SavedProgramState::Ended,
-            asked: true,
-            heard: ran == SavedProgramState::Running || !saved.instance.is_empty(),
-            ..FarJar::default()
-        };
-        tab
-    }
-
-    /// What a saved session records of it: no jar once that has gone.
-    pub fn saved(&self) -> SavedRemote {
-        let jar = self.jar();
-        let host = self.host.clone();
-        if !jar.may_run() {
-            return SavedRemote {
-                host,
-                ..SavedRemote::default()
-            };
-        }
-        SavedRemote {
-            host,
-            instance: jar.instance,
-            socket: jar.socket,
         }
     }
 
@@ -427,6 +403,8 @@ pub enum Why {
     /// is started in its place once it has gone. A start the last spyc never
     /// got to is made.
     TakenOver,
+    /// A restored one whose command isn't run again (#2788): as `TakenOver`.
+    LeftEnded,
     /// One opened from what its host lists: taken back while it runs, and never
     /// started, whatever its tab's mark names by now.
     Found,
@@ -544,23 +522,6 @@ impl FarStart<'_> {
         }
     }
 
-    /// The stand-in for a tab whose program isn't started once it has gone;
-    /// `ran` when it is known to have run.
-    fn instead_of_starting(&self, ran: bool) -> Option<Jarred> {
-        match self.reason {
-            Why::Found | Why::TakenOver if ran || self.reason == Why::Found => {
-                let why = doubt::ended_before(&self.tab.host);
-                Some(super::ended_unknown(&why, self.size))
-            }
-            Why::Back => {
-                let why = doubt::ended_meanwhile(&self.tab.host);
-                Some(super::ended_unknown(&why, self.size))
-            }
-            Why::OnlyBack => Some(doubt::held(held_for_its_prompt(self.command), self.size)),
-            _ => None,
-        }
-    }
-
     /// Whether a start of this tab was kept since its last jar went: one the
     /// spyc that handed the tab over sent as it left.
     fn found_since(&self) -> bool {
@@ -623,7 +584,7 @@ impl Reached<'_> {
                 Err(Unsettled::Fails(anyhow::anyhow!(
                     "{} didn't start it: {}",
                     tab.host,
-                    spyc_jar::clean::shown(&why, spyc_jar::client::SHOWN_AT_MOST)
+                    shown(&why)
                 )))
             }
             // SPYC-TRAP(remote-start-once): the start was sent, so its host
@@ -805,16 +766,21 @@ impl Reached<'_> {
                 Ok(answered) => answered,
                 Err(e) => return self.not_taken(&e, &forward),
             };
-        if matches!(self.start.reason, Why::Restored | Why::OnlyBack)
+        let reason = self.start.reason;
+        if matches!(reason, Why::Restored | Why::OnlyBack)
+            && jar.signal_restarts
             && !own
             && quit_ended::ended_by_quit(&mut client, 0).map_err(|e| self.unanswered(&e))?
         {
             return Ok(Next::Ask);
         }
+        let exit = |c: &mut Client| quit_ended::exit_of(c, 0).map_err(|e| self.unanswered(&e));
+        let ended_away = reason == Why::LeftEnded && !own && exit(&mut client)?.is_some();
         let jarred = self
-            .connected(client, welcome, &forward, own)
+            .connected(client, welcome, &forward, own, ended_away)
             .and_then(|jarred| Self::names_tools(tools, &jarred).map(|()| jarred))
             .map_err(|e| self.unanswered(&e))?;
+        tab.lock().signal_restarts = false;
         tab.far_start_made(&jarred);
         Ok(Next::Done(Box::new(jarred)))
     }
@@ -826,6 +792,7 @@ impl Reached<'_> {
         welcome: Msg,
         forward: &Path,
         own: bool,
+        ended_away: bool,
     ) -> anyhow::Result<Jarred> {
         let (place, size) = (&self.start.place, self.start.size);
         let host = Some(self.start.tab.host.as_str());
@@ -844,10 +811,17 @@ impl Reached<'_> {
                 offsets: super::offsets::Offsets::new(base),
                 gate: super::ReplayGate::open(),
                 far: host.map(str::to_string),
+                ended_away: false,
             };
-            super::connect(client, from, forward, size, place.repaint_hold)?
+            super::connect(client, from, forward, size, place.repaint_hold)
+                .map(Jarred::just_started_far)?
         } else {
-            take::take(client, welcome, place, forward, size, None, host)?
+            let known = take::KnownOfIt {
+                far: host,
+                ended_away,
+                ..take::KnownOfIt::default()
+            };
+            take::take(client, welcome, place, forward, size, known)?
         };
         // The forward is a path of this machine's: no save or restart reads it
         // as the tab's jar, which [`FarTab`] names.
@@ -873,7 +847,7 @@ impl Reached<'_> {
                     "This tab's jar on {host} refused this spyc ({}), so its program was neither \
                      taken back nor started again, and may run on there.\n^a x ends it, if the \
                      jar lets it, and closes this tab.",
-                    spyc_jar::clean::shown(&refusal.why, spyc_jar::client::SHOWN_AT_MOST)
+                    shown(&refusal.why)
                 )));
             }
             let holder = take::holder_far(forward);
@@ -920,6 +894,7 @@ impl Reached<'_> {
 
     /// End the program in the tab's jar there, as its owner, and ask after it.
     fn end_far_program(&self) -> Result<Next, Unsettled> {
+        mark::takes_a_far_start(Some(&self.start.place))?;
         let jarred = match self.take_far_jar(false)? {
             Next::Done(jarred) if jarred.signals.is_some() => jarred,
             other => return Ok(other),
@@ -932,34 +907,14 @@ impl Reached<'_> {
             return Ok(Next::Ask);
         }
         let mut host = PtyHost::around_jar(*jarred, self.start.size)?;
-        host.end_unless_restarted(END_GRACE);
+        self.start.tab.lock().ended_from_here = true;
+        host.end_unless_restarted(end::END_GRACE);
         host.close_jar_and_wait(Instant::now() + WRITE_STALL);
         Ok(Next::Ask)
     }
 
     fn done(&self, why: &str) -> Next {
         Next::Done(Box::new(self.start.left(why)))
-    }
-
-    /// Where the forward to the jar at `socket` there listens here.
-    fn forward_of(&self, socket: &str) -> anyhow::Result<PathBuf> {
-        forwards::ready(&self.start.place, &self.start.tab.host, socket)
-    }
-
-    /// Have the master forward `local` here to `socket` there; one it
-    /// forwards already stays, unless what it listens on here has been tidied
-    /// away, as macOS does in `$TMPDIR` after three days.
-    fn forward(&self, local: &Path, socket: &str) -> Result<(), String> {
-        let spec = forwards::spec(local, socket)?;
-        let ask = |request| {
-            (self.link.ask_forward(request, ForwardSpec::Local(&spec))).map_err(|e| e.to_string())
-        };
-        ask(ForwardRequest::Forward)?;
-        if local.symlink_metadata().is_err() {
-            ask(ForwardRequest::Cancel)?;
-            ask(ForwardRequest::Forward)?;
-        }
-        Ok(())
     }
 }
 
@@ -968,25 +923,8 @@ fn shown(said: &str) -> String {
     spyc_jar::clean::shown(said, spyc_jar::client::SHOWN_AT_MOST)
 }
 
-/// How long a program asked to end there has before it is killed.
-const END_GRACE: Duration = Duration::from_millis(250);
-
 /// The far user's own shell, as a login one.
 const LOGIN_SHELL: &str = "exec \"${SHELL:-/bin/sh}\" -l";
-
-/// The variables a program there gets from here, beside what its host gives
-/// it: what its terminal is, and, when spyc's `tools` have a socket there, that
-/// one and the tab's id. No path of this machine's goes, nor its ssh agent.
-// SPYC-TRAP(remote-env-is-the-hosts): a local path on another host names
-// nothing, or something else.
-fn far_env(tools: Option<&str>, tab: &str) -> Vec<(OsString, OsString)> {
-    let tools = tools.map(|there| [("SPYC_MCP_SOCK", there), ("SPYC_PANE_ID", tab)]);
-    [("TERM", "xterm-256color"), ("COLORTERM", "truecolor")]
-        .into_iter()
-        .chain(tools.into_iter().flatten())
-        .map(|(k, v)| (OsString::from(k), OsString::from(v)))
-        .collect()
-}
 
 /// A start's name: 16 hex digits no other start has, `here`, the boot of the
 /// machine it is sent to (`Ready::here`), first, and then what a program there

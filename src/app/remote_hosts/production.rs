@@ -72,11 +72,8 @@ impl App {
     /// Add `name` to spyc's own file, with the mark that a tab still open on it has
     /// kept.
     pub(super) fn keeps(&self, name: &str, alias: &str) -> anyhow::Result<()> {
-        kept::add(name, alias)?;
-        if self.runtime.pickers.hosts.still_marked.contains(name) {
-            kept::mark(name, true)?;
-        }
-        Ok(())
+        let marked = self.runtime.pickers.hosts.still_marked.contains(name);
+        kept::add(name, alias, marked)
     }
 
     /// Read spyc's own file again: another spyc may have marked a host. One that

@@ -26,9 +26,11 @@ impl App {
         // through `unchorded` itself. A key that is a no to replacing files
         // goes on too (`file_ops::still`).
         let passes_on = matches!(prompt.kind, PromptKind::HookConsent { .. });
-        // A repeat is of a key pressed before it.
-        let repeats = passes_on && key.kind == KeyEventKind::Repeat;
-        let as_typed = passes_on || matches!(prompt.kind, PromptKind::ReplaceConfirm(..));
+        let replaces = matches!(prompt.kind, PromptKind::ReplaceConfirm(..));
+        // A repeat is of a key pressed before it, the last question's answer too.
+        // The question about replacing files takes one that is a no.
+        let repeats = key.kind == KeyEventKind::Repeat && !replaces;
+        let as_typed = passes_on || replaces;
         let (handled, before) = (self.runtime.inputs_handled, self.view.last_keys.before);
         let keymap = &self.state.active_project().user_keymap;
         if repeats || !prompt.answered_by.takes(&key, handled, before, keymap) {
@@ -112,6 +114,7 @@ impl App {
             PromptKind::RemoveConfirm => Self::handle_remove_confirm_key,
             PromptKind::GraveyardPurgeAllConfirm(_) => Self::handle_graveyard_purge_all_confirm,
             PromptKind::BoardClearConfirm(_) => Self::handle_board_clear_confirm_key,
+            PromptKind::BoardTakeOffConfirm(_) => Self::handle_board_take_off_key,
             PromptKind::HookConsent { .. } => Self::handle_hook_consent_key,
             PromptKind::SkillUpdate { .. } => Self::handle_skill_update_key,
             PromptKind::ProjectTabsConsent { .. } => Self::handle_project_tabs_consent_key,
@@ -180,6 +183,9 @@ impl App {
         // They are gone from the user's intent; the listing still shows the files
         // until the worker unlinks them and the refresh lands. What stays is picked again.
         self.state.will_remove(side, &paths);
+        let seen = std::mem::take(&mut self.state.folders.asked_to_remove);
+        let removes = paths.iter().map(PathBuf::as_path);
+        self.state.folders.work.was_seen(removes, seen);
         // Optimistically ghost the removed rows so they don't momentarily
         // vanish before the off-thread `git status` re-adds a tracked file as a
         // struck-through ghost (the post-`R` list "bounce"). Only with a git
@@ -240,6 +246,7 @@ impl App {
         vec![Effect::Graveyard(GraveyardOp::Restore {
             entry: Box::new(latest),
             dest,
+            by: crate::app::graveyard_ops::RestoredBy::Undo,
         })]
     }
 

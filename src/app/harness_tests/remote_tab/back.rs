@@ -4,7 +4,7 @@
 
 use spyc_jar::proto::Msg;
 
-use super::stall::{far_socket, keeping, lines_in, taken_by_a_terminal, turn};
+use super::stall::{far_socket, keeping, keeping_in_the_loop, lines_in, taken_by_a_terminal, turn};
 use super::*;
 
 /// Go round the loop until the active tab's screen says `words`.
@@ -80,7 +80,7 @@ fn a_tab_whose_link_dropped_comes_back_by_itself() {
     };
     scene.run(|scene| {
         let mut app = scene.app();
-        let program = keeping(scene, &mut app);
+        let program = keeping_in_the_loop(scene, &mut app);
         eventually("the jar to have what was typed", || {
             !tabs(&mut app).active().host.input_writing()
         });
@@ -106,14 +106,14 @@ fn a_tab_whose_link_dropped_comes_back_by_itself() {
 /// itself, one nobody looks at too, with one try at a time for the host.
 #[test]
 fn every_tab_of_a_host_comes_back_once_its_network_does() {
-    let Some(scene) = Scene::through_a_relay("rt-back-net") else {
+    let Some(scene) = Scene::through_a_relay("rt-back-net").map(Scene::giving_up_soon) else {
         return;
     };
     scene.run(|scene| {
         let mut app = scene.app();
         let (ssh, noted) = noting_each_try(scene);
         scene.note_way(Some(ssh), &[]);
-        let program = keeping(scene, &mut app);
+        let program = keeping_in_the_loop(scene, &mut app);
         app.dispatch_command("tab @rt-back-net exec cat");
         land(&mut app);
         type_into(&mut app, b"second\r");
@@ -194,7 +194,7 @@ fn waits_for_the_user(name: &'static str, asks: Asks) {
         let mut app = scene.app();
         let (ssh, noted) = noting_each_try(scene);
         scene.note_way(Some(ssh), &[]);
-        let program = keeping(scene, &mut app);
+        let program = keeping_in_the_loop(scene, &mut app);
         let file = scene.ssh.remote_dir().with_file_name(match asks {
             Asks::Password => "authorized_keys",
             Asks::HostKey => "known_hosts",
@@ -273,7 +273,7 @@ fn left_to_its_owner(name: &'static str, word: Option<&str>) {
     };
     scene.run(|scene| {
         let mut app = scene.app();
-        let (pid, typed) = keeping(scene, &mut app);
+        let (pid, typed) = keeping_in_the_loop(scene, &mut app);
         let socket = far_socket(&mut app);
         scene.unreachable();
         is_away(&mut app);
@@ -353,7 +353,7 @@ fn goes_to(scene: &Scene, manifest: &Manifest, program: &(i32, PathBuf)) {
 /// the tab go, and the next spyc alone takes the program back.
 #[test]
 fn a_tab_handed_over_while_its_host_is_away_is_the_next_spycs() {
-    let Some(scene) = Scene::new("rt-back-over") else {
+    let Some(scene) = Scene::new("rt-back-over").map(Scene::giving_up_soon) else {
         return;
     };
     scene.run(|scene| {
@@ -462,7 +462,7 @@ fn a_tab_comes_back_to_a_spyc_whose_file_was_replaced() {
     };
     scene.run(|scene| {
         let mut app = scene.app();
-        let program = keeping(scene, &mut app);
+        let program = keeping_in_the_loop(scene, &mut app);
         let mut way = scene.way(None, &[]);
         way.sources = Arc::new(|_| {
             Err(Failure::Replaced {

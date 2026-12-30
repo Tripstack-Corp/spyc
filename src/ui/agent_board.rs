@@ -1,10 +1,13 @@
 //! The agent board's rows and the lines they draw (`Space b`, #2424): every
-//! agent in every project, under what it needs from the user.
+//! agent in every project, under what it needs from the user, and under them
+//! the threads of the project's own board ([`threads`], #817).
 //!
 //! Pure. `app::agent_board` gathers the rows, in the order they are listed,
 //! and keeps the board on its pager beside the lines drawn from it, so a line
 //! always names the agent it shows. A row is its tab's pane id: a tab moves,
 //! and its number with it, while the board is open.
+
+use std::sync::Arc;
 
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -12,6 +15,10 @@ use ratatui::text::{Line, Span};
 use crate::ui::project_chips::{BLOCKED_RED, ProjectAttention, cut, glyph};
 use crate::ui::theme::{PROD, Theme};
 use crate::ui::{display_pad_right, display_truncate, display_width};
+
+pub mod threads;
+
+use threads::{ThreadRow, Threads};
 
 /// What a listed agent wants from the user, the most urgent first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -174,10 +181,19 @@ pub struct Row {
     pub gone: bool,
 }
 
-/// The board: its rows, grouped, each group in the order it was given.
+/// The board: its rows, grouped, each group in the order it was given, and the
+/// threads below them, where the project has any.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Board {
     rows: Vec<Row>,
+    threads: Option<Arc<Threads>>,
+}
+
+/// What a line of the board stands for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum At<'a> {
+    Agent(&'a Row),
+    Thread(&'a ThreadRow),
 }
 
 /// One line of the board.
@@ -191,14 +207,37 @@ enum Entry<'a> {
 impl Board {
     pub fn new(mut rows: Vec<Row>) -> Self {
         rows.sort_by_key(|row| row.group);
-        Self { rows }
+        Self {
+            rows,
+            threads: None,
+        }
+    }
+
+    /// This board with `threads` under its agents.
+    #[must_use]
+    pub fn with(mut self, threads: Option<Arc<Threads>>) -> Self {
+        self.threads = threads;
+        self
+    }
+
+    pub const fn threads(&self) -> Option<&Arc<Threads>> {
+        self.threads.as_ref()
     }
 
     pub const fn is_empty(&self) -> bool {
-        self.rows.is_empty()
+        self.rows.is_empty() && self.threads.is_none()
     }
 
-    /// The board's lines in order: a heading over each group that has agents.
+    fn thread_rows(&self) -> &[ThreadRow] {
+        self.threads.as_deref().map_or(&[], Threads::rows)
+    }
+
+    /// The line the first thread is on: past the agents and one heading.
+    fn threads_at(&self) -> usize {
+        self.entries().len() + 1
+    }
+
+    /// The agents' lines in order: a heading over each group that has some.
     fn entries(&self) -> Vec<Entry<'_>> {
         self.rows
             .chunk_by(|a, b| a.group == b.group)
@@ -209,18 +248,39 @@ impl Board {
             .collect()
     }
 
-    /// The agent on `line`: on a heading, the first under it, and past the
-    /// end, the last. `None` only on an empty board.
-    pub fn row_at(&self, line: usize) -> Option<&Row> {
+    /// What is on `line`: on a heading, the first under it, and past the end,
+    /// the last. `None` only on an empty board.
+    pub fn at(&self, line: usize) -> Option<At<'_>> {
         let entries = self.entries();
-        entries
-            .iter()
-            .skip(line)
-            .find_map(|entry| match entry {
-                Entry::Agent(row) => Some(*row),
-                Entry::Heading(..) => None,
-            })
-            .or_else(|| self.rows.last())
+        let agent = entries.iter().skip(line).find_map(|entry| match entry {
+            Entry::Agent(row) => Some(At::Agent(row)),
+            Entry::Heading(..) => None,
+        });
+        let threads = self.thread_rows();
+        let thread = line.saturating_sub(entries.len() + 1);
+        let thread = threads.get(thread).or_else(|| threads.last());
+        agent
+            .or_else(|| thread.map(At::Thread))
+            .or_else(|| self.rows.last().map(At::Agent))
+    }
+
+    /// The agent on `line`, as [`Self::at`] has it; `None` on a thread.
+    pub fn row_at(&self, line: usize) -> Option<&Row> {
+        match self.at(line)? {
+            At::Agent(row) => Some(row),
+            At::Thread(_) => None,
+        }
+    }
+
+    /// Which of the threads, from 0, that of `root` is.
+    pub fn place_of_thread(&self, root: u64) -> Option<usize> {
+        self.thread_rows().iter().position(|row| row.root == root)
+    }
+
+    /// The line of thread `n`, from 0, or of the last; `None` with none.
+    pub fn line_of_nth_thread(&self, n: usize) -> Option<usize> {
+        let last = self.thread_rows().len().checked_sub(1)?;
+        Some(self.threads_at() + n.min(last))
     }
 
     /// The line `pane` is on.
@@ -230,13 +290,20 @@ impl Board {
             .position(|entry| matches!(entry, Entry::Agent(row) if row.pane == pane))
     }
 
-    /// The line of the agent after the one on `line`, or before it: the same
-    /// one's at either end.
+    /// The line of the agent or thread after the one on `line`, or before it:
+    /// the same one's at either end.
     pub fn step(&self, line: usize, down: bool) -> Option<usize> {
-        let here = &self.row_at(line)?.pane;
-        let at = self.rows.iter().position(|row| row.pane == *here)?;
-        let to = if down { at + 1 } else { at.saturating_sub(1) };
-        self.line_of(&self.rows[to.min(self.rows.len() - 1)].pane)
+        let agents = self.rows.len();
+        let at = match self.at(line)? {
+            At::Agent(row) => self.rows.iter().position(|r| r.pane == row.pane)?,
+            At::Thread(row) => agents + self.place_of_thread(row.root)?,
+        };
+        let last = agents + self.thread_rows().len() - 1;
+        let to = if down { at + 1 } else { at.saturating_sub(1) }.min(last);
+        match self.rows.get(to) {
+            Some(row) => self.line_of(&row.pane),
+            None => self.line_of_nth_thread(to - agents),
+        }
     }
 
     /// The line of the agent to go on to from one that needed the user and has
@@ -282,13 +349,27 @@ impl Board {
         self
     }
 
-    /// The board drawn for `room` columns: each group's heading, and a row for
+    /// The board drawn for `room` columns: its agents, and its threads as they
+    /// were made ([`Threads::new`]) under them.
+    pub fn lines(&self, room: usize, theme: &Theme) -> Vec<Line<'static>> {
+        self.with_threads(self.agent_lines(room, theme))
+    }
+
+    /// `agents` with the threads' lines after them.
+    pub fn with_threads(&self, mut agents: Vec<Line<'static>>) -> Vec<Line<'static>> {
+        if let Some(threads) = &self.threads {
+            agents.extend_from_slice(threads.lines());
+        }
+        agents
+    }
+
+    /// The agents drawn for `room` columns: each group's heading, and a row for
     /// each agent with its glyph, name, place and age, then why, its checkout and
     /// what it posted. The name and the place are cut in a narrow terminal, and
     /// the checkout cut then dropped, then what it posted, so what the agent
     /// needs shows. With an agent on a production host, a column before the names has
     /// its mark, never cut.
-    pub fn lines(&self, room: usize, theme: &Theme) -> Vec<Line<'static>> {
+    pub fn agent_lines(&self, room: usize, theme: &Theme) -> Vec<Line<'static>> {
         let marks = self.rows.iter().any(|row| row.production);
         let room = room.saturating_sub(if marks { 1 + PROD.len() } else { 0 });
         let cap = (room.saturating_sub(FIXED_COLS + WHY_COLS) / 2).clamp(NAME_MIN, NAME_MAX);

@@ -123,11 +123,13 @@ fn a_large_pipes_question_waits_to_be_drawn() {
     );
 }
 
-/// `Enter` means yes here, and it is the key that opened the archive.
+/// `Enter` means yes here, and it is the key that opened the archive. It comes up only where
+/// the list has the keys.
 #[test]
 fn an_archives_question_waits_to_be_drawn() {
     only_once_drawn(
         |app| {
+            app.state.set_focus_pane_or_list(false);
             app.file_archive_outcome(crate::app::archive_ops::ArchiveOutcome::NeedsConfirm {
                 path: app.state.cur().listing.dir.join("pkg.zip"),
                 question: "pkg.zip unpacks to 9 GB. Read it?".to_string(),
@@ -210,6 +212,45 @@ fn keys_typed_to_an_agent_before_its_question_is_drawn_are_the_agents() {
     });
 }
 
+/// The same for an agent in a tab opened with `^a c`: the question comes with the key that
+/// opens it, and is no question that key's user could have seen (#2766).
+#[test]
+fn a_y_typed_right_after_the_key_that_opens_an_agents_tab_is_the_agents() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let tmp = short_dir();
+    let root = std::fs::canonicalize(tmp.path()).unwrap();
+    crate::state::with_state_root(&root.join("state"), || {
+        crate::wiring::with_env(super::shell_agents::wiring_env(&root), || {
+            let claude = root.join("claude");
+            crate::fork_lock::write_file(&claude, "#!/bin/sh\nexec cat\n").unwrap();
+            std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let mut app = App::test_app_in_jars(crate_dir(), &tmp);
+            app.view.mcp_running = true;
+            let ctrl = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL);
+            for key in [ctrl('a'), KeyCode::Char('c').into(), ctrl('u')] {
+                app.handle_key(key).unwrap();
+            }
+            for c in claude.to_str().unwrap().chars() {
+                typed(&mut app, KeyCode::Char(c));
+            }
+            typed(&mut app, KeyCode::Enter);
+            let asked = question(&app);
+            assert!(
+                asked.as_ref().is_some_and(|q| q.contains("live status")),
+                "premise: it asks: {asked:?}"
+            );
+            for c in ['y', 'n'] {
+                let effects = typed(&mut app, KeyCode::Char(c));
+                assert!(
+                    matches!(effects.as_slice(), [Effect::SendToPane { .. }]),
+                    "`{c}` didn't go to the agent"
+                );
+                assert_eq!(question(&app), asked, "`{c}` answered the question");
+            }
+        });
+    });
+}
+
 /// An agent found in a shell tab while a delete is asked about leaves that
 /// question up, for the user's next key to answer. The offer to wire the agent
 /// comes once nothing is asked, and waits to be drawn as any does.
@@ -239,11 +280,16 @@ fn the_offer_to_wire_an_agent_waits_until_no_question_stands() {
             typed(&mut app, KeyCode::Char('n'));
             assert_eq!(question(&app), None);
 
-            tick(&mut app, &mut ctx);
+            let mut patience = crate::patience::Patience::new("the offer, read on a worker");
+            while question(&app).is_none() {
+                patience.tick(|| format!("{:?}", app.flash_text()));
+                tick(&mut app, &mut ctx);
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
             let offer = question(&app);
             assert!(
                 offer.as_ref().is_some_and(|q| q.contains("live status")),
-                "the offer never came: {offer:?}"
+                "another question came: {offer:?}"
             );
             typed(&mut app, KeyCode::Char('n'));
             assert_eq!(question(&app), offer, "answered before it was drawn");

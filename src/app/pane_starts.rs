@@ -41,6 +41,7 @@ use crate::pane::tabs::StartEnv;
 use crate::state::sessions::SavedTab;
 
 use super::landing::spawn_worker;
+use super::session_restore::shell_tab::runs_a_command;
 use super::state::ProjectId;
 use super::{App, Pane, Wake};
 
@@ -59,7 +60,8 @@ mod unseen;
 
 pub(super) use codex::note_codex_launch;
 pub(super) use far::FarStarts;
-use held::held_by_its_saves_jar;
+#[cfg(test)]
+pub(super) use held::BETWEEN_LOOKS;
 pub(super) use in_flight::ClosedStart;
 use landed::{settle_landed_tab, size_landed_tab, stand_in_of, taken_back_note};
 use taking::{SeesItsExit, Taking, carry_over};
@@ -218,6 +220,7 @@ impl JarredLaunch {
         let end_replaced = |old: &Path| -> anyhow::Result<bool> {
             let place = place_while(place.as_ref(), watch)?;
             jar::takes_a_socket(&place)?;
+            jar::takes_a_token(Some(&place))?;
             let seen = match jar::end_held(&place, old, taking.process(), taking.own(), Some(watch))
             {
                 Err(e) if e.downcast_ref::<jar::GoneUnseen>().is_some() => {
@@ -400,8 +403,8 @@ impl App {
     ) -> anyhow::Result<Pane> {
         // SPYC-TRAP(jar-never-twice): the jar the record names, asked before
         // any program starts.
-        let held = jar::held(record.socket(), record.process())
-            .or_else(|| match record {
+        let look = || {
+            jar::held(record.socket(), record.process()).or_else(|| match record {
                 // The replaced tab's own connection holds its program (#1825).
                 Record::Replacing(socket, _) => self.own_link_to(socket).map(|_| socket),
                 Record::None
@@ -410,7 +413,9 @@ impl App {
                 | Record::Orphan(_)
                 | Record::Lost(..) => None,
             })
-            .map(Path::to_path_buf);
+        };
+        let (held, by_its_saves_jar) = held::looked(record, &self.own_socket(tab), look);
+        let held = held.map(Path::to_path_buf);
         // #1582: a restored tab whose jar has gone while what its program
         // left still runs is left [detached], naming no pid.
         let size = (launch.rows, launch.cols);
@@ -420,7 +425,7 @@ impl App {
             return left;
         }
         let mut owned = JarredLaunch::from(&launch);
-        if held.is_some() && !held_by_its_saves_jar(record, &self.own_socket(tab)) {
+        if held.is_some() && !by_its_saves_jar {
             owned.kept = Earlier::Unknown {
                 told: launch.earlier.told(),
                 saved: false,
@@ -438,7 +443,13 @@ impl App {
         let taking = Taking::Start {
             restoring: record.restoring().cloned().map(Box::new),
             back_only: matches!(record, Record::TakingBack(_)),
-            after_quit: matches!(record, Record::Restoring(_)).then_some(launch.earlier),
+            after_quit: match record {
+                Record::Restoring(tab) => Some(jar::AfterQuit {
+                    saved: launch.earlier,
+                    untold_too: !runs_a_command(tab),
+                }),
+                _ => None,
+            },
             own: replacing.as_deref().and_then(|s| self.own_link_to(s)),
             replacing,
             replacing_process: record.process().filter(|_| ends),

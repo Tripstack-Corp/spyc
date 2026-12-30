@@ -76,6 +76,11 @@ pub fn images_in_tmux() -> bool {
     now().images_in_tmux()
 }
 
+/// Whether an image kept by its id outlasts a clear of the screen.
+pub(super) fn keeps_images_over_a_clear() -> bool {
+    now().keeps_images_over_a_clear()
+}
+
 /// Give a program about to start on spyc's terminal that terminal's
 /// `COLORTERM`, or none (#2234). When spyc's own environment names the
 /// terminal, the program inherits it.
@@ -153,6 +158,17 @@ impl Named {
     pub(super) fn images_in_tmux(&self) -> bool {
         self.var("TERM").is_some_and(|t| t.starts_with("tmux"))
             || self.var("TERM_PROGRAM") == Some("tmux")
+    }
+
+    /// Kitty or Ghostty, with no tmux or GNU screen in between. By the protocol
+    /// `ESC[2J` "should also clear all images", but every release of both leaves
+    /// one that is placed for placeholder cells, as `ratatui-image` places it.
+    /// Nothing tells spyc when tmux is shown in another terminal.
+    fn keeps_images_over_a_clear(&self) -> bool {
+        let term = self.var("TERM").unwrap_or_default();
+        let known = ["xterm-kitty", "xterm-ghostty"].contains(&term)
+            || self.var("TERM_PROGRAM") == Some("ghostty");
+        known && !self.images_in_tmux() && !self.in_tmux() && self.var("STY").is_none()
     }
 
     /// WezTerm or Konsole, which draw neither kitty's images nor sixel well.
@@ -262,6 +278,33 @@ mod tests {
         ] {
             let want = iterm2.then_some(ProtocolType::Iterm2);
             assert_eq!(named(vars).image_protocol(), want, "{vars:?}");
+        }
+    }
+
+    /// A terminal that isn't known to keep its images is taken not to.
+    #[test]
+    fn only_kitty_and_ghostty_themselves_keep_an_image_over_a_clear() {
+        for (vars, keeps) in [
+            (&[("TERM", "xterm-kitty")][..], true),
+            (&[("TERM", "xterm-ghostty")], true),
+            (
+                &[("TERM", "xterm-256color"), ("TERM_PROGRAM", "ghostty")],
+                true,
+            ),
+            (&[("TERM", "xterm-256color")], false),
+            (&[("TERM", "tmux-256color")], false),
+            (&[("TERM", "xterm-kitty"), ("TMUX", "/tmp/x,1,0")], false),
+            (
+                &[
+                    ("TERM", "screen"),
+                    ("TERM_PROGRAM", "ghostty"),
+                    ("STY", "1.x"),
+                ],
+                false,
+            ),
+            (&[], false),
+        ] {
+            assert_eq!(named(vars).keeps_images_over_a_clear(), keeps, "{vars:?}");
         }
     }
 

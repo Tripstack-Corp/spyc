@@ -49,9 +49,9 @@ const LOOK_AGAIN: Duration = Duration::from_secs(1);
 /// What the picker and the `:remote` commands keep between two looks.
 #[derive(Default)]
 pub(super) struct Known {
-    /// The hosts whose connection the user ended, and what stopped that, if
-    /// anything did. Woken by `Wake::Remote`; [`App::apply_remote_ends`] drains it.
-    ended: Landing<(String, Option<String>)>,
+    /// The hosts the user disconnected, and whether that ended the connection, or
+    /// what stopped it. Woken by `Wake::Remote`; [`App::apply_remote_ends`] drains it.
+    ended: Landing<(String, Result<bool, String>)>,
     /// The hosts added in spyc, as last read (`state::remote_hosts`).
     added: kept::Added,
     /// Production hosts with a tab open that nothing names any more
@@ -84,6 +84,13 @@ pub(super) fn cmd_remote(app: &mut App, args: &str) -> Vec<Effect> {
     Vec::new()
 }
 
+/// The host's name in an `address` such as `me@buildbox`. An address with a
+/// colon gives none: `host:/path` is how a folder there is named.
+fn named_by(address: &str) -> Option<&str> {
+    let (user, host) = address.split_once('@')?;
+    (!user.is_empty() && !host.is_empty() && !host.contains(['@', ':'])).then_some(host)
+}
+
 /// A name the user typed, as it is said back.
 fn shown(name: &str) -> String {
     spyc_jar::clean::shown_name(&crate::shell::assignments::without_values(name))
@@ -91,6 +98,27 @@ fn shown(name: &str) -> String {
 
 fn counted(tabs: usize) -> String {
     format!("{tabs} tab{}", if tabs == 1 { "" } else { "s" })
+}
+
+/// What a disconnect's question says of the `tabs` it cuts off and the `lists` of
+/// columns there, after its first sentence; nothing with neither.
+fn what_stays(tabs: usize, lists: usize) -> String {
+    let and_lists = match lists {
+        0 => String::new(),
+        1 => " and a file list".into(),
+        n => format!(" and {n} file lists"),
+    };
+    let stay = if tabs + lists == 1 { "stays" } else { "stay" };
+    match (tabs, lists) {
+        (0, 0) => String::new(),
+        (0, 1) => " Its file list stays as it is.".into(),
+        (0, n) => format!(" Its {n} file lists stay as they are."),
+        (1, _) => format!(" Its 1 tab{and_lists} {stay} and its program runs on there."),
+        (n, _) => format!(
+            " Its {}{and_lists} {stay} and their programs run on there.",
+            counted(n)
+        ),
+    }
 }
 
 /// Whether a disconnect cuts `entry`: its program runs on its host, or may.
@@ -121,9 +149,14 @@ impl App {
     /// Say that spyc knows no host `name`.
     pub(super) fn no_such_host(&mut self, name: &str) {
         let said = shown(name);
+        let reached = if named_by(name).is_some() {
+            ""
+        } else {
+            " <user@address>"
+        };
         self.state.flash_error(format!(
-            "remote: no host named {said} in [remote.hosts], or added: :remote add {said} \
-             <ssh alias> adds it"
+            "remote: no host named {said} in [remote.hosts], or added: :remote add \
+             {said}{reached} adds it"
         ));
     }
 
@@ -146,6 +179,20 @@ impl App {
     /// `:remote add <name> [alias]`: put a host on this project's list, one spyc
     /// doesn't know yet with what `ssh` is given for it.
     fn add_host(&mut self, name: &str, alias: Option<&str>) {
+        if alias.is_none()
+            && self.alias_of(name).is_none()
+            && let Some(host) = named_by(name)
+        {
+            return match self.alias_of(host) {
+                Some(other) if other != name => self.state.flash_error(format!(
+                    "remote: {} is a host already, ssh {}: :remote add <name> {} adds this one",
+                    shown(host),
+                    shown(&other),
+                    shown(name)
+                )),
+                known => self.add_host(host, known.is_none().then_some(name)),
+            };
+        }
         let named = &self.state.active_project().config.remote.hosts;
         let said = shown(name);
         let done = match alias {
@@ -262,10 +309,12 @@ impl App {
     }
 
     /// `:remote disconnect <name>` and `D`: end the connection, asked first when
-    /// that cuts a tab off, or when `name` is a production host.
+    /// that cuts a tab off, or when `name` is a production host. A column there
+    /// alone asks nothing: it keeps its list, and `:cd` connects again.
     fn disconnect_host(&mut self, name: &str) -> Vec<Effect> {
         let on = self.tabs_by_host().remove(name).unwrap_or_default();
-        let any = on.here > 0 || !on.elsewhere.is_empty();
+        let lists = self.state.columns_on(name);
+        let any = on.here > 0 || !on.elsewhere.is_empty() || lists > 0;
         if !any && self.alias_of(name).is_none() {
             self.no_such_host(name);
             return Vec::new();
@@ -277,40 +326,50 @@ impl App {
                 .flash_info(format!("remote {said}: not connected"));
             return Vec::new();
         }
-        self.read_added_hosts();
-        let production = self.is_production(name);
-        if !cut && !production {
-            return vec![self.disconnects(name)];
+        match self.disconnect_question(name) {
+            Some(question) => self.asks_to_disconnect(name, question),
+            None => return vec![self.disconnects(name)],
         }
-        let which = if production { "production host " } else { "" };
-        let (tabs, stay, run) = if on.cut == 1 {
-            ("Its 1 tab".into(), "stays", "its program runs")
-        } else {
-            (
-                format!("Its {}", counted(on.cut)),
-                "stay",
-                "their programs run",
-            )
-        };
-        let tabs = if cut {
-            format!(" {tabs} {stay} and {run} on there.")
-        } else {
-            String::new()
-        };
-        let question =
-            format!("Disconnect {which}{said}?{tabs} Nothing connects {said} again until you do.");
-        let kind = PromptKind::DisconnectHost(name.to_string());
-        self.state.mode = Mode::Prompting(Prompt::simple(kind, question).answered_once_drawn());
         Vec::new()
     }
 
-    /// The answer: only `y` disconnects the host the question names.
+    /// What is asked before host `name` is disconnected, as things stand now;
+    /// `None` where nothing is.
+    fn disconnect_question(&mut self, name: &str) -> Option<String> {
+        self.read_added_hosts();
+        let production = self.is_production(name);
+        let tabs = self.tabs_by_host().remove(name).map_or(0, |on| on.cut);
+        let cut = tabs > 0 && !ssh::hosts().is_cut_off(name);
+        if !cut && !production {
+            return None;
+        }
+        let said = shown(name);
+        let which = if production { "production host " } else { "" };
+        let stays = what_stays(if cut { tabs } else { 0 }, self.state.columns_on(name));
+        Some(format!(
+            "Disconnect {which}{said}?{stays} Nothing connects {said} again until you do."
+        ))
+    }
+
+    fn asks_to_disconnect(&mut self, name: &str, question: String) {
+        let kind = PromptKind::DisconnectHost(name.to_string());
+        self.state.mode = Mode::Prompting(Prompt::simple(kind, question).answered_once_drawn());
+    }
+
+    /// The answer: only `y` disconnects the host the question names, and only while
+    /// the question still says what that cuts off. Else it is asked anew: a Lua
+    /// script may have opened a tab there meanwhile.
     pub(super) fn handle_disconnect_host_key(&mut self, key: KeyEvent) -> Vec<Effect> {
         let Mode::Prompting(asked) = std::mem::replace(&mut self.state.mode, Mode::Normal) else {
             return Vec::new();
         };
         match (asked.kind, key.code) {
             (PromptKind::DisconnectHost(name), KeyCode::Char('y' | 'Y')) => {
+                let now = self.disconnect_question(&name);
+                if let Some(now) = now.filter(|now| *now != asked.prefix) {
+                    self.asks_to_disconnect(&name, now);
+                    return Vec::new();
+                }
                 let fx = vec![self.disconnects(&name)];
                 self.redraw_hosts();
                 fx
@@ -341,10 +400,10 @@ impl App {
             sender,
             move || {
                 let _cooking = cooking;
-                ssh::hosts().end_cut_off(&name);
-                (name, None)
+                let ended = ssh::hosts().end_cut_off(&name);
+                (name, Ok(ended))
             },
-            move |why| (stopped, Some(why)),
+            move |why| (stopped, Err(why)),
         );
     }
 
@@ -353,13 +412,15 @@ impl App {
     pub(super) fn apply_remote_ends(&mut self) -> bool {
         let landed = self.runtime.pickers.hosts.ended.drain();
         let any = self.apply_ssh_names() | !landed.is_empty();
-        for (name, trouble) in landed {
+        for (name, ended) in landed {
             let name = shown(&name);
-            match trouble {
-                None => self
+            match ended {
+                Ok(true) => self
                     .state
                     .flash_info(format!("remote {name}: disconnected")),
-                Some(why) => self
+                // The user has asked for the host again since.
+                Ok(false) => {}
+                Err(why) => self
                     .state
                     .flash_error(format!("remote {name}: the disconnect stopped: {why}")),
             }
@@ -746,4 +807,32 @@ struct Stands {
     /// Its connection's.
     address: Option<String>,
     next: Option<Instant>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::what_stays;
+
+    #[test]
+    fn a_disconnect_says_what_stays() {
+        for (tabs, lists, want) in [
+            (0, 0, ""),
+            (1, 0, " Its 1 tab stays and its program runs on there."),
+            (2, 0, " Its 2 tabs stay and their programs run on there."),
+            (
+                1,
+                1,
+                " Its 1 tab and a file list stay and its program runs on there.",
+            ),
+            (
+                2,
+                2,
+                " Its 2 tabs and 2 file lists stay and their programs run on there.",
+            ),
+            (0, 1, " Its file list stays as it is."),
+            (0, 2, " Its 2 file lists stay as they are."),
+        ] {
+            assert_eq!(what_stays(tabs, lists), want, "{tabs} tabs, {lists} lists");
+        }
+    }
 }

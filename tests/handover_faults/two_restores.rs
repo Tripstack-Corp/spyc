@@ -8,6 +8,7 @@
 
 use super::dead_owner::restore_noted;
 use super::detach_window::{crash, hold, ownerless, picker_status, spyc_r_picks, spyc_r_row_in};
+use super::ended_tab::to_files;
 use super::saved_since::{self, codex_home_saved, quit, starts_of, tabs_saved_by};
 use super::*;
 
@@ -257,4 +258,75 @@ fn a_codex_tab_saved_without_its_conversation_is_taken_back_not_started_afresh()
     }
     assert_eq!(world.starts(), before, "the restore started a program");
     no_check_fired(&world, "after the restore");
+}
+
+/// `:start-held` in `s`, whose project in view has `n` tabs left ended, and
+/// its `y`: each has started once.
+pub fn start_held(world: &World, s: &Spyc, n: usize) {
+    let before = world.starts().len();
+    to_files(&s.seen, |keys| s.type_keys(keys));
+    let at = s.text().len();
+    s.type_keys(b":start-held\r");
+    let asks = format!("Start{n}heldtab");
+    eventually(
+        "spyc asks whether to start the tabs left ended",
+        || squeezed(s.text().get(at..).unwrap_or_default()).contains(&asks),
+        || s.tail(),
+    );
+    s.type_keys(b"y");
+    eventually(
+        "each tab left ended starts",
+        || world.starts().len() >= before + n,
+        || s.tail(),
+    );
+    assert_eq!(world.starts().len(), before + n, "{}", s.tail());
+}
+
+/// The same two restores after a crash, every jar and program gone with it:
+/// neither runs a command again (#2788). The second has each tab ended, the first
+/// only a copy, and `:start-held` in the second starts each tab once.
+#[test]
+fn of_two_restores_after_a_crash_neither_runs_a_command_again() {
+    let _turn = Turn::take();
+    let world = World::new();
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let (name, file) = saved_by_a_gone_spyc(&world);
+    let text = std::fs::read_to_string(&file).unwrap();
+    let mut saved: serde_json::Value = serde_json::from_str(&text).unwrap();
+    for tab in saved["projects"][0]["tabs"].as_array_mut().unwrap() {
+        assert!(tab["jar_program"].is_object(), "premise: it ran: {tab}");
+        tab["program_state"] = "running".into();
+    }
+    std::fs::write(&file, saved.to_string()).unwrap();
+
+    let (x, fifo) = spyc_r_held(&world);
+    let mut number = None;
+    eventually(
+        "the first -r spyc lists the session, its jars asked",
+        || {
+            number = picker_number(&x.text(), &name);
+            number.is_some() && !picker_status(&x.text(), &name).starts_with("checking")
+        },
+        || x.tail(),
+    );
+    x.type_keys(&[number.unwrap()]);
+    let gate = hold(&fifo, "the first restore stands with the session read");
+    let (y, _, picked) = spyc_r_row_in(&world, &name, "hy");
+    spyc_r_picks(&world, &y, picked);
+    let ended = |tabs: &[serde_json::Value]| {
+        tabs.len() == TABS && tabs.iter().all(|t| t["program_state"] == "ended")
+    };
+    eventually(
+        "the second restore has each tab ended",
+        || ended(&tabs_saved_by(&world, &y)),
+        || format!("{:?}; {}", tabs_saved_by(&world, &y), y.tail()),
+    );
+    drop(gate);
+    let copies = tabs_saved_by(&world, &x);
+    assert!(
+        copies.len() == TABS && copies.iter().all(|t| t["copy_of"].is_string()),
+        "the first restore isn't a copy: {copies:?}"
+    );
+    assert_eq!(world.starts().len(), TABS, "ran again: {}", y.tail());
+    start_held(&world, &y, TABS);
 }

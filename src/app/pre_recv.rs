@@ -169,6 +169,9 @@ impl App {
         if self.apply_pane_info_reads() | self.apply_remote_outcomes() | self.apply_remote_ends() {
             ctx.draw.mark(3);
         }
+        // So did a step of an image pasted at an agent there.
+        let landed = self.apply_far_images();
+        self.take_landing(landed, ctx, terminal, foreground_exec);
 
         // Drain finished Lua runs (woke via `Message::Wake(Wake::Lua)`): apply the
         // requests the script produced, running any effects they translate to.
@@ -176,9 +179,12 @@ impl App {
         self.take_landing(landed, ctx, terminal, foreground_exec);
 
         // Drain any off-thread inventory ops (yank/remove/clear/put) that landed.
+        // A `p` that waited for them follows.
         if self.apply_inventory_outcomes() {
             ctx.draw.mark(3);
         }
+        let put = self.take_due_put();
+        self.take_landing((false, put), ctx, terminal, foreground_exec);
 
         // Mermaid render+open results (woke us via `Message::Wake(Wake::Image)`) —
         // surface success/failure in the pager status line — and away recaps
@@ -240,6 +246,8 @@ impl App {
         // drain + `mark_exited` finalized `is_closed` and BEFORE `recv` (see
         // `snapshot_pane_routing`).
         self.snapshot_pane_routing();
+        // Whatever changed the tab, its screen, the image or the size came before.
+        self.kick_paste_preview();
         // The long searches in tables come after the rows they may go on in.
         if self.apply_agent_hud_updates() | self.apply_claim_looks() | self.settle_table_searches()
         {
@@ -328,8 +336,9 @@ impl App {
 
         // A `^d`, `:upgrade` or another spyc's request that waited for a tab to
         // start goes on, after the questions above, which are answered first
-        // (`app/detach/start_wait.rs`).
-        if self.settle_start_wait(now_pre, ctx) {
+        // (`app/detach/start_wait.rs`), and so does a `^d` that waited for a
+        // program to read its input (`app/detach/read_wait.rs`).
+        if self.settle_start_wait(now_pre, ctx) | self.settle_read_wait(now_pre, ctx) {
             ctx.draw.mark(3);
         }
 
@@ -401,6 +410,9 @@ impl App {
         // most that window. Armed only while dirty ⇒ idle stays 0 dps. It marks
         // a redraw itself when it flashes a failed save.
         self.settle_autosave(now_pre, ctx);
+        // A folder entered since the last pass (or a write of the list that
+        // landed, `Wake::Visits`): nothing to draw.
+        self.settle_visits();
 
         // An `$EDITOR` (or an agent) writing a member spyc extracted leaves no
         // trace but the file's own stats, so notice it here and record it —

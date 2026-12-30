@@ -17,16 +17,18 @@ use spyc_jar::clean;
 use super::super::state::{Project, ProjectId};
 use super::super::{App, PagerView};
 use super::CLOSED;
-use crate::agent::board_posts::{A_MINUTE, Kind, Post, Whose};
+use crate::agent::board_posts::{A_MINUTE, AN_HOUR, Kind, Post, Whose};
+use crate::agent::board_reads::Reader;
 use crate::mcp_cmd::McpResponse;
 use crate::pane::tabs::strip_exit_suffix;
-use crate::state::boards::{Posting, Write};
+use crate::state::boards::{Posting, Write, not_there, stopped};
+use crate::ui::agent_board::threads::counted;
 use crate::ui::agent_board::{ANSWER_THERE, lead};
 
-/// Why a post from a connection of `caller`'s project is refused, `holder`
+/// Why a post or a read from a connection of `caller`'s project is refused, `holder`
 /// being the project whose tab it names and `ended` whether that tab's program
 /// has. A connection of no project is its tab's.
-fn refusal(
+pub(super) fn refusal(
     caller: Option<ProjectId>,
     holder: Option<ProjectId>,
     ended: bool,
@@ -41,58 +43,121 @@ fn refusal(
     }
 }
 
-/// What post `number` is answered: what to do with nobody there to read it, and
-/// that nobody has allowed what it says. `kept` is whether the board has a file.
-fn answer(number: u64, kind: Kind, kept: bool) -> String {
-    let next = match kind {
-        Kind::Question => {
-            "Nobody can answer on the board: ask in your own tab too. This is no \
-             permission. If no answer comes, go on with what doesn't need one, or end your \
-             turn."
+/// How a post is taken, for its answer.
+struct Taken {
+    kind: Kind,
+    /// Whether the board has a file.
+    kept: bool,
+    /// Whether the project's other agents read the board.
+    shared: bool,
+    /// The numbers of others' posts in its thread that its writer hasn't read.
+    unread: Vec<u64>,
+}
+
+impl Taken {
+    /// What post `number` is answered: who can read it, what to do with nobody
+    /// bound to answer, and that nobody has allowed what it says.
+    fn answer(&self, number: u64) -> String {
+        let readers = if self.shared {
+            "The user and this project's other agents can read it, and nobody is told that it is \
+             there."
+        } else {
+            "The user can read it, and other agents can't."
+        };
+        let next = match self.kind {
+            Kind::Question => {
+                "This is no permission. What only the user can decide, ask in your own tab too. \
+                 Don't wait for an answer here: go on with what doesn't need one, or end your turn."
+            }
+            Kind::Progress | Kind::Result => {
+                "This is no permission: go on only with what you could do before."
+            }
+        };
+        let kept = if self.kept {
+            ""
+        } else {
+            " This board is in spyc's memory only, so the post goes when spyc ends."
+        };
+        format!(
+            "Posted as #{number}. {readers} {next}{kept}{}",
+            self.others()
+        )
+    }
+
+    /// Which posts of the thread its writer hasn't read, if it may.
+    fn others(&self) -> String {
+        const NAMED: usize = 6;
+        if self.unread.is_empty() || !self.shared {
+            return String::new();
         }
-        Kind::Progress | Kind::Result => {
-            "The user may read it later, or not at all, and can't answer it there. \
-             This is no permission: go on only with what you could do before."
-        }
-    };
-    let kept = if kept {
-        ""
-    } else {
-        " This board is in spyc's memory only, so the post goes when spyc ends."
-    };
-    format!("Posted as #{number}. {next}{kept}")
+        let named = self.unread.iter().take(NAMED);
+        let named: Vec<String> = named.map(|n| format!("#{n}")).collect();
+        let more = match self.unread.len().saturating_sub(NAMED) {
+            0 => String::new(),
+            n => format!(" and {n} more"),
+        };
+        format!(
+            " You haven't read {}{more} in this thread.",
+            named.join(", ")
+        )
+    }
+}
+
+/// What is posted, or why it isn't.
+enum Checked {
+    /// This, on the board of the project.
+    New(ProjectId, Box<Post>),
+    /// Its writer has just posted the same, under this number.
+    Again(u64),
 }
 
 impl App {
     /// `post_to_board` from the connection of the agent in `pane_id`, bound to
-    /// `caller`. A refusal is answered here, and what is posted once it is in
-    /// the board's file.
+    /// `caller`, over its connection `conn`, with what it `said`. A refusal is
+    /// answered here, and what is posted once it is in the board's file.
     pub(in crate::app) fn post_to_board(
         &mut self,
         caller: Option<ProjectId>,
         pane_id: &str,
-        kind: Kind,
-        text: String,
+        conn: Option<u64>,
+        said: Post,
         reply: Sender<McpResponse>,
     ) {
         let refused = |why: &str| McpResponse::Error {
             message: format!("post_to_board: nothing was posted: {why}"),
         };
-        let post = match self.post_of(caller, pane_id, kind, text) {
-            Ok(post) => post,
+        let kind = said.kind;
+        let (project, post) = match self.post_of(caller, pane_id, said) {
+            Ok(Checked::New(project, post)) => (project, *post),
+            Ok(Checked::Again(number)) => {
+                let message = format!("Already posted as #{number}, and not a second time.");
+                let _ = reply.send(McpResponse::Ok { message });
+                return;
+            }
             Err(why) => {
                 let _ = reply.send(refused(&why));
                 return;
             }
         };
-        let (project, post) = post;
         let whose = self.board_of(project);
-        let kept = matches!(whose, Whose::Home(_));
+        let reader = Reader {
+            whose: whose.clone(),
+            tab: pane_id.to_owned(),
+            conn,
+        };
+        let posts = &self.state.board_posts;
+        let unread = post.answers.map(|to| posts.unread_in(&reader, to));
+        let taken = Taken {
+            kind,
+            kept: matches!(whose, Whose::Home(_)),
+            shared: self.agents_read(project),
+            unread: unread.unwrap_or_default(),
+        };
         let written = reply.clone();
         let posting = Posting::new(whose, post, move |posted| {
             let _ = written.send(match posted {
                 Ok(number) => McpResponse::Ok {
-                    message: answer(number, kind, kept),
+                    message: taken.answer(number),
                 },
                 Err(why) => refused(&why),
             });
@@ -103,15 +168,16 @@ impl App {
         }
     }
 
-    /// The post `text` of the agent in `pane_id`, less its number and its time,
-    /// and the project whose board it is for; or why it may not post.
+    /// The post in which the agent in `pane_id` `said` so, less its number and
+    /// its time, and the project whose board it is for; or why it may not post.
+    /// The same words again are no second post: an agent that lost the answer to
+    /// its call may repeat it.
     fn post_of(
         &mut self,
         caller: Option<ProjectId>,
         pane_id: &str,
-        kind: Kind,
-        text: String,
-    ) -> Result<(ProjectId, Post), String> {
+        said: Post,
+    ) -> Result<Checked, String> {
         let holder = self.runtime.project_of_pane(pane_id);
         let tab = self.runtime.tab_of_pane(pane_id);
         let ended = tab.is_some_and(|(_, entry)| entry.pane.is_closed());
@@ -125,8 +191,6 @@ impl App {
         // Room for the tab's number in what a name read from the file may have.
         let label = clean::shown(&label.unwrap_or_default(), clean::NAME_AT_MOST - 8);
         let post = Post {
-            kind,
-            text,
             tab: pane_id.to_owned(),
             agent: strip_exit_suffix(&entry.info.shown_label()),
             place: format!("{label}:{number}"),
@@ -134,11 +198,30 @@ impl App {
                 &self.runtime.pickers.boards.places.of(pane_id).branch,
                 clean::NAME_AT_MOST,
             ),
-            ..Post::default()
+            ..said
         };
+        let whose = self.board_of(project);
+        // What was answered so far has landed.
+        self.apply_board_notes();
+        let posts = &self.state.board_posts;
+        if let Some(number) = posts.repeats(&whose, &post) {
+            return Ok(Checked::Again(number));
+        }
+        // A board on disk is looked at as the post is written: another spyc may
+        // have posted what this one answers.
+        if let (Whose::Project(_), Some(to)) = (&whose, post.answers) {
+            if !posts.has(&whose, to) {
+                return Err(not_there(to));
+            }
+            if posts.stopped(&whose, to).is_some() {
+                return Err(stopped(to));
+            }
+        }
         let may = self.state.board_posts.may_post(pane_id, Instant::now());
-        may.map_err(|secs| format!("a tab may post {A_MINUTE} times a minute; wait {secs} s"))?;
-        Ok((project, post))
+        may.map_err(|secs| {
+            format!("a tab may post {A_MINUTE} times a minute and {AN_HOUR} an hour; wait {secs} s")
+        })?;
+        Ok(Checked::New(project, Box::new(post)))
     }
 
     /// `u` on the board: everything the highlighted agent has posted, the
@@ -173,11 +256,7 @@ impl App {
             "what {} ({}) says, newest first \u{2014} q to go back",
             row.agent, row.place
         );
-        let view = page(title, posts);
-        let slot = &mut self.view.project_mut().pager;
-        let board = slot.take().map(Box::new);
-        *slot = Some(view.over(board));
-        self.view.needs_full_repaint = true;
+        self.put_over(page(title, posts));
     }
 }
 
@@ -189,6 +268,13 @@ pub(super) fn page(title: String, posts: Vec<Line<'static>>) -> PagerView {
     // 300 characters fill rows that could pass for other posts.
     view.wrap_mark = Some("> ");
     view
+}
+
+/// The time `at`, in seconds since 1970, by the machine's zone.
+pub(super) fn when(at: i64) -> String {
+    let at = jiff::Timestamp::from_second(at).unwrap_or_default();
+    let at = at.to_zoned_datetime(jiff::tz::TimeZone::system());
+    at.strftime("%Y-%m-%d %H:%M").to_string()
 }
 
 /// A post on a page: when, its kind, and the words as the agent's. On a page of
@@ -204,11 +290,14 @@ pub(super) fn line_of(post: &Post, all: bool) -> Line<'static> {
     } else {
         Default::default()
     };
-    let at = jiff::Timestamp::from_second(post.at).unwrap_or_default();
-    let at = at.to_zoned_datetime(jiff::tz::TimeZone::system());
+    // Before the words, whose end can say anything.
+    let whole = match post.pages() {
+        0 => String::new(),
+        pages => format!("{}  ", counted(pages, "page")),
+    };
     let begun = format!(
-        "{number}{}  {:<8}  {by}{}",
-        at.strftime("%Y-%m-%d %H:%M"),
+        "{number}{}  {:<8}  {whole}{by}{}",
+        when(post.at),
         post.kind.name(),
         lead(asks)
     );

@@ -117,6 +117,73 @@ pub fn with_clipboard_override<R>(bin: &std::path::Path, body: impl FnOnce() -> 
     body()
 }
 
+/// Test-only stand-in for the clipboard's image, or for there being none.
+#[cfg(test)]
+#[derive(Clone)]
+struct ImageStub(Option<ClipboardImage>);
+
+/// What [`read_image`] answers in a test, process-global for the reason
+/// [`PASTE_STUB`] is.
+#[cfg(test)]
+static IMAGE_STUB: std::sync::RwLock<Option<ImageStub>> = std::sync::RwLock::new(None);
+
+/// Serializes [`with_image`]: another test's waits for this one's body to end.
+#[cfg(test)]
+static IMAGE_STUB_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Test-only: run `body` with [`read_image`] returning `image`.
+#[cfg(test)]
+pub fn with_image<R>(image: Option<ClipboardImage>, body: impl FnOnce() -> R) -> R {
+    let set = |to| {
+        *IMAGE_STUB
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = to;
+    };
+    let _g = std::mem::DropGuard::new(
+        IMAGE_STUB_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+        |_lock| set(None),
+    );
+    set(Some(ImageStub(image)));
+    body()
+}
+
+/// What a test has take a copied picture in the clipboard's place.
+#[cfg(test)]
+type ImagePut =
+    std::sync::Arc<dyn Fn(&arboard::ImageData<'static>) -> Result<(), String> + Send + Sync>;
+
+/// Where [`copy_image`] puts a picture in a test, process-global for the reason
+/// [`PASTE_STUB`] is.
+#[cfg(test)]
+static IMAGE_PUT: std::sync::RwLock<Option<ImagePut>> = std::sync::RwLock::new(None);
+
+/// Serializes [`with_image_copies`]: another test's waits for this one's body to end.
+#[cfg(test)]
+static IMAGE_PUT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Test-only: run `body` with each picture that is copied handed to `put`.
+#[cfg(test)]
+pub fn with_image_copies<R>(
+    put: impl Fn(&arboard::ImageData<'static>) -> Result<(), String> + Send + Sync + 'static,
+    body: impl FnOnce() -> R,
+) -> R {
+    let set = |to| {
+        *IMAGE_PUT
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = to;
+    };
+    let _g = std::mem::DropGuard::new(
+        IMAGE_PUT_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+        |_lock| set(None),
+    );
+    set(Some(std::sync::Arc::new(put)));
+    body()
+}
+
 /// Read the system clipboard as text — the middle-click paste source.
 ///
 /// Shell-based for the same reason [`copy`] is (no crate dependency, mirroring
@@ -266,17 +333,35 @@ fn capture(prog: &str, args: &[&str]) -> io::Result<String> {
     }))
 }
 
-/// Copy an image to the system clipboard (the image-pager `y` verb).
+/// Copy an image to the system clipboard (the image-pager `y` verb), in the turn
+/// `copying` gets. It decodes the image, which takes a second or more for a large
+/// photo, so it is for a worker.
 ///
 /// Text (below) stays shell-based, but there's no portable shell helper for
 /// image clipboard, so this uses `arboard`. macOS works cleanly; on Linux the
 /// image is only held while spyc runs (X11/Wayland clipboards don't persist
 /// after the owning process exits without a clipboard manager).
-pub fn copy_image(encoded: &[u8]) -> Result<(), String> {
-    let data = pixels_of(encoded)?;
+pub fn copy_image(encoded: &[u8], copying: &mut Copying) -> io::Result<Copied> {
+    copying.without_a_helper(
+        || pixels_of(encoded).map_err(io::Error::other),
+        |pixels| put_image(pixels).map_err(io::Error::other),
+    )
+}
+
+fn put_image(data: arboard::ImageData<'static>) -> Result<(), String> {
+    #[cfg(test)]
+    {
+        let put = IMAGE_PUT
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        if let Some(put) = put {
+            return put(&data);
+        }
+    }
     arboard::Clipboard::new()
         .and_then(|mut cb| cb.set_image(data))
-        .map_err(|e| format!("clipboard: {e}"))
+        .map_err(|e| e.to_string())
 }
 
 /// The pixels a copy of the image `encoded` puts on the clipboard, which holds
@@ -312,6 +397,16 @@ pub type ClipboardImage = (Vec<u8>, (u32, u32));
 /// the agent running in the pane reads that same clipboard, so spyc sees
 /// exactly what the agent saw.
 pub fn read_image() -> Result<Option<ClipboardImage>, String> {
+    #[cfg(test)]
+    {
+        let stub = IMAGE_STUB
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        if let Some(ImageStub(image)) = stub {
+            return Ok(image);
+        }
+    }
     let img = match arboard::Clipboard::new().and_then(|mut cb| cb.get_image()) {
         Ok(img) => img,
         // Every "nothing usable there" shape — no image, empty clipboard, an

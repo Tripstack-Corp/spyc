@@ -158,6 +158,7 @@ impl App {
 
         if self.leaves_the_hooks_to_its_start(tab_idx)
             || self.refuses_restart_beside_its_jar(tab_idx)
+            || self.has_no_room_to_restart(tab_idx)
         {
             return;
         }

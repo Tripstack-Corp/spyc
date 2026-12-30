@@ -264,6 +264,9 @@ fn name_with_target(path: &Path, md: &fs::Metadata) -> String {
     {
         return format!("{base} -> {}", target.display());
     }
+    if super::not_here::is_away(path, md) {
+        return format!("{base} (not on this Mac)");
+    }
     base
 }
 

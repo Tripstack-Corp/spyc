@@ -211,6 +211,63 @@ fn a_refused_selected_tab_falls_forward_and_new_restore_clears_old_refusals() {
     });
 }
 
+/// A saved tab that wasn't opened keeps its place in the file as the live ones
+/// are put in another order around it, and the next restore brings that order
+/// back.
+#[test]
+fn an_unopened_tab_keeps_its_place_as_the_others_move() {
+    let tmp = short_dir();
+    let state_root = tmp.path().join("state");
+    crate::state::with_state_root(&state_root, || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let command = fake_agent(&dir, "codex").display().to_string();
+        let refused = format!("{command} --future-option");
+        let commands = [command.clone(), refused, command.clone(), command];
+        let original = saved_session(&dir, &commands, 3);
+        let labels = |saved: &crate::state::sessions::Manifest| {
+            let tabs = saved.projects[0].tabs.iter();
+            tabs.map(|t| (t.label.clone(), t.unopened))
+                .collect::<Vec<_>>()
+        };
+        let live = |app: &App| {
+            let tabs = app.runtime.project().pane_tabs.as_ref().unwrap();
+            let shown = tabs.tabs().iter().map(|t| t.info.shown_label());
+            (shown.collect::<Vec<_>>(), tabs.active_index())
+        };
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
+        app.restore_session(&original);
+        app.land_starting_tabs();
+        let restored = ["saved-0", "saved-2", "saved-3"].map(String::from);
+        assert_eq!(live(&app), (restored.to_vec(), 2), "premise");
+        app.dispatch_command("tab-order 1");
+        app.save_session();
+        let mut saved = read_saved(&state_root, original.id);
+        let expected = [
+            ("saved-3", false),
+            ("saved-1", true),
+            ("saved-0", false),
+            ("saved-2", false),
+        ];
+        let expected = expected.map(|(label, unopened)| (label.to_owned(), unopened));
+        assert_eq!(labels(&saved), expected);
+        assert_eq!(saved.projects[0].active_tab, 0);
+
+        end_stand_ins(app, &mut saved.projects[0].tabs);
+        crate::state::sessions::save_session(&saved).unwrap();
+        let mut again = App::test_app_in_jars(dir, &tmp);
+        again.restore_session(&saved);
+        again.land_starting_tabs();
+        let moved = ["saved-3", "saved-0", "saved-2"].map(String::from);
+        assert_eq!(live(&again), (moved.to_vec(), 0));
+        again.dispatch_command("tab-order 3");
+        again.save_session();
+        let saved = read_saved(&state_root, original.id);
+        let now: Vec<_> = labels(&saved).into_iter().map(|(label, _)| label).collect();
+        assert_eq!(now, ["saved-0", "saved-1", "saved-2", "saved-3"]);
+        assert_eq!(saved.projects[0].active_tab, 3);
+    });
+}
+
 #[test]
 fn unopened_tabs_survive_debounced_autosave_without_live_panes() {
     let tmp = short_dir();

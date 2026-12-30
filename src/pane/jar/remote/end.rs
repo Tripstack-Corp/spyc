@@ -3,7 +3,12 @@
 //! Its project may be open again meanwhile (#2764), the tab then asking the
 //! same host for the same jar: from there on only that tab decides.
 
+use std::time::Duration;
+
 use super::{Doubt, FarStart, FarTab, Next, Pace, Reached, Unsettled, Why, ssh};
+
+/// How long a program asked to end there has before it is killed.
+pub(super) const END_GRACE: Duration = Duration::from_millis(250);
 
 /// How many times a closed tab's host is asked again while it can't say.
 const END_TRIES: u32 = 7;

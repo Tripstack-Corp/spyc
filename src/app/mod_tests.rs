@@ -1004,12 +1004,14 @@ mod guard_tests {
             "git_view_session",
             "graveyard_ops",
             "pane_starts",
+            "pane_tabs",
             "capture_starts",
             "file_ops",
             "orphan_jars",
             "proc",
             "run",
             "tasks",
+            "view_state",
             "watch",
             "wiring",
         ];
@@ -1798,7 +1800,7 @@ mod refresh_debounce_tests {
 
 #[cfg(test)]
 mod post_chord_bounce_tests {
-    use super::super::util::{POST_CHORD_BOUNCE_WINDOW, is_post_chord_bounce};
+    use super::super::util::is_post_chord_bounce;
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use std::time::{Duration, Instant};
 
@@ -1807,11 +1809,25 @@ mod post_chord_bounce_tests {
     }
 
     #[test]
-    fn swallows_same_key_bounce_in_window_when_idle() {
-        // `^a-j` just completed; a stray `j` within the window with the
-        // resolver idle is a bounce → swallow.
+    fn swallows_the_held_chord_key_for_as_long_as_it_is_held() {
+        // `^a-j` completed and the `j` is still down: each repeat is the
+        // chord's key, however late.
+        for ago in [Duration::ZERO, Duration::from_secs(9)] {
+            let stamp = Some((Instant::now().checked_sub(ago).unwrap(), KeyCode::Char('j')));
+            let repeat = KeyEvent::new_with_kind(
+                KeyCode::Char('j'),
+                KeyModifiers::NONE,
+                crossterm::event::KeyEventKind::Repeat,
+            );
+            assert!(is_post_chord_bounce(stamp, repeat, false), "{ago:?}");
+        }
+    }
+
+    #[test]
+    fn a_press_right_behind_the_chord_is_no_bounce() {
+        // No held key repeats so soon: it was typed (#2796).
         let stamp = Some((Instant::now(), KeyCode::Char('j')));
-        assert!(is_post_chord_bounce(stamp, press('j'), false));
+        assert!(!is_post_chord_bounce(stamp, press('j'), false));
     }
 
     #[test]
@@ -1834,15 +1850,6 @@ mod post_chord_bounce_tests {
         let stamp = Some((Instant::now(), KeyCode::Char('a')));
         let ctrl_a = KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL);
         assert!(!is_post_chord_bounce(stamp, ctrl_a, false));
-    }
-
-    #[test]
-    fn does_not_swallow_after_window_expires() {
-        let past = Instant::now()
-            .checked_sub(POST_CHORD_BOUNCE_WINDOW + Duration::from_millis(40))
-            .unwrap();
-        let stamp = Some((past, KeyCode::Char('j')));
-        assert!(!is_post_chord_bounce(stamp, press('j'), false));
     }
 
     #[test]
@@ -2397,6 +2404,7 @@ mod git_key_tests {
             display: display.to_string(),
             kind,
             deleted: false,
+            away: false,
             entry_id: None,
         }
     }

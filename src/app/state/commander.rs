@@ -81,6 +81,8 @@ pub struct Commander {
     /// The file a restore put the cursor on, which each rebuild puts it back
     /// on until the column's first git walk lands (`AppState::keep_restored_cursor`).
     pub restored_cursor: Option<RestoredCursor>,
+    /// The folder here it was last in, while it shows one on another host.
+    pub last_local: Option<PathBuf>,
     /// Its folder hasn't been read yet: `listing` only names it.
     pub unread: bool,
     /// Its folder was read before the watcher listened there, and hasn't been
@@ -91,7 +93,7 @@ pub struct Commander {
     pub heard: bool,
     /// How many listings it has been given.
     pub installs: u64,
-    /// The folder this column is on its way to (#60).
+    /// The folder this column is on its way to (#60), or the file (#2837).
     pub(in crate::app) opening: Option<super::folder::Opening>,
 }
 
@@ -105,6 +107,12 @@ pub struct RestoredCursor {
 }
 
 impl Commander {
+    /// Whether the column is on its way to another folder. A file that opens
+    /// leaves it in this one.
+    pub(in crate::app) fn is_leaving(&self) -> bool {
+        (self.opening.as_ref()).is_some_and(|opening| !opening.is_file())
+    }
+
     /// The file-ignore toggles a column starts with under `config`.
     pub fn masks_for(config: &Config) -> IgnoreMasks {
         let mut masks = IgnoreMasks::default();
@@ -151,6 +159,7 @@ impl Commander {
             harpoon_filter_set: std::collections::HashSet::new(),
             pending_ghosts: std::collections::HashSet::new(),
             restored_cursor: None,
+            last_local: None,
             unread: false,
             unwatched: false,
             heard: false,

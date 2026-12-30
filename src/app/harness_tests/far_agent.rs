@@ -457,6 +457,12 @@ fn a_far_agent_reads_what_the_map_gives_alone() {
         assert_eq!(hits[0]["path"], "a.rs", "{hits}");
         let hits = far.call("search_content", json!({ "pattern": "needle" }));
         assert_eq!(hits.as_array().map(Vec::len), Some(1), "{hits}");
+        let file = far.base.join("app/src/a.rs");
+        let away = crate::fs::not_here::stand_in::NotHere::of(&file);
+        let hits = far.call("search_content", json!({ "pattern": "needle" }));
+        let passed = json!([{ "not_on_this_mac": { "files": 1, "folders": 0 } }]);
+        assert_eq!(hits, passed, "it isn't downloaded");
+        drop(away);
 
         let here = far.base.join("app/src/a.rs").display().to_string();
         for path in [

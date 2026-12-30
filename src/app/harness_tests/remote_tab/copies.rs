@@ -6,6 +6,38 @@ use crate::pane::jar::start_mark::AskedMarks;
 use crate::state::sessions::Judged;
 use std::collections::HashSet;
 
+/// #2834: a jar on another host is sent fewer snapshots once its tab knows that
+/// its log keeps enough: at once for one it started, and soon after for one it
+/// took back, which may be an older spyc's.
+#[test]
+fn a_remote_tab_knows_what_its_jars_log_keeps() {
+    let Some(scene) = Scene::new("rt-log") else {
+        return;
+    };
+    scene.run(|scene| {
+        let keeps = |app: &mut App| {
+            let sink = tabs(app).active().host.snapshot_sink();
+            sink.expect("a tab in a jar").log_keeps()
+        };
+        let mut app = scene.app();
+        scene.tab(&mut app);
+        assert_eq!(keeps(&mut app), 6 << 20, "a jar just started");
+        let (manifest, _) = saved(&mut app);
+        crate::remote::ssh::hosts().end(scene.name);
+        tabs(&mut app).active().host.sever_jar();
+        std::mem::forget(app);
+
+        let mut app = scene.app();
+        app.restore_session(&manifest);
+        land(&mut app);
+        eventually("the jar taken back to say what its log keeps", || {
+            keeps(&mut app) == 6 << 20
+        });
+        app.close_active_tab_now();
+        app.see_closes_out("test");
+    });
+}
+
 /// The copy starts nothing by itself and its save names no jar there, so a
 /// later restore of that takes nothing back. `^a R` starts another on that
 /// host, with no look on this machine for the original's, which its own

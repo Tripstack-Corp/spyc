@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use super::*;
 use crate::pane::jar::test_dir::TestDir;
+use crate::state::sessions::{SavedProgramState, SavedRemote};
 
 const SOCKET: &str = "/run/user/1000/spyc/jars/9e107d9d372bb682.sock";
 
@@ -26,6 +27,15 @@ fn a_dropped_links_words_lead_to_the_program_itself() {
     let said = back::dropped("build");
     assert!(said.contains("by itself once build answers"), "{said}");
     assert!(!said.contains("spyc -r"), "{said}");
+}
+
+/// A command that the host ended may do another time, as a lost connection may.
+#[test]
+fn a_command_the_host_ended_is_tried_again() {
+    let step = "looking";
+    let said = String::new();
+    assert!(back::passing(&Failure::Ended { step, said }));
+    assert!(!back::passing(&Failure::Other("no".into())));
 }
 
 impl FarTab {
@@ -100,6 +110,26 @@ fn a_remote_tab_saves_its_host_always_and_its_jar_while_it_may_run() {
     assert_eq!(gone.host, "buildbox", "the host went with the jar");
     assert_eq!((gone.socket.as_str(), gone.instance.as_str()), ("", ""));
     assert!(saved.is_whole() && gone.is_whole());
+}
+
+/// A save of a tab whose program was seen to end names the jar that ran it, gone
+/// or not. Where that was never heard, the save goes on saying that it runs.
+#[test]
+fn a_remote_tab_seen_to_end_saves_that_it_ran() {
+    let tab = named();
+    let dir = TestDir::new("rte");
+    tab.forget_far_jar(&place(dir.path()));
+    let (state, ended) = tab.saved_ended();
+    assert_eq!(state, SavedProgramState::Ended);
+    assert_eq!(ended.socket, SOCKET);
+    assert_eq!(ended.instance, named().saved().instance);
+    assert!(ended.is_whole() && !ended.instance.is_empty(), "{ended:?}");
+    let (state, unheard) = FarTab::new("tab", "buildbox", None).saved_ended();
+    assert_eq!(state, SavedProgramState::Running);
+    assert_eq!(
+        (unheard.socket.as_str(), unheard.instance.as_str()),
+        ("", "")
+    );
 }
 
 /// What a tab may run on its host is ended by one pane of it: the next, once

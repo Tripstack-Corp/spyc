@@ -413,12 +413,13 @@ impl App {
         let in_view = self.in_view_tab();
         let mut used = 0usize;
         let mut active_shown = false;
-        for (i, entry) in tabs.tabs().iter().enumerate() {
+        let fitted = tabs.tabs().iter().enumerate().zip(tab_layout);
+        for ((i, entry), cell) in fitted.filter(|(_, cell)| cell.width > 0) {
             let is_active = i == tabs.active_index();
             let seen = in_view == Some(i);
             let sep = "─";
             let production = self.is_on_production(entry);
-            let mark = if tab_layout.get(i).is_some_and(|c| c.marked) {
+            let mark = if cell.marked {
                 super::super::mouse::tab_hit::PRODUCTION
             } else {
                 ""
@@ -466,8 +467,8 @@ impl App {
             // hit-test lays the bar out from that same list, and any drift
             // between the two puts clicks on the wrong tab. See the module
             // doc on `mouse::tab_hit`.
-            let label_text = tab_layout.get(i).map_or_default(|c| c.label_text.clone());
-            let tab_len = tab_layout.get(i).map_or(0, |c| c.width) as usize;
+            let label_text = cell.label_text;
+            let tab_len = usize::from(cell.width);
             if used + tab_len > bar_width as usize {
                 break;
             }
@@ -599,7 +600,7 @@ impl App {
 
     /// Status-bar header: the left (path / view name) and right
     /// (status tags) halves of the top line, per current view.
-    pub(super) fn header_parts(&self) -> (String, status_flags::Suffix) {
+    pub(in crate::app) fn header_parts(&self) -> (String, status_flags::Suffix) {
         self.header_parts_with(true, true)
     }
 
@@ -686,6 +687,17 @@ impl App {
                 };
                 format!("{}{ro}{pending}", mount.format().label())
             });
+        // Nor does a host's name say that nothing can be changed there.
+        let far_tag = || {
+            let (host, _) = crate::remote::far_path::split(&col.listing.dir)?;
+            let mark = if self.is_production(host) {
+                "PRODUCTION host, "
+            } else {
+                ""
+            };
+            Some(format!("{mark}read only"))
+        };
+        let archive_tag = archive_tag.or_else(far_tag);
         let claimed = self.claimed_field().filter(|_| claimed);
         let ignore = &self.state.active_project().config.ignore_masks;
         let mask = |on, group| status_flags::MaskFlag {
@@ -834,6 +846,7 @@ impl App {
                     picked: c.view == View::Dir && c.picks.contains(&rd.path),
                     taken: self.state.inventory.contains(&rd.path),
                     deleted: rd.deleted,
+                    away: rd.away,
                     git_status,
                     pending_delete,
                 }

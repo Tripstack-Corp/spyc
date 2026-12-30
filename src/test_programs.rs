@@ -114,6 +114,24 @@ pub fn echoes_lines_quietly() -> String {
     capped(&format!("stty -echo; {ECHO_LOOP}"))
 }
 
+/// Says `ready`, then prints as many `x` as each line it reads says and
+/// nothing else, the terminal not echoing what's typed.
+pub fn prints_as_many_as_asked() -> String {
+    capped(
+        "stty -echo; echo ready || exit 1; while read n; do head -c $n /dev/zero | tr '\\0' x || exit 1; done",
+    )
+}
+
+/// Says `ready`, then prints `file` for each line it reads and `end-LINE`
+/// after it, the line first added to `began`; the terminal echoes nothing.
+pub fn prints_a_file_for_each_line(file: &Path, began: &Path) -> String {
+    capped(&format!(
+        "stty -echo; echo ready || exit 1; while read n; do echo $n >> {} || exit 1; cat {} || exit 1; echo end-$n || exit 1; done",
+        began.display(),
+        file.display()
+    ))
+}
+
 /// [`echoes_lines`], a line `flood` printing 2 MB of `y` lines first.
 pub fn echoes_lines_flooding_on_request() -> String {
     capped(
@@ -199,6 +217,17 @@ pub fn counts_to(n: u32) -> String {
     ))
 }
 
+/// Goes to `dir`, writes `STARTED` there, waits for the file `GO` until the
+/// cap and writes `ENDED`: a command that a Lua script waits for (#2808). No
+/// terminal: `os.execute` runs it.
+pub fn waits_for_go_in(dir: &Path) -> String {
+    format!(
+        "cd '{}'; : > STARTED; n=0; while [ ! -e GO ] && [ $n -lt {looks} ]; do n=$((n+1)); sleep 0.05; done; : > ENDED",
+        dir.display(),
+        looks = looks(20)
+    )
+}
+
 /// Prints the date each second, by counting to the cap.
 pub fn shows_the_date() -> String {
     let looks = looks(1);
@@ -255,6 +284,16 @@ pub fn waits_then_prints_and_copies_to(go: &Path, n: u64, out: &Path) -> String 
         "stty raw -echo; echo READY || exit 1; {}; yes aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa | head -c {n}; exec cat > '{}'",
         held_until(go),
         out.display()
+    ))
+}
+
+/// Notes its pid and directory in `starts` (a line each start), prints
+/// `reads-later`, reads nothing until `go` exists, and copies what it is sent
+/// to `out`, the terminal raw and silent.
+pub fn notes_its_start_and_reads_once_let(starts: &Path, go: &Path, out: &Path) -> String {
+    let (held, starts, out) = (held_until(go), starts.display(), out.display());
+    capped(&format!(
+        "stty raw -echo; echo $$ $(pwd -P) >> '{starts}' || exit 1; printf reads-later || exit 1; {held}; exec cat > '{out}'"
     ))
 }
 
@@ -743,6 +782,11 @@ pub fn catalog(dir: &Path) -> Vec<Program> {
     let mut all = vec![
         term("echoes_lines", echoes_lines()),
         term("echoes_lines_quietly", echoes_lines_quietly()),
+        term("prints_as_many_as_asked", prints_as_many_as_asked()),
+        term(
+            "prints_a_file_for_each_line",
+            prints_a_file_for_each_line(&file, &dir.join("began")),
+        ),
         term(
             "echoes_lines_flooding_on_request",
             echoes_lines_flooding_on_request(),
@@ -760,6 +804,7 @@ pub fn catalog(dir: &Path) -> Vec<Program> {
         term("notes_each_size_in", notes_each_size_in(&file)),
         term("draws_only_at_a_new_size", draws_only_at_a_new_size(dir)),
         term("counts_to", counts_to(3000)),
+        term("waits_for_go_in", waits_for_go_in(dir)),
         term("shows_the_date", shows_the_date()),
         term("counts_flat_out", counts_flat_out()),
         term("counts_and_echoes", counts_and_echoes()),
@@ -831,7 +876,9 @@ fn waiting_for_go(dir: &Path) -> Vec<Program> {
     let go = dir.join("go");
     let copies = waits_then_prints_and_copies_to(&go, 1000, &dir.join("file"));
     let asks = asks_once_let_and_copies_to(&go, "asks", &dir.join("file"));
+    let reads = notes_its_start_and_reads_once_let(&dir.join("starts"), &go, &dir.join("file"));
     vec![
+        term("notes_its_start_and_reads_once_let", reads),
         term("marks_then_waits_for", marks_then_waits_for(&go)),
         term("runs_once_written", runs_once_written(&go)),
         term("waits_then_prints_and_copies_to", copies),

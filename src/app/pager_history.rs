@@ -79,7 +79,9 @@ struct Held {
 }
 
 impl Closed {
-    const fn new(view: PagerView) -> Self {
+    const fn new(mut view: PagerView) -> Self {
+        // Its stream is another view's from here on.
+        view.diff_kept = view.has_diff();
         Self { view, held: None }
     }
 
@@ -179,7 +181,8 @@ impl App {
     /// Keep the closed views within their limit. What they let go of is dropped
     /// off the loop, as each line is an allocation or two of its own.
     pub(super) fn settle_closed_views(&mut self) {
-        let gone = self.view.let_closed_views_go();
+        let mut gone = self.view.let_closed_views_go();
+        gone.append(&mut self.view.texts_let_go);
         if !gone.is_empty() {
             // Refused a thread, it drops them here.
             let thread = crate::threads::refusable(std::thread::Builder::new());

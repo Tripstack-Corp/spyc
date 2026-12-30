@@ -31,6 +31,8 @@ const JARS_OFF_DOES_NOTHING: &str =
 
 mod agent_hud;
 pub use agent_hud::{AgentHudKnown, AgentHudMode, AgentHudResets, HUD_STALE_AFTER_SECS};
+mod board;
+pub use board::BoardConfig;
 mod delete;
 pub use delete::DeleteConfig;
 mod pager;
@@ -72,6 +74,9 @@ pub struct Config {
 
     /// Delete-action behaviour knobs.
     pub delete: DeleteConfig,
+
+    /// Whether agents read each other's posts (`[board]`).
+    pub board: BoardConfig,
 
     /// Archive-mount knobs (`[archive]`).
     pub archive: ArchiveConfig,
@@ -285,7 +290,7 @@ pub struct PaneConfig {
     /// True lets a codex pane join the shared server anyway.
     pub codex_daemon: bool,
     /// When true, spyc reads the system clipboard as you paste an image into an
-    /// agent pane, so `^a g` can show it before you send. The capture only ever
+    /// agent pane, so a small preview and `^a g` can show it before you send. The capture only ever
     /// runs on an agent that declares a paste key, and nothing is written to
     /// disk. Set false to keep spyc's hands off the clipboard entirely.
     /// Default true.
@@ -893,6 +898,7 @@ struct FileConfig {
     markdown: FileMarkdown,
     diff: FileDiff,
     delete: delete::FileDelete,
+    board: board::FileBoard,
     archive: FileArchive,
     notify: FileNotify,
     clipboard: FileClipboard,

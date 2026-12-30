@@ -52,6 +52,9 @@ To move a project, drag its label along the status bar, as `:order` does. The
 press goes to that project, and the other labels make room as you drag. Let go
 where you want it. Drag it back to undo. You can't drag the count.
 
+To move a tab, drag its label along the divider in the same way, as
+[`:tab-order`](pane.md#put-the-tabs-in-order) does. It stays in its project.
+
 ## Scroll
 
 Over a file list the wheel moves the cursor, and over a pager it scrolls the
@@ -84,14 +87,16 @@ Drag to select, and let go to copy.
   press. See [Selecting text](../config/mouse.md#selecting-text) for what your
   terminal must allow.
 - **In the file list,** you copy the names of the rows. Hold **Ctrl** when you
-  press to copy absolute paths. A click on one row copies its name. A drag never
-  changes your picks.
+  press to copy absolute paths. A click only moves the cursor: if you let go on
+  the row where you pressed, spyc copies nothing. To copy the path of one file,
+  press `yf`. A drag never changes your picks.
 - **On a line of spyc's own,** you copy the part you drag over, such as a branch
   name. This works on the status bar, the divider, the prompt row, the activity
   monitor and the agent strip. Start on text that a click does nothing with. A
-  drag from a tab's label or a folder in the path does what a click there does,
-  and one from a project moves the project. A click copies nothing, and a message
-  stays up after you copy part of it.
+  drag from a folder in the path does what a click there does, and one from a
+  project or a tab's label moves the project or the tab. A click copies nothing,
+  and a message stays up after you copy part of it. The mark goes when another
+  folder opens.
 - **In a pager,** you copy the text alone, never the line numbers, times, marks
   or border. If you let go over the line numbers, the selection goes to the
   start of that row. The title says how many lines you copied. In a Markdown
@@ -131,7 +136,7 @@ right-click them.
   it. You can restart, suspend, fork, rename or close the tab, zoom, scroll back
   and more.
 - **A pane tab's label:** goes to that tab and opens its menu. On a tab that a
-  restore left unstarted, the menu has `:start-held`. It starts all
+  restore left unstarted or ended, the menu has `:start-held`. It starts all
   such tabs in the project, once you press `y`.
 - **The pane divider,** past the last tab or on the directory: the `pane tabs`
   menu. You can open a new tab, go to the next or previous one, zoom, grow and

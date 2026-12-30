@@ -145,13 +145,13 @@ impl App {
             .right_pager
             .as_ref()
             .and_then(|v| v.source_path.clone());
-        let dir = self.state.active_project().left.listing.dir.clone();
+        let dir = self.state.active_project().left.local_dir().to_path_buf();
         let dir_right = self
             .state
             .active_project()
             .right
             .as_ref()
-            .map(|c| c.listing.dir.clone());
+            .map(|c| c.local_dir().to_path_buf());
         let unchanged = ctx.watched_listing.as_ref() == Some(&dir)
             && ctx.watched_preview == preview
             && ctx.watched_listing_right == dir_right;
@@ -229,9 +229,11 @@ impl App {
     }
 
     /// `^L`: draw the whole screen afresh, and look again for files and git
-    /// changes the watcher may have missed.
+    /// changes the watcher may have missed. Nothing tells spyc that its terminal
+    /// was reset, so what images it holds is taken for lost.
     pub(super) fn redraw(&mut self) {
         self.view.needs_full_repaint = true;
+        crate::terminal::held_images::may_be_lost();
         self.reread_columns();
         self.state.walk_all();
     }

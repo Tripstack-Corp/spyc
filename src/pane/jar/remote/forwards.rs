@@ -2,13 +2,34 @@
 //! outermost of the socket directories, beside `jars/`, so a sweep of this
 //! machine's jars reads none of them.
 
-use std::io;
 use std::path::{Path, PathBuf};
 
-use anyhow::Context as _;
-
+use super::Reached;
 use crate::pane::jar::{Place, place, take};
-use crate::remote::{Ready, Target};
+use crate::remote::{ForwardRequest, ForwardSpec, Ready, Target};
+
+impl Reached<'_> {
+    /// Where the forward to the jar at `socket` there listens here.
+    pub(super) fn forward_of(&self, socket: &str) -> anyhow::Result<PathBuf> {
+        ready(&self.start.place, &self.start.tab.host, socket)
+    }
+
+    /// Have the master forward `local` here to `socket` there; one it
+    /// forwards already stays, unless what it listens on here has been tidied
+    /// away, as macOS does in `$TMPDIR` after three days.
+    pub(super) fn forward(&self, local: &Path, socket: &str) -> Result<(), String> {
+        let spec = spec(local, socket)?;
+        let ask = |request| {
+            (self.link.ask_forward(request, ForwardSpec::Local(&spec))).map_err(|e| e.to_string())
+        };
+        ask(ForwardRequest::Forward)?;
+        if local.symlink_metadata().is_err() {
+            ask(ForwardRequest::Cancel)?;
+            ask(ForwardRequest::Forward)?;
+        }
+        Ok(())
+    }
+}
 
 /// The directory of the forwards, for a place whose socket directories are
 /// `dirs`.
@@ -38,17 +59,17 @@ pub(super) fn listens_in(dirs: &[PathBuf], host: &str, socket: &str) -> PathBuf 
     place::socket_in(&dir(dirs), &format!("{host}\0{socket}\0{spyc}"))
 }
 
+/// [`dir`], and what it is in, made this user's alone; why not, when it can't be.
+pub(super) fn made(dirs: &[PathBuf]) -> anyhow::Result<PathBuf> {
+    place::prepare_dirs(dirs)?;
+    let dir = dir(dirs);
+    place::prepare_dirs(std::slice::from_ref(&dir))?;
+    Ok(dir)
+}
+
 /// [`listens`], its directory made this user's alone; why not, when it can't be.
 pub(super) fn ready(place: &Place, host: &str, socket: &str) -> anyhow::Result<PathBuf> {
-    use std::os::unix::fs::DirBuilderExt;
-    place.prepare()?;
-    let dir = dir(&place.dirs);
-    match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
-        Ok(()) => {}
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-        Err(e) => return Err(e).with_context(|| format!("create {}", dir.display())),
-    }
-    place::private_dir(&dir)?;
+    made(&place.dirs)?;
     let forward = listens(place, host, socket);
     if let Some(long) = place::too_long(&forward) {
         anyhow::bail!("no forward to {host}: {long}");

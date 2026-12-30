@@ -1,7 +1,7 @@
 //! A released spyc whose config has `[pane] jars = false`, which 3.0 obeyed
 //! and this build doesn't (#1612): its tabs run in no jar. An upgrade to this
-//! build never ends one unsaid, and its session comes back here in jars, each
-//! program started once. The released spyc is `SPYC_OLD_BIN`; a release that
+//! build never ends one unsaid, and its session comes back here in jars, no
+//! program started unasked. The released spyc is `SPYC_OLD_BIN`; a release that
 //! obeys the line no more says so, and with none named there is nothing to
 //! ask.
 
@@ -91,8 +91,9 @@ impl Before {
 }
 
 /// `:upgrade` to this build is refused, naming the tab, and its program runs
-/// on. Quit, the session comes back here: its program starts once more, in a
-/// jar.
+/// on. Quit, the session comes back here: the quit's save doesn't say that it
+/// ended the program, a command, so its tab is ended (#2788), and `^a R` starts it
+/// once more, in a jar.
 #[test]
 fn an_upgrade_ends_no_tab_without_a_jar_and_the_session_comes_back_in_jars() {
     let Some(mut before) = with_jars_off("printf ready-mark; exec cat") else {
@@ -118,9 +119,13 @@ fn an_upgrade_ends_no_tab_without_a_jar_and_the_session_comes_back_in_jars() {
         gone = gone || before.spyc.exited();
         gone && !alive(program)
     });
-    let back = before.restored("the tab's program starts again", |_, dirs| {
-        dirs.started().len() > 1
+    let back = before.restored("the tab ended, or its program started", |back, dirs| {
+        back.shows("[exit unknown]") || dirs.started().len() > 1
     });
+    assert_eq!(before.dirs.started().len(), 1, "it was run again unasked");
+    back.type_keys(b"\x01R");
+    back.eventually("^a R starts it", || before.dirs.started().len() > 1);
+    before.left.0.extend(before.dirs.started());
     back.eventually("its tab is in a jar", || before.dirs.jars().len() == 1);
     assert_eq!(before.dirs.started().len(), 2, "it started twice");
     back.crash();

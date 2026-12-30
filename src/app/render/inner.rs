@@ -207,6 +207,7 @@ impl App {
                     rect,
                 );
                 self.view.part_ground(frame.buffer_mut(), rect);
+                self.render_paste_preview(frame);
                 // Keep the host terminal cursor hidden on this reading surface.
                 // PaneWidget still paints a main-screen block from the held grid;
                 // live cursor placement resumes on release.
@@ -230,6 +231,7 @@ impl App {
             // Quick Select labels paint *over* the live pane widget so the user
             // keeps the output as context, whatever is drawn above the pane.
             self.render_quick_select_overlay(frame, rect);
+            self.render_paste_preview(frame);
         }
     }
 
@@ -270,7 +272,9 @@ impl App {
         let arming = self.state.resolver.pending_display();
         arming
             .or_else(|| self.folder_notice())
+            .or_else(|| self.image_notice())
             .or_else(|| self.replacing_notice())
+            .or_else(|| self.mount_notice())
             .map(PromptRow::Waiting)
     }
 
@@ -449,6 +453,7 @@ impl App {
             || self.state.flash.is_some()
             || self.state.resolver.pending_display().is_some()
             || self.folder_notice().is_some()
+            || self.image_notice().is_some()
             || self.start_wait_notice().is_some();
         if self.state.active_project().pane.zoom == state::ZoomTarget::BottomPane
             && prompt_row_occupied
@@ -502,6 +507,7 @@ impl App {
         } else {
             self.record_status_bar_tasks(rect, line.suffix_at, claimed);
         }
+        self.name_other_host(&mut line, frame.area(), layout);
         *self.view.status_row.borrow_mut() = Some(crate::app::mouse::StatusRow {
             y: rect.y,
             x: rect.x,

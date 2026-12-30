@@ -6,6 +6,7 @@ mod on_a_disk;
 
 use super::freedesktop::Trash;
 use super::{freedesktop, rules};
+use crate::fs::atomic::fail_a_sync_after;
 use crate::fs::ops;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, Permissions};
@@ -317,6 +318,28 @@ fn a_copy_over_that_fails_leaves_all_where_it_was() {
     assert_eq!(place.read("from/a"), "alpha");
     assert_eq!(place.read("from/shut"), "beta");
     assert!(!place.at("to").exists());
+}
+
+/// The trash may be on another disk than what goes there, and the graveyard's copy goes
+/// once this is an `Ok` (#2749). The copy stays too: it may be all there.
+#[test]
+fn a_copy_over_that_cannot_be_flushed_keeps_its_source() {
+    let mut failures = 0;
+    for n in 0.. {
+        let place = Place::new();
+        place.file("from/sub/a", "alpha");
+        fail_a_sync_after(Some(n));
+        let moved = ops::copy_over(&place.at("from"), &place.at("to"));
+        if fail_a_sync_after(None).is_some() {
+            moved.unwrap();
+            break;
+        }
+        failures += 1;
+        assert!(moved.is_err(), "{n}");
+        assert_eq!(place.read("from/sub/a"), "alpha");
+        assert_eq!(place.read("to/sub/a"), "alpha");
+    }
+    assert!(failures > 0, "nothing was flushed");
 }
 
 // ── macOS ────────────────────────────────────────────────────

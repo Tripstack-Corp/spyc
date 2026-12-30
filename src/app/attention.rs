@@ -275,7 +275,8 @@ impl App {
             .attention_last
             .as_ref()
             .filter(|(last, _)| last == pane)
-            .map(|(_, key)| *key)
+            // Its place is where the tab is by now.
+            .map(|&(_, (calm, untimed, since, ..))| (calm, untimed, since, project, tab))
     }
 
     /// Every agent waiting on the user, in every project ([`needs_user`]). An

@@ -346,13 +346,23 @@ pub enum McpCommand {
         claude_credential: Option<crate::agent::claude_credential::Credential>,
         hook_event: Option<crate::agent::status_hook::StatusHookEvent>,
     },
-    /// `post_to_board` (#817): a line for the user's agent board from the agent
+    /// `post_to_board` (#817): a post for the project's board from the agent
     /// in the tab `pane_id`, the connection's own and never one the call named.
-    /// `text` is cleaned already (`board_posts::line`).
+    /// `text` and `body`, empty without one, are cleaned already
+    /// (`board_posts::line` and `body`). `answers` is a post's number, which may
+    /// be on no board.
     PostToBoard {
         pane_id: String,
         kind: crate::agent::board_posts::Kind,
         text: String,
+        body: String,
+        answers: Option<u64>,
+    },
+    /// `read_board` (#817): what the agent in the tab `pane_id`, the connection's
+    /// own as for a post, wants of its project's board.
+    ReadBoard {
+        pane_id: String,
+        asked: crate::agent::board_reads::Asked,
     },
     /// Merge/scope coordination (`docs/archive/AGENT_AWARENESS_PLAN.md`): declare
     /// the scope this agent is about to touch. Same targeting priority as
@@ -571,7 +581,7 @@ impl McpCommand {
     /// overlay's counts: it reads the session, or tells of a tool call or a
     /// wait's end. A
     /// post for the agent board is one, as a board in view asks for its own
-    /// frame (`App::settle_agent_board`).
+    /// frame (`App::settle_agent_board`), and so is a read of it.
     /// `GetPaneInfo` isn't one: its worker may last until spyc shows it cooks.
     pub const fn only_reads(&self) -> bool {
         matches!(
@@ -580,6 +590,7 @@ impl McpCommand {
                 | Self::CallerContext { .. }
                 | Self::ListScopes
                 | Self::PostToBoard { .. }
+                | Self::ReadBoard { .. }
                 | Self::WaitEnded { .. }
                 | Self::HoldsJars { .. }
                 | Self::Far {

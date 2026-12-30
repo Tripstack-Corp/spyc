@@ -521,6 +521,17 @@ impl OldJar {
 
     /// [`Self::start_with`], from `binary`, a released jar's or not.
     fn start_from(binary: PathBuf, released: bool, extra: &[&str], program: &str) -> Self {
+        Self::start_lingering(binary, released, extra, program, None)
+    }
+
+    /// [`Self::start_from`], its exit kept for `exit_linger`.
+    fn start_lingering(
+        binary: PathBuf,
+        released: bool,
+        extra: &[&str],
+        program: &str,
+        exit_linger: Option<Duration>,
+    ) -> Self {
         // Under `/tmp`, because macOS caps a socket's path at about 104 bytes,
         // and `0700`, as a jar requires.
         let dir = tempfile::Builder::new()
@@ -536,7 +547,7 @@ impl OldJar {
             rows: 24,
             cols: 80,
             hold: Some(WAIT),
-            exit_linger: None,
+            exit_linger,
             argv: ["/bin/sh", "-c", program].map(String::from).to_vec(),
         };
         // A file, not a pipe: on macOS a pipe's ends become close-on-exec

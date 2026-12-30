@@ -19,17 +19,23 @@ use super::{ActivateIntent, App, Effect, EntryKind, View};
 
 mod answers;
 mod far;
+mod far_folder;
 mod gone;
 mod opening;
 mod project;
 mod reads;
 mod relist;
 mod second;
+mod visits;
 pub(super) use answers::{Asked, FolderAnswer};
 pub(super) use far::{FarFile, FarPlace, FarSeek, FarWant, Sought};
+pub(super) use far_folder::{FarOpen, FarOpened};
 pub(super) use reads::ReadOut;
 pub(super) use relist::{Relist, Reread};
-pub(super) use second::{BeforeB, DraftSplit, OpenB, SavedB, USERS_B, draft_split};
+pub(super) use second::{
+    BeforeB, ClosedList, DraftSplit, OpenB, SavedB, USERS_B, WhoseB, draft_split,
+};
+pub(super) use visits::VisitWrites;
 
 /// The directories a path printed in the pane resolves against, best first:
 /// the pane's cwd, then its worktree root, since a tool run from a
@@ -106,8 +112,8 @@ impl App {
         let col = self.state.cur();
         Bases {
             pane_cwd,
-            column_dir: col.listing.dir.clone(),
-            column_shows: !col.unread,
+            column_dir: col.local_dir().to_path_buf(),
+            column_shows: !col.unread && !col.is_far(),
             column_root: col.git_cache.current_repo_root.clone(),
             home: self.state.active_project().home.clone(),
         }
@@ -120,7 +126,7 @@ impl App {
             return;
         }
         let tab_cwd = self.runtime.project().pane_tabs.as_ref().map_or_else(
-            || self.state.cur().listing.dir.clone(),
+            || self.state.cur().local_dir().to_path_buf(),
             |t| t.active_info().cwd.clone(),
         );
         let path = crate::paths::expand_tilde(raw);
@@ -190,6 +196,12 @@ impl App {
                 None if is_dir => Vec::new(),
                 None => self.activate_file(&path, intent),
             };
+        }
+
+        // A folder on another host answers for its links itself.
+        if self.is_far(self.state.focused_side()) && kind != EntryKind::Dir {
+            let op = self.ask_for_folder(Self::far_entry(path));
+            return op.map(Effect::FileOp).into_iter().collect();
         }
 
         // Symlinks are classified by lstat (`DirEntry::metadata`),
@@ -267,14 +279,8 @@ impl App {
             ActivateIntent::Display => {
                 // An image goes to the full-screen overlay instead of the pager
                 // — a hex dump of a PNG answers nothing the picture doesn't.
-                if let Some(effect) = self.plan_image_open(path) {
-                    return vec![effect];
-                }
-                // Regular file → built + installed inline; a special file (a
-                // device under the cursor in `/dev`) → read off-thread via the
-                // returned `OpenSpecialFile` effect, so a blocking read can't
-                // freeze the input thread.
-                self.plan_pager_open(path, None, PagerDest::Overlay { scroll: None })
+                let seek = self.file_seek(path, None).or_picture();
+                self.open_file(path, seek, PagerDest::Overlay { scroll: None }, None)
                     .map(Effect::FileOp)
                     .into_iter()
                     .collect()
@@ -296,9 +302,7 @@ impl App {
 mod tests {
     use super::*;
 
-    /// gF on a real file routes through `build_pager_view_for_file` (the
-    /// bounded, syntax/markdown-aware open path) instead of the old unbounded
-    /// `read_to_string`, and lands the pager at the referenced line.
+    /// gF on a real file opens it at the referenced line.
     #[test]
     fn gf_opens_regular_file_at_referenced_line() {
         let tmp = tempfile::tempdir().unwrap();
@@ -460,36 +464,32 @@ mod tests {
         });
     }
 
-    /// gF (and Enter / `D`, via the shared `plan_pager_open`) must never read a
-    /// non-regular file on the input thread — a char device / FIFO can block or
-    /// stream forever (the reported Enter-on-/dev/stderr lockup, and the exotic
-    /// blocking-read device behind it). The open is *diverted off-thread*: the
-    /// planner returns an `OpenSpecialFile` op (run on the file-op worker)
-    /// instead of building inline, and nothing is paged synchronously. The
-    /// refusal/sample of the file itself is covered by the `file_ops` worker +
-    /// drain tests. A unix socket is a portable non-regular stand-in.
+    /// What the pane names may be a device, which can block or stream for ever,
+    /// so the loop only asks for it. A socket stands in for one: it is refused.
     #[cfg(unix)]
     #[test]
     fn gf_diverts_non_regular_file_off_the_input_thread() {
         let tmp = tempfile::tempdir().unwrap();
         crate::state::with_state_root(tmp.path(), || {
-            let dir = tmp.path().to_path_buf();
+            // A file under the state root is opened as a member, and refused so.
+            let work = tempfile::tempdir().unwrap();
+            let dir = work.path().to_path_buf();
             let sock = dir.join("s.sock");
             let _listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
             let mut app = App::test_app(dir);
 
-            let op = app.plan_pager_open(&sock, None, PagerDest::Overlay { scroll: None });
-            assert!(
-                matches!(
-                    op,
-                    Some(crate::app::file_ops::FileOp::OpenSpecialFile { .. })
-                ),
-                "a socket is read off-thread, never inline on the input thread"
-            );
-            assert!(
-                app.view.project().pager.is_none(),
-                "nothing is paged synchronously for a non-regular file"
-            );
+            let seek = app.file_seek(&sock, None);
+            let dest = PagerDest::Overlay { scroll: None };
+            let op = app.open_file(&sock, seek, dest, None);
+            assert!(matches!(
+                op,
+                Some(crate::app::file_ops::FileOp::OpenFolder(_))
+            ));
+            assert!(app.view.project().pager.is_none());
+            app.open_folders(op.map(Effect::FileOp).into_iter().collect());
+            assert!(app.view.project().pager.is_none());
+            let said = app.flash_text().unwrap_or_default();
+            assert!(said.contains("not a readable file"), "{said}");
         });
     }
 }

@@ -6,6 +6,7 @@
 //! the painting itself to child modules:
 //!   - `inner`    — the main draw pass (`render_inner`)
 //!   - `chrome`   — pane status-line, status-bar header, list-rows cache
+//!   - `other_column` — the other column's host, on the status bar
 //!   - `overlays` — harpoon menu + activity (`A`) monitor
 //!
 //! These are `impl App` methods living in child modules, so they read App's
@@ -36,6 +37,9 @@ mod divider_tests;
 mod grid_settle_tests;
 mod inner;
 mod layout;
+mod other_column;
+#[cfg(test)]
+mod other_column_tests;
 pub(super) mod overlays;
 #[cfg(test)]
 mod tiny_terminal_tests;
@@ -1191,6 +1195,7 @@ mod render_tests {
                 display: "run*".to_string(), // ls -F decoration for an executable
                 kind: EntryKind::Executable,
                 deleted: false,
+                away: false,
                 entry_id: None,
             },
             RowData {
@@ -1198,6 +1203,7 @@ mod render_tests {
                 display: "a.rs".to_string(),
                 kind: EntryKind::File,
                 deleted: false,
+                away: false,
                 entry_id: None,
             },
         ];
@@ -1258,6 +1264,11 @@ mod purity_guard {
         ("render/agent_hud.rs", include_str!("agent_hud.rs")),
         ("render/layout.rs", include_str!("layout.rs")),
         ("render/view_keys.rs", include_str!("view_keys.rs")),
+        ("render/other_column.rs", include_str!("other_column.rs")),
+        (
+            "ui/other_column.rs",
+            include_str!("../../ui/other_column.rs"),
+        ),
         ("ui/agent_hud.rs", include_str!("../../ui/agent_hud.rs")),
         ("ui/status.rs", include_str!("../../ui/status.rs")),
         (

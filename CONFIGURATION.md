@@ -70,6 +70,8 @@ alone, which are `~/.spycrc.toml` and those in `~/.config/spyc/projects/`:
 - `agent_hud`, `[remote.hosts]` and a startup tab's `host`;
 - [`blocked_detail = true`](docs/config/notifications.md#what-the-tool-acts-on-blocked_detail)
   under `[notify]`, which puts more of what an agent does in a notification;
+- [`[board] agents_read = true`](docs/features/projects.md#agents-read-each-others-posts), if you
+  turned that off;
 - a [scan pattern](#quick-select-patterns--scanpatterns)'s `url`, unless it is a web page.
 
 spyc warns you when it leaves one out, but not for a key or `agent_hud`.
@@ -125,7 +127,7 @@ agy_transcript_scrollback = true     # the same for Antigravity. In `^a v`, `T` 
 codex_mcp = true               # give codex spyc's MCP tools (~/.spycrc.toml only)
 codex_daemon = false           # true: codex tabs share codex's background server, and their dots and
                                # spyc's tools can go wrong; false: they run with `--no-daemon`
-preview_pasted_images = true   # keep a copy of an image you paste to an agent, for `^a g`
+preview_pasted_images = true   # keep a copy of an image you paste to an agent, for its preview and `^a g`
 claude_esc_guard = true        # with Claude's `/vim` on, stop an `Esc` that would interrupt a working
                                # Claude in NORMAL mode (`^a Esc` still sends one)
 ctrl_w_prefix = true           # `^w` works as `^a` does, and `^w ^w` sends one to the program;
@@ -140,7 +142,7 @@ include_pager_title = true     # what you copy in the pager starts with a line t
 [pager]
 tab_width = 4                  # how wide a tab is in diffs and output (1 or more); in a file it is 8
 scrollback_line_numbers = false # `^a v` starts with line numbers (`l` turns them on or off)
-outline = true                 # a Markdown file's headings are listed beside it (`O` turns that on or off)
+outline = true                 # a Markdown file's headings, or a diff's files, are listed beside it (`O` turns that on or off)
 outline_width = 30             # how wide that list is, in percent of the pager (5 to 60)
 
 [markdown]

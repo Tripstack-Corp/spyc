@@ -198,6 +198,7 @@ impl Pane {
         wake: PaneWake,
     ) -> anyhow::Result<Self> {
         let mut host = PtyHost::around_jar(jar, (rows, cols))?;
+        host.at_prompt = super::pty_host::asks_at_prompt(command);
         let (snapshot, kitty_owner) = host.take_adoption().map_or((None, None), |a| {
             let _ = a.kitty_wake.set(std::sync::Arc::clone(&wake));
             (a.snapshot, Some(a.kitty_owner))
@@ -221,6 +222,11 @@ impl Pane {
     /// tab's place (#1792).
     pub fn stands_in_for(&self, start: &jar::Watch) -> bool {
         self.starting && self.start.as_ref().is_some_and(|own| own.same_start(start))
+    }
+
+    /// What the worker of the start this stands in for watches it by.
+    pub const fn watched_by(&self) -> Option<&jar::Watch> {
+        self.start.as_ref()
     }
 
     /// The jar whose program this stand-in's restart has told to end, its

@@ -282,7 +282,7 @@ fn a_tab_being_taken_back_ends_before_it_is_asked_for(back: TakenBack, gone: boo
 }
 
 /// The next spyc has the session by a `handover`, or else restores it after a
-/// crash, which starts what has ended.
+/// crash: neither runs a command again that has ended.
 fn ended_as_it_was_taken_back(back: TakenBack, gone: bool, handover: bool) {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
@@ -325,15 +325,52 @@ fn ended_as_it_was_taken_back(back: TakenBack, gone: bool, handover: bool) {
         }
         std::mem::forget(app.runtime.project_mut().pane_tabs.take());
         app.restore_session(&handed);
-        eventually("the restore to start or settle", || {
+        // A tab taken back lands before its jar has said that its program ended.
+        eventually("the restore to start a copy, or the tab to end", || {
             super::saved::started_or_settled(&mut app, dir.path(), 1)
+                && (starts(dir.path()).len() > 1 || tabs(&mut app).active().is_closed())
         });
         let all = starts(dir.path());
         let _started = Ends(all.clone());
         drop(go);
-        let copies = if handover { 1 } else { 2 };
-        assert_eq!(all.len(), copies, "saved {state:?}, its starts");
-        assert_eq!(tabs(&mut app).active().is_closed(), handover);
+        assert_eq!(all.len(), 1, "saved {state:?}, its starts");
+        assert!(tabs(&mut app).active().is_closed());
+    });
+}
+
+/// The same, the jar standing still between the tab's landing and its word that
+/// the program has ended: the tab shows the program as running until then, and
+/// nothing starts, before that word or after it.
+#[test]
+fn a_handover_starts_no_tab_whose_jar_is_late_to_say_its_end() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let jar = pausing_at(dir.path(), "exit-taken");
+        let mut app = jar_app(dir.path(), jar, crate::pane::jar::place::HOLD);
+        let (first, socket) = marked_tab(&mut app, dir.path());
+        let _ends = Ends(vec![first]);
+        let handed = session(&mut app, true);
+        crash_away(&mut app, &socket);
+        rustix::process::kill_process(program(first), rustix::process::Signal::KILL).unwrap();
+        eventually("the program to end", || !runs(first));
+        app.restore_session(&handed);
+        eventually("the restore to start or settle", || {
+            super::saved::started_or_settled(&mut app, dir.path(), 1)
+        });
+        let late = reached(&dir.path().join("exit-taken"));
+        app.drain_pane_output();
+        assert!(
+            !tabs(&mut app).active().is_closed(),
+            "premise: not yet said"
+        );
+        assert_eq!(starts(dir.path()), [first]);
+        drop(late);
+        eventually("the tab to end", || {
+            app.apply_pane_starts();
+            app.drain_pane_output();
+            tabs(&mut app).active().is_closed()
+        });
+        assert_eq!(starts(dir.path()), [first]);
     });
 }
 
@@ -353,9 +390,10 @@ fn a_second_handover_starts_no_tab_the_first_is_still_taking_back() {
     a_tab_being_taken_back_ends_before_it_is_asked_for(TakenBack::HandedOver, true);
 }
 
-/// A crash as the tab was taken back is no handover: `spyc -r` starts it.
+/// A crash as the tab was taken back told nothing to end: `spyc -r` leaves its
+/// command ended (#2788).
 #[test]
-fn a_crash_as_a_tab_is_taken_back_has_it_started_again_once() {
+fn a_crash_as_a_tab_is_taken_back_leaves_its_command_ended() {
     ended_as_it_was_taken_back(TakenBack::Lapsed, true, false);
 }
 

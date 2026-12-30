@@ -121,22 +121,35 @@ pub fn connect(
     sources: &(dyn Fn(Target) -> Result<Sources, Failure> + Sync),
 ) -> Result<Ready, Failure> {
     let mut noted = Connecting::new(hosts, name);
-    let went = loop {
+    let went = until_uncut(hosts, name, || {
+        connect_noted(hosts, ssh, name, alias, sources)
+    });
+    noted.failed = went.as_ref().err().cloned();
+    went
+}
+
+/// What `connects` comes to, done again each time that a disconnect cuts it short
+/// which the user has taken back since.
+pub(super) fn until_uncut(
+    hosts: &Hosts,
+    name: &str,
+    mut connects: impl FnMut() -> Result<Ready, Failure>,
+) -> Result<Ready, Failure> {
+    loop {
         let cuts = hosts.cuts(name);
-        let went = connect_noted(hosts, ssh, name, alias, sources);
+        let went = connects();
         // Whatever a disconnect cut short says no more of the host.
         if hosts.is_cut_off(name) {
-            break Err(Failure::CutOff);
+            return Err(Failure::CutOff);
         }
         // The user has asked for the host again since that disconnect, and was told
         // that this connect is under way.
         let cut_short = hosts.cuts(name) != cuts || matches!(went, Err(Failure::CutOff));
-        if went.is_ok() || !cut_short {
-            break went;
+        // One that was made may be the connection that the disconnect ended.
+        if !cut_short {
+            return went;
         }
-    };
-    noted.failed = went.as_ref().err().cloned();
-    went
+    }
 }
 
 fn connect_noted(

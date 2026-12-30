@@ -15,8 +15,11 @@ fn picked(on: &Loop) -> Vec<String> {
     names.map(|n| n.to_string_lossy().into_owned()).collect()
 }
 
-/// `x.txt`, `y.txt` and `z.txt` picked, and `R` asked about them.
+/// `x.txt`, `y.txt` and `z.txt` picked, and `R` asked about them. A file has the
+/// graveyard's name, so that nothing can go in and none is removed.
 fn asked_of_three(on: &mut Loop) {
+    let state = on.here.parent().unwrap().join("state");
+    std::fs::write(state.join("graveyard"), "").unwrap();
     for name in ["x.txt", "y.txt"] {
         std::fs::write(on.here.join(name), "").unwrap();
     }
@@ -27,7 +30,6 @@ fn asked_of_three(on: &mut Loop) {
     assert_eq!(on.asked_to_delete().map(<[_]>::len), Some(3), "premise");
 }
 
-/// A worker has no graveyard in a test, so it removes nothing.
 fn refused(on: &mut Loop) {
     crate::patience::until("the refusal", Duration::from_millis(5), || {
         on.pass();

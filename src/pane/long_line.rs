@@ -8,10 +8,19 @@
 //! it. Any other program gets it at once, as in any terminal, and it is said that
 //! the terminal may have cut it.
 //!
-//! The terminal is asked only while such a line is held or sent, never for a frame:
-//! what it said last ([`At`]) is kept for that.
+//! What a job in front reads key by key, as a pager does, is on no line that the
+//! shell gets.
+//!
+//! Keys typed as the tab started count as one line with the text typed among them.
+//! Too long a one waits longer for its program, shell or not, to set its terminal
+//! ([`super::early`]), and it is said if it goes by the line after all. The lines
+//! before it don't wait for that.
+//!
+//! The terminal is asked only while such a line is held or sent, or something is
+//! sent to a job, never for a frame: what it said last ([`At`]) is kept for that.
 
 use super::Pane;
+use super::held_queue::longest;
 use super::send::Held;
 
 /// The most of a line that any terminal takes: macOS cuts it at 1024 bytes and
@@ -40,13 +49,15 @@ pub(super) struct Line {
     at: At,
     /// How much of it went.
     so_far: usize,
+    /// The line in front of what was typed as the tab started is one that its
+    /// terminal, as last looked, would cut.
+    cuts_early: bool,
 }
 
-/// The longest line in `text`, the first one behind `so_far` bytes.
-fn longest(text: &[u8], so_far: usize) -> usize {
-    let mut lines = text.split(|b| matches!(b, b'\n' | b'\r')).map(<[u8]>::len);
-    let first = lines.next().unwrap_or(0) + so_far;
-    lines.fold(first, usize::max)
+impl Line {
+    pub(super) const fn cuts_early(&self) -> bool {
+        self.cuts_early
+    }
 }
 
 /// Whether `bytes` are text for a line, not a key's or a mouse's sequence, nor a
@@ -58,7 +69,7 @@ fn is_text(bytes: &[u8]) -> bool {
 impl Pane {
     /// Note `bytes`, about to be sent.
     pub(super) fn note_line(&mut self, bytes: &[u8]) {
-        if !is_text(bytes) {
+        if !is_text(bytes) || self.a_job_reads_by_the_key() {
             return;
         }
         // An Enter, `^c` and `^u` leave none of the line.
@@ -70,6 +81,15 @@ impl Pane {
         };
     }
 
+    /// Whether a job of the tab's shell is in front and takes each key as it
+    /// comes. On another host that can't be told.
+    fn a_job_reads_by_the_key(&self) -> bool {
+        let known = self.foreground_pgrp().zip(self.host.program_group());
+        known.is_some_and(|(front, own)| front != own)
+            && !self.host.runs_far()
+            && !self.host.reads_by_the_line()
+    }
+
     fn is_long(&self, text: &[u8]) -> bool {
         longest(text, self.line.so_far) > MOST
     }
@@ -77,17 +97,46 @@ impl Pane {
     /// Say that `text`, about to be sent, may be cut, if it may.
     pub(super) fn say_if_cut(&mut self, text: &[u8]) {
         if is_text(text) && self.is_long(text) && self.host.reads_by_the_line() {
-            self.note_input(format!(
-                "the tab's program reads by the line: its terminal may have cut what was sent, a \
-                 line of over {MOST} bytes, and lost its Enter"
-            ));
+            self.say_cut();
+        }
+    }
+
+    fn say_cut(&mut self) {
+        self.note_input(format!(
+            "the tab's program reads by the line: its terminal may have cut what was sent, a \
+             line of over {MOST} bytes, and lost its Enter"
+        ));
+    }
+
+    /// Say that the line `held` is a key of may be cut, if it may: other text is looked at as
+    /// it goes.
+    pub(super) fn say_if_cuts_early(&mut self, held: &Held) {
+        if matches!(held, Held::Key(_)) && std::mem::take(&mut self.line.cuts_early) {
+            self.say_cut();
+        }
+    }
+
+    /// Whether the line in front of what is held from before the program ran would
+    /// be cut, what went of it included.
+    fn early_line_is_cut(&mut self) -> bool {
+        !self.starting
+            && self.holds_early()
+            && (self.held_input.held).front_is_long(self.line.so_far, MOST)
+            && self.host.reads_by_the_line()
+    }
+
+    /// The line in front may have gone: look at the next.
+    pub(super) fn look_at_the_next_line(&mut self) {
+        if self.held_input.held.starts_a_line() {
+            self.line.cuts_early = self.early_line_is_cut();
         }
     }
 
     /// Look where a long line would arrive, if `held` or what waits has one.
     pub(super) fn look_at_the_line(&mut self, held: Option<&Held>) {
-        let long = |held: &Held| self.long_text(held).is_some();
-        if !held.is_some_and(long) && !self.held_input.held.iter().any(long) {
+        self.line.cuts_early = self.early_line_is_cut();
+        let long = |held: &Held| self.is_long_text(held);
+        if !held.is_some_and(long) && !self.held_input.held.others().any(|(_, held)| long(held)) {
             return;
         }
         let other = |front| Some(front) != self.host.program_group();
@@ -100,44 +149,25 @@ impl Pane {
         };
     }
 
-    /// The text of `held`, if a line of it is long. A key and a confirmed pipe
-    /// aren't text put on a prompt.
-    fn long_text<'a>(&self, held: &'a Held) -> Option<&'a [u8]> {
-        let text = match held {
-            Held::Bytes(bytes) if is_text(bytes) => bytes,
-            Held::Paste(text, _) | Held::Lines(text, _) => text.as_bytes(),
-            Held::Key(_) | Held::Bytes(_) | Held::Pipe(_) => return None,
-        };
-        self.is_long(text).then_some(text)
+    /// Whether `held` is text with a long line. A key and a confirmed pipe aren't
+    /// text put on a prompt.
+    fn is_long_text(&self, held: &Held) -> bool {
+        match held {
+            Held::Bytes(bytes) => is_text(bytes) && self.is_long(bytes),
+            Held::Paste(text, _) | Held::Lines(text, _) => text.longest(self.line.so_far) > MOST,
+            Held::Key(_) | Held::Pipe(_) => false,
+        }
     }
 
     /// Whether `held` waits until the tab's shell takes a line that long, as
     /// last looked: not one sent to what the shell runs.
     pub(super) fn waits_for_the_line(&self, held: &Held) -> bool {
-        if !self.holds_what_runs() || self.line.at == At::Taken || self.long_text(held).is_none() {
+        if !self.holds_what_runs() || self.line.at == At::Taken || !self.is_long_text(held) {
             return false;
         }
         match held {
             Held::Paste(_, at) => self.is_for_the_shell(*at),
             _ => self.line.at == At::Cut || self.shell_still_starts(),
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_longest_line_counts_what_stands_before_it() {
-        for (text, so_far, most) in [
-            ("abc", 0, 3),
-            ("abc", 4, 7),
-            ("a\nlonger\rb", 4, 6),
-            ("a\nlonger", 9, 10),
-            ("", 2, 2),
-        ] {
-            assert_eq!(longest(text.as_bytes(), so_far), most, "{text:?}, {so_far}");
         }
     }
 }

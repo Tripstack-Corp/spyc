@@ -131,6 +131,12 @@ pub(super) const NAMES_NOT_WRITES: &[(&str, &str, &str, &str)] = &[
         "the `ignore` crate's parallel walker: `WalkParallel::run`",
     ),
     (
+        "src/fs/mod.rs",
+        "walk",
+        "run",
+        "`run` is the `ignore` crate's, on a walk of the tree",
+    ),
+    (
         "src/git/excludes.rs",
         "with_checker",
         "update",
@@ -290,6 +296,18 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
         "accept",
         true,
         "answers one connection of a remote tab's agent, from the loop or by reading: no file",
+    ),
+    (
+        "src/pane/jar/listed.rs",
+        "all_at",
+        false,
+        "asks each jar here what it runs, for another spyc's list: no file",
+    ),
+    (
+        "src/pane/jar/remote/images.rs",
+        "drop",
+        false,
+        "has a host remove a closed tab's pasted images: no file here",
     ),
     (
         "src/pane/jar/remote/tools.rs",
@@ -498,6 +516,12 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
         "walk",
         false,
         "walks the tree to find paths: it reads, and writes nothing",
+    ),
+    (
+        "src/fs/mod.rs",
+        "walk",
+        false,
+        "walks the tree for a search: it reads, and writes nothing",
     ),
     (
         "src/fs/grep.rs",
@@ -780,6 +804,13 @@ pub(super) const HANDED_WORK: &[(&str, &str, &str, &str)] = &[
         "drain_pipe",
         "pipe",
         "a clipboard helper's stdout or stderr pipe: read to its end",
+    ),
+    (
+        "src/fs/mod.rs",
+        "walk",
+        "each",
+        "takes one path of the walk: puts it among those found, or searches the file, \
+         and sends what it found over a channel",
     ),
     (
         "src/fs/disk_tree.rs",
@@ -1601,7 +1632,7 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/pane/jar/place.rs",
-        "prepare",
+        "prepare_dirs",
         "makes the jars' directories, private: it writes no session, token or socket",
     ),
     (
@@ -1619,8 +1650,8 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     (
         "src/pane/jar/session/terminal_file.rs",
         "name_terminal",
-        "says what terminal `spyc attach` is in, before it attaches: read for how to draw on it, \
-         never to find or take a session",
+        "says what terminal `spyc attach` is in, before it attaches or attaches again: read for \
+         how to draw on it and what to say there, never to find or take a session",
     ),
     (
         "src/pane/jar/session/terminal_file.rs",
@@ -1658,11 +1689,6 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "forget_far_jar",
         "removes the socket this spyc's ssh listened at for a remote tab's jar that has gone, which \
          no other spyc reads: no session, token or session jar's socket",
-    ),
-    (
-        "src/pane/jar/remote/forwards.rs",
-        "ready",
-        "makes the directory the forwards to other hosts' jars listen in: no session, token or socket",
     ),
     (
         "src/pane/jar/remote/mark.rs",
@@ -1765,12 +1791,12 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ("src/skill/mod.rs", "remove_in", "the agent skill's files"),
     (
         "src/state/boards.rs",
-        "run",
+        "tell_folder",
         "a project's board of agents' posts, which says where no program runs",
     ),
     (
         "src/state/boards/file.rs",
-        "clear",
+        "drop_leftovers",
         "a project's board of agents' posts, which says where no program runs",
     ),
     (

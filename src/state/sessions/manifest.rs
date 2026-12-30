@@ -603,7 +603,7 @@ impl Manifest {
     /// the scope claims those tabs held, and without a project that had tabs
     /// and is left with none, unless that would leave no project: what
     /// another spyc took from it (#2037). The project the user was in, gone,
-    /// gives way to the first one left.
+    /// gives way to the first one left, and the selected tab of one to the next.
     pub fn without_jars(&self, gone: &HashSet<PathBuf>) -> Self {
         self.without(gone, &HashSet::new())
     }
@@ -621,14 +621,19 @@ impl Manifest {
         let mut emptied = HashSet::new();
         for project in &mut kept.projects {
             let had = project.tabs.len();
+            let selected = project.active_tab;
+            let (mut at, mut before) = (0, 0);
             project.tabs.retain(|t| {
                 let by_id = t.jar_socket.is_none() && jarless.contains(&t.pane_id);
                 let goes = by_id || named(t.jar_socket.as_deref());
                 if goes && !t.claim_owner.is_empty() {
                     owners.insert(t.claim_owner.clone());
                 }
+                before += usize::from(goes && at < selected);
+                at += 1;
                 !goes
             });
+            project.active_tab = (selected - before).min(project.tabs.len().saturating_sub(1));
             if had > 0 && project.tabs.is_empty() {
                 emptied.insert(project.id);
             }
@@ -2055,6 +2060,42 @@ mod tests {
         assert_eq!(labels(&kept), ["alpha"], "the only project went");
         assert!(kept.projects[0].tabs.is_empty());
         assert_eq!(m.without_jars(&HashSet::new()).projects.len(), 2);
+    }
+
+    /// The tab that was selected stays so as others leave the session, with a jar or
+    /// without; gone itself, the next one is, or the last.
+    #[test]
+    fn a_session_without_some_tabs_keeps_the_selected_one() {
+        let mut m = parse_manifest(v1()).unwrap();
+        let mut alpha = project("alpha", 4);
+        for (i, t) in alpha.tabs.iter_mut().enumerate() {
+            t.pane_id = format!("t{i}");
+            t.jar_socket = (i % 2 == 1).then(|| PathBuf::from(format!("/j/{i}.sock")));
+        }
+        m.projects = vec![alpha];
+        for (selected, gone, stays) in [
+            (1, &[0][..], "t1"),
+            (2, &[0, 1], "t2"),
+            (2, &[3], "t2"),
+            (1, &[0, 1], "t2"),
+            (3, &[0, 3], "t2"),
+        ] {
+            m.projects[0].active_tab = selected;
+            let (jarred, jarless): (Vec<usize>, Vec<_>) = gone.iter().partition(|i| *i % 2 == 1);
+            let jars = jarred.iter().map(|i| PathBuf::from(format!("/j/{i}.sock")));
+            let ids = jarless.iter().map(|i| format!("t{i}"));
+            let kept = m.without(&jars.collect(), &ids.collect());
+            let kept = &kept.projects[0];
+            assert_eq!(kept.tabs.len(), 4 - gone.len(), "premise");
+            assert_eq!(
+                kept.tabs[kept.active_tab].pane_id, stays,
+                "{selected} {gone:?}"
+            );
+        }
+        let all = ["t0", "t2"].map(String::from);
+        let jars = ["/j/1.sock", "/j/3.sock"].map(PathBuf::from);
+        let kept = m.without(&jars.into(), &all.into());
+        assert_eq!(kept.projects[0].active_tab, 0, "no tab is left");
     }
 
     /// #2037: several session jars go by one name, one running its program

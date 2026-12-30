@@ -187,6 +187,33 @@ impl App {
         }
     }
 
+    /// Put the next older or newer line of the open prompt's history in it, as
+    /// the user left that line. With none it stays as it is.
+    fn browse_history(&mut self, older: bool) {
+        let Mode::Prompting(p) = &self.state.mode else {
+            return;
+        };
+        let current_text = p.buffer.clone();
+        let Some(hist) = self.history_for_prompt() else {
+            return;
+        };
+        hist.keep(&current_text);
+        let line = if older {
+            hist.prev(&current_text).map(str::to_owned)
+        } else if hist.is_browsing() {
+            let newer = hist.next().map(str::to_owned);
+            Some(newer.unwrap_or_else(|| hist.stashed().to_owned()))
+        } else {
+            None
+        };
+        if let (Some(line), Mode::Prompting(p)) = (line, &mut self.state.mode) {
+            if let Some(ed) = p.editor.as_mut() {
+                ed.set_content_keep_mode(&line);
+            }
+            p.buffer = line;
+        }
+    }
+
     /// Handle keys for shell prompts that use the vi line editor.
     pub(super) fn handle_vi_prompt_key(&mut self, key: KeyEvent) -> Vec<Effect> {
         use crate::ui::line_edit::EditResult;
@@ -336,44 +363,8 @@ impl App {
                 return self.update(UiMsg::Prompt(p)).unwrap_or_default();
             }
             EditResult::Cancel => self.cancel_prompt(),
-            EditResult::HistoryPrev => {
-                let current_text = {
-                    let Mode::Prompting(p) = &self.state.mode else {
-                        return Vec::new();
-                    };
-                    p.buffer.clone()
-                };
-                let hist = self.history_for_prompt();
-                if let Some(entry) = hist.and_then(|h| h.prev(&current_text)) {
-                    let entry = entry.to_string();
-                    let Mode::Prompting(p) = &mut self.state.mode else {
-                        return Vec::new();
-                    };
-                    if let Some(ed) = p.editor.as_mut() {
-                        ed.set_content_keep_mode(&entry);
-                    }
-                    p.buffer = entry;
-                }
-            }
-            EditResult::HistoryNext => {
-                let Some(hist) = self.history_for_prompt() else {
-                    return Vec::new();
-                };
-                if !hist.is_browsing() {
-                    return Vec::new();
-                }
-                let replacement = match hist.next() {
-                    Some(entry) => entry.to_string(),
-                    None => hist.stashed().to_string(),
-                };
-                let Mode::Prompting(p) = &mut self.state.mode else {
-                    return Vec::new();
-                };
-                if let Some(ed) = p.editor.as_mut() {
-                    ed.set_content_keep_mode(&replacement);
-                }
-                p.buffer = replacement;
-            }
+            EditResult::HistoryPrev => self.browse_history(true),
+            EditResult::HistoryNext => self.browse_history(false),
             // Tab is intercepted before editor.feed() — this arm is
             // only reachable if the editor somehow returns it.
             EditResult::TabComplete | EditResult::Continue => {}
@@ -525,6 +516,41 @@ mod tests {
             app.handle_vi_prompt_key(key('b'));
             arrow(&mut app, KeyCode::Down);
             assert_eq!(typed(&app), "ab");
+        }
+    }
+
+    /// What is typed on an older line stays there while the prompt is open: the
+    /// arrows that leave the line bring it back (#2809). The history keeps the
+    /// line as it was run, and the next prompt shows that.
+    #[test]
+    fn what_is_typed_on_an_older_line_is_kept_while_the_prompt_is_open() {
+        for kind in [|| PromptKind::ShellCmd, || PromptKind::Command] {
+            let mut app = shell_prompt_app(kind());
+            for line in ["one", "two"] {
+                app.history_for_prompt().unwrap().push(line);
+            }
+            app.handle_vi_prompt_key(key('a'));
+            arrow(&mut app, KeyCode::Up);
+            app.handle_vi_prompt_key(key('2'));
+            arrow(&mut app, KeyCode::Up);
+            app.handle_vi_prompt_key(key('1'));
+            // Nothing is older: the line stays as typed.
+            arrow(&mut app, KeyCode::Up);
+            assert_eq!(typed(&app), "one1");
+            for line in ["two2", "a", "a"] {
+                arrow(&mut app, KeyCode::Down);
+                assert_eq!(typed(&app), line);
+            }
+            for line in ["two2", "one1"] {
+                arrow(&mut app, KeyCode::Up);
+                assert_eq!(typed(&app), line);
+            }
+            app.cancel_prompt();
+            app.state.mode = Mode::Prompting(Prompt::shell(kind(), "!"));
+            for line in ["two", "one"] {
+                arrow(&mut app, KeyCode::Up);
+                assert_eq!(typed(&app), line, "the next prompt");
+            }
         }
     }
 

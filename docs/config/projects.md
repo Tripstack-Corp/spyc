@@ -86,8 +86,10 @@ it, one setting at a time:
 A mistake in one setting or key binding costs you only that one, and spyc warns
 you: see [If a file has a mistake](../../CONFIGURATION.md#if-a-file-has-a-mistake).
 
-If spyc can't load the repo's file at all, because it isn't TOML, it skips all of
-it and warns you. The other two still apply.
+If spyc can't load the repo's file at all, because it isn't TOML or is a link to a
+file that isn't there, it skips all of it and warns you. The other two still apply. As the file may have said that agents don't
+[read the project's board](../features/projects.md#agents-read-each-others-posts), none does
+until you mend it, unless this project's own file says `agents_read = true`.
 
 If it can't load one of your own two files, it uses none of the three and names
 the mistake. When it is starting, you get spyc's defaults. When it is already
@@ -122,6 +124,10 @@ which project the file is for:
 
 If a second file is for this project and has no such mistake, spyc uses that one.
 The repo still can't turn off the question until you mend the broken file.
+
+As long as a broken file of yours is or may be for this project, no agent can
+[read the project's board](../features/projects.md#agents-read-each-others-posts), as the
+file may be where you turned that off.
 
 When a file of yours breaks while spyc is running, spyc asks before a delete again if:
 

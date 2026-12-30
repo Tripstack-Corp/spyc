@@ -10,6 +10,7 @@ use crate::app::App;
 use crate::app::state::Side;
 use crate::app::state::folder::{After, Seek, Want};
 use crate::mcp_cmd::McpResponse;
+use crate::remote::far_path;
 
 /// What an agent asked for.
 pub(in crate::app) enum Asked {
@@ -100,7 +101,8 @@ impl App {
     /// Say where a navigation led. A script's isn't answered, so its context
     /// is written here.
     pub(super) fn say_navigated(&mut self, side: Side) {
-        let dir = self.state.col(side).listing.dir.display().to_string();
+        let dir = &self.state.col(side).listing.dir;
+        let dir = far_path::shown(dir).unwrap_or_else(|| dir.display().to_string());
         self.state.flash_info(format!("[mcp] navigated to {dir}"));
         self.write_context();
     }

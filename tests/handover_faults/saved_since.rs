@@ -241,6 +241,7 @@ pub fn tabs_saved_by(world: &World, s: &Spyc) -> Vec<serde_json::Value> {
         || {
             let files = std::fs::read_dir(world.state().join("spyc/sessions")).unwrap();
             tabs = (files.flatten())
+                .filter(|e| super::ended_tab::is_a_saved_session(&e.path()))
                 .filter_map(|e| std::fs::read(e.path()).ok())
                 .filter_map(|text| serde_json::from_slice::<serde_json::Value>(&text).ok())
                 .find(|record| record["pid"].as_i64() == Some(i64::from(s.pid())))

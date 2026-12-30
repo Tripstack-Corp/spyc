@@ -11,6 +11,9 @@ use super::{App, ClipMsg, Effect, PaneInput, PaneTarget, Wake};
 use crate::clipboard::helper::{Copied, Copies, Copying};
 use crate::keymap::PanePrefix;
 
+/// What a `p` says that waits for what a yank still copies.
+pub(super) const PUT_WAITS: &str = "p waits for the inventory";
+
 /// Where the user hears how a copy went.
 #[derive(Debug, Clone, Copy)]
 pub(super) enum SaidIn {
@@ -101,8 +104,20 @@ impl App {
     /// Put inventory items to the current working directory.
     /// Picked items only if any picks exist, else all.
     /// Items are removed from inventory after successful put.
+    ///
+    /// "All" takes in what a yank still copies, so the put waits for that
+    /// ([`App::take_due_put`]).
     pub fn put_inventory_to_cwd(&mut self) -> Vec<Effect> {
         let dest = self.state.cur().listing.dir.clone();
+        if self.state.inventory.picks.is_empty() && self.runtime.inventory_results.awaited() > 0 {
+            self.state.put_waits = Some((self.state.active, dest));
+            self.state.flash_info(PUT_WAITS);
+            return Vec::new();
+        }
+        self.put_inventory_in(dest)
+    }
+
+    pub(super) fn put_inventory_in(&mut self, dest: PathBuf) -> Vec<Effect> {
         let ids: Vec<String> = if self.state.inventory.picks.is_empty() {
             self.state.inventory.items().map(|i| i.id.clone()).collect()
         } else {
@@ -239,6 +254,10 @@ impl App {
         }
         let picked: Vec<_> = paths.iter().map(PathBuf::as_path).collect();
         self.state.will_work_on(&picked);
+        // A copy loses nothing of its source, whichever file that is by now.
+        let seen = is_move.then(|| self.state.seen_at(picked.iter().copied()));
+        let work = &mut self.state.folders.work;
+        work.was_seen(picked.iter().copied(), seen.unwrap_or_default());
         let base_dir = self.state.asked_dir().to_path_buf();
 
         // Per-file `%` expansion: each source resolves the destination against
@@ -540,6 +559,17 @@ impl super::App {
         self.say_of_copy(CopySaid { place, said });
     }
 
+    /// Copy the image `encoded` and say `ok` in the image's footer once the
+    /// clipboard has it, or why it doesn't.
+    pub(super) fn copy_image_and_say(&mut self, encoded: Vec<u8>, ok: &str) {
+        self.give_up_waiting_copies();
+        let says = Some((ok.to_owned(), SaidIn::Image));
+        self.say_it_copies(SaidIn::Image);
+        self.spawn_clipboard_write(says, move |copying, _taken| {
+            crate::clipboard::copy_image(&encoded, copying)
+        });
+    }
+
     fn say_it_copies(&mut self, place: SaidIn) {
         const COPIES: &str = "copying to the clipboard\u{2026}";
         match place {
@@ -623,12 +653,13 @@ impl super::App {
         dirty
     }
 
-    /// spyc leaves the terminal: a copy that its helper is still reading gets a
-    /// moment for the rest, and one that isn't read is given up, out loud.
+    /// spyc leaves the terminal: a copy that its helper is still reading, or an
+    /// image's, gets a moment for the rest, and one that isn't done is given up,
+    /// out loud.
     pub(super) fn end_copies(&self) {
         if self.runtime.copies.turns.end() {
             crate::stderr_capture::say(
-                "spyc: the last copy may not be on the clipboard: its helper hasn't read it",
+                "spyc: the last copy may not be on the clipboard: it wasn't done yet",
             );
         }
     }
@@ -641,12 +672,13 @@ impl super::App {
     /// helper that never answers. On the loop thread that is a total freeze: the
     /// input reader keeps reading, but nothing dispatches and no frame is drawn,
     /// with no key to break out. So this is the `graveyard_ops` template — the
-    /// worker lands its result on `runtime.clipboard_paste_results` and wakes
+    /// worker lands its result on `runtime.pastes.clipboard` and wakes
     /// the loop; `apply_clipboard_pastes` does the routing in the pre-recv scan.
     pub(super) fn spawn_clipboard_read(&self) {
         let results = self
             .runtime
-            .clipboard_paste_results
+            .pastes
+            .clipboard
             .sender(self.runtime.pane_wake_tx.clone(), Wake::ClipboardPaste);
         spawn_worker(results, crate::clipboard::paste, |why| {
             Err(std::io::Error::other(why))
@@ -666,7 +698,7 @@ impl super::App {
     /// move focus (only the left button does), so in practice "now" and "then"
     /// are the same place.
     pub(crate) fn apply_clipboard_pastes(&mut self) -> (bool, Vec<Effect>) {
-        let landed = self.runtime.clipboard_paste_results.drain();
+        let landed = self.runtime.pastes.clipboard.drain();
         if landed.is_empty() {
             return (false, Vec::new());
         }
@@ -809,7 +841,7 @@ mod paste_tests {
                 // one drain takes everything that landed since the last.
                 let deadline = Instant::now() + Duration::from_secs(20);
                 loop {
-                    let landed = app.runtime.clipboard_paste_results.len();
+                    let landed = app.runtime.pastes.clipboard.len();
                     if landed == 2 {
                         break;
                     }

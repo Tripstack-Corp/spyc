@@ -27,6 +27,8 @@ mod special;
 
 #[cfg(target_os = "macos")]
 pub use apart::remove_tree as remove_unpacked;
+#[cfg(any(not(target_os = "macos"), test))]
+pub use apart::take_what_purges_left;
 pub use apart::{Apart, Left, end_running, end_with_the_last, take_away_now, untimed};
 #[cfg(test)]
 pub use arrive::copy_over;
@@ -35,7 +37,12 @@ pub use arrive::move_or_copy_new;
 #[cfg(not(target_os = "macos"))]
 pub use arrive::unpack_for;
 pub use arrive::{new_file, unpack_new};
+#[cfg(target_os = "macos")]
+pub use flushed::kept_by_the_trash;
 pub use in_the_way::{InTheWay, as_listed};
+pub use moved::NotKept;
+#[cfg(test)]
+pub use moved::nothing_is_given;
 pub use one_name::{Skipped, Why, is_new_form};
 pub use own_source::Copies;
 pub use replaces::{Look, May, Stopped, lands_at};
@@ -342,6 +349,8 @@ fn copy_file(
         }
         let opened = fs::OpenOptions::new().write(true).open(&at);
         if opened.is_err() && again::is_brought(src, was, &at, old) {
+            let lacks = moved::lacks_group(was, old);
+            copies.not_kept.note(src, lacks);
             return Ok(());
         }
         opened.map_err(|e| {
@@ -371,11 +380,15 @@ fn copy_file(
         kept = kept::as_if_written_into(old, src, &made, kept);
     }
     let replaces = old.is_some();
+    let (mut lacks, mut old_ones) = (moved::Lacks::default(), moved::Lacks::default());
     let copied = copied
-        .and_then(|()| old.map_or(Ok(()), |old| as_the_old_one(&made, &old, &at)))
+        .and_then(|()| match old {
+            Some(old) => as_the_old_one(&made, &old, &at).map(|lacks| old_ones = lacks),
+            None => Ok(()),
+        })
         .inspect(|()| {
             if let Some(was) = was {
-                moved::file(src, was, &made, replaces);
+                lacks = moved::file(src, was, &made, replaces);
             }
         })
         .and_then(|()| {
@@ -390,6 +403,8 @@ fn copy_file(
         return Ok(());
     }
     atomic::did(atomic::Step::Renamed);
+    copies.not_kept.note(src, lacks);
+    copies.not_kept.note(&at, old_ones);
     if let Some(kept) = kept.filter(|_| !copies.apart.unlocked) {
         kept.give_back();
     }
@@ -410,8 +425,9 @@ fn take_its_place(made: &Path, at: &Path) -> io::Result<()> {
 }
 
 /// Give `made`, whole and about to replace `old` at `at`, that one's owner and group,
-/// and have its bytes on the disk: one that fills up may say so only then.
-fn as_the_old_one(made: &Path, old: &fs::Metadata, at: &Path) -> io::Result<()> {
+/// and have its bytes on the disk: one that fills up may say so only then. What it lacks of
+/// that one: the group, when this user may not give it.
+fn as_the_old_one(made: &Path, old: &fs::Metadata, at: &Path) -> io::Result<moved::Lacks> {
     use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _, chown};
     let new = fs::metadata(made)?;
     if new.uid() != old.uid() {
@@ -420,13 +436,16 @@ fn as_the_old_one(made: &Path, old: &fs::Metadata, at: &Path) -> io::Result<()> 
             io::Error::new(e.kind(), why)
         })?;
     }
+    let mut lacks = moved::Lacks::default();
     if new.gid() != old.gid() {
         let given = chown(made, None, Some(old.gid())).is_ok();
+        lacks.group = !given;
         let mode = mode_for(new.mode() & 0o777, given);
         fs::set_permissions(made, fs::Permissions::from_mode(mode))?;
     }
     // One its owner can't read can't be opened to ask.
-    fs::File::open(made).map_or(Ok(()), |file| atomic::flush_file(&file))
+    fs::File::open(made).map_or(Ok(()), |file| atomic::flush_file(&file))?;
+    Ok(lacks)
 }
 
 /// The mode for a file that replaces one and was to have `mode`: that one, or, when
@@ -795,7 +814,11 @@ pub fn file_type_label(path: &Path) -> String {
     };
     let ft = md.file_type();
     if ft.is_dir() {
-        return "directory".to_string();
+        return if super::not_here::is_away(path, &md) {
+            "directory, not on this Mac: opening it downloads its names".to_string()
+        } else {
+            "directory".to_string()
+        };
     }
     if ft.is_symlink() {
         let tgt = fs::read_link(path).map_or_default(|p| p.display().to_string());
@@ -807,6 +830,13 @@ pub fn file_type_label(path: &Path) -> String {
     }
     if !ft.is_file() {
         return "special file".to_string();
+    }
+
+    if let Some(size) = super::not_here::size_to_download(path, &md) {
+        return format!(
+            "not on this Mac: opening it downloads {}",
+            format_size(size)
+        );
     }
 
     // Peek at up to 512 bytes of the head for magic-byte sniffing.
@@ -848,8 +878,11 @@ pub fn is_decodable_image(path: &Path) -> bool {
     })
 }
 
-fn read_head(path: &Path, cap: usize) -> io::Result<Vec<u8>> {
+/// The first `cap` bytes of the file at `path`, or fewer.
+pub fn read_head(path: &Path, cap: usize) -> io::Result<Vec<u8>> {
     use std::io::Read as _;
+    #[cfg(test)]
+    super::read_watch::on_read(path);
     let mut f = fs::File::open(path)?;
     let mut buf = vec![0u8; cap];
     let n = f.read(&mut buf)?;

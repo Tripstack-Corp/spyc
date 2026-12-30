@@ -260,16 +260,9 @@ const WRITES: &[(&str, &str, &str, usize, &str)] = &[
     (
         "send_message(",
         "src/mcp/follow.rs",
-        "send/None",
+        "send_whole",
         1,
-        "the proxy's message to spyc's socket, not an answer",
-    ),
-    (
-        "send_message(",
-        "src/mcp/follow.rs",
-        "write_spyc/closure",
-        1,
-        "the proxy's queued messages to spyc's socket, not answers",
+        "the proxy's messages to spyc's socket, not answers",
     ),
     (
         "send_message(",

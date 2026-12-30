@@ -1,0 +1,51 @@
+---
+source: src/app/harness_tests/reopen_preview.rs
+expression: "format!(\"{closed}\\n\\n{open}\")"
+---
+  docs/
+  guide.md
+  notes.txt
+  other.txt
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+preview closed (^s r opens it again)
+
+  docs/                                ││107 ## Beta                           │
+  guide.md                             ││108                                   │
+  notes.txt                            ││109 beta0 one two three four five six │
+  other.txt                            ││    seven                             │
+                                       ││110 eight nine ten one two three four │
+                                       ││    five                              │
+                                       ││111 six seven eight nine ten one two t│
+                                       ││    hree                              │
+                                       ││112 four five six seven eight nine ten│
+                                       ││113                                   │
+                                       ││114 beta1 one two three four five six │
+                                       ││    seven                             │
+                                       ││115 eight nine ten one two three four │
+                                       ││    five                              │
+                                       ││116 six seven eight nine ten one two t│
+                                       ││    hree                              │
+                                       ││117 four five six seven eight nine ten│
+                                       ││118                                   │
+                                       ││119 beta2 one two three four five six │
+                                       ││    seven                             │
+                                       ││120 eight nine ten one two three four │
+                                       ││/beta1  1/11                          │
+preview: guide.md                      │└───────────────────────────────  26%  ┘

@@ -107,7 +107,7 @@ impl App {
             can_fork: super::pane_fork::forks(info),
             fork_source: super::pane_fork::fork_source_known(info),
             exited: tabs.active().is_closed(),
-            held: info.held(),
+            held: info.held() || tabs.tabs()[tabs.active_index()].came_back_ended(),
         };
         let seen = self.in_view_tab().is_some();
         let mut title = info.shown_label();
@@ -229,7 +229,7 @@ impl App {
         menu_for(target)
             .into_iter()
             .filter(|row| {
-                !matches!(row, ChordEntry::Act(_, a) if self.state.mount_refusal(a).is_some())
+                !matches!(row, ChordEntry::Act(_, a) if self.state.place_refusal(a).is_some())
             })
             .map(|e| {
                 let label = e.label().to_string();

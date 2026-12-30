@@ -1,7 +1,8 @@
 //! A handover starts nothing for a tab whose program has ended: a finished
 //! `make deploy` never goes out twice for a `^d`, an `:upgrade`, a
 //! `:detach project` or an `:attach`. The tab comes back ended, and `^a R`
-//! starts it. `spyc -r` after a quit starts it again, as it starts every tab.
+//! starts it. `spyc -r` after a quit, and a closed project opened again, leave a
+//! command that had ended before that ended too (#2788).
 
 use super::*;
 
@@ -121,10 +122,17 @@ fn jars_saved_by(world: &World, pid: i32) -> Vec<i32> {
         .collect()
 }
 
+/// Whether `path` is a session whose save has ended: one under way is a
+/// `.tmp` beside it, which a crash of its spyc would leave unread.
+pub fn is_a_saved_session(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| ext == "json")
+}
+
 /// The tabs spyc `pid` has saved, in every project.
 fn tabs_saved_by(world: &World, pid: i32) -> Vec<serde_json::Value> {
     let sessions = std::fs::read_dir(world.state().join("spyc/sessions"));
     (sessions.into_iter().flatten().flatten())
+        .filter(|e| is_a_saved_session(&e.path()))
         .filter_map(|e| std::fs::read_to_string(e.path()).ok())
         .filter_map(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
         .filter(|v| v["pid"].as_i64() == Some(i64::from(pid)))
@@ -457,10 +465,10 @@ fn a_ctrl_d_starts_no_ended_tab_out_of_view() {
     no_check_fired(&world, "after the ^d");
 }
 
-/// A closed project opened again with `Space j` was handed to no one: each of
-/// its tabs starts, an ended one too.
+/// A closed project opened again with `Space j` starts the tab whose program
+/// the closing ended, once. Those that had ended before that come back ended.
 #[test]
-fn a_closed_project_opened_again_starts_its_ended_tabs() {
+fn a_closed_project_opened_again_leaves_its_ended_tabs_ended() {
     let _turn = Turn::take();
     let world = World::new();
     let a = two_projects(&world);
@@ -479,13 +487,15 @@ fn a_closed_project_opened_again_starts_its_ended_tabs() {
     a.type_keys(b" j");
     draws("the switcher lists kbeta after alpha, closed", "[2]kbeta");
     a.type_keys(b"2");
-    let again = || every_run(&world).values().all(|n| *n == 3);
+    draws("kbeta's ended tabs say so", &squeezed(ENDED));
     eventually(
-        "kbeta's tabs start again, or come back ended",
-        || again() || drawn().contains(&squeezed(ENDED)),
+        "the tab the closing ended starts again",
+        || runs(&world, "live") == 3,
         || format!("{:?}\n{}", every_run(&world), a.tail()),
     );
-    assert!(again(), "a tab came back ended: {:?}", every_run(&world));
+    came_back(&world, a.pid(), 6);
+    let want = [("live", 3), ("three", 2), ("zero", 2)].map(|(name, n)| (name.to_string(), n));
+    assert_eq!(every_run(&world), BTreeMap::from(want), "{}", a.tail());
     no_check_fired(&world, "after kbeta opened again");
 }
 
@@ -563,10 +573,10 @@ fn a_restore_after_a_handover_died_starts_no_ended_tab() {
     assert_eq!(runs(&world, "live"), 1, "{:?}", every_run(&world));
 }
 
-/// `spyc -r` after a quit starts every tab, an ended one too: the session is
-/// started again, not handed over.
+/// `spyc -r` after a quit starts no command that had ended before it: each tab
+/// comes back ended, and `^a R` starts the one in view, and only that one.
 #[test]
-fn a_restore_after_a_quit_starts_an_ended_tab() {
+fn a_restore_after_a_quit_leaves_an_ended_tab_ended() {
     let _turn = Turn::take();
     let world = World::new();
     let tabs = [
@@ -582,9 +592,21 @@ fn a_restore_after_a_quit_starts_an_ended_tab() {
     let name = world.saved().remove(0).name;
     let (r, _, number) = detach_window::spyc_r_row_in(&world, &name, "hr");
     r.type_keys(&[number]);
+    came_back(&world, r.pid(), 2);
     eventually(
-        "both tabs start again",
-        || runs(&world, "zero") == 2 && runs(&world, "three") == 2,
+        "the ended tabs say so",
+        || squeezed(&r.text()).contains(&squeezed(ENDED)),
         || r.tail(),
     );
+    let ran = || every_run(&world).into_values().sum::<usize>();
+    assert_eq!(ran(), 2, "{:?}; {}", every_run(&world), r.tail());
+    let seen = ends_seen(&world, r.pid());
+    r.type_keys(b"\x01R");
+    eventually(
+        "^a R starts the tab in view, which ends",
+        || ran() > 2 && ends_seen(&world, r.pid()) > seen,
+        || format!("{:?}\n{}", noted_by(&world, r.pid()), r.tail()),
+    );
+    came_back(&world, r.pid(), 2);
+    assert_eq!(ran(), 3, "{:?}; {}", every_run(&world), r.tail());
 }

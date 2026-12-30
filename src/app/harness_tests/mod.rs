@@ -417,6 +417,7 @@ fn paste_into_open_finder_filters_not_pane() {
             limit: 200,
             walk_rx: None,
             walk_complete: true,
+            passed: crate::fs::Tally::default(),
             top: crate::fs::finder::TopK::default(),
         });
         app.handle_paste("foo\n".to_string());
@@ -561,6 +562,8 @@ mod board_later;
 mod board_news;
 mod board_places;
 mod board_posts;
+mod board_reads;
+mod board_threads;
 mod branch_diff;
 mod broken_config;
 #[cfg(unix)]
@@ -590,11 +593,14 @@ mod ctrl_w;
 mod cwd_file;
 mod default_strip;
 mod detach_at_work;
+mod detach_reads;
 mod detach_waits;
+mod diff_outline;
 mod disk_tree;
 mod error_drawn_first;
 mod esc_guard;
 mod far_agent;
+mod far_moves;
 mod file_work;
 mod finder_batches;
 mod focused_column;
@@ -610,6 +616,7 @@ mod history_editor;
 mod host_addresses;
 mod hostile_label;
 mod hud_model;
+mod image_copy;
 mod jar_cancel;
 mod jar_captures;
 mod jar_ends;
@@ -659,6 +666,7 @@ mod pane_fork;
 mod pane_info;
 mod pane_sizes;
 mod path_clicks;
+mod paused_lines;
 mod per_column;
 mod pick_jump;
 mod picker_routing;
@@ -681,19 +689,25 @@ mod projects_reopen;
 mod projects_switcher;
 mod prompt_nudge;
 mod prompt_templates;
+#[cfg(target_os = "macos")]
+mod purge_flushed;
 #[cfg(target_os = "linux")]
 mod purge_trash;
 mod quick_select;
 mod remote_hosts;
 mod remote_tab;
+mod reopen_preview;
 mod restart_resume;
+mod restore_keys;
 mod restore_prompts;
+mod row_clicks;
 mod saved_in_time;
 mod script_work;
 mod second_commander;
 mod send_selection;
 mod sessions_elsewhere;
 mod setenv;
+mod shell_ends;
 mod slow_clipboard;
 mod ssh_agent_links;
 mod ssh_names;
@@ -702,6 +716,9 @@ mod startup_commands;
 pub(super) mod stuck_start;
 mod tab_completion;
 mod tab_cwd;
+pub(super) mod tab_order;
+mod tab_order_model;
+mod taken_back_whole;
 mod task_tab_ids;
 mod thinking_history;
 mod tiny_terminal_input;
@@ -709,12 +726,14 @@ mod transcript_codex;
 mod transcript_mermaid;
 mod transcript_newest_first;
 mod transcript_parts_land;
+mod typed_ahead;
 mod unseen_ends;
 mod unseen_questions;
 mod upgrade_answers;
 mod view_chords;
 mod view_keys;
 mod view_own_keys;
+mod visits;
 mod vsplit;
 mod why_status;
 mod worktree_commits;

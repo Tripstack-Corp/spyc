@@ -17,6 +17,8 @@ use std::io::{self, BufReader};
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
@@ -31,9 +33,10 @@ use super::proxy::Event;
 /// How often a proxy whose spyc has gone asks its jar for the next one.
 const FOLLOW_POLL: Duration = Duration::from_millis(250);
 
-/// The most a proxy whose agent has gone waits for the spyc to take the
-/// agent's last messages. They wait at all only when the socket is full, with
-/// a spyc busy or stopped.
+/// The most the proxy waits for its writer's thread to end: for the spyc to
+/// take the last messages of an agent that has gone, which wait at all only
+/// when the socket is full, with a spyc busy or stopped; and, once the
+/// connection is shut, for the count of what went out ([`Upstream::end`]).
 const LAST_WRITES: Duration = Duration::from_secs(5);
 
 /// The proxy's connection to a spyc.
@@ -47,6 +50,11 @@ pub(super) struct Upstream {
     queue: Option<Sender<String>>,
     /// Disconnected once that thread has ended.
     writing: Option<Receiver<()>>,
+    /// How many messages [`Self::send`] was given.
+    given: u64,
+    /// How many of them went out whole: the first ones, as none follows one
+    /// that failed.
+    whole: Arc<AtomicU64>,
     /// The reply budgets the spyc published in its answer to `initialize`.
     budgets: Option<Budgets>,
     /// The null-id replies the spyc still owes requests whose wait ran out: a
@@ -126,6 +134,8 @@ impl Upstream {
             writer: stream,
             queue: None,
             writing: None,
+            given: 0,
+            whole: Arc::default(),
             budgets: None,
             owed_null: 0,
         })
@@ -139,7 +149,7 @@ impl Upstream {
     pub(super) fn listen(&mut self, conn: u64, tx: Sender<Event>) {
         match self.writer.try_clone() {
             Ok(writer) => {
-                let (queue, writing) = write_spyc(writer);
+                let (queue, writing) = write_spyc(writer, Arc::clone(&self.whole));
                 self.queue = Some(queue);
                 self.writing = Some(writing);
             }
@@ -170,14 +180,39 @@ impl Upstream {
     }
 
     /// Send `text` to the spyc: to the writer's thread once
-    /// [`Self::listen`] has started it, which fails only once that thread
-    /// has ended; before, written here.
-    pub(super) fn send(&mut self, text: &str) -> io::Result<()> {
-        match &self.queue {
-            Some(queue) => queue
-                .send(text.to_owned())
-                .map_err(|_| io::ErrorKind::BrokenPipe.into()),
-            None => send_message(&mut self.writer, text),
+    /// [`Self::listen`] has started it; before, written here. A send that
+    /// fails means a broken connection, whose reader says so with an
+    /// [`Event::SpycGone`]. Which of the messages sent it is, from 1
+    /// ([`Self::end`]).
+    pub(super) fn send(&mut self, text: &str) -> u64 {
+        self.given += 1;
+        if let Some(queue) = &self.queue {
+            if queue.send(text.to_owned()).is_err() {
+                mcp_log("proxy: the spyc's writer has ended");
+            }
+        } else if let Err(e) = send_whole(&mut self.writer, text, &self.whole) {
+            mcp_log(&format!("proxy: a write to the spyc failed: {e}"));
+        }
+        self.given
+    }
+
+    /// Shut the connection, its spyc gone, and say how many of the messages
+    /// [`Self::send`] was given it may have had all of: those that went out
+    /// whole. A spyc runs only a message it has all of, so it ran none past
+    /// those. Shutting it ends a write that waits on a spyc that reads
+    /// nothing. When the writer's thread still hasn't ended after
+    /// [`LAST_WRITES`], that is all of them: nothing is known then.
+    pub(super) fn end(mut self) -> u64 {
+        shut(&self.writer);
+        drop(self.queue.take());
+        let ended = self.writing.take().is_none_or(|writing| {
+            writing.recv_timeout(LAST_WRITES) == Err(RecvTimeoutError::Disconnected)
+        });
+        if ended {
+            self.whole.load(Ordering::SeqCst)
+        } else {
+            mcp_log("proxy: the spyc's writer hasn't ended; what it had is unknown");
+            self.given
         }
     }
 
@@ -280,17 +315,16 @@ impl Upstream {
 /// write that waits is no sign it has gone. A write that fails shuts the
 /// connection, so its reader's thread ends and says the spyc went. The thread
 /// ends then, or once the queue is dropped and written, and the receiver
-/// returned is disconnected.
-fn write_spyc(mut writer: UnixStream) -> (Sender<String>, Receiver<()>) {
+/// returned is disconnected. `whole` counts the messages written whole.
+fn write_spyc(mut writer: UnixStream, whole: Arc<AtomicU64>) -> (Sender<String>, Receiver<()>) {
     let (queue, queued) = mpsc::channel::<String>();
     let (ends_with_thread, writing) = mpsc::channel();
     let _ = writer.set_write_timeout(None);
     std::thread::spawn(move || {
         let _ends_with_thread: Sender<()> = ends_with_thread;
         for text in queued {
-            if let Err(e) = send_message(&mut writer, &text) {
+            if let Err(e) = send_whole(&mut writer, &text, &whole) {
                 mcp_log(&format!("proxy: a write to the spyc failed: {e}"));
-                let _ = writer.shutdown(Shutdown::Both);
                 return;
             }
         }
@@ -298,11 +332,32 @@ fn write_spyc(mut writer: UnixStream) -> (Sender<String>, Receiver<()>) {
     (queue, writing)
 }
 
+/// Shut the connection each way by itself. macOS refuses to shut both ways at
+/// once when the spyc's side has ended (`ENOTCONN`) and shuts neither, so a
+/// write that waits on a spyc that reads nothing would wait on.
+fn shut(conn: &UnixStream) {
+    let _ = conn.shutdown(Shutdown::Write);
+    let _ = conn.shutdown(Shutdown::Read);
+}
+
+/// Write `text` to the spyc at `writer`, counted in `whole` once all of it is
+/// out. A write that fails shuts the connection, so nothing follows a message
+/// the spyc has a part of.
+fn send_whole(writer: &mut UnixStream, text: &str, whole: &AtomicU64) -> io::Result<()> {
+    let sent = send_message(writer, text);
+    if sent.is_ok() {
+        whole.fetch_add(1, Ordering::SeqCst);
+    } else {
+        shut(writer);
+    }
+    sent
+}
+
 impl Drop for Upstream {
     /// Shut the connection, so the threads [`Upstream::listen`] started,
     /// which read and write copies of it, end.
     fn drop(&mut self) {
-        let _ = self.writer.shutdown(Shutdown::Both);
+        shut(&self.writer);
     }
 }
 
@@ -542,6 +597,7 @@ mod tests {
     mod last_messages;
     mod late_initialize;
     mod lost_calls;
+    mod unsent;
 
     /// A jar's kind version 1 doesn't know, in the range kept for kinds no
     /// release knows.

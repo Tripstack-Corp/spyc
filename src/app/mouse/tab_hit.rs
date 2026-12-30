@@ -27,8 +27,9 @@ pub struct TabSpan {
 /// One tab's fitted geometry: its total width in display columns and the
 /// exact label text (padding spaces included, as they survived the fit) the
 /// renderer must paint.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TabCell {
+    /// 0 for a tab that isn't drawn ([`PRODUCTION`]).
     pub width: u16,
     pub label_text: String,
     /// [`PRODUCTION`] stands before its number.
@@ -48,11 +49,12 @@ pub const HOST_AWAY: &str = "host away";
 pub const HOST_CUT_OFF: &str = "disconnected";
 
 /// What stands before the number of a tab on a production host, never cropped. Where the
-/// bar has no room for every tab and its mark, the active tab alone keeps it.
+/// bar has no room for every tab and its mark, the active tab alone keeps it, and
+/// where there is none for that, the tabs furthest from it go.
 pub const PRODUCTION: &str = crate::ui::theme::PROD;
 
 /// Fit every tab into `bar_width` display columns — the bar never overflows
-/// and never silently drops a tab.
+/// and drops a tab only for the mark of the active one.
 ///
 /// Mirrors what `render_divider` paints for each tab: the `─` separator, the
 /// mark of one `is_production` says is on a production host, the `[N]` bracket,
@@ -129,16 +131,43 @@ pub fn tab_layout(
         }
     }
     let mark_width = |mark: bool| if mark { PRODUCTION.len() } else { 0 };
-    let with_marks = items
+    let with_marks: Vec<(usize, String)> = items
         .into_iter()
         .zip(&marked)
         .map(|((fixed, label), &mark)| (fixed + mark_width(mark), label))
         .collect();
-    let mut cells = fit_tabs(with_marks, bar_width);
+    let shown = if marked.get(active) == Some(&true) {
+        let widths: Vec<usize> = with_marks.iter().map(|(fixed, _)| *fixed).collect();
+        around(active, &widths, usize::from(bar_width))
+    } else {
+        0..with_marks.len()
+    };
+    let before = shown.start;
+    let items = with_marks.into_iter().take(shown.end).skip(before);
+    let fitted = fit_tabs(items.collect(), bar_width);
+    let mut cells = vec![TabCell::default(); marked.len()];
+    for (cell, fitted) in cells[shown].iter_mut().zip(fitted) {
+        *cell = fitted;
+    }
     for (cell, mark) in cells.iter_mut().zip(marked) {
         cell.marked = mark;
     }
     cells
+}
+
+/// Which of the tabs, `widths` their widths with no label, have a place in `bar`
+/// columns with the `active` one, as many as there can be: the one furthest from it
+/// goes first.
+fn around(active: usize, widths: &[usize], bar: usize) -> std::ops::Range<usize> {
+    let mut shown = 0..widths.len();
+    while shown.len() > 1 && widths[shown.clone()].iter().sum::<usize>() > bar {
+        if active - shown.start > shown.end - 1 - active {
+            shown.start += 1;
+        } else {
+            shown.end -= 1;
+        }
+    }
+    shown
 }
 
 /// The pure fit itself: `items` is each tab's fixed chrome width (`─[N]` +
@@ -393,7 +422,7 @@ fn tell_apart(labels: &[String], crops: &mut [String]) {
 pub fn tab_spans(origin_x: u16, width: u16, widths: &[u16]) -> Vec<TabSpan> {
     let mut spans = Vec::with_capacity(widths.len());
     let mut used: u16 = 0;
-    for (index, &w) in widths.iter().enumerate() {
+    for (index, &w) in widths.iter().enumerate().filter(|(_, w)| **w > 0) {
         // Saturating: a pathological label can't wrap the budget into "fits".
         if used.saturating_add(w) > width {
             break;

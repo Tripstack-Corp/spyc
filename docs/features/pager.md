@@ -63,6 +63,10 @@ The pager shows up to 64 MB or a million lines of a file. Past that its title sa
 changes while spyc reads it, you can see some old lines and some new ones. The title then
 says `changed as it was read`. Open the file again to read it anew.
 
+A file that is slow to come, as one still in iCloud is, opens once it is there. The rest of
+spyc goes on, and `Esc` gives it up ([When a file is slow to
+come](browsing.md#when-a-file-is-slow-to-come)).
+
 ### Read a CSV file as a table
 
 A `.csv` or `.tsv` file opens as a table. Its columns line up under a header, the file's first
@@ -211,7 +215,7 @@ With the mouse, click a heading to go to it, turn the wheel over the list to scr
 the line at its left to make it wider or narrower. Text you select and copy never has the list
 in it.
 
-What you change with `O`, `<`, `>` or the mouse holds for every file until you quit spyc. To
+What you change with `O`, `<`, `>` or the mouse holds for every file and diff until you quit spyc. To
 start without the list, or with another width, see
 [`outline` and `outline_width`](../config/pager.md#the-outline-beside-a-markdown-file).
 
@@ -235,7 +239,7 @@ A folded heading ends in `▸ N lines`. A fold takes the smaller sections in it 
 stops at the next heading of its own level or a higher one. A search goes to what is still
 in view: `0 shown` says that all it found is folded away.
 
-The tree of sizes that `L` shows for a directory folds with `za`, `zM` and `zR` too, and
+A diff folds [by file](#go-through-a-large-diff-by-file-and-hunk). The tree of sizes that `L` shows for a directory folds with `za`, `zM` and `zR` too, and
 `zr` and `zm` open or close one level ([See sizes and
 details](browsing.md#file-operations)).
 
@@ -260,8 +264,9 @@ you come back to it:
   are gone.
 - The title says if the file has changed since, or can't be read any more. spyc tries it
   again the next time you come back.
-- Keys you press before that place is there wait for it. `Esc`, `q` and `[b` don't wait, so
-  a disk that doesn't answer holds nothing up.
+- Keys you press before that place is there wait for it. One that needs more of the file, such
+  as `G` or a search, waits for all of it, and so do those you press after it. `Esc`, `q` and
+  `[b` don't wait, so a disk that doesn't answer holds nothing up.
 
 A file on a host isn't read again by itself: spyc says which keys do it. Output and other
 pagers without a file go last, and say that their text is gone.
@@ -317,8 +322,10 @@ listed. A last line without a line break has `\ No newline at end of file` below
   Side-by-side is the default, but a narrow window gets unified. Side by side, a line stops
   after 512 rows and says so there. Unified has all of it. Blame has one layout only.
 - **The pager's keys** work: `/` searches, `V` selects, `[b` goes back and more. `p` doesn't,
-  as there is no file to open, nor do the Markdown keys. `:12` goes to
+  as there is no file to open, nor does `m`. `:12` goes to
   row 12 of the view, not to line 12 of the file.
+- **A new layout keeps your place.** After `|`, `f` or a new window size you are in the same
+  hunk, about as far down it.
 - **Colours come after the text,** the part on the screen first. You can move, search, select
   and copy meanwhile, and nothing moves as they land. A view you close before then has them
   when you come back to it.
@@ -329,6 +336,43 @@ listed. A last line without a line break has `\ No newline at end of file` below
   pepper that glows while spyc works. Under it are what spyc is doing, such as `reading the changes` or
   `laying out 312 / 1204 files` with a bar, and how long it has taken. The view replaces it
   when it is ready. `Esc` or `q` closes it and stops the work.
+
+### Go through a large diff by file and hunk
+
+A hunk is one changed part of a file, with a few lines around it. It starts with a line like
+`@@ -17,7 +17,7 @@`. These keys work in every diff, and in a commit you show:
+
+- **`]]`** and **`[[`** go to the next and the previous file. From the middle of a file, `[[` goes
+  to its start first.
+- **`]c`** and **`[c`** do the same by hunk, from one file into the next, as in vim's diff mode.
+- **`za`** folds the file you are reading to its first line, which then says how many lines were
+  added and removed and how many rows it hides. `za` opens it again. **`zM`** folds every file and
+  **`zR`** opens them all. A file you fold stays folded in the other layout.
+
+In a wide window a list of the files stands beside the diff, with the hunks of each under it. A
+file has a letter for what became of it, its path and its counts:
+
+| Letter | The file is |
+|---|---|
+| `M` | Changed |
+| `A` / `D` | New / deleted |
+| `R` / `C` | Renamed / copied from another. The list has its new name |
+| `T` | Of another type now, as a link that was a file |
+
+A picture or another file that isn't text says `binary` in place of its counts. A hunk has the
+number of its first line. A path too long for the list loses its middle.
+
+The file you are in is marked, and so is the hunk. The list has the keys, the mouse and the
+settings of [the outline beside a Markdown file](#see-the-outline-beside-the-text): `O` hides it,
+`Tab` moves the keyboard to it, `Enter` or a click goes to a file or a hunk, and `<` and `>` change
+its width. In a narrower window it goes away first, and the two sides of the diff stay. A diff of
+one file with one hunk has no list.
+
+`y` copies the whole diff, with what you folded, and `Y` what shows. A search goes only to what
+shows. Nothing is marked as read, and a large diff opens with every file open.
+
+A diff you go back to with `[b` stays as it was laid out, with its list or without. Open it again to
+change that.
 
 ### Show one commit
 

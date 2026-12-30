@@ -128,7 +128,7 @@ fn a_held_key_a_pager_takes_ends_as_a_typed_one() {
         on.app.state.refresh_listing();
         on.on(&link);
         on.keys("\nj");
-        on.land();
+        super::jumps::land_all(on);
         assert!(on.app.view.project().pager.is_some(), "premise");
         assert!(!on.app.view.input_went_to_pager);
     });

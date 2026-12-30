@@ -142,7 +142,7 @@ impl App {
         // Inside a mounted archive, refuse the handful of actions whose meaning
         // depends on the rows being real files, and a read-only mount's edits —
         // before dispatch, so no handler has to know about mounts.
-        if let Some(why) = self.state.mount_refusal(action) {
+        if let Some(why) = self.state.place_refusal(action) {
             self.state.flash_error(why);
             return Ok(Vec::new());
         }
@@ -297,6 +297,7 @@ impl App {
             Action::PaneGrow => self.resize_focused_split(5),
             Action::PaneShrink => self.resize_focused_split(-5),
             Action::VsplitToggle => self.toggle_vsplit(),
+            Action::VsplitReopen => self.reopen_right(),
             Action::VsplitToggleHeight => self.toggle_vsplit_height(),
             Action::VsplitFocusLeft => self.vsplit_focus(state::Side::Left),
             Action::VsplitFocusRight => self.vsplit_focus(state::Side::Right),
@@ -478,6 +479,12 @@ impl App {
             Action::PaneContextMenu => self.open_tab_menu(),
             Action::PaneInfo => self.open_pane_info(),
             Action::PaneStartHeld => self.ask_to_start_held(),
+            Action::PaneTabMoveLeft | Action::PaneTabMoveRight => {
+                if self.pane_action_cancels_pane_prompt(action) {
+                    self.cancel_prompt();
+                }
+                self.step_tab(matches!(action, Action::PaneTabMoveRight))
+            }
             Action::PaneSendEsc => self.send_esc_to_pane(),
             Action::PaneSendCtrlW => self.send_prefix_to_pane(PanePrefix::CtrlW),
             Action::PaneSendHeld => self.send_held_to_pane(),
@@ -513,6 +520,8 @@ impl App {
                 | Action::PaneNextTab
                 | Action::PanePrevTab
                 | Action::PaneLastTab
+                | Action::PaneTabMoveLeft
+                | Action::PaneTabMoveRight
                 | Action::PaneRenameTab
                 | Action::PaneRestartTab
                 | Action::PaneForkTab
@@ -529,6 +538,7 @@ impl App {
                 | Action::PaneSendHeld
                 | Action::PaneDropHeld
                 | Action::VsplitToggle
+                | Action::VsplitReopen
                 | Action::VsplitToggleHeight
                 | Action::VsplitFocusLeft
                 | Action::VsplitFocusRight

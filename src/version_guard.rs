@@ -49,7 +49,7 @@ const READERS: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "src/lib.rs",
-        "run",
+        "print_build",
         r#"println!("\u{1f336}\u{fe0f} spyc {}", env!("CARGO_PKG_VERSION"));"#,
         "`spyc --version`",
     ),

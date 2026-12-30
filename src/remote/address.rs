@@ -123,7 +123,7 @@ fn configured(ssh: &Ssh, alias: &str, wait: Duration) -> Option<String> {
     let _counted = Asking::one_more()?;
     // A master's place, so that a signal that ends spyc ends this too.
     let place = Place::take().ok()?;
-    place.signals_as_before(&mut command);
+    place.starts(&mut command);
     let child = crate::fork_lock::forking(|| command.spawn()).ok()?;
     let asking = place.lead(child);
     let until = Instant::now() + wait;

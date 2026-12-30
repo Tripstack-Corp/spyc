@@ -351,12 +351,12 @@ impl AppState {
                 // remove — else it's left stranded on a deleted dir until its
                 // next chdir/refresh. The focused column is in the target (it goes
                 // to the main checkout on success); only the non-focused one
-                // needs guarding. Mirrors the MCP `resolve_worktree_arg` check
-                // so the in-app key is no less safe than `remove_worktree`.
+                // needs guarding, by its last folder here if it is on a host.
+                // Mirrors the MCP `resolve_worktree_arg` check.
                 let target = self.focused_worktree();
                 let other_inside = self
                     .get_col(self.focused_side().other())
-                    .is_some_and(|c| c.listing.dir.starts_with(&target));
+                    .is_some_and(|c| c.local_dir().starts_with(&target));
                 if self.cur().git.info.is_none() {
                     self.flash_error("not in a git repository");
                 } else if other_inside {

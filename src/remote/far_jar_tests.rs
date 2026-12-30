@@ -34,6 +34,36 @@ fn scripts_hold_nothing_a_login_shell_would_read() {
     }
 }
 
+/// What a far jar is started with, its flags in version 1's words (#2834).
+fn flags() -> Vec<String> {
+    let script = start_script(&at(), "0123").expect("a start");
+    let line = script.split("--wire 1 ").nth(1).expect("the jar's flags");
+    let flags = line.split(')').next().expect("their end");
+    flags.split(' ').map(str::to_string).collect()
+}
+
+/// A far jar keeps 2 MiB more than another: its snapshot may be that much
+/// older, and with no spyc there as much more can still be printed after it.
+#[test]
+fn a_far_jar_keeps_six_mebibytes() {
+    let flags = flags();
+    assert!(
+        flags.windows(2).any(|f| f == ["--ring", "6291456"]),
+        "{flags:?}"
+    );
+}
+
+/// What a far jar sends ahead of its owner's answers is what `^c` waits
+/// behind on a slow link.
+#[test]
+fn a_far_jar_sends_a_quarter_of_a_mebibyte_ahead() {
+    let flags = flags();
+    assert!(
+        flags.windows(2).any(|f| f == ["--window", "262144"]),
+        "{flags:?}"
+    );
+}
+
 /// A path a shell would read is put in neither script.
 #[test]
 fn a_path_a_shell_would_read_is_refused() {

@@ -33,12 +33,12 @@ fn all_in(at: &Path) -> Vec<(PathBuf, String, u64)> {
     found
 }
 
-fn write(at: &Path, text: &str) {
+pub(super) fn write(at: &Path, text: &str) {
     std::fs::create_dir_all(at.parent().unwrap()).unwrap();
     std::fs::write(at, text).unwrap();
 }
 
-fn read(at: impl AsRef<Path>) -> String {
+pub(super) fn read(at: impl AsRef<Path>) -> String {
     std::fs::read_to_string(at).unwrap()
 }
 
@@ -58,7 +58,7 @@ fn two_of_one_name(on: &mut Loop) -> PathBuf {
     to
 }
 
-fn question(on: &Loop) -> Option<String> {
+pub(super) fn question(on: &Loop) -> Option<String> {
     match &on.app.state.mode {
         Mode::Prompting(prompt) => Some(prompt.prefix.clone()),
         Mode::Normal => None,
@@ -66,7 +66,7 @@ fn question(on: &Loop) -> Option<String> {
 }
 
 /// Take what lands until the copy asks or says that it is done or failed. What it asked.
-fn asked(on: &mut Loop) -> Option<String> {
+pub(super) fn asked(on: &mut Loop) -> Option<String> {
     crate::patience::until("a question or an end", Duration::from_millis(2), || {
         on.pass();
         question(on).is_some() || !on.said().is_empty()
@@ -75,7 +75,7 @@ fn asked(on: &mut Loop) -> Option<String> {
 }
 
 /// A frame shows what is up.
-fn seen(on: &mut Loop) {
+pub(super) fn seen(on: &mut Loop) {
     on.app.note_frame_drawn(on.app.runtime.inputs_handled);
 }
 
@@ -105,7 +105,7 @@ fn a_wait_ends(on: &mut Loop) -> bool {
 }
 
 /// A frame shows what is up, and the user presses `code` when they have read it.
-fn answer(on: &mut Loop, code: KeyCode) {
+pub(super) fn answer(on: &mut Loop, code: KeyCode) {
     seen(on);
     while a_wait_ends(on) {}
     on.press(code);
@@ -122,7 +122,7 @@ fn counted(on: &mut Loop) {
 }
 
 /// Take what lands until something is said of it.
-fn said(on: &mut Loop) -> String {
+pub(super) fn said(on: &mut Loop) -> String {
     crate::patience::until("its word", Duration::from_millis(2), || {
         on.pass();
         !on.said().is_empty()
@@ -1041,22 +1041,29 @@ fn a_y_for_the_pane_the_user_went_to_is_no_answer() {
     });
 }
 
-/// A paste is no answer, and what it held isn't drawn as one, nor hides the word that a `y`
-/// after it was left out.
+/// What the screen says, wherever its rows wrapped.
+fn in_one_line(screen: &str) -> String {
+    screen.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// A paste is no answer, and what it held isn't drawn as one: the question says that it was
+/// dropped, which doesn't hide the word that a `y` after it was left out.
 #[test]
-fn a_paste_leaves_the_question_as_it_was_drawn() {
+fn a_paste_leaves_the_question_up_and_is_said_to_be_dropped() {
     with_loop(|on| {
         two_of_one_name(on);
         on.keys("c../to\n");
         counted(on);
-        let asked = drawn(&mut on.app);
         seen(on);
-        on.send(Event::Paste("y".into()));
+        on.send(Event::Paste("yolk of an egg".into()));
         let pasted = drawn(&mut on.app);
         on.keys("y");
         let left_out = drawn(&mut on.app);
         assert!(
-            pasted == asked && left_out.contains("pause,"),
+            question(on).is_some()
+                && in_one_line(&pasted).contains("dropped: one key answers this")
+                && !pasted.contains("yolk")
+                && in_one_line(&left_out).contains("pause,"),
             "pasted:\n{pasted}\nthen a `y` too soon:\n{left_out}"
         );
     });

@@ -63,7 +63,7 @@ const SECTIONS: &[Section] = &[
             ),
             (
                 "Space b",
-                "list every agent, what it needs and what it says, to go to one",
+                "list every agent, what it needs and what it says, to go to one, and the threads on the project's board, to read one, take it off (x) or let more answers come (+)",
             ),
             (
                 "Space h",
@@ -363,6 +363,10 @@ const SECTIONS: &[Section] = &[
             ("^a ^a", "jump to last-active tab"),
             ("^a r", "rename active tab"),
             (
+                ":tab-order [N]",
+                "move active tab to place N; bare: the tabs' order",
+            ),
+            (
                 "^a R",
                 "restart active tab in place, resuming its agent's conversation (confirms if its child is still running, or to send a prompt again)",
             ),
@@ -406,6 +410,10 @@ const SECTIONS: &[Section] = &[
             (
                 "^s |  ^a |",
                 "vertical split: open / close (cursor-file preview)",
+            ),
+            (
+                "^s r",
+                "vertical split: open the preview or second list closed last again, as it was",
             ),
             (
                 "^s f  ^a f",
@@ -550,6 +558,10 @@ const SECTIONS: &[Section] = &[
                 "run a Makefile target in the pager; bare, the make menu",
             ),
             (
+                ":cd <host>:<path>",
+                "show a folder on another host in the list, to look only",
+            ),
+            (
                 ":remote connect <host>",
                 "connect to a remote host, and put this build there",
             ),
@@ -589,7 +601,7 @@ const SECTIONS: &[Section] = &[
             ),
             (
                 ":start-held",
-                "start the tabs a restore left unstarted (asks first)",
+                "start the tabs a restore left unstarted or ended (asks first)",
             ),
             (
                 ":pane-info",
@@ -607,7 +619,11 @@ const SECTIONS: &[Section] = &[
             ),
             (
                 "O / Tab / < >",
-                "(in pager) the outline beside a markdown file: show or hide, to it and back, width",
+                "(in pager) the outline beside a markdown file or a diff: show or hide, to it and back, width",
+            ),
+            (
+                "[[ ]] / [c ]c / za",
+                "(in a diff) previous / next file, previous / next hunk, fold the file",
             ),
         ],
     },
@@ -627,6 +643,13 @@ const SECTIONS: &[Section] = &[
                 "none did; the column stays while the project has an agent's tab",
             ),
         ],
+    },
+    Section {
+        title: "Files not on this Mac",
+        rows: &[(
+            "[⇣]",
+            "after a name: in iCloud only, so opening it downloads it, and :grep passes over it",
+        )],
     },
     Section {
         title: "Divider glyphs",

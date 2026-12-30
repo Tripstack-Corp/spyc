@@ -1,13 +1,16 @@
-//! Vertical (left/right) split handlers: the `^s |` open/close, the `^s f`
-//! height flip, a/b focus, and width resize. The split *shape* is Model state
-//! (`AppState.vsplit`); the
-//! right-region preview content lives in `ViewState.right_pager`. The opening
-//! shape + the height flip are pure and unit-tested (the `route.rs`/`focus.rs`
+//! Vertical (left/right) split handlers: the `^s |` open/close, `^s r` for what
+//! was closed last on the right, the `^s f` height flip, a/b focus, and width
+//! resize. The split *shape* is Model state (`AppState.vsplit`); the right-region
+//! preview content lives in `ViewState.right_pager`. The opening shape + the
+//! height flip are pure and unit-tested (the `route.rs`/`focus.rs`
 //! template). The cursor-file validation + preview load live with the other
-//! pager-build code (`pager_handler::{previewable_cursor_path, load_right_preview}`).
+//! pager-build code (`pager_handler::beside`).
 
-use super::navigate::{OpenB, USERS_B};
+use std::path::Path;
+
+use super::navigate::{ClosedList, OpenB, USERS_B, WhoseB};
 use super::{App, state};
+use crate::ui::pager::PagerView;
 
 /// Default right-column width when a split opens (percent of the frame).
 pub(super) const DEFAULT_VSPLIT_PCT: u16 = 50;
@@ -43,13 +46,59 @@ pub(super) fn opening_vsplit(mode: crate::config::VsplitMode) -> state::VSplit {
     }
 }
 
+/// The most a closed preview's text may hold in memory: some 200,000 lines of
+/// a log. A larger one is let go of and read again.
+const KEPT_CLOSED: usize = 16 * 1024 * 1024;
+
+/// Said where a preview can't open beside a second commander.
+const HAS_COMMANDER: &str = "right column has a commander (^s x to close)";
+
+/// Said as a preview closes.
+const PREVIEW_CLOSED: &str = "preview closed (^s r opens it again)";
+
+/// Said as a second list closes.
+const LIST_CLOSED: &str = "second list closed (^s r opens it again)";
+
+/// Said as a list an agent opened closes, which took the place of the user's.
+const AGENTS_LIST_CLOSED: &str = "second list closed (^s r opens yours again)";
+
+/// What the user closed last on the right, for `^s r`.
+pub(super) enum ClosedRight {
+    Preview(Box<ClosedPreview>),
+    List(Box<ClosedList>),
+}
+
+impl ClosedRight {
+    pub(super) const fn preview_mut(&mut self) -> Option<&mut PagerView> {
+        match self {
+            Self::Preview(closed) => Some(&mut closed.view),
+            Self::List(_) => None,
+        }
+    }
+}
+
+/// A preview the user closed.
+pub(super) struct ClosedPreview {
+    shape: state::VSplit,
+    view: PagerView,
+    /// The columns the terminal had.
+    term_w: u16,
+}
+
 /// Flash label for a split's height — the one place the two modes are named for
 /// the user, so `^s |` and `^s f` can't word them differently.
-const fn mode_label(mode: state::VsplitMode) -> &'static str {
+pub(super) const fn mode_label(mode: state::VsplitMode) -> &'static str {
     match mode {
         state::VsplitMode::TopOnly => "top-only",
         state::VsplitMode::FullHeight => "full-height",
     }
+}
+
+/// What a flash calls the file at `path`.
+fn file_name(path: Option<&Path>) -> String {
+    let path = path.unwrap_or(Path::new(""));
+    let name = path.file_name().unwrap_or(path.as_os_str());
+    name.to_string_lossy().into_owned()
 }
 
 impl App {
@@ -70,11 +119,18 @@ impl App {
         // commander (`^s n`) — never both. With a commander open, `^s |` is
         // disabled (no nesting); close it with `^s x` first.
         if self.state.has_col(state::Side::Right) {
-            self.state
-                .flash_info("right column has a commander (^s x to close)");
+            self.state.flash_info(HAS_COMMANDER);
             return;
         }
         let cursor_file = self.previewable_cursor_path();
+        // The key again on a file still on its way: not that one.
+        if cursor_file
+            .as_deref()
+            .is_some_and(|path| self.split_waits_for(path))
+        {
+            self.give_up_beside();
+            return;
+        }
         if self.state.active_project().vsplit.is_none() {
             // Opening: require a previewable file under the cursor.
             let Some(path) = cursor_file else {
@@ -82,18 +138,8 @@ impl App {
                 return;
             };
             let shape = opening_vsplit(self.state.active_project().config.layout.vsplit_mode);
-            self.state.active_project_mut().vsplit = Some(shape);
-            // If the file couldn't be read/rendered, `load_right_preview`
-            // flashed its own error and left the slot as-is — don't leave a
-            // blank split open.
-            if !self.load_right_preview(&path) {
-                self.state.active_project_mut().vsplit = None;
-                return;
-            }
-            let label = mode_label(shape.mode);
-            self.state
-                .flash_info(format!("vsplit: {label} (^s f flips height)"));
-            self.view.needs_full_repaint = true;
+            // The split opens once the file is read: never a blank one.
+            self.ask_for_preview(&path, Some(shape));
             return;
         }
 
@@ -108,24 +154,21 @@ impl App {
         if let Some(path) = cursor_file
             && Some(&path) != preview_path.as_ref()
         {
-            // Only announce the new file if the swap actually landed —
-            // `load_right_preview` keeps the old content and flashes its own
-            // error on failure, so a "preview: X" flash would lie about what's
-            // shown.
-            if self.load_right_preview(&path) {
-                let name = path.file_name().map_or_else(
-                    || path.display().to_string(),
-                    |n| n.to_string_lossy().into_owned(),
-                );
-                self.state.flash_info(format!("preview: {name}"));
-            }
-            self.view.needs_full_repaint = true;
+            self.ask_for_preview(&path, None);
             return;
         }
 
         // Same file (or cursor not previewable): close. Keyboard focus stays
-        // where it is; `close_vsplit` drops the preview with the shape.
+        // where it is; `close_vsplit` keeps the preview for `^s r`.
         self.close_vsplit();
+    }
+
+    /// The split, or the one that opens once its file is read.
+    fn split_mut(&mut self) -> Option<&mut state::VSplit> {
+        if self.state.active_project().vsplit.is_none() {
+            return self.coming_split();
+        }
+        self.state.active_project_mut().vsplit.as_mut()
     }
 
     /// `^s f` — flip an open split's height: full-height ⇄ top-only. Width and
@@ -133,7 +176,7 @@ impl App {
     /// a `^s |` preview or a second commander (`^s n`), which opens top-only but
     /// can be made full-height from here.
     pub(super) fn toggle_vsplit_height(&mut self) {
-        let Some(v) = self.state.active_project_mut().vsplit.as_mut() else {
+        let Some(v) = self.split_mut() else {
             self.state.flash_info("no vertical split (^s | opens one)");
             return;
         };
@@ -155,7 +198,7 @@ impl App {
             .active_project()
             .home
             .clone()
-            .unwrap_or_else(|| self.state.cur().listing.dir.clone());
+            .unwrap_or_else(|| self.state.cur().local_dir().to_path_buf());
         let mut open = OpenB::new(dir, "open");
         open.want.on_ok = Some(USERS_B.into());
         self.open_b(open);
@@ -165,8 +208,12 @@ impl App {
     /// returning to a single (left) column with focus on it. A preview an agent
     /// displaced (`open_second_commander_at_background`) comes back instead,
     /// with the shape and focus it had — the user's reading position survives a
-    /// worktree the agent opened over it.
+    /// worktree the agent opened over it. The list is kept for `^s r`, unless it
+    /// is an agent's in the place of the user's own, which then is.
     pub(super) fn close_second_commander(&mut self) {
+        let list = self.list_to_keep();
+        // Any preview the user's own `b` covers closes first, so that the list
+        // is the one closed last.
         self.b_is_theirs();
         if !self.state.close_second() {
             self.state.flash_info("no second commander");
@@ -177,6 +224,17 @@ impl App {
         self.runtime.project_mut().top_overlay_right = None;
         self.view.project_mut().pager_right = None;
         self.view.needs_full_repaint = true;
+        let whose = std::mem::take(&mut self.view.project_mut().whose_b);
+        let said = if whose == WhoseB::AgentsOverUsers {
+            // The user's own is the one closed last.
+            AGENTS_LIST_CLOSED
+        } else if let Some(mut list) = list {
+            list.shape = self.shape_to_keep(list.shape);
+            self.view.project_mut().closed_right = Some(ClosedRight::List(Box::new(list)));
+            LIST_CLOSED
+        } else {
+            "second list closed"
+        };
         if let Some((shape, preview)) = self.view.project_mut().displaced_preview.take() {
             let p = self.state.active_project_mut();
             p.vsplit = Some(shape);
@@ -194,17 +252,116 @@ impl App {
         let p = self.state.active_project_mut();
         p.vsplit = None;
         p.focus = state::Focus::FileList;
-        self.state.flash_info("second commander closed");
+        self.state.flash_info(said);
     }
 
-    /// Close the vertical split: drop the preview and clear the shape. Focus
-    /// stays on the file list (now the sole column). This is the `q`/Esc close
-    /// path when the right preview is focused.
+    /// Close the vertical split: clear the shape and keep the preview for
+    /// `^s r`. Focus stays on the file list (now the sole column). This is the
+    /// `q`/Esc close path when the right preview is focused.
     pub(super) fn close_vsplit(&mut self) {
-        self.state.active_project_mut().vsplit = None;
-        self.view.project_mut().right_pager = None;
+        let shape = self.state.active_project_mut().vsplit.take();
+        let preview = self.view.project_mut().right_pager.take();
+        self.view.project_mut().beside = None;
         self.view.needs_full_repaint = true;
-        self.state.flash_info("vsplit: off");
+        let Some((shape, preview)) = shape.zip(preview) else {
+            self.state.flash_info("vsplit: off");
+            return;
+        };
+        self.keep_closed_preview(shape, preview);
+        self.state.flash_info(PREVIEW_CLOSED);
+    }
+
+    /// Keep `view`, a preview that closes, for `^s r`, in place of the one
+    /// closed before it. A large text is let go of.
+    pub(super) fn keep_closed_preview(&mut self, shape: state::VSplit, mut view: PagerView) {
+        let shape = self.shape_to_keep(shape);
+        view.put_aside();
+        let text = view.let_go_if_over(KEPT_CLOSED);
+        self.view.texts_let_go.extend(text);
+        let (term_w, _) = self.view.term_size;
+        self.view.project_mut().closed_right =
+            Some(ClosedRight::Preview(Box::new(ClosedPreview {
+                shape,
+                view,
+                term_w,
+            })));
+    }
+
+    /// `shape`, of a split that closes, as `^s r` is to open it.
+    pub(super) fn shape_to_keep(&self, mut shape: state::VSplit) -> state::VSplit {
+        if self.state.pane_focused() {
+            // `^s r` is pressed in the list, which then keeps the keyboard.
+            shape.focus = state::Side::Left;
+        }
+        shape
+    }
+
+    /// `^s r` — open what was closed last on the right as it was, a preview or
+    /// a second list.
+    pub(super) fn reopen_right(&mut self) {
+        if self.state.has_col(state::Side::Right) {
+            self.state.flash_info(HAS_COMMANDER);
+            return;
+        }
+        if self.state.active_project().vsplit.is_some() {
+            self.state.flash_info("a preview is open already");
+            return;
+        }
+        // One still being read opens the split too, over what comes back.
+        if self.split_waits() {
+            self.state.flash_info("a preview is on its way already");
+            return;
+        }
+        match self.view.project_mut().closed_right.take() {
+            None => self.state.flash_info("nothing to open again"),
+            Some(ClosedRight::Preview(mut closed)) => {
+                closed.shape = self.shape_to_open(closed.shape);
+                self.reopen_preview(*closed);
+            }
+            Some(ClosedRight::List(list)) => {
+                let shape = self.shape_to_open(list.shape);
+                self.reopen_list(*list, shape);
+            }
+        }
+    }
+
+    /// `shape`, of a split that `^s r` opens, in the window there is now.
+    fn shape_to_open(&self, mut shape: state::VSplit) -> state::VSplit {
+        let (term_w, _) = self.view.term_size;
+        if vsplit_column_widths(term_w, shape.width_pct).is_none() {
+            // Nothing shows there to have the keyboard.
+            shape.focus = state::Side::Left;
+        }
+        shape
+    }
+
+    /// Open `closed`: the file, the place in it, the split's shape and the side
+    /// that had the keyboard. Its text shows at once, and a worker looks whether
+    /// the file has changed since. A page is laid out for the width it has now:
+    /// one with headings as it is drawn (`pager_handler::outline`), another by
+    /// reading it again.
+    fn reopen_preview(&mut self, closed: ClosedPreview) {
+        let (term_w, _) = self.view.term_size;
+        let shape = closed.shape;
+        let project = self.state.active_project_mut();
+        project.vsplit = Some(shape);
+        if shape.focus == state::Side::Right {
+            project.focus = state::Focus::FileList;
+        }
+        let width = self.right_preview_body_width();
+        let view = self.read_again(closed.view, Some(width));
+        let name = file_name(view.source_path.as_deref());
+        let being_read = view.loading.is_some();
+        let page = view.md_fold.as_ref();
+        let laid_out_once = page.is_some_and(|fold| fold.headings.is_empty());
+        self.view.project_mut().right_pager = Some(view);
+        self.view.needs_full_repaint = true;
+        if laid_out_once && term_w != closed.term_w {
+            self.kick_preview_reload();
+        } else if !being_read {
+            self.reload_preview_if_changed();
+        }
+        self.state.flash_info(format!("preview: {name}"));
     }
 
     /// `^a a`/`^a h` (left, `a`) and `^a b`/`^a l` (right, `b`) — focus a
@@ -215,7 +372,7 @@ impl App {
     /// straight into it (leaving the pane). In top-only the pane is full-width
     /// below both columns, so h/l stay inert (use `^a k` to leave the pane).
     pub(super) fn vsplit_focus(&mut self, side: state::Side) {
-        let Some(mode) = self.state.active_project().vsplit.map(|v| v.mode) else {
+        let Some(mode) = self.split_mut().map(|v| v.mode) else {
             return; // no split: nothing to switch
         };
         // A `V`/`D` overlay/pager stays pinned to its own column (`overlay_column`),
@@ -233,6 +390,9 @@ impl App {
         }
         if let Some(v) = self.state.active_project_mut().vsplit.as_mut() {
             v.focus = side;
+        }
+        if let Some(coming) = self.coming_split() {
+            coming.focus = side;
         }
         // Right column owns input via the (file-pane) row; left restores the
         // remembered vertical position (the bottom pane if it left from there).
@@ -253,15 +413,16 @@ impl App {
 
     /// Approximate width of the right preview column — the markdown wrap
     /// target. Mirrors `carve_vsplit`'s `right_w` (terminal width × width_pct),
-    /// so the preview wraps to the column it lands in. (`build_pager_view_for_file`
+    /// so the preview wraps to the column it lands in. (`markdown_side`
     /// subtracts the gutter/padding from this.) Falls back to ~half on no split.
     pub(super) fn right_preview_body_width(&self) -> u16 {
+        self.right_width(self.state.active_project().vsplit)
+    }
+
+    /// The width of the right column of a split of this `shape`.
+    pub(super) fn right_width(&self, shape: Option<state::VSplit>) -> u16 {
         let (term_w, _) = self.view.term_size;
-        let pct = self
-            .state
-            .active_project()
-            .vsplit
-            .map_or(DEFAULT_VSPLIT_PCT, |v| v.width_pct);
+        let pct = shape.map_or(DEFAULT_VSPLIT_PCT, |v| v.width_pct);
         // Derive from the same helper `carve_vsplit` uses, so the wrap width
         // matches the actual column. Too-narrow falls back to the full width.
         vsplit_column_widths(term_w, pct).map_or(term_w, |(_, right_w)| right_w)
@@ -310,11 +471,11 @@ impl App {
     /// Context-sensitive `^a +`/`^a -`: resize the vertical split's width when
     /// a column is focused, else the bottom pane's height (`resize_pane`).
     pub(super) fn resize_focused_split(&mut self, delta_pct: i32) {
-        if self.state.active_project().vsplit.is_some() && !self.state.pane_focused() {
-            if let Some(v) = self.state.active_project_mut().vsplit.as_mut() {
-                v.width_pct = (i32::from(v.width_pct) + delta_pct).clamp(20, 80) as u16;
-                self.view.needs_full_repaint = true;
-            }
+        if !self.state.pane_focused()
+            && let Some(v) = self.split_mut()
+        {
+            v.width_pct = (i32::from(v.width_pct) + delta_pct).clamp(20, 80) as u16;
+            self.view.needs_full_repaint = true;
         } else {
             self.resize_pane(delta_pct);
         }

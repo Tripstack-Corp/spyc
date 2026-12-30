@@ -174,6 +174,8 @@ fn vsplit_toggle_disabled_with_second_commander() {
         let shape = app.state.active_project().vsplit;
 
         app.apply(&Action::VsplitToggle).unwrap();
+
+        app.land_open_folders();
         assert!(
             app.state.active_project().right.is_some(),
             "^s | must not tear down the commander"
@@ -224,6 +226,7 @@ fn an_agent_open_sets_the_users_preview_aside_and_gives_it_back() {
 
         // The user is reading a.md in a full-height right column.
         app.apply(&Action::VsplitToggle).unwrap();
+        app.land_open_folders();
         app.apply(&Action::VsplitFocusRight).unwrap();
         let read_shape = app
             .state
@@ -451,36 +454,33 @@ fn restore_vsplit_drops_blank_split_and_clamps_width() {
     });
 }
 
-/// load_right_preview reports whether the slot landed: `true` for a readable
-/// file, `false` for a bad path — and on failure it leaves any existing
-/// preview untouched. cycle_vsplit's swap branch relies on this so it doesn't
-/// flash "preview: X" for a file it never actually showed.
+/// A file that can't be read leaves the preview that is there, and says so
+/// rather than announce it.
 #[test]
-fn load_right_preview_reports_landing() {
+fn a_preview_that_cannot_be_read_leaves_the_last_one() {
     let tmp = tempfile::tempdir().unwrap();
     crate::state::with_state_root(tmp.path(), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         let mut app = App::test_app(dir.clone());
-
         let good = dir.join("a.md");
         std::fs::write(&good, "# a\n").unwrap();
-        assert!(app.load_right_preview(&good), "readable file loads");
+        let shape = crate::app::vsplit::opening_vsplit(crate::config::VsplitMode::FullHeight);
+        app.ask_for_preview(&good, Some(shape));
+        app.land_open_folders();
         assert!(app.view.project().right_pager.is_some());
 
-        // A missing file fails and leaves the prior preview in place (the swap
-        // branch keeps showing the old file).
-        assert!(
-            !app.load_right_preview(&dir.join("nope.md")),
-            "missing file → false"
-        );
+        app.ask_for_preview(&dir.join("nope.md"), None);
+        app.land_open_folders();
+        let preview = app.view.project().right_pager.as_ref();
         assert_eq!(
-            app.view
-                .project()
-                .right_pager
-                .as_ref()
-                .and_then(|p| p.source_path.clone()),
+            preview.and_then(|p| p.source_path.clone()),
             Some(good),
             "old preview retained on failure"
+        );
+        let said = app.flash_text().unwrap_or_default();
+        assert!(
+            said.contains("nope.md") && !said.contains("preview:"),
+            "{said}"
         );
     });
 }

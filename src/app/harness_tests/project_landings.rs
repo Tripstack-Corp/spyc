@@ -237,6 +237,7 @@ fn settle_archive(app: &mut App) -> Vec<Effect> {
             .partition(|e| matches!(e, Effect::Archive(_)));
         rest.extend(others);
         run_archive_ops(app, ops);
+        rest.extend(app.land_paged_files());
         if app.runtime.archive_results.is_empty() {
             // A worker the drain started itself may still be running.
             std::thread::sleep(Duration::from_millis(50));
@@ -324,7 +325,10 @@ fn a_reread_after_a_write_from_x_lands_in_xs_column() {
             },
         });
         app.make_active(t.y);
-        settle_archive(app);
+        assert!(
+            land_until(app, |app| app.state.mounts.get(&zip).is_some()),
+            "it is read again"
+        );
         assert_eq!(
             app.state.cur().listing.dir,
             t.y_home,
@@ -335,7 +339,6 @@ fn a_reread_after_a_write_from_x_lands_in_xs_column() {
             zip,
             "X's column stayed in it"
         );
-        assert!(app.state.mounts.get(&zip).is_some(), "it is read again");
         assert!(
             app.flash_text()
                 .is_some_and(|f| f.starts_with("xproj: wrote")),
@@ -1091,7 +1094,7 @@ fn a_member_edited_in_the_pane_from_x_opens_no_overlay() {
 use crate::app::image_ops::{self, ImageOutcome};
 
 /// A 2×3 PNG in `dir`, encoded at test time.
-fn write_png(dir: &Path) -> PathBuf {
+pub(super) fn write_png(dir: &Path) -> PathBuf {
     let mut buf = std::io::Cursor::new(Vec::new());
     image::DynamicImage::new_rgba8(2, 3)
         .write_to(&mut buf, image::ImageFormat::Png)
@@ -1103,8 +1106,10 @@ fn write_png(dir: &Path) -> PathBuf {
 
 /// Open `path` from the project in view, leaving the worker's outcome filed.
 /// `picker: None` is a terminal with no image protocol.
-fn kick_image(app: &App, path: &Path, picker: Option<ratatui_image::picker::Picker>) {
-    let Some(Effect::OpenImage(op)) = app.plan_image_open(path) else {
+fn kick_image(app: &mut App, path: &Path, picker: Option<ratatui_image::picker::Picker>) {
+    let look = app.file_seek(path, None).or_picture().read(path).unwrap();
+    let dest = PagerDest::Overlay { scroll: None };
+    let Some(Effect::OpenImage(op)) = app.show_file(path, look, dest) else {
         panic!("{} opens as an image", path.display());
     };
     app.file_image_outcome(image_ops::open_image_file(op, picker));
@@ -1202,6 +1207,8 @@ fn a_paste_captured_in_x_is_kept_for_xs_tab() {
         app.file_image_outcome(ImageOutcome::Captured {
             tab_id: tab.clone(),
             epoch,
+            paste: 0,
+            others: None,
             encoded: vec![1, 2, 3],
             dims: (1, 1),
         });

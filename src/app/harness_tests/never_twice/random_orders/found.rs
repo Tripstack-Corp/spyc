@@ -228,6 +228,21 @@ fn what_is_held_for_a_program_goes_to_it_in_the_end() {
     ]);
 }
 
+/// A refused `^a R` leaves the tab as it was, and one that failed once the program
+/// had ended leaves a tab that starts again, whatever comes next.
+#[test]
+fn a_restart_refused_or_failed_leaves_a_tab_for_what_comes_next() {
+    let next = [
+        Restart, Upgrade, Detach, SpycKilled, Lapse, JarKilled, Exits, ToTask,
+    ];
+    for refused in [RestartRefused, RestartFails] {
+        for next in next {
+            holds(&[OpenClaude, refused, next, Restart, ResumeTyped, NextProject]);
+        }
+    }
+    holds(&[Open, Type, RestartRefused, Type, Upgrade, Type]);
+}
+
 /// Such a claude is excused nothing else: not another's conversation, and not a
 /// second program beside it.
 #[test]

@@ -2941,6 +2941,8 @@ mod shells_own;
 mod shut_down;
 #[path = "session_jar/stalled.rs"]
 mod stalled;
+#[path = "session_jar/tab_order.rs"]
+mod tab_order;
 #[path = "session_jar/tied.rs"]
 mod tied;
 #[path = "session_jar/typed_early.rs"]

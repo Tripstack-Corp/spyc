@@ -118,3 +118,117 @@ fn keys_a_paste_and_the_mouse_reach_a_tabs_program_through_the_client() {
     }
     gets("the wheel", &mouse(65, place, 'M'), &mouse(65, own, 'M'));
 }
+
+/// #2602, #2617: what a client had typed for the session as its connection was
+/// lost, and never got to it, is said on the session's own screen once the
+/// client has attached again: what the client prints itself is painted over.
+/// Each loss is said once, and one with nothing waiting isn't said.
+#[test]
+fn what_a_lost_connection_left_is_said_by_the_session_once() {
+    use rustix::process::Signal;
+    let dirs = Dirs::new();
+    let jar = Jar::start_with(
+        &dirs,
+        session_socket(&dirs, NAME),
+        &["--deadline-ms", "3000"],
+    );
+    keep_token(&dirs, NAME);
+    jar.wait_for_spyc();
+    let mut term = Attached::start(&dirs, &["attach", NAME]);
+    term.wait_drawn(NAME);
+    let client = term.child.process_id().expect("the client's pid");
+    let log = || {
+        let log = dirs.state.join(format!("spyc/events/{NAME}.log"));
+        std::fs::read_to_string(log).unwrap_or_default()
+    };
+    let count = |needle: &str| log().matches(needle).count();
+    let said = || count("bytes typed may not have been read");
+    let dropped = |stopped: Option<u32>| {
+        let attached = count("terminal attached");
+        send_signal(client, Signal::STOP);
+        eventually("the jar to drop its stopped client", || {
+            jar.described("owner_left").as_deref() == Some("silent")
+        });
+        send_signal(client, Signal::CONT);
+        if let Some(spyc) = stopped {
+            send_signal(spyc, Signal::CONT);
+        }
+        patience::until_seen(
+            "the session to hear its terminal attach again",
+            Duration::from_millis(50),
+            || count("terminal attached") > attached,
+            log,
+        );
+    };
+    let spyc = spyc_of(&jar);
+    for times in 1..=2 {
+        send_signal(spyc, Signal::STOP);
+        // Keys that do nothing at the end of a short list.
+        term.type_keys(&vec![b'j'; spyc_jar::limits::INBOX_CAP + (1 << 20)]);
+        dropped(Some(spyc));
+        patience::until_seen(
+            "the session to say what was left",
+            Duration::from_millis(50),
+            || said() >= times,
+            log,
+        );
+        assert_eq!(said(), times, "{}", log());
+    }
+    dropped(None);
+    // Its frame drawn since: the line, if any, was shown before it.
+    let from = term.text().len();
+    term.type_keys(b"?");
+    patience::until_seen(
+        "spyc's help",
+        Duration::from_millis(50),
+        || term.text()[from..].contains("Key tiers"),
+        || term.text()[from..].to_string(),
+    );
+    assert_eq!(said(), 2, "{}", log());
+    // Not by `Esc`, which `:` straight behind it would make `Alt-:`.
+    term.type_keys(b"q");
+    term.quit_spyc();
+}
+
+/// A client its jar dropped with a paste waiting runs again once another
+/// terminal has the session: it says what it left on its own terminal, and what
+/// the other said as it attached stands, so a quit there writes that terminal's
+/// folder.
+#[test]
+fn a_client_whose_place_is_taken_leaves_what_the_next_terminal_said() {
+    use rustix::process::Signal;
+    let dirs = Dirs::new();
+    let socket = session_socket(&dirs, NAME);
+    let jar = Jar::start_with(&dirs, socket, &["--deadline-ms", "3000"]);
+    keep_token(&dirs, NAME);
+    jar.wait_for_spyc();
+    let mut gone = Attached::start(&dirs, &["attach", NAME]);
+    gone.wait_drawn(NAME);
+    let client = gone.child.process_id().expect("the client's pid");
+    let spyc = spyc_of(&jar);
+    send_signal(spyc, Signal::STOP);
+    gone.type_keys(&vec![b'j'; spyc_jar::limits::INBOX_CAP + (1 << 20)]);
+    send_signal(client, Signal::STOP);
+    eventually("the jar to drop its stopped client", || {
+        jar.described("owner_left").as_deref() == Some("silent")
+    });
+    send_signal(spyc, Signal::CONT);
+    let file = dirs.root.path().join("cwd");
+    std::fs::write(&file, "").unwrap();
+    let vars: [(&str, &Path); 1] = [("SPYC_CWD_FILE", &file)];
+    // With the flag: a client dropped for silence may come back, and has the session until then.
+    let mut next = Attached::start_env(&dirs, &["attach", "-d", NAME], &vars);
+    next.wait_drawn(NAME);
+    send_signal(client, Signal::CONT);
+    gone.exit();
+    let said = gone.text();
+    assert!(
+        said.contains("bytes typed may not have been read]"),
+        "{said:?}"
+    );
+    next.quit_spyc();
+    assert_eq!(
+        PathBuf::from(std::fs::read_to_string(&file).unwrap()),
+        dirs.project.canonicalize().unwrap()
+    );
+}

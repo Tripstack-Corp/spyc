@@ -119,7 +119,8 @@ pub(super) fn pump_pty(shared: &Shared, mut reader: File) {
         // jar read them.
         kitty.read(&buf[..n], st.fg);
         kitty.note(&mut st.info);
-        let at = st.log.head;
+        let (at, acked) = (st.log.head, st.acked);
+        st.log.make_room(n, acked);
         st.log.push(Event::Out(at, buf[..n].to_vec()));
         if let Some(keep) = st.snapshots.iter().map(|s| s.offset).min() {
             st.log.trim(keep);
@@ -586,9 +587,14 @@ const fn as_signal(which: JarSignal) -> rustix::process::Signal {
 /// process group. An interrupt goes to the PTY's foreground process group,
 /// as the terminal's own `^C` would: a job the program's shell runs apart,
 /// a raw-mode reader among them, is the one interrupted. A kill goes to
-/// both, so a job that ignores its shell's hangup doesn't outlive it. The
-/// foreground group is read from the PTY, which only this jar holds, so it
-/// is always one of the program's session, never a stranger's.
+/// both, so a job that ignores its shell's hangup doesn't outlive it.
+///
+/// A stop goes to both too (#2789), the program's first, and the other only
+/// once that has stopped: a shell that saw its job stop would act on it, and
+/// go past `a` in `a && b`. A continue goes the other way round, so the shell
+/// wakes to a job that runs. The foreground group is read from the PTY, which
+/// only this jar holds, so it is always one of the program's session, never a
+/// stranger's.
 fn deliver(shared: &Shared, held: &MutexGuard<'_, State>, signal: i32) {
     let Some(which) = JarSignal::from_wire(signal) else {
         return;
@@ -597,13 +603,22 @@ fn deliver(shared: &Shared, held: &MutexGuard<'_, State>, signal: i32) {
     let program = i32::try_from(shared.child_pid())
         .ok()
         .and_then(Pid::from_raw);
+    if which == JarSignal::Stop
+        && let Some(program) = program
+    {
+        signal_group(held, program, Some(program), sig);
+        crate::child_end::see_stopped(program);
+    }
+    // Read once a shell told to stop has: it starts no other job from then on.
     let foreground = rustix::termios::tcgetpgrp(&shared.master)
         .ok()
         .filter(|fg| Some(*fg) != program);
     let groups = match which {
         JarSignal::Interrupt => [foreground.or(program), None],
         JarSignal::Kill => [program, foreground],
-        _ => [program, None],
+        JarSignal::Stop => [foreground, None],
+        JarSignal::Continue => [foreground, program],
+        JarSignal::Terminate | JarSignal::Hangup => [program, None],
     };
     for group in groups.into_iter().flatten() {
         signal_group(held, group, program, sig);

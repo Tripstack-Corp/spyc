@@ -326,8 +326,10 @@ fn opening_a_diagram_is_reported_in_the_scrollback_it_came_from() {
             .position(|r| r.path.ends_with("notes.txt"))
             .expect("notes.txt is listed");
         app.state.cur_mut().cursor.index = notes;
-        app.handle_key(KeyEvent::new(KeyCode::Char('D'), KeyModifiers::empty()))
+        let fx = app
+            .handle_key(KeyEvent::new(KeyCode::Char('D'), KeyModifiers::empty()))
             .unwrap();
+        app.open_folders(fx);
         assert!(
             app.view.project().pager.is_some(),
             "premise: `D` opened the file"

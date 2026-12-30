@@ -86,6 +86,12 @@ impl FakeJar {
         drop(self.vanish_leaving_files());
     }
 
+    /// Send `bytes` as they are: part of a frame, or several.
+    pub fn send_raw(&mut self, bytes: &[u8]) {
+        let sent = self.to_owner.write_all(bytes);
+        sent.expect("the owner is connected");
+    }
+
     /// [`Self::vanish`], its files left in what this returns, for the owner to
     /// look at.
     pub fn vanish_leaving_files(mut self) -> test_dir::TestDir {
@@ -615,6 +621,7 @@ pub fn host_from(socket: &Path, from: u64, head: u64, far: Option<&str>) -> PtyH
             ReplayGate::until(head)
         },
         far: far.map(str::to_string),
+        ended_away: false,
     };
     let jarred = connect(
         client,

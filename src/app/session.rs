@@ -22,6 +22,7 @@ use crate::ui::pager::{self, PagerView};
 
 use super::App;
 use super::navigate::DraftSplit;
+use super::pager_handler::Beside;
 use super::state::{AppState, ProjectId, Side, VsplitMode};
 
 mod autosave;
@@ -236,7 +237,7 @@ impl App {
         );
         let (vsplit, right_picks) = self.draft_vsplit().unzip();
         let pane_focused = self.state.pane_focused();
-        let left_cwd = self.state.col(Side::Left).listing.dir.clone();
+        let left_cwd = self.state.col(Side::Left).local_dir().to_path_buf();
         let (left_column, left_picks) = self.state.draft_column(Side::Left).unzip();
         let project = self.state.active_project();
         let project = SavedProject {
@@ -273,6 +274,13 @@ impl App {
         }
         let (preview, b) = (view.right_pager.as_ref(), self.state.get_col(Side::Right));
         let shape = self.state.active_project().vsplit;
+        if let Some((shape, path)) = view.beside.as_ref().and_then(Beside::split_to_open)
+            && b.is_none()
+        {
+            let mut split = super::navigate::draft_split(shape, None, None);
+            split.0.preview_path = Some(path.to_path_buf());
+            return Some(split);
+        }
         shape.map(|shape| super::navigate::draft_split(shape, preview, b))
     }
 
@@ -402,6 +410,7 @@ impl App {
         project.home.hash(h);
         project.label().hash(h);
         project.start_dir.hash(h);
+        project.remote_hosts.hash(h);
         project.pane.pane_height_pct.hash(h);
         self.state.pane_focused().hash(h);
         if let Some(v) = project.vsplit {
@@ -411,20 +420,22 @@ impl App {
             let preview = self.view.project().right_pager.as_ref();
             preview.and_then(|p| p.source_path.as_ref()).hash(h);
         }
-        self.state.col(Side::Left).listing.dir.hash(h);
+        self.state.col(Side::Left).local_dir().hash(h);
         self.state.hash_column(Side::Left, h);
         if let Some(c) = self.state.get_col(Side::Right) {
-            c.listing.dir.hash(h);
+            c.local_dir().hash(h);
         }
         self.state.hash_column(Side::Right, h);
         // What a save keeps of the split until `b` has opened isn't `b`.
         self.view.project().before_b.is_some().hash(h);
+        let beside = self.view.project().beside.as_ref();
+        (beside.and_then(Beside::split_to_open).map(|(_, path)| path)).hash(h);
         project.pane.agent_hud.choice.hash(h);
     }
 
     /// Whether a restore would bring anything back: any project's tabs (open
-    /// or kept unopened) or split, scope claims, or a capture or task in a
-    /// jar. A cwd alone doesn't count.
+    /// or kept unopened), split or list of hosts, scope claims, or a capture or
+    /// task in a jar. A cwd alone doesn't count.
     fn has_restorable_state(&mut self) -> bool {
         !self.saved_claims().is_empty()
             || !self.saved_tasks().is_empty()
@@ -443,6 +454,7 @@ impl App {
             || !self.state.active_project().deferred_tabs.is_empty()
             || self.state.active_project().vsplit.is_some()
             || self.state.active_project().env.has_saved()
+            || !self.state.active_project().remote_hosts.is_empty()
     }
 
     pub fn show_session_picker(&mut self) {

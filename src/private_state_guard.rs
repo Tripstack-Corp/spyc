@@ -259,12 +259,7 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
     (
         "src/pane/jar/place.rs",
         "",
-        "the jars' socket directories in the runtime directory, made 0700 and checked with private_dir, and a failed jar's record there",
-    ),
-    (
-        "src/pane/jar/remote/forwards.rs",
-        "DirBuilder::new().mode(0o700)",
-        "the directory the forwards to other hosts' jars listen in, beside the jars' in the runtime directory, made 0700 and checked with private_dir",
+        "the jars' socket directories in the runtime directory, and the one the forwards to other hosts' jars listen in, made 0700 and checked with private_dir, and a failed jar's record there",
     ),
     (
         "src/context.rs",

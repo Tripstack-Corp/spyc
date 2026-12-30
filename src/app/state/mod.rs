@@ -33,6 +33,7 @@ mod commander;
 pub use commander::Commander;
 mod dispatch;
 pub mod events;
+pub mod far;
 pub use events::{Event, EventKind, EventLog, Origin};
 mod flash;
 pub mod folder;
@@ -47,7 +48,9 @@ mod listing;
 mod moved;
 mod navigation;
 mod pending_images;
-pub use pending_images::{MAX_PENDING_IMAGES_PER_TAB, PendingImage};
+pub use pending_images::{
+    MAX_PENDING_IMAGES_PER_TAB, PendingImage, forget_labels_of_taken_out, settle_labels,
+};
 mod project;
 pub use project::{Project, ProjectId};
 pub mod removal;
@@ -323,6 +326,9 @@ pub struct VSplit {
 
 pub struct AppState {
     pub inventory: Inventory,
+    /// The project and the folder of a `p` pressed while the inventory was
+    /// still being changed.
+    pub put_waits: Option<(ProjectId, PathBuf)>,
     pub marks: Marks,
     /// Archives mounted this session, keyed by the archive file's own path. A
     /// column whose `listing.dir` sits under one of them is browsing an index
@@ -897,6 +903,7 @@ impl AppState {
             harpoon_filter_set: std::collections::HashSet::new(),
             pending_ghosts: std::collections::HashSet::new(),
             restored_cursor: None,
+            last_local: None,
             unread: false,
             unwatched: false,
             heard: false,
@@ -956,6 +963,7 @@ impl AppState {
             codex_recovery: std::collections::HashMap::new(),
             board_posts: crate::agent::board_posts::Posts::default(),
             user_host: "test@host".to_string(),
+            put_waits: None,
             pending_new_tab_cmd: None,
             pending_projects: None,
             pending_sessions: None,

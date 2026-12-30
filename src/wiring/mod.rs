@@ -64,6 +64,22 @@ pub fn with_env<R>(env: Env, body: impl FnOnce() -> R) -> R {
     body()
 }
 
+/// `work` for a worker thread: in a test it sees the environment [`with_env`]
+/// pinned on this one.
+#[cfg(test)]
+pub fn on_this_env<T>(work: impl FnOnce() -> T) -> impl FnOnce() -> T {
+    let env = ENV_OVERRIDE.with(|c| c.borrow().clone());
+    move || match env {
+        Some(env) => with_env(env, work),
+        None => work(),
+    }
+}
+
+#[cfg(not(test))]
+pub const fn on_this_env<T, F: FnOnce() -> T>(work: F) -> F {
+    work
+}
+
 impl Env {
     /// The process's own environment. `None` without `$HOME`.
     pub fn current() -> Option<Self> {
@@ -155,6 +171,7 @@ pub struct Status {
 /// `kind`'s wiring as it stands. `None` for an agent spyc doesn't wire here.
 #[must_use]
 pub fn status(kind: AgentKind, env: &Env) -> Option<Status> {
+    crate::reads_here::reading();
     match kind {
         AgentKind::Claude => Some(claude::status(env)),
         AgentKind::Codex => Some(codex::status(env)),
