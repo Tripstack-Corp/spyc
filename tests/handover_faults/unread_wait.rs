@@ -41,6 +41,18 @@ impl Pasted {
     }
 }
 
+/// How much input waits unread in the terminal at `path`.
+fn waits_in(path: &str) -> u64 {
+    use std::os::unix::fs::OpenOptionsExt;
+    let flags = (rustix::fs::OFlags::NOCTTY | rustix::fs::OFlags::NONBLOCK).bits();
+    let tty = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(flags.cast_signed())
+        .open(path)
+        .unwrap();
+    rustix::io::ioctl_fionread(&tty).unwrap()
+}
+
 /// A plain spyc with a tab whose program reads nothing until it is let, the
 /// paste typed at it, `^d` typed in the list and its question up.
 fn detach_asks() -> Pasted {
@@ -53,7 +65,8 @@ fn detach_asks() -> Pasted {
         &at("go"),
         &at("got"),
     );
-    write_program(&script, format!("#!/bin/sh\n{program}\n")).unwrap();
+    let tty = at("tty").display().to_string();
+    write_program(&script, format!("#!/bin/sh\ntty > {tty}\n{program}\n")).unwrap();
     let home = world.home("ha", 0);
     std::fs::write(
         home.join(".spycrc.toml"),
@@ -70,6 +83,12 @@ fn detach_asks() -> Pasted {
     paste.resize(paste.len() + PASTE, b'x');
     paste.extend(b"\x1b[201~");
     a.type_keys(&paste);
+    // A jar that hasn't come to the paste yet looks as one that passed it on.
+    eventually(
+        "the paste fills the program's terminal",
+        || waits_in(std::fs::read_to_string(&tty).unwrap().trim()) > 512,
+        || a.tail(),
+    );
     a.type_keys(b"\x01k\x04");
     let pasted = Pasted { world, a, before };
     pasted.says(0, "hasn't read all its input");
