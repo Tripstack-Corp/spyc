@@ -195,7 +195,10 @@ fn an_archives_question_waits_for_the_one_that_is_up() {
         assert_eq!(on.asked_to_delete(), Some(&[y][..]));
         on.keys("n");
         for name in ["one.zip", "two.zip"] {
+            // As the loop does: what a pass raised is answered once it is drawn.
+            let before = on.app.question_up();
             on.pass();
+            on.app.hold_raised_question(before.as_ref());
             let asks = question(on).unwrap_or_default();
             assert!(asks.starts_with(name), "{name}: {asks:?}");
             on.keys("\n");
