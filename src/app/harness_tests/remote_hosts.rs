@@ -157,6 +157,31 @@ fn a_host_spyc_cant_use_isnt_added() {
     });
 }
 
+/// An address alone adds the host it names, under that name. A name that is
+/// taken by another address is left as it is.
+#[test]
+fn an_address_alone_adds_the_host_it_names() {
+    with_hosts(&["build"], |t| {
+        let said = says(t, "remote connect me@192.0.2.7");
+        assert!(said.ends_with(":remote add me@192.0.2.7 adds it"), "{said}");
+        let said = says(t, "remote add me@192.0.2.7");
+        assert_eq!(said, "remote: added 192.0.2.7, ssh me@192.0.2.7");
+        assert_eq!(names(&under(&listed(t), PROJECTS)), ["192.0.2.7"]);
+        let said = says(t, "remote add me@192.0.2.7");
+        assert_eq!(said, "remote: 192.0.2.7 is on this project's list");
+        for taken in ["you@192.0.2.7", "me@build"] {
+            let said = says(t, &format!("remote add {taken}"));
+            assert!(said.contains("is a host already"), "{said}");
+        }
+        let connects = format!("{:?}", t.app.dispatch_command("remote connect 192.0.2.7"));
+        assert!(connects.contains("me@192.0.2.7"), "{connects}");
+        for no_name in ["me@", "@box", "me@you@box", "me@fe80::1"] {
+            let said = says(t, &format!("remote add {no_name}"));
+            assert!(said.contains("no host named"), "{no_name}: {said}");
+        }
+    });
+}
+
 /// `Space h` shows the rows `:remote list` does, this project's hosts first,
 /// the highlight on the first; `x` takes one off the list, `c` connects one.
 #[test]

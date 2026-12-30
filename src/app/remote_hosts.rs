@@ -84,6 +84,13 @@ pub(super) fn cmd_remote(app: &mut App, args: &str) -> Vec<Effect> {
     Vec::new()
 }
 
+/// The host's name in an `address` such as `me@buildbox`. An address with a
+/// colon gives none: `host:/path` is how a folder there is named.
+fn named_by(address: &str) -> Option<&str> {
+    let (user, host) = address.split_once('@')?;
+    (!user.is_empty() && !host.is_empty() && !host.contains(['@', ':'])).then_some(host)
+}
+
 /// A name the user typed, as it is said back.
 fn shown(name: &str) -> String {
     spyc_jar::clean::shown_name(&crate::shell::assignments::without_values(name))
@@ -142,9 +149,14 @@ impl App {
     /// Say that spyc knows no host `name`.
     pub(super) fn no_such_host(&mut self, name: &str) {
         let said = shown(name);
+        let reached = if named_by(name).is_some() {
+            ""
+        } else {
+            " <user@address>"
+        };
         self.state.flash_error(format!(
-            "remote: no host named {said} in [remote.hosts], or added: :remote add {said} \
-             <ssh alias> adds it"
+            "remote: no host named {said} in [remote.hosts], or added: :remote add \
+             {said}{reached} adds it"
         ));
     }
 
@@ -167,6 +179,20 @@ impl App {
     /// `:remote add <name> [alias]`: put a host on this project's list, one spyc
     /// doesn't know yet with what `ssh` is given for it.
     fn add_host(&mut self, name: &str, alias: Option<&str>) {
+        if alias.is_none()
+            && self.alias_of(name).is_none()
+            && let Some(host) = named_by(name)
+        {
+            return match self.alias_of(host) {
+                Some(other) if other != name => self.state.flash_error(format!(
+                    "remote: {} is a host already, ssh {}: :remote add <name> {} adds this one",
+                    shown(host),
+                    shown(&other),
+                    shown(name)
+                )),
+                known => self.add_host(host, known.is_none().then_some(name)),
+            };
+        }
         let named = &self.state.active_project().config.remote.hosts;
         let said = shown(name);
         let done = match alias {

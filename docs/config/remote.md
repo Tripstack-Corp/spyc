@@ -35,6 +35,7 @@ h`](../features/pane.md#your-hosts-space-h), or type
 `:remote add staging me@staging.example`. The second word is what `ssh` is given, held to
 the same rules as an alias here. `Tab` completes it from
 [your ssh configuration](../features/pane.md#names-from-your-ssh-configuration).
+`:remote add me@staging.example` alone names the host after its address, `staging.example`.
 
 spyc keeps these hosts in a file of its own, `~/.local/state/spyc/remote_hosts.json`, for
 every session and project. It never writes your `.spycrc.toml`. If both name a host,
