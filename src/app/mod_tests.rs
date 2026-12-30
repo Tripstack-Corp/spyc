@@ -1004,6 +1004,7 @@ mod guard_tests {
             "git_view_session",
             "graveyard_ops",
             "pane_starts",
+            "pane_tabs",
             "capture_starts",
             "file_ops",
             "orphan_jars",

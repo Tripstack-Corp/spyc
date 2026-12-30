@@ -74,13 +74,32 @@ pub struct Registration {
     pub fn_id: u64,
 }
 
+/// What a script may read of the app without asking it again, as it was when
+/// the script started.
+#[derive(Debug, Clone)]
+pub struct Snapshot {
+    pub context: SpycContext,
+    pub tabs: Vec<TabRow>,
+}
+
+/// A pane tab of the project in view, as `spyc.tabs()` lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TabRow {
+    pub name: String,
+    /// The agent that runs in it, if one does.
+    pub agent: Option<&'static str>,
+    pub active: bool,
+}
+
 /// Worker-thread-local state shared (via `Rc<RefCell<…>>`) between the `spyc.*`
-/// API closures and the per-run driver: the read-only context snapshot the
-/// script sees, the queue of requests it builds, and (during an `init.lua`
-/// load) the callback registrations it makes. All three reset before every run.
+/// API closures and the per-run driver: the read-only context snapshot and the
+/// pane tabs the script sees, the queue of requests it builds, and (during an `init.lua`
+/// load) the callback registrations it makes. They all reset before every run.
 #[derive(Default)]
 pub struct Bridge {
     pub snapshot: Option<SpycContext>,
+    /// In their order: the first is tab 1.
+    pub tabs: Vec<TabRow>,
     pub requests: Vec<LuaRequest>,
     pub registrations: Vec<Registration>,
 }

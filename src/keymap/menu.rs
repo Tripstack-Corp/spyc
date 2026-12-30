@@ -425,6 +425,9 @@ mod tests {
         Action::ResumePane,
         Action::PaneScrollSave,
         Action::PaneLastTab,
+        // They have no key to name in a row.
+        Action::PaneTabMoveLeft,
+        Action::PaneTabMoveRight,
     ];
 
     /// Every action a menu row fires: an object menu's, or a which-key popup's,

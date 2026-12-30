@@ -108,11 +108,7 @@ pub fn install(lua: &Lua, bridge: &SharedBridge, fnreg: &SharedFnRegistry) -> ml
     let spyc = lua.create_table()?;
 
     // ---- reads (from the current snapshot) ----
-    let b = Rc::clone(bridge);
-    spyc.set(
-        "context",
-        lua.create_function(move |lua, ()| context_table(lua, &b))?,
-    )?;
+    install_tables(lua, bridge, &spyc)?;
 
     let b = Rc::clone(bridge);
     spyc.set(
@@ -410,6 +406,31 @@ pub(super) fn json_to_lua(lua: &Lua, v: &JsonValue) -> mlua::Result<Value> {
             Value::Table(t)
         }
     })
+}
+
+/// The reads that answer with a table of the snapshot: `spyc.context()` and
+/// `spyc.tabs()`.
+fn install_tables(lua: &Lua, bridge: &SharedBridge, spyc: &Table) -> mlua::Result<()> {
+    let b = Rc::clone(bridge);
+    let context = lua.create_function(move |lua, ()| context_table(lua, &b))?;
+    spyc.set("context", context)?;
+    let b = Rc::clone(bridge);
+    let tabs = lua.create_function(move |lua, ()| tabs_table(lua, &b))?;
+    spyc.set("tabs", tabs)
+}
+
+/// Build the `spyc.tabs()` list: the project's pane tabs in their order.
+fn tabs_table(lua: &Lua, bridge: &SharedBridge) -> mlua::Result<Table> {
+    let list = lua.create_table()?;
+    for (i, tab) in bridge.borrow().tabs.iter().enumerate() {
+        let row = lua.create_table()?;
+        row.set("number", i + 1)?;
+        row.set("name", tab.name.as_str())?;
+        row.set("agent", tab.agent)?;
+        row.set("active", tab.active)?;
+        list.set(i + 1, row)?;
+    }
+    Ok(list)
 }
 
 /// Build the `spyc.context()` table from the current snapshot (empty table when

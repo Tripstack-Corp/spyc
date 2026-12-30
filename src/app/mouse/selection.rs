@@ -62,6 +62,7 @@ impl super::super::App {
                         MouseDragTarget::Pane => self.extend_pane_selection(ev),
                         MouseDragTarget::Chrome => self.extend_chrome_selection(ev),
                         MouseDragTarget::Project => self.extend_project_drag(ev),
+                        MouseDragTarget::Tab => self.extend_tab_drag(ev),
                         MouseDragTarget::OutlineEdge(slot) => {
                             self.drag_outline_edge(ev, slot);
                             Vec::new()
@@ -75,6 +76,7 @@ impl super::super::App {
                         MouseDragTarget::Pane => self.finish_pane_selection(ev),
                         MouseDragTarget::Chrome => self.finish_chrome_selection(ev),
                         MouseDragTarget::Project => self.finish_project_drag(),
+                        MouseDragTarget::Tab => self.finish_tab_drag(),
                         MouseDragTarget::OutlineEdge(_) => {
                             self.view.mouse_selection = None;
                             Vec::new()
@@ -104,6 +106,7 @@ impl super::super::App {
         self.clear_pane_selection();
         self.view.mouse_selection = None;
         self.view.project_drag = None;
+        self.view.tab_drag = None;
     }
 
     /// Anchor a charwise selection where the pointer pressed.

@@ -17,7 +17,7 @@ use ratatui::layout::Rect;
 use serde_json::{Value, json};
 
 /// Type `line` at the `:` prompt and run it.
-fn command(app: &mut App, line: &str) {
+pub(super) fn command(app: &mut App, line: &str) {
     app.handle_key(key(':')).unwrap();
     for c in line.chars() {
         app.handle_key(key(c)).unwrap();
