@@ -320,3 +320,132 @@ fn the_terminal_is_given_away_without_the_image() {
         });
     }
 }
+
+/// iTerm2 and Sixel have the image in the cells it is over, and are sent it
+/// for no frame that leaves those cells alone.
+#[test]
+fn work_beside_the_image_sends_it_to_no_terminal() {
+    if ran_on_its_own_terminal("sent::work_beside_the_image_sends_it_to_no_terminal") {
+        return;
+    }
+    for protocol in [
+        ProtocolType::Kitty,
+        ProtocolType::Iterm2,
+        ProtocolType::Sixel,
+    ] {
+        with_spyc(protocol, WIDE, |spyc| {
+            terminal_is(OTHER);
+            spyc.paste(png(800, 400));
+            assert_eq!(images(&spyc.sent()), 1);
+            let works: [Step; 5] = [
+                // Its rows go by under the image, wide characters too.
+                ("the agent writes", |s| {
+                    for n in 0..5 {
+                        let wide = "\u{754c}".repeat(usize::from(s.pane().width) / 2);
+                        let line = format!("\x1b7\x1b[{};1H{wide}\x1b8", n + 2);
+                        s.print(line.as_bytes());
+                        s.says(&[""]);
+                    }
+                }),
+                ("a flash", |s| s.app.state.flash_info("said")),
+                ("the list's cursor", |s| {
+                    s.app.state.active_project_mut().focus = state::Focus::FileList;
+                    s.press(KeyCode::Char('j'), KeyModifiers::NONE);
+                }),
+                ("the focus", |s| {
+                    s.app.state.active_project_mut().focus = state::Focus::Pane;
+                }),
+                ("the message", |s| {
+                    s.says(&["look"]);
+                }),
+            ];
+            for (what, work) in works {
+                work(spyc);
+                spyc.frame();
+                let sent = spyc.sent();
+                assert_eq!(images(&sent), 0, "{protocol:?}, {what}");
+                assert!(!sent.contains("\x1b_G"), "{protocol:?}, {what}");
+                assert!(spyc.preview().is_some(), "{what}:\n{}", spyc.screen());
+            }
+        });
+    }
+}
+
+/// The pixels of the image in `sent`: Kitty's and iTerm2's escapes say how
+/// many, Sixel's are counted.
+fn pixels(sent: &str) -> (u32, u32) {
+    for said in [
+        "s=([0-9]+),v=([0-9]+),",
+        "width=([0-9]+)px;height=([0-9]+)px;",
+    ] {
+        if let Some(c) = regex::Regex::new(said).unwrap().captures(sent) {
+            return (c[1].parse().unwrap(), c[2].parse().unwrap());
+        }
+    }
+    let sixel = sent.split_once("\x1bP").expect("an image was sent").1;
+    let sixel = sixel.split_once('q').unwrap().1;
+    sixel_pixels(sixel.split_once("\x1b\\").unwrap().0)
+}
+
+/// Each character paints a column six pixels high, `!` and a number so many of
+/// them; `$` goes back to the row's start, `-` to the next, and `#` and its
+/// numbers are a colour.
+fn sixel_pixels(sixel: &str) -> (u32, u32) {
+    let (mut wide, mut tall, mut x, mut y) = (0, 0, 0, 0);
+    let mut rest = sixel;
+    while let Some(c) = rest.chars().next() {
+        rest = &rest[1..];
+        let numbers = rest.trim_start_matches(|c: char| c.is_ascii_digit() || c == ';');
+        let mut many = 1;
+        let mut painted = c;
+        if c == '!' {
+            many = rest[..rest.len() - numbers.len()].parse().unwrap();
+            painted = numbers.chars().next().unwrap();
+            rest = &numbers[1..];
+        } else if c == '#' {
+            rest = numbers;
+        }
+        match painted {
+            '$' => x = 0,
+            '-' => (x, y) = (0, y + 6),
+            '?'..='~' => {
+                x += many;
+                let bits = painted as u32 - 63;
+                if bits != 0 {
+                    wide = wide.max(x);
+                    tall = tall.max(y + 32 - bits.leading_zeros());
+                }
+            }
+            _ => {}
+        }
+    }
+    (wide, tall)
+}
+
+/// However large the image, no more of it goes than its box shows.
+#[test]
+fn no_more_pixels_are_sent_than_the_box_shows() {
+    if ran_on_its_own_terminal("sent::no_more_pixels_are_sent_than_the_box_shows") {
+        return;
+    }
+    for protocol in [
+        ProtocolType::Kitty,
+        ProtocolType::Iterm2,
+        ProtocolType::Sixel,
+    ] {
+        for size in [WIDE, (400, 60)] {
+            for (w, h) in [(3000, 2000), (3000, 40), (40, 3000), (30, 30), (777, 333)] {
+                with_spyc(protocol, size, |spyc| {
+                    spyc.paste(png(w, h));
+                    let sent = spyc.sent();
+                    let shown = spyc.preview().expect("a preview");
+                    let (wide, tall) = pixels(&sent);
+                    println!("{protocol:?} {w}x{h}: {wide}x{tall} in {shown:?}");
+                    // The test's cells are 10 by 20 pixels, and the box has a border.
+                    assert!(wide <= u32::from(shown.width - 2) * 10, "{wide}");
+                    assert!(tall <= u32::from(shown.height - 2) * 20, "{tall}");
+                });
+            }
+        }
+    }
+}
