@@ -263,7 +263,7 @@ impl App {
     pub(super) fn cmd_diff(&mut self, base: &str) -> Vec<Effect> {
         if let Some(why) = self
             .state
-            .mount_refusal(&crate::keymap::Action::GitDiffBranch)
+            .place_refusal(&crate::keymap::Action::GitDiffBranch)
         {
             self.state.flash_error(why);
             return Vec::new();

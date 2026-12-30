@@ -67,6 +67,99 @@ fn divider(t: &mut Many, width: u16) -> (String, Buffer, u16) {
     (text, buf, y)
 }
 
+/// Columns on a host are named in the question before a disconnect, in every
+/// project and of that host alone (#2182).
+#[test]
+fn a_disconnect_names_the_file_lists_there() {
+    with_marked(|t| {
+        on_host(t, 0, "lab");
+        let go = |t: &mut Many, i: usize, host: &str| {
+            let dir = crate::remote::far_path::held(host, std::path::Path::new("/srv"));
+            t.app.as_project(t.ids[i], |app| {
+                app.state.cur_mut().listing.dir = dir.unwrap();
+            });
+        };
+        let question = |t: &mut Many| {
+            let fx = t.app.dispatch_command("remote disconnect lab");
+            assert!(fx.is_empty(), "it was cut unasked: {fx:?}");
+            asked(t).unwrap_or_else(|| panic!("not asked: {:?}", t.app.flash_text()))
+        };
+        assert!(question(t).contains("Its 1 tab stays and"), "none is there");
+        go(t, 0, "box");
+        assert!(question(t).contains("Its 1 tab stays and"), "it is on box");
+        go(t, 0, "lab");
+        let said = question(t);
+        assert!(
+            said.contains("Its 1 tab and a file list stay and its program runs on there."),
+            "{said}"
+        );
+        go(t, 1, "lab");
+        let said = question(t);
+        assert!(said.contains("Its 1 tab and 2 file lists stay"), "{said}");
+    });
+}
+
+/// The second column's list counts as the first one's does, and a host known only
+/// by a list is no unknown one.
+#[test]
+fn a_disconnect_counts_the_second_columns_list() {
+    with_marked(|t| {
+        let dir = crate::remote::far_path::held("listed-only", std::path::Path::new("/srv"));
+        let home = t.home(0);
+        t.app.open_second_commander_at(&home);
+        t.app.state.col_mut(state::Side::Right).listing.dir = dir.unwrap();
+        let said = says(t, "remote disconnect listed-only");
+        assert_eq!(said, "remote listed-only: not connected");
+        on_host(t, 1, "listed-only");
+        t.app.dispatch_command("remote disconnect listed-only");
+        let said = asked(t).expect("a question");
+        assert!(said.contains("Its 1 tab and a file list stay"), "{said}");
+    });
+}
+
+/// A `y` cuts off what the question said and no more: with a tab or a list there
+/// that came since, as a Lua script may open one, it asks again (#2182).
+#[test]
+fn a_disconnect_asks_again_when_more_would_be_cut_off() {
+    use crate::app::unseen_ends::AnsweredBy;
+    const HOST: &str = "asked-again";
+    with_marked(|t| {
+        // The answer to the question on screen, once that was drawn: whether it
+        // cut the host off.
+        let yes = |t: &mut Many| {
+            let Mode::Prompting(prompt) = &mut t.app.state.mode else {
+                panic!("not asked: {:?}", t.app.flash_text());
+            };
+            prompt.answered_by = AnsweredBy::Any;
+            t.app.handle_key(key('y')).unwrap();
+            crate::remote::ssh::hosts().is_cut_off(HOST)
+        };
+        let now = |t: &Many| {
+            let Mode::Prompting(prompt) = &t.app.state.mode else {
+                panic!("not asked: {:?}", t.app.flash_text());
+            };
+            let held = matches!(prompt.answered_by, AnsweredBy::NoneYet);
+            assert!(held, "a key typed ahead answers it");
+            prompt.prefix.clone()
+        };
+        on_host(t, 0, HOST);
+        t.app.dispatch_command("remote disconnect asked-again");
+        assert!(now(t).contains("Its 1 tab stays"), "{}", now(t));
+
+        on_host(t, 1, HOST);
+        assert!(!yes(t), "a tab was cut off that the question didn't say");
+        assert!(now(t).contains("Its 2 tabs stay"), "{}", now(t));
+
+        let dir = crate::remote::far_path::held(HOST, std::path::Path::new("/srv"));
+        t.app.state.cur_mut().listing.dir = dir.unwrap();
+        assert!(!yes(t), "nor is a list left out");
+        assert!(now(t).contains("Its 2 tabs and a file list"), "{}", now(t));
+
+        assert!(yes(t), "nothing came since, and it asked again");
+        assert!(matches!(t.app.state.mode, Mode::Normal));
+    });
+}
+
 /// The question on screen, and the prompt closed as `n` closes it.
 fn asked(t: &mut Many) -> Option<String> {
     let Mode::Prompting(prompt) = &mut t.app.state.mode else {

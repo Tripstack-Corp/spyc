@@ -479,6 +479,7 @@ mod tests {
             git_branch: None,
             project_home: None,
             search_root: None,
+            on_another_host: None,
             session_name: String::new(),
             pid: 0,
             version: String::new(),
@@ -492,6 +493,7 @@ mod tests {
         SpycContext {
             cwd: dir.to_path_buf(),
             search_root: Some(dir.to_path_buf()),
+            on_another_host: None,
             ..dummy_snapshot()
         }
     }

@@ -550,6 +550,10 @@ const SECTIONS: &[Section] = &[
                 "run a Makefile target in the pager; bare, the make menu",
             ),
             (
+                ":cd <host>:<path>",
+                "show a folder on another host in the list, to look only",
+            ),
+            (
                 ":remote connect <host>",
                 "connect to a remote host, and put this build there",
             ),

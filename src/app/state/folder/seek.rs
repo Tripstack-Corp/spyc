@@ -6,8 +6,9 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context as _, Result, bail};
 
 use super::{ProjectFound, ProjectSeek};
-use crate::app::navigate::{FarFile, FarPlace, FarSeek};
+use crate::app::navigate::{FarFile, FarOpen, FarOpened, FarPlace, FarSeek};
 use crate::app::pager_handler::{FileSeek, FoundFile};
+use crate::fs::Listing;
 use crate::pane::pathref::PathRef;
 use crate::spyc_debug;
 
@@ -36,6 +37,8 @@ pub(in crate::app) enum Seek {
     Far(Box<FarSeek>),
     /// It is a file, to be read for a view.
     File(Box<FileSeek>),
+    /// It is on another host, for the column to show.
+    FarFolder(Box<FarOpen>),
     /// It is to be a project: `Space n`, and a closed one in `Space j`.
     Project(ProjectSeek),
 }
@@ -72,6 +75,11 @@ pub(super) enum Place {
     /// A file on another host.
     Far(Box<FarFile>),
     File(Box<FoundFile>),
+    /// A folder on another host, listed, and what to put the cursor on.
+    FarFolder {
+        listing: Box<Listing>,
+        row: Option<PathBuf>,
+    },
     Project(Box<ProjectFound>),
 }
 
@@ -174,6 +182,11 @@ impl Seek {
                 Ok(found) => Ok(Place::File(Box::new(found))),
                 Err(why) => bail!(why),
             },
+            Self::FarFolder(open) => Ok(match open.follow(path)? {
+                FarOpened::Folder { listing, row } => Place::FarFolder { listing, row },
+                FarOpened::File(file) => Place::Far(file),
+                FarOpened::Here => Place::folder(path.to_path_buf()),
+            }),
             Self::Project(seek) => Ok(Place::Project(Box::new(seek.find(path)?))),
         }
     }

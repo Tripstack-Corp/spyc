@@ -656,6 +656,12 @@ impl App {
     /// preset pattern, preset path) run through the same machinery as the
     /// built-in prompts but skip the prompt UI.
     pub(super) fn apply_user(&mut self, bound: &BoundAction) -> Result<Vec<Effect>> {
+        if let Some(what) = crate::app::state::far::binding_refused(bound)
+            && let Some(why) = self.state.refused_there(what)
+        {
+            self.state.flash_error(why);
+            return Ok(Vec::new());
+        }
         match bound {
             BoundAction::Plain(action) => return self.apply(action),
             BoundAction::UnixCmd(template) => {

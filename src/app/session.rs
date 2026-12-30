@@ -237,7 +237,7 @@ impl App {
         );
         let (vsplit, right_picks) = self.draft_vsplit().unzip();
         let pane_focused = self.state.pane_focused();
-        let left_cwd = self.state.col(Side::Left).listing.dir.clone();
+        let left_cwd = self.state.col(Side::Left).local_dir().to_path_buf();
         let (left_column, left_picks) = self.state.draft_column(Side::Left).unzip();
         let project = self.state.active_project();
         let project = SavedProject {
@@ -420,10 +420,10 @@ impl App {
             let preview = self.view.project().right_pager.as_ref();
             preview.and_then(|p| p.source_path.as_ref()).hash(h);
         }
-        self.state.col(Side::Left).listing.dir.hash(h);
+        self.state.col(Side::Left).local_dir().hash(h);
         self.state.hash_column(Side::Left, h);
         if let Some(c) = self.state.get_col(Side::Right) {
-            c.listing.dir.hash(h);
+            c.local_dir().hash(h);
         }
         self.state.hash_column(Side::Right, h);
         // What a save keeps of the split until `b` has opened isn't `b`.

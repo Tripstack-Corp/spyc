@@ -244,6 +244,11 @@ struct Cli {
     #[arg(long, hide = true)]
     jars_json: bool,
 
+    /// What the spyc of another machine runs here to list a folder
+    /// (`remote::far_list`).
+    #[arg(long, hide = true, value_name = "HEX")]
+    far_list: Option<String>,
+
     /// Disable the embedded Lua engine for this session — no worker thread, and
     /// `map KEY lua` / init.lua won't run. The startup equivalent of `:lua off`.
     #[arg(long)]
@@ -535,6 +540,24 @@ mod terminal_tests {
     }
 }
 
+/// What `--verbose` says of this build and the terminal.
+fn print_build() {
+    println!("\u{1f336}\u{fe0f} spyc {}", env!("CARGO_PKG_VERSION"));
+    println!("  git:     {}", env!("SPYC_GIT_SHA"));
+    println!("  built:   {}", env!("SPYC_BUILD_TIME"));
+    println!("  rustc:   {}", env!("SPYC_RUSTC_VERSION"));
+    println!("  TERM:    {}", std::env::var("TERM").unwrap_or_default());
+    println!(
+        "  COLOR:   {}",
+        std::env::var("COLORTERM").unwrap_or_default()
+    );
+    println!(
+        "  os:      {} {}",
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    );
+}
+
 /// Binary entry point. `src/main.rs` is a thin shim that just calls this;
 /// all the real startup logic lives here so the crate can also be a library.
 pub fn run() -> Result<()> {
@@ -548,6 +571,12 @@ pub fn run() -> Result<()> {
     install_panic_hook();
 
     let cli = Cli::parse_from(args);
+
+    // Ahead of the state directory, which it neither reads nor closes to
+    // others: it changes nothing on the host it runs on.
+    if let Some(path) = cli.far_list.as_deref() {
+        return remote::far_list::print(path);
+    }
 
     // Before anything reads or writes spyc's state: a state directory, or a
     // folder in it, that isn't this user's stops spyc here.
@@ -595,20 +624,7 @@ pub fn run() -> Result<()> {
         ));
     }
     if cli.verbose {
-        println!("\u{1f336}\u{fe0f} spyc {}", env!("CARGO_PKG_VERSION"));
-        println!("  git:     {}", env!("SPYC_GIT_SHA"));
-        println!("  built:   {}", env!("SPYC_BUILD_TIME"));
-        println!("  rustc:   {}", env!("SPYC_RUSTC_VERSION"));
-        println!("  TERM:    {}", std::env::var("TERM").unwrap_or_default());
-        println!(
-            "  COLOR:   {}",
-            std::env::var("COLORTERM").unwrap_or_default()
-        );
-        println!(
-            "  os:      {} {}",
-            std::env::consts::OS,
-            std::env::consts::ARCH
-        );
+        print_build();
         return Ok(());
     }
 

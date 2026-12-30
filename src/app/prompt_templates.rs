@@ -25,6 +25,17 @@ enum Piece {
     Paths(Vec<PanePath>),
 }
 
+impl PromptText {
+    /// The files it names.
+    pub(super) fn paths(&self) -> impl Iterator<Item = &Path> {
+        let pieces = self.0.iter().filter_map(|piece| match piece {
+            Piece::Paths(paths) => Some(paths),
+            Piece::Text(_) => None,
+        });
+        pieces.flatten().map(|p| p.path.as_path())
+    }
+}
+
 /// What a template's tokens stand for.
 pub(super) struct Sources<'a> {
     /// `%`: the picks, else the cursor row.

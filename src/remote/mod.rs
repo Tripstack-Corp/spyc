@@ -10,7 +10,8 @@
 //! the user's own end of its connection, are [`standing`]'s; where one that isn't
 //! connected is, [`address`]'s. The directory there for the
 //! sockets its agents reach spyc by is kept by [`tools_dir`]. Where
-//! this build keeps the binaries of the other targets is [`binaries`]'s.
+//! this build keeps the binaries of the other targets is [`binaries`]'s. What a
+//! file there holds is [`files`]', and what a folder there does [`far_list`]'s.
 //!
 //! spyc connects by nothing it reads in ssh's configuration, and never reads its
 //! keys: a host is an alias handed
@@ -27,6 +28,8 @@ pub mod binaries;
 pub mod bootstrap;
 mod control;
 pub mod far_jar;
+pub mod far_list;
+pub mod far_path;
 pub mod files;
 pub mod given_up;
 pub mod images;

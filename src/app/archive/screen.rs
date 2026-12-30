@@ -53,7 +53,7 @@ impl App {
     }
 
     /// `effect` won't run: what it was of is picked as before.
-    pub(super) fn drop_effect(&mut self, effect: &Effect) {
+    pub(in crate::app) fn drop_effect(&mut self, effect: &Effect) {
         if let Some(on) = self.take_work_of(effect) {
             self.pick_again(&on);
         }
@@ -62,7 +62,10 @@ impl App {
     /// The archive nobody has mounted that `path` is, or is a place in.
     pub(in crate::app) fn unmounted_archive_of(&self, path: &Path) -> Option<PathBuf> {
         // An already-mounted path is served from the index by `chdir_into_mount`.
-        if !self.state.active_project().config.archive.enable || self.state.mounts.contains(path) {
+        if !self.state.active_project().config.archive.enable
+            || self.state.mounts.contains(path)
+            || crate::remote::far_path::is_far(path)
+        {
             return None;
         }
         // The names in the path are looked at before the disk is, which a slow
