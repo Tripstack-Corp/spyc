@@ -167,14 +167,9 @@ fn a_script_the_user_stopped_isnt_asked_about() {
     });
 }
 
-/// Writes `STARTED`, then waits for the file `GO`, some twenty seconds at the most, and
-/// writes `ENDED`.
-const WAITS: &str = ": > STARTED; i=0; while [ ! -e GO ] && [ $i -lt 400 ]; do sleep 0.05; \
-                     i=$((i+1)); done; : > ENDED";
-
-/// The files [`WAITS`] writes and reads are in `dir`, which the command goes to first.
+/// The command that waits for the file `GO` in `dir`.
 fn waits_in(dir: &Path) -> String {
-    format!("cd '{}'; {WAITS}", dir.display())
+    crate::test_programs::waits_for_go_in(dir)
 }
 
 /// Quit by keys while the script `slow`, of the text `script` makes of a command, waits
