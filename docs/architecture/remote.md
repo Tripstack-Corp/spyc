@@ -161,7 +161,9 @@ the terminal reaches it, spyc itself ends it in each of these:
 - a quit, a handover, a terminal seen to close and a panic, through the registry;
 - `SIGTERM` and `SIGHUP`, which a closed window or a logout sends: the handler
   that restores the terminal signals each group first, from a fixed table of
-  atomics, as it can take no lock.
+  atomics, as it can take no lock. A master's process also notes itself, in a page it
+  shares with spyc: the thread that starts one may be waiting for `malloc`'s lock, which
+  on musl the thread that the handler stopped can hold.
 
 A spyc ended by `SIGKILL` leaves its masters running. The next spyc to make a
 connection ends them (`remote/control.rs`): a control socket's name holds the pid of its

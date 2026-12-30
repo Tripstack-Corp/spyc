@@ -404,7 +404,8 @@ impl Master {
                 NoPlace::Ending => "spyc is ending".into(),
             })
         })?;
-        place.signals_as_before(&mut command);
+        place.starts(&mut command);
+        crate::pause::at("remote.master-starts");
         let child = crate::fork_lock::forking(|| command.spawn())
             .map_err(|e| Failure::CantConnect(format!("run {}: {e}", ssh.program.display())))?;
         crate::pause::at("remote.master-started");
