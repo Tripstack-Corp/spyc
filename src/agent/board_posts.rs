@@ -476,7 +476,9 @@ impl Posts {
                     }
                     board.add(post);
                 }
-                Said::Renamed { was, tab } => board.renamed(&was, &tab),
+                Said::Renamed { was, tab } => {
+                    board.renamed(&was, self.renamed.get(&tab).unwrap_or(&tab));
+                }
                 Said::Passed { number, answers } => {
                     board.answers.entry(number).or_insert(answers);
                 }
@@ -805,6 +807,25 @@ mod tests {
         posts.replace(&web, vec![post(1, "a")]);
         assert_eq!(numbers(&posts, "b"), [1]);
         assert_eq!(numbers(&posts, "a"), [0; 0]);
+    }
+
+    /// The same where the file says of a restart before it: what goes on under the id
+    /// that it names goes on under the last one.
+    #[test]
+    fn a_board_read_again_follows_a_restart_in_it_and_one_since() {
+        let (mut posts, web) = (Posts::default(), home("/web"));
+        let in_file = || {
+            let (was, tab) = ("a".to_owned(), "b".to_owned());
+            vec![post(1, "a"), Said::Renamed { was, tab }, post(2, "b")]
+        };
+        posts.replace(&web, in_file());
+        for tab in ["c", "a"] {
+            let was = posts.on(&web).next().unwrap().tab.clone();
+            posts.renamed(&was, tab);
+            posts.replace(&web, in_file());
+            assert_eq!(numbers(&posts, tab), [2, 1], "{tab}");
+            assert_eq!(numbers(&posts, "b"), [0; 0], "{tab}");
+        }
     }
 
     /// A board goes from memory once no project here has it and no tab here
