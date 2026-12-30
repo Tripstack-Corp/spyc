@@ -10,6 +10,7 @@ use super::apart::is_beside_a_file;
 use super::one_name::{Listed, Skipped, Why};
 use super::own_source::{Copies, Id, Was, as_it_is, id, on_two_disks};
 use super::{led_to, same_file, two_links_alike};
+use crate::fs::entry::Seen;
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::fs::{self, Metadata};
@@ -23,6 +24,8 @@ pub struct May {
     files: HashMap<PathBuf, File>,
     /// Where each source that replaces any goes, and whether that is a folder.
     under: Vec<(PathBuf, bool)>,
+    /// What each source was then.
+    sources: Seen,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -86,6 +89,20 @@ impl May {
             [(folder, true)] => Some(folder),
             _ => None,
         }
+    }
+
+    /// These, of `sources` as each was seen.
+    #[must_use]
+    pub fn with_sources(mut self, sources: Seen) -> Self {
+        self.sources = sources;
+        self
+    }
+
+    /// The first source, by its path, that another came to the path of, and why, in words.
+    pub fn another_source(&self) -> Option<(&Path, String)> {
+        let all = self.sources.iter();
+        all.filter_map(|(path, seen)| Some((path.as_path(), seen.another_at(path)?)))
+            .min()
     }
 
     /// Whether each file of `others` is one of these, and as it was then.

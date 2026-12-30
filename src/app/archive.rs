@@ -17,7 +17,7 @@ use crate::archive::{Journal, journal::StagedStats};
 use super::archive_ops::{ArchiveOp, ArchiveOutcome, MaterializeThen, mount_notes, undone};
 use super::state::ProjectId;
 use super::state::folder::{Seek, Want};
-use super::{App, Effect, Mode, Prompt, PromptKind};
+use super::{App, Effect};
 
 mod command;
 mod copy_out;
@@ -42,7 +42,7 @@ pub(super) use edits::{EditorCopy, StagingWatch};
 pub(super) use edits::{Seen, staged_stats_taken};
 pub(super) use kept::Unwritten;
 
-pub(super) use reads::Joined;
+pub(super) use reads::{Joined, WaitsToAsk};
 pub(super) use writes::CopyIn;
 
 impl App {
@@ -324,7 +324,7 @@ impl App {
     pub(crate) fn apply_archive_outcomes(&mut self) -> (bool, Vec<Effect>) {
         let landed = self.runtime.archive_results.drain();
         if landed.is_empty() {
-            return (false, Vec::new());
+            return (self.offer_waiting_mount(), Vec::new());
         }
         // No key follows it: an archive entered now moves the cursor itself.
         self.view.project_mut().context_dirty = true;
@@ -365,6 +365,7 @@ impl App {
                 effects.extend(self.serve_joined(joined, mounted.as_deref()));
             }
         }
+        self.offer_waiting_mount();
         (true, effects)
     }
 
@@ -478,14 +479,7 @@ impl App {
                 question,
                 then,
             } => {
-                // The prompt is a round trip through the keyboard, and a
-                // `PromptKind` is plain data — so what was waiting on the mount
-                // waits here until the answer comes back.
-                self.runtime.archive_mount_then = then.map(|effect| (path.clone(), effect));
-                self.state.mode = Mode::Prompting(Prompt::simple(
-                    PromptKind::ArchiveMountConfirm { path },
-                    format!("{question} [Y/n] "),
-                ));
+                self.hold_mount_question(path, question, then);
                 Vec::new()
             }
             // The name said archive, the bytes said otherwise: open it as the

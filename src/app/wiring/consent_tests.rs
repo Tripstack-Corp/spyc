@@ -48,6 +48,8 @@ const PASTE: &str = "yes, my\npaste";
 fn a_paste_at_the_question_goes_on_to_the_agent() {
     asked(|app| {
         frame(app);
+        // Input like any other, read after the frame.
+        app.runtime.inputs_handled += 1;
         let effects = app.handle_paste(PASTE.into());
         assert_eq!(pasted(&effects), Some(PASTE));
         assert_eq!(wiring_consent::answer(AgentKind::Claude), None);

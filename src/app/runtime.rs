@@ -467,6 +467,9 @@ pub(super) struct Runtime {
     /// the in-flight half waits here — beside `archive_shared`, the other piece of
     /// in-flight mount state.
     pub(super) archive_mount_then: Option<(std::path::PathBuf, Box<Effect>)>,
+    /// The archives that are to ask before they open, oldest first, while another
+    /// question or a prompt is up (`App::offer_waiting_mount`).
+    pub(super) archive_asks: Vec<super::archive::WaitsToAsk>,
     /// Archive reads in flight, by the path each reads, with the requests that
     /// joined each (`App::join_read`): one read of an archive at a time.
     pub(super) archive_reads:
@@ -706,6 +709,7 @@ impl Runtime {
             archive_results: Landing::default(),
             archive_shared: super::archive::Shared::default(),
             archive_mount_then: None,
+            archive_asks: Vec::new(),
             archive_reads: std::collections::HashMap::new(),
             archive_writes: std::collections::HashMap::new(),
             archive_held: std::collections::HashMap::new(),

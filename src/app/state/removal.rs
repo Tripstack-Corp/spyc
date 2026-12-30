@@ -7,7 +7,9 @@
 //! `y` deletes the paths the question was asked about, counted or not
 //! (`pending_delete_preview`), and those are the paths counted. An answer
 //! that lands after its question has closed, or under a newer one, changes
-//! nothing. A count stops as its question closes (`graveyard_ops::counts`).
+//! nothing. It deletes each only while that is what the list showed as it asked
+//! (`Folders::asked_to_remove`), which the worker looks at. A count stops as its
+//! question closes (`graveyard_ops::counts`).
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -101,6 +103,7 @@ impl AppState {
             dirs,
             inside: None,
         };
+        self.folders.asked_to_remove = self.seen_at(paths.iter().map(PathBuf::as_path));
         self.mode = Mode::Prompting(Prompt::simple(PromptKind::RemoveConfirm, known.question()));
         let paths = Arc::new(paths);
         self.pending_delete_preview = Some(paths.to_vec());

@@ -26,13 +26,116 @@ pub struct FileId {
 impl FileId {
     /// `None` where the disk doesn't say when it was made, which macOS gives as 0: many
     /// disks over the network. Their numbers alone may be given again.
-    fn of(md: &Metadata) -> Option<Self> {
+    fn of(path: &Path, md: &Metadata) -> Option<Self> {
         use std::os::unix::fs::MetadataExt as _;
         Some(Self {
             disk: md.dev(),
             number: md.ino(),
-            made: (md.created().ok()).filter(|at| *at > SystemTime::UNIX_EPOCH)?,
+            made: made(path, md).filter(|at| *at > SystemTime::UNIX_EPOCH)?,
         })
+    }
+
+    /// Whether `now`, at the same path, may be this file. macOS moves the time a file was
+    /// made back when it is given an older time, as `touch -t` does. One that takes the
+    /// number of a file that is gone was made later.
+    fn may_be(self, now: Self) -> bool {
+        self.disk == now.disk && self.number == now.number && now.made <= self.made
+    }
+}
+
+/// When the file of `md`, at `path`, was made: a link's own time. std can't tell in a
+/// musl build, as spyc's Linux releases are. `None` too if another is there by now.
+#[cfg(target_os = "linux")]
+fn made(path: &Path, md: &Metadata) -> Option<SystemTime> {
+    use rustix::fs::{AtFlags, CWD, StatxFlags, statx};
+    let (asked, own) = (
+        StatxFlags::BTIME | StatxFlags::INO,
+        AtFlags::SYMLINK_NOFOLLOW,
+    );
+    let stat = statx(CWD, path, own | AtFlags::STATX_DONT_SYNC, asked).ok()?;
+    let told = StatxFlags::from_bits_retain(stat.stx_mask).contains(asked);
+    let is_it = stat.stx_ino == std::os::unix::fs::MetadataExt::ino(md);
+    let (secs, nanos) = (stat.stx_btime.tv_sec, stat.stx_btime.tv_nsec);
+    let since = std::time::Duration::new(u64::try_from(secs).ok()?, nanos);
+    (told && is_it).then(|| SystemTime::UNIX_EPOCH + since)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn made(_path: &Path, md: &Metadata) -> Option<SystemTime> {
+    md.created().ok()
+}
+
+/// What the user saw at a path as they were asked about it: its kind, and which file it is
+/// where the disk tells. An answer is for that one, and not for what is there by then.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AsSeen {
+    /// `None` for nothing, as in the row of a file that git knows and that is gone. Never
+    /// [`EntryKind::Executable`]: `chmod` makes no other file of one.
+    kind: Option<EntryKind>,
+    id: Option<FileId>,
+    disk: Option<u64>,
+}
+
+/// [`AsSeen`], by path. A path that isn't here goes by itself.
+pub type Seen = std::collections::HashMap<PathBuf, AsSeen>;
+
+impl AsSeen {
+    /// Nothing was there.
+    pub const NOTHING: Self = Self {
+        kind: None,
+        id: None,
+        disk: None,
+    };
+
+    const fn of(kind: EntryKind, id: Option<FileId>, disk: Option<u64>) -> Self {
+        let kind = match kind {
+            EntryKind::Executable => EntryKind::File,
+            kind => kind,
+        };
+        Self {
+            kind: Some(kind),
+            id,
+            disk,
+        }
+    }
+
+    /// What is at `path` now; `None` for nothing. Blocks.
+    pub fn now(path: &Path) -> Option<Self> {
+        let md = std::fs::symlink_metadata(path).ok()?;
+        let disk = std::os::unix::fs::MetadataExt::dev(&md);
+        Some(Self::of(classify(&md), FileId::of(path, &md), Some(disk)))
+    }
+
+    /// That something else is at `path` now, in words. `None` when this still is, and when
+    /// nothing is, which what is to be done there says by itself. Where the disk doesn't
+    /// say which file it is, only its kind and its disk tell. Blocks.
+    pub fn another_at(&self, path: &Path) -> Option<String> {
+        let now = Self::now(path)?;
+        let same = self.kind == now.kind
+            && (self.id.zip(now.id)).is_none_or(|(was, is)| was.may_be(is))
+            && (self.disk.zip(now.disk)).is_none_or(|(was, is)| was == is);
+        let word = |kind| match kind {
+            None => "nothing",
+            Some(EntryKind::Dir) => "folder",
+            Some(EntryKind::Symlink) => "link",
+            Some(_) => "file",
+        };
+        (!same).then(|| {
+            let (was, is) = (word(self.kind), word(now.kind));
+            if self.kind.is_none() {
+                format!("a {is} is there now, and nothing was as you were asked")
+            } else if was == is {
+                format!("another {is} is there now than the one you were asked about")
+            } else {
+                format!("a {is} is there now, and you were asked about a {was}")
+            }
+        })
+    }
+}
+
+impl From<&Entry> for AsSeen {
+    fn from(entry: &Entry) -> Self {
+        Self::of(entry.kind, entry.id, entry.disk)
     }
 }
 
@@ -61,13 +164,14 @@ impl Entry {
         let kind = classify(md);
         let size = md.len();
         let mtime = md.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+        let id = FileId::of(&path, md);
         Self {
             path,
             name,
             kind,
             size,
             mtime,
-            id: FileId::of(md),
+            id,
             disk: Some(std::os::unix::fs::MetadataExt::dev(md)),
         }
     }
@@ -216,16 +320,36 @@ mod target_is_dir_tests {
 }
 
 #[cfg(test)]
-#[cfg(target_os = "macos")]
 mod file_id_tests {
     use super::*;
+
+    fn of(at: &Path) -> Option<FileId> {
+        FileId::of(at, &std::fs::symlink_metadata(at).unwrap())
+    }
+
+    /// Two files that are there at once are two, and a link is itself, not what it leads
+    /// to. Each keeps being the file it was as it is written to and renamed.
+    #[test]
+    fn a_file_is_told_from_another_and_a_link_from_its_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |name| dir.path().join(name);
+        for name in ["one", "two"] {
+            std::fs::write(at(name), name).unwrap();
+        }
+        std::os::unix::fs::symlink("one", at("link")).unwrap();
+        let [one, two, link] = ["one", "two", "link"].map(|name| of(&at(name)).unwrap());
+        assert!(one != two && one != link);
+        std::fs::write(at("one"), "more").unwrap();
+        std::fs::rename(at("one"), at("three")).unwrap();
+        assert_eq!(of(&at("three")), Some(one));
+    }
 
     /// As some disks over the network don't, macOS's `/dev` doesn't say when a file was
     /// made. The number alone may be given again.
     #[test]
+    #[cfg(target_os = "macos")]
     fn a_file_whose_disk_does_not_say_when_it_was_made_can_not_be_told() {
-        let of = |at: &std::path::Path| FileId::of(&std::fs::symlink_metadata(at).unwrap());
-        assert_eq!(of(std::path::Path::new("/dev/null")), None);
+        assert_eq!(of(Path::new("/dev/null")), None);
         let file = tempfile::NamedTempFile::new().unwrap();
         assert!(of(file.path()).is_some());
     }

@@ -4,6 +4,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+use crate::fs::entry::{AsSeen, Seen};
 use crate::keymap::{Action, ResolverOutcome};
 use crate::state::{Cursor, Mark};
 
@@ -59,6 +60,37 @@ impl AppState {
         Some(self.removal_of(count))
     }
 
+    /// [`Self::removal_begun`], with what the list shows at each path.
+    fn removal_seen(&self) -> Option<(Vec<PathBuf>, Seen)> {
+        let paths = self.removal_begun()?;
+        let seen = self.seen_at(paths.iter().map(PathBuf::as_path));
+        Some((paths, seen))
+    }
+
+    /// What the user sees at each of `paths` in the column they work in, or saw there as the
+    /// prompt being answered was opened. The inventory and the graveyard show files that
+    /// were, so nothing is seen there.
+    pub(in crate::app) fn seen_at<'a>(&self, paths: impl Iterator<Item = &'a Path>) -> Seen {
+        if let Some(on) = &self.folders.answering {
+            return paths
+                .filter_map(|path| on.seen().get_key_value(path))
+                .map(|(path, seen)| (path.clone(), *seen))
+                .collect();
+        }
+        if self.cur().view != View::Dir {
+            return Seen::new();
+        }
+        let paths: HashSet<&Path> = paths.collect();
+        let gone = (self.cur().rows.iter())
+            .filter(|row| row.deleted && paths.contains(row.path.as_path()))
+            .map(|row| (row.path.clone(), AsSeen::NOTHING));
+        (self.cur().listing.entries.iter())
+            .filter(|entry| paths.contains(entry.path.as_path()))
+            .map(|entry| (entry.path.clone(), entry.into()))
+            .chain(gone)
+            .collect()
+    }
+
     /// Have a `dd` remove what was there at its first `d`, as `outcome` of the
     /// second, or nothing: a refresh between the two may have put the cursor on
     /// another file, and `[delete] confirm = false` asks nothing.
@@ -69,11 +101,11 @@ impl AppState {
     ) -> ResolverOutcome {
         let first = self.folders.removing.take().filter(|_| begun);
         match outcome {
-            ResolverOutcome::Action(action) if !self.may_remove(first.as_deref(), &action) => {
+            ResolverOutcome::Action(action) if !self.may_remove(first.as_ref(), &action) => {
                 ResolverOutcome::Ignored
             }
             outcome => {
-                self.folders.removing = self.removal_begun();
+                self.folders.removing = self.removal_seen();
                 outcome
             }
         }
@@ -81,11 +113,12 @@ impl AppState {
 
     /// Whether `action` is no removal of anything but `first`, with a word to
     /// the user where it isn't.
-    fn may_remove(&mut self, first: Option<&[PathBuf]>, action: &Action) -> bool {
-        let (Some(first), Action::RemovePrompt(count)) = (first, action) else {
+    fn may_remove(&mut self, first: Option<&(Vec<PathBuf>, Seen)>, action: &Action) -> bool {
+        let (Some((first, seen)), Action::RemovePrompt(count)) = (first, action) else {
             return true;
         };
-        let same = self.removal_of(*count) == first;
+        let now = self.removal_of(*count);
+        let same = now == *first && self.seen_at(now.iter().map(PathBuf::as_path)) == *seen;
         if !same {
             self.flash_info("the list changed after the first d: nothing removed");
         }
@@ -100,7 +133,7 @@ impl AppState {
         let count = self.resolver.removal_begun();
         match (action, count) {
             (Action::RemovePrompt(_), Some(count)) => {
-                self.may_remove(first.as_deref(), &Action::RemovePrompt(count))
+                self.may_remove(first.as_ref(), &Action::RemovePrompt(count))
             }
             _ => true,
         }
