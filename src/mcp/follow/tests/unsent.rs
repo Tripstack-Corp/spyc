@@ -8,6 +8,7 @@
 use std::io::{self, BufReader, Read as _, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -347,6 +348,24 @@ fn a_message_written_with_no_writers_thread_is_counted_too() {
     drop(spyc);
     assert_eq!(up.send("{}"), 3);
     assert_eq!(up.end(), 2);
+}
+
+/// A message on its way out as the spyc goes counts too: the count waits for
+/// the writer's thread.
+#[test]
+fn the_count_waits_for_a_write_under_way() {
+    let (ours, _spyc) = UnixStream::pair().unwrap();
+    let mut up = Upstream::new(ours, IO_TIMEOUT).unwrap();
+    let whole = Arc::clone(&up.whole);
+    let (ends_with_thread, writing) = mpsc::channel::<()>();
+    up.writing = Some(writing);
+    let writer = std::thread::spawn(move || {
+        std::thread::sleep(LOOK_AGAIN * 5);
+        whole.fetch_add(1, Ordering::SeqCst);
+        drop(ends_with_thread);
+    });
+    assert_eq!(up.end(), 1);
+    writer.join().unwrap();
 }
 
 /// A writer's thread that doesn't end may still write what it was given: the
