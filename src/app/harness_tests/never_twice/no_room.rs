@@ -161,12 +161,13 @@ fn a_restart_ends_nothing_where_the_sockets_folder_went_and_cant_be_made() {
 }
 
 /// The folder for the sockets has gone, as when something cleans `$TMPDIR`,
-/// and can be made: that refuses no restart.
+/// and can be made: that refuses no restart. Its jar soon puts its files back.
 #[test]
-fn a_restart_makes_the_sockets_folder_that_went() {
+fn a_restart_goes_on_where_the_sockets_folder_that_went_can_be_made() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
-        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let checking = checking_every(dir.path(), 50);
+        let mut app = jar_app(dir.path(), checking, crate::pane::jar::place::HOLD);
         let (first, _, _) = hup_tab(&mut app, dir.path());
         let _ends = Ends(vec![first]);
         std::fs::rename(dir.path().join("spyc"), dir.path().join("away")).unwrap();
