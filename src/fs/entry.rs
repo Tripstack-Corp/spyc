@@ -400,6 +400,30 @@ mod file_id_tests {
 mod as_seen_tests {
     use super::*;
 
+    /// Two files of one checkout may be made at one time: only where the numbers move does
+    /// that make one of them.
+    #[test]
+    fn another_number_is_another_file_but_where_the_numbers_move() {
+        let made = |secs| SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(secs);
+        let of = |number, secs| FileId {
+            disk: 1,
+            number,
+            made: made(secs),
+        };
+        let was = of(9, 100);
+        for (now, fixed, moving) in [
+            (of(9, 100), true, true),
+            (of(9, 90), true, true),
+            (of(9, 110), false, false),
+            (of(13, 100), false, true),
+            (of(13, 90), false, false),
+            (of(13, 110), false, false),
+        ] {
+            assert_eq!(was.may_be(now, || false), fixed, "{now:?}");
+            assert_eq!(was.may_be(now, || true), moving, "{now:?}, where they move");
+        }
+    }
+
     /// Where the disk doesn't say when a file was made, its kind and its disk still tell.
     #[test]
     fn a_disk_that_tells_little_still_tells_a_folder_and_another_disk() {
