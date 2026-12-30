@@ -329,12 +329,21 @@ fn a_stopped_wait_takes_the_yes_back() {
 #[test]
 fn only_what_is_lost_in_the_wait_is_asked_about_again() {
     for lost_since in [false, true] {
-        with_an_unread_paste(|app, _, _| {
-            tabs(app).active().host.note_lost_input(5);
+        with_an_unread_paste(|app, dir, _| {
+            // A tab whose program has gone, and what was typed to it since.
+            assert!(app.open_pane_tab_in("cat", dir));
+            land(app);
+            let pid = tabs(app).active().process_id().unwrap();
+            let pid = rustix::process::Pid::from_raw(i32::try_from(pid).unwrap()).unwrap();
+            rustix::process::kill_process(pid, rustix::process::Signal::KILL).unwrap();
+            eventually("its end is known", || tabs(app).active().left_for_good());
+            let loses = |app: &mut App| tabs(app).tabs()[1].pane.host.note_lost_input(5);
+            loses(app);
+            tabs(app).switch_to(0);
             let start = now();
             detaches(app, start);
             if lost_since {
-                tabs(app).active().host.note_lost_input(5);
+                loses(app);
             }
             look(app, start + READ_WAIT * 30);
             assert_eq!(asked(app), !lost_since);
