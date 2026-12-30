@@ -43,7 +43,7 @@ fn file_op(op: &FileOp) -> bool {
         | FileOp::LongList { paths, .. }
         | FileOp::FileType { paths } => any(paths.iter().map(AsRef::as_ref)),
         FileOp::GitRestore { repo_root, .. } => far_path::is_far(repo_root),
-        FileOp::OpenSpecialFile { path, .. } => far_path::is_far(path),
+        FileOp::PageFile { path, .. } => far_path::is_far(path),
         FileOp::RefreshListing { .. }
         | FileOp::Relist { .. }
         | FileOp::FindGone { .. }

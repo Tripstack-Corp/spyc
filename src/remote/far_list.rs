@@ -321,6 +321,7 @@ pub fn listing(host: &str, folder: FarFolder) -> Option<Listing> {
             .unwrap_or(SystemTime::UNIX_EPOCH),
         id: None,
         disk: None,
+        away: false,
     };
     let entries = folder.entries.into_iter().map(entry).collect();
     Some(Listing {
