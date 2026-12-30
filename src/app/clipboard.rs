@@ -540,6 +540,17 @@ impl super::App {
         self.say_of_copy(CopySaid { place, said });
     }
 
+    /// Copy the image `encoded` and say `ok` in the image's footer once the
+    /// clipboard has it, or why it doesn't.
+    pub(super) fn copy_image_and_say(&mut self, encoded: Vec<u8>, ok: &str) {
+        self.give_up_waiting_copies();
+        let says = Some((ok.to_owned(), SaidIn::Image));
+        self.say_it_copies(SaidIn::Image);
+        self.spawn_clipboard_write(says, move |copying, _taken| {
+            crate::clipboard::copy_image(&encoded, copying)
+        });
+    }
+
     fn say_it_copies(&mut self, place: SaidIn) {
         const COPIES: &str = "copying to the clipboard\u{2026}";
         match place {
@@ -623,12 +634,13 @@ impl super::App {
         dirty
     }
 
-    /// spyc leaves the terminal: a copy that its helper is still reading gets a
-    /// moment for the rest, and one that isn't read is given up, out loud.
+    /// spyc leaves the terminal: a copy that its helper is still reading, or an
+    /// image's, gets a moment for the rest, and one that isn't done is given up,
+    /// out loud.
     pub(super) fn end_copies(&self) {
         if self.runtime.copies.turns.end() {
             crate::stderr_capture::say(
-                "spyc: the last copy may not be on the clipboard: its helper hasn't read it",
+                "spyc: the last copy may not be on the clipboard: it wasn't done yet",
             );
         }
     }

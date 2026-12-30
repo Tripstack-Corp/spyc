@@ -54,6 +54,9 @@ and copies, the right way up.
 | `s` | Says where the file is, since it is on your disk already |
 | `q` | Closes it |
 
+A large photo takes a moment to copy. The keys work meanwhile, and spyc says
+`image copied to clipboard` once it is there.
+
 This needs a terminal that can show images. Another shows the picture in coarse blocks of
 colour, and `o` is the way to see it properly. `o` does that only in this view: in the list
 it switches a [mask](#ignore-masks--filtering).

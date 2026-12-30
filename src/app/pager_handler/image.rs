@@ -92,19 +92,12 @@ impl App {
     }
 
     /// `y` in the image overlay: copy the image itself to the system clipboard
-    /// (image data, via `arboard`).
+    /// (image data, via `arboard`), on a worker.
     fn yank_image_to_clipboard(&mut self) {
-        self.give_up_waiting_copies();
-        let Some(iv) = self.view.image_view.as_mut() else {
+        let Some(encoded) = self.view.image_view.as_ref().map(|iv| iv.encoded.clone()) else {
             return;
         };
-        iv.flash = Some(match crate::clipboard::copy_image(&iv.encoded) {
-            Ok(()) => {
-                self.runtime.copies.turns.overtake();
-                "image copied to clipboard".to_string()
-            }
-            Err(e) => format!("copy failed: {e:#}"),
-        });
+        self.copy_image_and_say(encoded, "image copied to clipboard");
         // Footer-only — no full repaint (see `save_image_view`: avoids flashing
         // the inline image).
     }

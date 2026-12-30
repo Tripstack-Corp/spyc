@@ -333,14 +333,22 @@ fn capture(prog: &str, args: &[&str]) -> io::Result<String> {
     }))
 }
 
-/// Copy an image to the system clipboard (the image-pager `y` verb).
+/// Copy an image to the system clipboard (the image-pager `y` verb), in the turn
+/// `copying` gets. It decodes the image, which takes a second or more for a large
+/// photo, so it is for a worker.
 ///
 /// Text (below) stays shell-based, but there's no portable shell helper for
 /// image clipboard, so this uses `arboard`. macOS works cleanly; on Linux the
 /// image is only held while spyc runs (X11/Wayland clipboards don't persist
 /// after the owning process exits without a clipboard manager).
-pub fn copy_image(encoded: &[u8]) -> Result<(), String> {
-    let data = pixels_of(encoded)?;
+pub fn copy_image(encoded: &[u8], copying: &mut Copying) -> io::Result<Copied> {
+    copying.without_a_helper(
+        || pixels_of(encoded).map_err(io::Error::other),
+        |pixels| put_image(pixels).map_err(io::Error::other),
+    )
+}
+
+fn put_image(data: arboard::ImageData<'static>) -> Result<(), String> {
     #[cfg(test)]
     {
         let put = IMAGE_PUT.read();
@@ -353,7 +361,7 @@ pub fn copy_image(encoded: &[u8]) -> Result<(), String> {
     }
     arboard::Clipboard::new()
         .and_then(|mut cb| cb.set_image(data))
-        .map_err(|e| format!("clipboard: {e}"))
+        .map_err(|e| e.to_string())
 }
 
 /// The pixels a copy of the image `encoded` puts on the clipboard, which holds
