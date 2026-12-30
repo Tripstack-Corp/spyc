@@ -255,7 +255,9 @@ fn ends_what_ignores_a_hangup(group: Group, end: fn(&mut App)) {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         let mut app = app_with_shell(dir.path(), Runs::InAJar, BASH);
-        tabs(&mut app).active_mut().host.end_grace = None;
+        if group == Group::ItsOwn {
+            tabs(&mut app).active_mut().host.end_grace = None;
+        }
         let up = dir.path().join("up");
         let _program = Noted(&up);
         let mut line = format!(
@@ -268,6 +270,10 @@ fn ends_what_ignores_a_hangup(group: Group, end: fn(&mut App)) {
         let pid = types(&mut app, &line, &up);
         end(&mut app);
         eventually("the program in front to end", || !alive(pid));
+        // bash acts on the hangup only once that program has ended.
+        if group == Group::TheShells {
+            keeps_its_history(dir.path());
+        }
     });
 }
 
@@ -287,7 +293,7 @@ fn a_program_in_front_that_ignores_a_hangup_ends_at_a_restart() {
 }
 
 #[test]
-fn a_program_in_the_shells_own_group_that_ignores_a_hangup_ends_with_each_end() {
+fn a_program_in_the_shells_own_group_ends_and_the_shell_keeps_its_history() {
     for end in [closes_the_tab as fn(&mut App), quits, restarts] {
         ends_what_ignores_a_hangup(Group::TheShells, end);
     }
