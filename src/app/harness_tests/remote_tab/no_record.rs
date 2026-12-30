@@ -59,10 +59,7 @@ fn answers_by_its_name(scene: &Scene, other: &SshHost) {
                 args: client.args,
                 env: client.env,
                 control_dir: scene.dir.path().join("ctl"),
-                alive: Alive {
-                    interval_secs: 1,
-                    count: 2,
-                },
+                alive: Alive::default(),
                 compression: true,
             },
             alias: client.host.to_string(),

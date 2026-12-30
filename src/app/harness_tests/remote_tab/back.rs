@@ -106,7 +106,7 @@ fn a_tab_whose_link_dropped_comes_back_by_itself() {
 /// itself, one nobody looks at too, with one try at a time for the host.
 #[test]
 fn every_tab_of_a_host_comes_back_once_its_network_does() {
-    let Some(scene) = Scene::through_a_relay("rt-back-net") else {
+    let Some(scene) = Scene::through_a_relay("rt-back-net").map(Scene::giving_up_soon) else {
         return;
     };
     scene.run(|scene| {
@@ -353,7 +353,7 @@ fn goes_to(scene: &Scene, manifest: &Manifest, program: &(i32, PathBuf)) {
 /// the tab go, and the next spyc alone takes the program back.
 #[test]
 fn a_tab_handed_over_while_its_host_is_away_is_the_next_spycs() {
-    let Some(scene) = Scene::new("rt-back-over") else {
+    let Some(scene) = Scene::new("rt-back-over").map(Scene::giving_up_soon) else {
         return;
     };
     scene.run(|scene| {

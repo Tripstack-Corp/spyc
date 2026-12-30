@@ -157,7 +157,7 @@ fn a_quit_in_a_login_is_left_by_ctrl_c() {
 /// for it, and the next spyc alone takes the program back.
 #[test]
 fn a_handover_in_a_login_goes_at_once_and_leaves_one_program() {
-    let Some(scene) = Scene::new("rt-pd") else {
+    let Some(scene) = Scene::new("rt-pd").map(Scene::giving_up_soon) else {
         return;
     };
     scene.run(|scene| {
@@ -270,9 +270,12 @@ enum Out {
 }
 
 fn just_as_it_is_taken(name: &'static str, out: Out) {
-    let Some(scene) = Scene::new(name) else {
+    let Some(mut scene) = Scene::new(name) else {
         return;
     };
+    if out == Out::HandedOver {
+        scene = scene.giving_up_soon();
+    }
     scene.run(|scene| {
         let mut app = scene.app();
         let (pid, _) = keeping(scene, &mut app);

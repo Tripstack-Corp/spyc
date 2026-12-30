@@ -170,7 +170,7 @@ fn keys_typed_as_the_link_drops_are_said_or_sent_once() {
 /// moves again later.
 #[test]
 fn keys_typed_in_a_stall_that_ends_in_a_drop_are_said_or_sent_once() {
-    let Some(scene) = Scene::new("rt-stall-drop") else {
+    let Some(scene) = Scene::new("rt-stall-drop").map(Scene::giving_up_soon) else {
         return;
     };
     scene.run(|scene| {
