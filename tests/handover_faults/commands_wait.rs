@@ -86,13 +86,23 @@ fn stand_in(world: &World, noted: &str, name: &str) -> String {
     program.display().to_string()
 }
 
+/// The tabs of the session's finished save, none before there is one: the file
+/// a save is still writing, beside it, is lost when its spyc is killed.
+fn tabs_in_the_save(world: &World) -> Vec<serde_json::Value> {
+    let files = std::fs::read_dir(world.state().join("spyc/sessions"));
+    (files.into_iter().flatten().flatten())
+        .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
+        .filter_map(|e| serde_json::from_slice(&std::fs::read(e.path()).ok()?).ok())
+        .flat_map(|v: serde_json::Value| v["projects"].as_array().cloned().unwrap_or_default())
+        .flat_map(|p| p["tabs"].as_array().cloned().unwrap_or_default())
+        .collect()
+}
+
 fn all_saved(world: &World, a: &Spyc, n: usize) {
-    let sessions = world.state().join("spyc/sessions");
-    eventually("a session is saved", || sessions.is_dir(), || a.tail());
     eventually(
         "a save names every program",
         || {
-            let tabs = tabs_saved_by(world, a);
+            let tabs = tabs_in_the_save(world);
             let named = |t: &&serde_json::Value| {
                 t["program_state"] == "running" && t["jar_program"].is_object()
             };
