@@ -210,7 +210,8 @@ in marked.
 ## Suspend a program
 
 **`^z`** in the pane suspends the tab's program, and `^z` again wakes it. This works for
-an agent and for any other command, such as `htop`, `vim` or a long build. The divider
+an agent and for any other command, such as `htop`, `vim` or a long build. A line that joins
+several commands stops [as a paused task does](shell.md#pause-a-task). The divider
 shows 💤 meanwhile.
 
 - In a **shell** tab (`zsh`, `bash` or `sh`), `^z` goes to the shell instead. So job
@@ -688,7 +689,8 @@ tab stays as it was.
 
 **`^a x`** closes the tab and ends its program. If the program still runs, spyc asks
 first. `y` closes it, and any other key keeps it. A tab whose program has ended closes
-at once.
+at once. A shell saves its history first and ends its background jobs
+([When a shell's tab ends](shell.md#when-a-shells-tab-ends)).
 
 A tab marked `[exited ?]` needs more care. Its program closed its terminal but may still
 run:
@@ -1106,7 +1108,10 @@ commands.
 **While your computer sleeps** the terminal stays attached. If the session drops it
 because `spyc attach` couldn't run for a while, it attaches again by itself once it
 runs. If the session doesn't answer then, `spyc attach` waits for it and says so after
-20 seconds. Keys you type meanwhile are dropped. When a session stops answering but
+20 seconds. Keys you type meanwhile are dropped. If something you typed before, such as a
+long paste, was still on its way when the connection broke, it doesn't go on. spyc then says
+once how much there was, such as `attached again; 5242 bytes typed may not have been read`,
+and `:events` keeps the line. When a session stops answering but
 hasn't dropped your terminal, the screen stands still, with no message, until it goes
 on. `^\` ends either wait.
 

@@ -119,7 +119,7 @@ pub fn main() -> anyhow::Result<()> {
                 bail!("usage: spyc-jar attach SOCKET TOKEN_FILE");
             };
             let token = crate::client::read_token_file(Path::new(token))?;
-            crate::attach::run(Path::new(socket), &token)
+            crate::attach::run(Path::new(socket), &token, &|_| false)
         }
         _ => run_jar(&args),
     }

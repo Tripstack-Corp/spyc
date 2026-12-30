@@ -450,7 +450,9 @@ impl PtyHost {
     /// (`jar::OwnLink`); `None` without a jar, or once an exit or a loss came
     /// over it.
     pub fn own_link(&self) -> Option<crate::pane::jar::OwnLink> {
-        self.jar.as_ref().and_then(crate::pane::jar::OwnLink::of)
+        self.jar
+            .as_ref()
+            .and_then(|jar| crate::pane::jar::OwnLink::of(jar, self.at_prompt))
     }
 
     /// Whether the tab's restart holds its jar's connection: the restart

@@ -508,14 +508,22 @@ struct Writing {
 
 #[derive(Debug, Default)]
 struct Unwritten {
-    /// The kind of each frame queued, or refused since the writer ended,
-    /// oldest first.
-    kinds: std::collections::VecDeque<u8>,
+    /// The kind of each frame queued, or refused since the writer ended, and
+    /// how many bytes typed it carries, oldest first.
+    kinds: std::collections::VecDeque<(u8, usize)>,
     ended: bool,
     /// Whoever waits for the writer's end: each hears it as its channel
     /// closes, a wake no look can miss, since it is set up under the lock
     /// `ended` is read under.
     waiting: Vec<mpsc::Sender<()>>,
+}
+
+/// How many bytes typed `msg` carries.
+const fn typed_in(msg: &Msg) -> usize {
+    match msg {
+        Msg::Input { bytes } => bytes.len(),
+        _ => 0,
+    }
 }
 
 impl Writing {
@@ -604,7 +612,7 @@ impl Outbox {
         self.queued.fetch_add(len, Ordering::AcqRel);
         // Under the lock, so the kinds queue in the order the frames do.
         let mut writing = self.writing.lock();
-        writing.kinds.push_back(kind);
+        writing.kinds.push_back((kind, typed_in(msg)));
         let sent = self.queue.send(Queued::Frames(frame, vec![len]));
         drop(writing);
         sent.map_err(|_| {
@@ -631,7 +639,7 @@ impl Outbox {
                     format!("a frame of {} bytes, over the limit", frame.len() - 4),
                 ));
             }
-            kinds.push(frame[4]);
+            kinds.push((frame[4], typed_in(msg)));
             lens.push(frame.len());
             frames.extend(frame);
         }
@@ -655,7 +663,13 @@ impl Outbox {
     pub fn input_never_went(&self, bound: Duration) -> bool {
         self.close_and_wait(bound);
         let writing = self.writing.lock();
-        writing.ended && writing.kinds.iter().any(|k| proto::is_input(*k))
+        writing.ended && writing.kinds.iter().any(|(k, _)| proto::is_input(*k))
+    }
+
+    /// How many bytes typed the `Input` frames sent here and never written
+    /// whole carry, those refused once the connection had ended included.
+    pub fn typed_unsent(&self) -> usize {
+        self.writing.lock().kinds.iter().map(|(_, n)| n).sum()
     }
 
     /// The process at the jar's end of this connection, as
@@ -672,7 +686,7 @@ impl Outbox {
     /// The kind of each frame sent and not written, oldest first.
     #[cfg(any(test, feature = "test-support"))]
     pub fn queued_kinds(&self) -> Vec<u8> {
-        self.writing.lock().kinds.iter().copied().collect()
+        self.writing.lock().kinds.iter().map(|(k, _)| *k).collect()
     }
 
     /// Whether the connection has been told to end: [`Self::close`] or
@@ -723,7 +737,7 @@ impl Outbox {
             writing = self.writing.lock();
         }
         let ended = writing.ended;
-        let unsent = Unsent(writing.kinds.iter().copied().collect());
+        let unsent = Unsent(writing.kinds.iter().map(|(k, _)| *k).collect());
         drop(writing);
         if !ended {
             self.abort();

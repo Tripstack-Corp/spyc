@@ -122,6 +122,8 @@ pub(super) struct Link {
     pub copies: super::snapshots::Copies,
     /// How far the jar has been told that its output is read.
     pub acks: Acks,
+    /// Its answers to who is in front of the terminal.
+    pub front: super::front::Front,
     /// The jar's answers to the input sent over it (#2073).
     pub input: input::Answers,
     /// What a far jar never answered for, its connection failed.
@@ -372,11 +374,12 @@ impl Link {
         self.input.end();
     }
 
-    /// A pong the jar sent: the restart's, or one of the input's.
+    /// A pong the jar sent: the restart's, one of the front's or of the input's.
     fn heard_pong(&self, n: u64) {
         if n == RESTART_PING {
             self.heard_answer();
         } else {
+            self.heard_front_pong(n);
             self.input.pong(n);
         }
     }
@@ -495,7 +498,7 @@ pub(super) fn read_frames(
                 link.set_exit(status);
                 break;
             }
-            Ok(Some(Msg::Foreground { pgid })) => link.fg.store(pgid, Ordering::Relaxed),
+            Ok(Some(Msg::Foreground { pgid })) => link.fg.store(pgid, Ordering::Release),
             Ok(Some(Msg::Resized { offset, rows, cols })) => {
                 repaint.applied((rows, cols), offset, Instant::now());
             }

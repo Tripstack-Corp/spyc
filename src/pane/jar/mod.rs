@@ -8,6 +8,7 @@
 //! - [`attach`]: `spyc attach`, a terminal attached to a session's own jar.
 //! - `exit_watch`: the end of a jar that can't be reached, heard from the
 //!   kernel (#1800).
+//! - `front`: which group is in front of the program's terminal now.
 //! - `link`: the connection, its reader thread and the `portable-pty` traits.
 //! - [`listing`]: `spyc --jars`.
 //! - `offsets`: the jar offset of what the pane has parsed.
@@ -53,6 +54,7 @@ mod ending;
 mod exit_watch;
 mod facts;
 pub mod far_name;
+mod front;
 pub mod image;
 mod kitty_owner;
 mod link;
@@ -980,6 +982,7 @@ fn connect(
         answered: std::sync::atomic::AtomicBool::new(false),
         copies: snapshots::Copies::default(),
         acks: link::Acks::default(),
+        front: front::Front::default(),
         input: link::Answers::default(),
         undelivered: link::Undelivered::default(),
     });

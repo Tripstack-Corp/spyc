@@ -440,7 +440,10 @@ decides what a build does by its version (`src/version_guard.rs`).
   its own: the tab's connection is handed to the start (`jar::OwnLink`), the
   replaced pane signals nothing through it, and `end_held` kills over it
   only past every check that can refuse, then sees the exit and the jar go
-  before anything starts. A restart that refuses drops the connection as a
+  before anything starts. A shell that is itself in front is hung up on there
+  first, and killed if it hasn't ended a quarter of a second later (#2650);
+  once it has ended no kill goes, since its jar would give that to what the
+  shell left on its terminal. A restart that refuses drops the connection as a
   crash would, and the jar holds the program. Guarded by
   `a_restart_that_refuses_sends_its_program_nothing`.
   A jar stopped with its socket in place passed every check, took the kill
@@ -676,7 +679,7 @@ that.
 The pid a jar reports is its program's when the jar says so, and only the jar
 knows when that stops being true: after the exit is recorded the kernel may
 give it to anyone. So `PtyHost` sends every signal for a jarred program, the
-shutdown's `TERM` and `KILL`, a drop's `KILL` (none in a panic: below),
+shutdown's `TERM` or `HUP` and its `KILL`, a drop's `KILL` (none in a panic: below),
 `^z`'s `STOP` and `CONT`, and
 a task's and a `!` capture's (`:pause`, `:resume`, `^C`, `^\`, and the
 `CONT` that `:fg` and `:task-to-pane` give a paused task), as a frame to its
@@ -686,6 +689,9 @@ jar, and never to the pid (finding 10, the 3.0 review's E3). Nothing in
 foreground group, as a terminal's `^C` would, and a kill to that group and its
 program's: a capture's `zsh -i -c` runs its command as a job of its own, which
 a byte would not interrupt in raw mode and its shell's hangup need not end.
+A stop goes to the program's group and, once that has stopped, to the
+foreground one. A continue goes to the two in the other order (#2789): a shell
+that still runs when its job stops acts on it, and goes on to `b` in `a && b`.
 The jar reads the group from the PTY it holds, so it is always one of the
 program's session. A host whose jar has gone signals nothing. The pid stays
 for reading what the process is doing. A signal sent to

@@ -43,6 +43,7 @@ mod prompts;
 mod read_wait;
 mod refused;
 mod reopened;
+mod shells;
 mod stall;
 mod stood_still;
 mod tools;

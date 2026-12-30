@@ -603,6 +603,49 @@ fn what_follows_an_interrupt_in_a_landed_tab_still_waits() {
     });
 }
 
+/// #2638: what is typed while a tab says that it takes its program back from
+/// its jar reaches that program, ahead of what is typed once it is back.
+#[test]
+fn keys_typed_as_a_tab_is_taken_back_reach_its_program() {
+    use rustix::process::{Pid, Signal, kill_process};
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), HOLD);
+        let program = reader(dir.path(), "a", "");
+        go(dir.path(), "a");
+        assert!(app.open_pane_tab_in(&program, dir.path()));
+        all_land(&mut app);
+        is_raw(dir.path(), "a");
+        let tab = app.build_manifest().projects[0].tabs[0].clone();
+        let socket = tab.jar_socket.clone().expect("the tab's jar");
+        // As a crash of spyc leaves it: the jar and its program run on.
+        let gone = app.runtime.project_mut().pane_tabs.take().unwrap();
+        gone.active().host.sever_jar();
+        drop(gone);
+        let mut jar = None;
+        eventually("the jar to have no owner", || {
+            let says = spyc_jar::client::describe(&socket).unwrap_or_default();
+            let field = |key: &str| says.iter().find(|(k, _)| k == key).map(|(_, v)| v);
+            jar = field("pid").and_then(|v| v.parse::<i32>().ok());
+            field("owner").is_some_and(|o| o.starts_with("none"))
+        });
+        let jar = Pid::from_raw(jar.expect("the jar's pid")).unwrap();
+        // It answers nothing, so the tab waits for it.
+        kill_process(jar, Signal::STOP).unwrap();
+        let slot = crate::app::pane_tabs::TabSlot::Append;
+        assert!(app.spawn_pane_tab(&tab.command, dir.path(), slot, None, Some(&tab), None));
+        super::jar_start::shows(&mut app, "Taking this tab's program back");
+        types(&mut app, "early ");
+        kill_process(jar, Signal::CONT).unwrap();
+        all_land(&mut app);
+        assert!(tabs(&mut app).active().adopted(), "premise: taken back");
+        types(&mut app, "late.");
+        let read = read_to(&mut app, dir.path(), "a", b".");
+        end_all(&mut app);
+        assert_eq!(read, "early late.");
+    });
+}
+
 /// What a program out of view never had is said at once, of its own tab and
 /// project, not of the one in view.
 #[test]
