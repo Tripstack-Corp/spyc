@@ -217,6 +217,10 @@ impl Pane {
         wake: PaneWake,
     ) -> Self {
         let modes = parser.modes().clone();
+        if host.adopted() {
+            // What it printed before was read by the spyc that had it.
+            modes.read_with_in_front(None);
+        }
         let parser = Arc::new(Mutex::new(parser));
         let parser_gen = Arc::new(AtomicU64::new(0));
         let stop = Arc::new(AtomicBool::new(false));
@@ -727,9 +731,7 @@ fn parse(parser: &Mutex<PaneEngine>, bytes: &[u8], front: Option<u32>) -> (bool,
     let mut p = parser
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if front.is_some() {
-        p.modes().read_with_in_front(front);
-    }
+    p.modes().read_with_in_front(front);
     p.process(bytes);
     (p.synchronized_update(), p.take_replies())
 }
