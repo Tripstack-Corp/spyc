@@ -31,6 +31,8 @@ const JARS_OFF_DOES_NOTHING: &str =
 
 mod agent_hud;
 pub use agent_hud::{AgentHudKnown, AgentHudMode, AgentHudResets, HUD_STALE_AFTER_SECS};
+mod board;
+pub use board::BoardConfig;
 mod delete;
 pub use delete::DeleteConfig;
 mod pager;
@@ -72,6 +74,9 @@ pub struct Config {
 
     /// Delete-action behaviour knobs.
     pub delete: DeleteConfig,
+
+    /// Whether agents read each other's posts (`[board]`).
+    pub board: BoardConfig,
 
     /// Archive-mount knobs (`[archive]`).
     pub archive: ArchiveConfig,
@@ -893,6 +898,7 @@ struct FileConfig {
     markdown: FileMarkdown,
     diff: FileDiff,
     delete: delete::FileDelete,
+    board: board::FileBoard,
     archive: FileArchive,
     notify: FileNotify,
     clipboard: FileClipboard,

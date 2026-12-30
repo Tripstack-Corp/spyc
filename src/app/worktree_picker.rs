@@ -740,6 +740,7 @@ impl App {
                 events: coming.typed,
                 to_pager: true,
                 after_a_chord: false,
+                after_a_removal: false,
             });
         }
         true

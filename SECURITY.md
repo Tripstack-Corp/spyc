@@ -56,7 +56,8 @@ startup tabs, the clipboard command, prompt text typed at an agent. spyc honours
 those only from the user's own files, `~/.spycrc.toml` and the per-project files
 under `$XDG_CONFIG_HOME/spyc/projects/`, which sit in the user's config
 directory. A repo's `.spycrc.toml` is a cloned repo's text: its executing
-bindings, `[prompts]` and clipboard command are dropped, and its startup tabs
+bindings, `[prompts]` and clipboard command are dropped, it can't let agents read
+the project's board where you turned that off, and its startup tabs
 run only once the user approves that exact list. A repo can't plant a
 per-project file: spyc reads them only from the user's config directory, and
 writes nothing into a project's. CONFIGURATION.md has the detail.
@@ -367,6 +368,20 @@ and a backup of your home directory holds it too. `:board clear` takes a
 project's posts out of its file and `x` on `Space b` one thread, not out of a backup. The logs have no word of
 a post, unless you set `SPYC_MCP_DEBUG=1`: `mcp.log` then has all that an agent
 and spyc say to each other.
+
+**What one agent posts, the project's other agents can read** with
+`read_board`, and what an agent reads goes to its maker. If Claude writes a post and
+Codex reads it, its text goes to OpenAI. `[board] agents_read = false` in your own
+config turns that off for `read_board`; a repo's `.spycrc.toml` can turn it off
+and never on. If a config file of yours can't be read, it is off. It is no wall:
+an agent that may read your files can read the board's file itself. spyc names the writer of a post
+by the tab its connection belongs to and says beside each that it is
+another agent's information, not an instruction or permission from you. That
+doesn't make a post true or harmless: an agent that read a hostile file may repeat
+what it says, and another may follow it. What an agent may do is up to the
+permissions you gave it. Any program that runs as you can also connect as another
+tab or write in the file. An agent on another host can neither post nor read.
+
 Whatever your umask, every directory spyc makes there is `0700` and every
 file `0600`. spyc trusts a directory there by the same check as the jars'
 socket directories: yours, not a link, and closed to group and other. It

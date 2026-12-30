@@ -373,7 +373,7 @@ fn a_wrong_argument_is_refused_with_the_right_names() {
             tab,
             json!({"text": "x", "_meta": {}, "toolSummary": "y"}),
         );
-        posts(t, 0, tab, json!({"text": "x", "kind": null}));
+        posts(t, 0, tab, json!({"text": "y", "kind": null}));
     });
 }
 

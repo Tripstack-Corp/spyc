@@ -561,6 +561,7 @@ mod board_later;
 mod board_news;
 mod board_places;
 mod board_posts;
+mod board_reads;
 mod board_threads;
 mod branch_diff;
 mod broken_config;
@@ -597,6 +598,7 @@ mod disk_tree;
 mod error_drawn_first;
 mod esc_guard;
 mod far_agent;
+mod far_moves;
 mod file_work;
 mod finder_batches;
 mod focused_column;
@@ -683,6 +685,8 @@ mod projects_reopen;
 mod projects_switcher;
 mod prompt_nudge;
 mod prompt_templates;
+#[cfg(target_os = "macos")]
+mod purge_flushed;
 #[cfg(target_os = "linux")]
 mod purge_trash;
 mod quick_select;

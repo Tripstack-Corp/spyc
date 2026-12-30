@@ -13,7 +13,7 @@ mod commands;
 mod control;
 mod pane_info;
 mod worktree_claims;
-use commands::{create_worktree_command, own_tab_command};
+use commands::{OWN_TAB, create_worktree_command, own_tab_command};
 pub use control::held_at_most;
 pub(super) use control::{
     LOOP_DIDNT_ANSWER, RELEASE_METHOD, SHUTDOWN_METHOD, UNWRITTEN_METHOD, UPGRADE_METHOD, would_end,
@@ -743,18 +743,17 @@ fn handle_tools_call(
         | "list_scopes"
         | "release_scope"
         | "wait_for_scope_clear"
-        | "post_to_board" => {
+        | "post_to_board"
+        | "read_board" => {
             let Some(tx) = cmd_tx else {
                 return send_tool_error(w, id, caller.not_run_here());
             };
             let command = match name {
-                "report_status" | "register_scope" | "wait_for_scope_clear" | "post_to_board" => {
-                    match own_tab_command(name, args, caller, tx) {
-                        Some(Ok(cmd)) => cmd,
-                        Some(Err(message)) => return send_tool_error(w, id, &message),
-                        None => unreachable!("own_tab_command serves these four"),
-                    }
-                }
+                _ if OWN_TAB.contains(&name) => match own_tab_command(name, args, caller, tx) {
+                    Some(Ok(cmd)) => cmd,
+                    Some(Err(message)) => return send_tool_error(w, id, &message),
+                    None => unreachable!("own_tab_command serves each of OWN_TAB"),
+                },
                 "navigate_to" => {
                     let path = args["path"].as_str().unwrap_or("").to_string();
                     if path.is_empty() {

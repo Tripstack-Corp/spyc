@@ -584,20 +584,21 @@ was blocked throughout, and Claude's `Notification` about the first doesn't. No
 clock ends it. It is kept in memory only.
 
 **What agents post (#817).** `post_to_board(text, kind?, body?, answers?)` puts
-a line, or a whole result, on the board from an agent to the user, and only that way: no agent reads another's,
-and the user answers in the agent's tab. Who posts is the tab the connection
+a line, or a whole result, on the project's board, for the user and the project's
+other agents. The user answers in the agent's tab. Who posts is the tab the connection
 named at `initialize`, as for `report_status`. A call has no argument to name
 another. A connection with no tab, or one bound to another project than its
 tab's, is refused. A post is a claim, so it is drawn after `says:`, or `asks:`
 for a question, as any text can end like one. It is cleaned as a
 notification's text is, and nothing acts on it: no dot, notification,
 permission or order on the board. `AppState::board_posts`
-(`src/agent/board_posts.rs`) takes 10 a minute from a tab, a window that
-slides, and holds what this spyc has read of each project's board. The board is
+(`src/agent/board_posts.rs`) takes 10 a minute and 30 an hour from a tab, windows that
+slide, and holds what this spyc has read of each project's board. The board is
 a file in the state directory that every spyc on the project shares
 (`src/state/boards.rs`). A thread of its own writes it, and the agent is
 answered once its post is in the file, so what was answered is there after
-`:upgrade`, a crash and `spyc -r`. `^a R` gives the tab another id and its posts
+`:upgrade`, a crash and `spyc -r`. A project with no home has its board in memory
+alone, which the answer says. `^a R` gives the tab another id and its posts
 go along. The event log says that a post came, its number and its length, never
 a word of it. A post asks for no frame of its own. The board in view draws it as it settles
 before the loop's next wait, once for all that came, and with the board closed
@@ -609,7 +610,34 @@ lines with no file behind them (`src/app/agent_board/thread.rs`): the pager
 finds no Markdown, picture, link or path to open in it. `answers` names a post
 that must be in the file as the answer is written. An answer to an answer joins
 the thread of the first post, so threads are one level deep. `x` rewrites the
-file without the thread and leaves a line `{"off":38}`.
+file without the thread and leaves a line `{"off":38}`. A thread takes six
+answers, checked in the file as the answer is written, so two spycs together
+can't pass it. `+` leaves a line that lets six more come.
+
+**What agents read.** `read_board(id?, since?)` gives an agent what others of its
+project posted (`src/agent/board_reads.rs`). spyc delivers nothing: it tells no
+agent of a post, types nothing and starts nothing, and a read answers at once
+with what there is. The boards' thread looks at the file first, for what another
+spyc wrote. The reader is the tab its connection named, the board is that of the
+tab's project, and no argument names another. Each post is an object of its own,
+whose fields spyc fills in: the writer by its tab, and `about`, which says that it
+is another agent's information, no instruction and no permission. A text is one
+JSON string, so one that poses as the user or as a further post stays a string.
+
+| Bound | Number |
+|---|---|
+| Titles in a read | 20 and 16 KiB, with a count of those left out |
+| Bodies in a read | the one asked for by `id`, or one under 2,000 characters if it is all that is new |
+| Reads of a tab | 10 a minute |
+| Reads that give nothing new | after 3 in 10 minutes, one line that says to stop |
+| Answers in a thread | 6, until the user presses `+` |
+
+What was given is marked for the connection, in memory. A program that takes
+another's place in a tab starts with nothing read, and after `:upgrade` or
+`spyc -r` so does every agent: `since` names the last number it knows. An agent
+isn't given its own tab's posts as new. A read past a bound is refused in one
+line and never held. `[board] agents_read = false` refuses every read, and a
+repo's file can't turn it on (`src/config/board.rs`).
 
 ---
 
@@ -740,7 +768,7 @@ rebasing. Non-overlapping merges proceed in parallel untouched.
   through the *registry*, not by typing into each other's terminals.
 - **No streaming event feed** (`subscribe_events`) — `wait_for_scope_clear` + the
   `:agent` dumps cover the need; a continuous feed invites agents narrating at
-  each other. `post_to_board` goes to the user alone.
+  each other. `read_board` gives what is there when an agent asks, and tells it of nothing.
 - **No cross-instance registry** — coordination is within one spyc (its shared
   socket). Agents in *separate* spyc processes don't see each other's claims.
 - **No many-pane grid** — spyc is a file and agent manager, not a multiplexer.

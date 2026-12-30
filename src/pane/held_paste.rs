@@ -344,6 +344,7 @@ impl Pane {
             askings = Vec::from_iter(asked.then_some(Asking {
                 group: None,
                 times: 1,
+                at_once: false,
             }));
         }
         pastes.knew.who.look(seen, (&askings, on), runs);

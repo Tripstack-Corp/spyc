@@ -70,6 +70,8 @@ alone, which are `~/.spycrc.toml` and those in `~/.config/spyc/projects/`:
 - `agent_hud`, `[remote.hosts]` and a startup tab's `host`;
 - [`blocked_detail = true`](docs/config/notifications.md#what-the-tool-acts-on-blocked_detail)
   under `[notify]`, which puts more of what an agent does in a notification;
+- [`[board] agents_read = true`](docs/features/projects.md#agents-read-each-others-posts), if you
+  turned that off;
 - a [scan pattern](#quick-select-patterns--scanpatterns)'s `url`, unless it is a web page.
 
 spyc warns you when it leaves one out, but not for a key or `agent_hud`.

@@ -81,7 +81,8 @@
 //! file made beside its place and still empty, once the test has made its FIFO;
 //! `copy.made`, a file copied or put beside its place and not yet renamed there,
 //! once the test has made its FIFO; `restore.halfway`, a restore from the graveyard
-//! with some of its archive read, once the test has made its FIFO;
+//! with some of its archive read, and `restore.joins`, one with the first of what
+//! goes into a folder that is there in it, once the test has made its FIFO;
 //! `copy.folder-made`, a copy that has just made its folder and not yet said so,
 //! `copy.mark-held`, one whose mark there is locked and empty, `copy.folder-going`,
 //! one about to remove it, and `move.arrived`, a move to another disk with all of it

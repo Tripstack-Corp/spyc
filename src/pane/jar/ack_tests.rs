@@ -158,16 +158,20 @@ fn unanswered_window(place: &Place, socket: &Path, window: usize) -> u64 {
 }
 
 /// Read what the jar sends `owner`, acknowledging none of it, up to the byte
-/// `all`, where it ends.
+/// `all`, where it ends. It pings as output comes and at each look that finds
+/// nothing, as a spyc's connection does by itself: a jar lets go an owner that
+/// says nothing for its deadline.
 pub(super) fn reads_to(owner: &mut Client, all: u64) {
     let mut patience = Patience::new(format!("output to {all}"));
     let mut end = 0;
     while end < all {
         match owner.recv(POLL).unwrap() {
             Some(Msg::Output { offset, bytes }) => end = offset + bytes.len() as u64,
-            Some(_) => {}
+            // A pong is no reason for the next ping.
+            Some(_) => continue,
             None => patience.tick(|| format!("it came to {end}")),
         }
+        owner.send(&Msg::Ping { n: end }).unwrap();
     }
     assert_eq!(end, all, "it printed what it was asked for");
 }

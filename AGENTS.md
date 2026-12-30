@@ -138,13 +138,13 @@ You're expected to run inside spyc's pane. Prefer spyc's tools over shell equiva
 
 - **Ground yourself** with `get_spyc_context`: from an agent pane it adds `pane` (your tab's cwd, worktree root and branch, which the user's view need not match) and `project`.
 - **Report status** as your turn changes: `report_status` `working`, `blocked` if you need the user, `done`, or `waiting` with a `note` if background work will wake you.
-- **Post to the user** at a start, result or if stuck: `post_to_board`.
+- **The board**: `post_to_board` at a start, result or if stuck; `read_board` before new work.
 - **Search and git in-process**: `search_paths`, `search_content`, `search_picks`, `search_inventory`; `git_status`, `git_log`, `git_diff`. Each read tool takes `root` to target another worktree.
-- **Worktrees, never `git worktree`**: `list_worktrees` (`merged` is the safe-to-remove signal), `create_worktree` (branches off the **local** `main`: pull it first), `open_worktree`, `claim_worktree` / `release_worktree`, `remove_worktree` / `clean_worktree` (archive to the graveyard, refuse a claimed tree). They act on your project, never the directory the user is browsing.
-- **Coordinate merges**: `register_scope` before touching files, `list_scopes`, `wait_for_scope_clear` before merging overlapping ones, `release_scope` when done.
+- **Worktrees, never `git worktree`**: `list_worktrees` (`merged` is the safe-to-remove signal), `create_worktree` (branches off the **local** `main`: pull it first), `open_worktree`, `claim_worktree` / `release_worktree`, `remove_worktree` / `clean_worktree` (archive to the graveyard, refuse a claimed tree). They act on your project, never where the user is browsing.
+- **Coordinate merges**: `register_scope` before touching files, `list_scopes`, `wait_for_scope_clear` before overlapping merges, `release_scope` when done.
 - **Drive the TUI**: `navigate_to`, `pick_files` / `clear_picks`, `set_filter`, `get_file_content`.
 
-If the spyc MCP tools are NOT available, remind the user: "I don't see the spyc MCP tools — are we running inside spyc? This project is built to be dog-fooded through the spyc pane."
+If the spyc MCP tools are NOT available, remind the user: "I don't see the spyc MCP tools — are we running inside spyc? This project is dog-fooded through the spyc pane."
 
 ## Dog-fooding context
 

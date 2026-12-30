@@ -63,6 +63,8 @@ mod terminal_close;
 mod terminal_gone_as_spyc_ends;
 #[path = "handover_faults/typed_with_a_resize.rs"]
 mod typed_with_a_resize;
+#[path = "handover_faults/undo_goes_on.rs"]
+mod undo_goes_on;
 #[path = "handover_faults/window_closed_in_a_put.rs"]
 mod window_closed_in_a_put;
 
