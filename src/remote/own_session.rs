@@ -500,10 +500,11 @@ mod tests {
         let place =
             Place::take_from(&LEADERS, noted, &ending).unwrap_or_else(|_| panic!("a place"));
         let mut command = Command::new("sleep");
-        apart(command.arg("600"));
+        apart(command.arg("60"));
         place.starts(&mut command);
         std::thread::scope(|s| {
-            let handler = s.spawn(|| end_all_in(&LEADERS, &NOTED, &ending, usize::MAX));
+            // A minute, so that a start it never sees fails this test.
+            let handler = s.spawn(|| end_all_in(&LEADERS, &NOTED, &ending, 30 * LOOKS));
             crate::patience::until("the handler to begin", END_POLL, || {
                 ending.load(Ordering::SeqCst)
             });
