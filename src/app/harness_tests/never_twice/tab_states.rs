@@ -325,14 +325,52 @@ fn ended_as_it_was_taken_back(back: TakenBack, gone: bool, handover: bool) {
         }
         std::mem::forget(app.runtime.project_mut().pane_tabs.take());
         app.restore_session(&handed);
-        eventually("the restore to start or settle", || {
+        // A tab taken back lands before its jar has said that its program ended.
+        eventually("the restore to start a copy, or the tab to end", || {
             super::saved::started_or_settled(&mut app, dir.path(), 1)
+                && (starts(dir.path()).len() > 1 || tabs(&mut app).active().is_closed())
         });
         let all = starts(dir.path());
         let _started = Ends(all.clone());
         drop(go);
         assert_eq!(all.len(), 1, "saved {state:?}, its starts");
         assert!(tabs(&mut app).active().is_closed());
+    });
+}
+
+/// The same, the jar standing still between the tab's landing and its word that
+/// the program has ended: the tab shows the program as running until then, and
+/// nothing starts, before that word or after it.
+#[test]
+fn a_handover_starts_no_tab_whose_jar_is_late_to_say_its_end() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let jar = pausing_at(dir.path(), "exit-taken");
+        let mut app = jar_app(dir.path(), jar, crate::pane::jar::place::HOLD);
+        let (first, socket) = marked_tab(&mut app, dir.path());
+        let _ends = Ends(vec![first]);
+        let handed = session(&mut app, true);
+        crash_away(&mut app, &socket);
+        rustix::process::kill_process(program(first), rustix::process::Signal::KILL).unwrap();
+        eventually("the program to end", || !runs(first));
+        app.restore_session(&handed);
+        eventually("the restore to start or settle", || {
+            super::saved::started_or_settled(&mut app, dir.path(), 1)
+        });
+        let late = reached(&dir.path().join("exit-taken"));
+        app.drain_pane_output();
+        assert!(
+            !tabs(&mut app).active().is_closed(),
+            "premise: not yet said"
+        );
+        assert_eq!(starts(dir.path()), [first]);
+        drop(late);
+        eventually("the tab to end", || {
+            app.apply_pane_starts();
+            app.drain_pane_output();
+            tabs(&mut app).active().is_closed()
+        });
+        assert_eq!(starts(dir.path()), [first]);
     });
 }
 
