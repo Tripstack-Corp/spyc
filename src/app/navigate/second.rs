@@ -13,8 +13,8 @@ use crate::app::state::{Commander, Focus, Side, VSplit, VsplitMode};
 use crate::app::vsplit::{ClosedRight, DEFAULT_VSPLIT_PCT};
 use crate::fs::listing::SortMode;
 use crate::mcp_cmd::McpResponse;
+use crate::state::Picks;
 use crate::state::sessions::{SavedColumn, SavedVsplit};
-use crate::state::{IgnoreMasks, Picks};
 use crate::ui::pager::PagerView;
 
 /// Said once a `b` the user asked for is open.
@@ -48,7 +48,8 @@ pub(in crate::app) struct ClosedList {
     dir: PathBuf,
     /// Its cursor, picks and filter.
     column: SavedColumn,
-    masks: IgnoreMasks,
+    /// Whether each mask is on. What it hides is the configuration's.
+    masks: [bool; 2],
     sort: (SortMode, bool),
 }
 
@@ -67,7 +68,7 @@ impl ClosedList {
             shape,
             dir: b.listing.dir.clone(),
             column,
-            masks: b.masks.clone(),
+            masks: [b.masks.mask1.enabled, b.masks.mask2.enabled],
             sort: (b.sort_order, b.sort_reversed),
         }
     }
@@ -360,7 +361,8 @@ impl App {
 
     /// The list `^s x` is about to close, for `^s r`. A `b` that hasn't opened
     /// has shown nothing: it is the list being put back, else the one it covers.
-    pub(in crate::app) fn list_to_keep(&self) -> Option<ClosedList> {
+    pub(in crate::app) fn list_to_keep(&mut self) -> Option<ClosedList> {
+        self.put_covered_list_back();
         let shape = self.state.active_project().vsplit?;
         let b = self.state.get_col(Side::Right)?;
         let Some(before) = &self.view.project().before_b else {
@@ -373,29 +375,52 @@ impl App {
             });
         }
         if let Some(saved) = &before.restoring {
+            // A `^s n` since has a shape of its own.
+            let after = b.opening.as_ref().map(|opening| &opening.want.after);
+            let shape = if matches!(after, Some(After::Restored(_))) {
+                shape
+            } else {
+                VSplit {
+                    focus: shape.focus,
+                    ..saved.shape
+                }
+            };
             return Some(ClosedList {
                 dir: saved.dir.clone(),
                 column: saved.column.clone().unwrap_or_default(),
                 ..ClosedList::of(b, shape)
             });
         }
-        let covered = before.commander.as_ref().zip(before.shape);
-        covered.map(|(b, shape)| ClosedList::of(b, shape))
+        None
+    }
+
+    /// A `b` that hasn't opened gives way to the list it covers, if any, with
+    /// the keyboard where it is now.
+    fn put_covered_list_back(&mut self) {
+        let covers = |before: &mut BeforeB| before.commander.is_some();
+        let Some(before) = self.view.project_mut().before_b.take_if(covers) else {
+            return;
+        };
+        let focus = self.state.focused_side();
+        self.state.swap_right(before.commander);
+        let shape = before.shape.map(|shape| VSplit { focus, ..shape });
+        self.state.active_project_mut().vsplit = shape;
     }
 
     /// Open `list` as it was. A folder that has gone leaves no split, and one in
-    /// an archive opens beside that, as for a session's column.
-    pub(in crate::app) fn reopen_list(&mut self, list: ClosedList) {
+    /// an archive opens beside that, as for a session's column. `shape` is the
+    /// list's own, in the window there is now.
+    pub(in crate::app) fn reopen_list(&mut self, list: ClosedList, shape: VSplit) {
         let mut open = OpenB::new(list.dir.clone(), "column b was not reopened");
-        open.shape = list.shape;
-        open.grab_keyboard = list.shape.focus == Side::Right;
+        open.shape = shape;
+        open.grab_keyboard = shape.focus == Side::Right;
         open.want.seek = Seek::Saved;
         open.want.on_ok = Some(USERS_B.into());
         open.want.after = After::Reopened(Box::new(list.column.clone()));
         self.open_b(open);
         // A column keeps these from one folder to the next.
         let b = self.state.col_mut(Side::Right);
-        b.masks = list.masks.clone();
+        [b.masks.mask1.enabled, b.masks.mask2.enabled] = list.masks;
         (b.sort_order, b.sort_reversed) = list.sort;
         if let Some(before) = self.view.project_mut().before_b.as_mut() {
             before.reopening = Some(list);

@@ -306,9 +306,9 @@ impl App {
                 closed.shape = self.shape_to_open(closed.shape);
                 self.reopen_preview(*closed);
             }
-            Some(ClosedRight::List(mut list)) => {
-                list.shape = self.shape_to_open(list.shape);
-                self.reopen_list(*list);
+            Some(ClosedRight::List(list)) => {
+                let shape = self.shape_to_open(list.shape);
+                self.reopen_list(*list, shape);
             }
         }
     }

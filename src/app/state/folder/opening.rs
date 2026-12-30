@@ -229,7 +229,11 @@ pub struct FolderAsked {
 impl FolderOpen {
     /// What it asks for, unless that hangs on more than the path.
     pub fn asked(&self) -> Option<FolderAsked> {
-        matches!(self.seek, Seek::Folder | Seek::OrFile | Seek::LeadsTo).then(|| FolderAsked {
+        matches!(
+            self.seek,
+            Seek::Folder | Seek::OrFile | Seek::LeadsTo | Seek::Saved
+        )
+        .then(|| FolderAsked {
             path: self.request.path.clone(),
             how: std::mem::discriminant(&self.seek),
         })
