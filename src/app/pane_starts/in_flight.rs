@@ -173,12 +173,13 @@ impl App {
     /// whichever lands first.
     fn a_later_start_has_its_tab(&self, start: &PaneStart) -> bool {
         let is_it = |own: Option<&jar::Watch>| own.is_some_and(|own| own.same_start(&start.start));
-        let mut tabs = self.runtime.every_tab_set().flat_map(|(_, t)| t.tabs());
-        let open = tabs.find(|e| e.info.id == start.tab);
-        let closed = || self.runtime.closed.starts.get(&start.tab);
-        (open.map(|e| is_it(e.pane.watched_by())))
-            .or_else(|| closed().map(|c| is_it(c.start.as_ref())))
-            .is_some_and(|its_own| !its_own)
+        let tabs = self.runtime.every_tab_set().flat_map(|(_, t)| t.tabs());
+        let open = tabs.filter(|e| e.info.id == start.tab);
+        let closed = self.runtime.closed.starts.get(&start.tab);
+        let mut its_own = (open.map(|e| is_it(e.pane.watched_by())))
+            .chain(closed.map(|c| is_it(c.start.as_ref())))
+            .peekable();
+        its_own.peek().is_some() && !its_own.any(|own| own)
     }
 
     /// Note which of project `id`'s tabs still start, as it closes. One on
