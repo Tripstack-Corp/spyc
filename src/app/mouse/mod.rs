@@ -651,8 +651,13 @@ impl super::App {
         if levels == 0 || col.view != super::View::Dir {
             return Vec::new();
         }
-        let mut up = col.listing.dir.ancestors().skip(levels - 1);
-        let (Some(from), Some(to)) = (up.next(), up.next()) else {
+        let from_dir = &col.listing.dir;
+        let mut up = from_dir.ancestors().skip(levels - 1);
+        let below = |to: &&std::path::Path| {
+            !crate::remote::far_path::is_far(from_dir)
+                || crate::remote::far_path::split(to).is_some()
+        };
+        let (Some(from), Some(to)) = (up.next(), up.next().filter(below)) else {
             return Vec::new();
         };
         vec![Effect::ChangeDir {

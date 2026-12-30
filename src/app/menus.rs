@@ -229,7 +229,7 @@ impl App {
         menu_for(target)
             .into_iter()
             .filter(|row| {
-                !matches!(row, ChordEntry::Act(_, a) if self.state.mount_refusal(a).is_some())
+                !matches!(row, ChordEntry::Act(_, a) if self.state.place_refusal(a).is_some())
             })
             .map(|e| {
                 let label = e.label().to_string();

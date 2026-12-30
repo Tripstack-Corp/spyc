@@ -25,6 +25,7 @@ use super::{
 };
 
 mod executor;
+mod far_route;
 mod pane_text;
 
 /// A side effect for the run loop to execute. Producers (handlers) return

@@ -82,7 +82,7 @@ pub(in crate::app) fn draft_split(
         full_height: matches!(shape.mode, VsplitMode::FullHeight),
         focus_right: matches!(shape.focus, Side::Right),
         preview_path: preview.and_then(|p| p.source_path.clone()),
-        right_cwd: b.map(|b| b.listing.dir.clone()),
+        right_cwd: b.map(|b| b.local_dir().to_path_buf()),
         right_column,
     };
     (split, picks)
