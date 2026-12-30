@@ -8,8 +8,11 @@
 //! it. Any other program gets it at once, as in any terminal, and it is said that
 //! the terminal may have cut it.
 //!
-//! The terminal is asked only while such a line is held or sent, never for a frame:
-//! what it said last ([`At`]) is kept for that.
+//! What a job in front reads key by key, as a pager does, is on no line that the
+//! shell gets.
+//!
+//! The terminal is asked only while such a line is held or sent, or something is
+//! sent to a job, never for a frame: what it said last ([`At`]) is kept for that.
 
 use super::Pane;
 use super::send::Held;
@@ -58,7 +61,7 @@ fn is_text(bytes: &[u8]) -> bool {
 impl Pane {
     /// Note `bytes`, about to be sent.
     pub(super) fn note_line(&mut self, bytes: &[u8]) {
-        if !is_text(bytes) {
+        if !is_text(bytes) || self.a_job_reads_by_the_key() {
             return;
         }
         // An Enter, `^c` and `^u` leave none of the line.
@@ -68,6 +71,15 @@ impl Pane {
             Some(at) => bytes.len() - at - 1,
             None => line.so_far.saturating_add(bytes.len()),
         };
+    }
+
+    /// Whether a job of the tab's shell is in front and takes each key as it
+    /// comes. On another host that can't be told.
+    fn a_job_reads_by_the_key(&self) -> bool {
+        let known = self.foreground_pgrp().zip(self.host.program_group());
+        known.is_some_and(|(front, own)| front != own)
+            && !self.host.runs_far()
+            && !self.host.reads_by_the_line()
     }
 
     fn is_long(&self, text: &[u8]) -> bool {

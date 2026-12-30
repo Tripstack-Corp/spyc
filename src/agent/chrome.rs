@@ -111,6 +111,42 @@ fn has_agy_footer(footer: &[String]) -> bool {
     })
 }
 
+/// Rows of a message an agent surely shows whole. A longer one it may scroll
+/// in place, as Claude Code does in a short pane.
+const WHOLE_PROMPT_ROWS: usize = 2;
+
+/// The message being typed, its blanks dropped so that where a row wraps
+/// doesn't matter, with `start` as [`super::AgentProfile::output_len`] has it.
+/// `None` where no prompt is there, or one that may be shown in part.
+pub fn whole_prompt(lines: &[String], start: usize) -> Option<String> {
+    let first = lines.get(start)?;
+    let rows = if is_box_rule(first) {
+        let inside = &lines[start + 1..];
+        &inside[..inside.iter().position(|row| is_box_rule(row))?]
+    } else {
+        let below = &lines[start..];
+        let (rows, under) = below.split_at(below.iter().position(|row| row.trim().is_empty())?);
+        // An empty line of the message looks like the one under it, so more
+        // than a line of status there may be the rest of the message.
+        if under.iter().filter(|row| !row.trim().is_empty()).count() > 1 {
+            return None;
+        }
+        rows
+    };
+    let is_prompt = rows.first()?.starts_with(['❯', '>', '›', '»']);
+    (is_prompt && rows.len() <= WHOLE_PROMPT_ROWS)
+        .then(|| rows.iter().flat_map(|row| row.split_whitespace()).collect())
+}
+
+/// The numbers of the images a [`whole_prompt`] names, `[Image #N]`.
+pub fn image_labels(prompt: &str) -> std::collections::BTreeSet<u32> {
+    prompt
+        .split("[Image#")
+        .skip(1)
+        .filter_map(|rest| rest.split_once(']')?.0.parse().ok())
+        .collect()
+}
+
 pub(super) fn is_box_rule(line: &str) -> bool {
     let rule = line.trim_end();
     !rule.starts_with(char::is_whitespace)
@@ -184,6 +220,29 @@ mod tests {
         // A permission dialog draws one top rule and no input box under it.
         let screen = lines(&["out", &rule(), " Bash command", " Do you want to proceed?"]);
         assert_eq!(claude_output_len(&screen), screen.len());
+    }
+
+    #[test]
+    fn a_message_is_read_whole_or_not_at_all() {
+        let read = |rows: &[&str]| {
+            let mut screen = lines(&["out", "", &rule()]);
+            screen.extend(lines(rows));
+            screen.extend([rule(), "  ? for shortcuts".into()]);
+            whole_prompt(&screen, claude_output_len(&screen))
+        };
+        let labels = |rows: &[&str]| {
+            let prompt = read(rows).expect("a whole one");
+            image_labels(&prompt).into_iter().collect::<Vec<_>>()
+        };
+        assert_eq!(labels(&["❯\u{a0}"]), [] as [u32; 0]);
+        assert_eq!(labels(&["❯ see [Image #12] and [Image", "  #3]"]), [3, 12]);
+        assert_eq!(labels(&["❯ [Image #x] [Image #"]), [] as [u32; 0]);
+        assert_eq!(read(&["❯ one", "  two", "  three"]), None);
+        assert_eq!(read(&["  the end of a long one"]), None);
+        assert_eq!(whole_prompt(&lines(&["said", "so"]), 2), None);
+        let open = |rows: &[&str]| whole_prompt(&lines(rows), 0);
+        assert_eq!(open(&["› a b", "", "  footer"]).as_deref(), Some("›ab"));
+        assert_eq!(open(&["› a", "", "  [Image #1]", "", "  footer"]), None);
     }
 
     #[test]

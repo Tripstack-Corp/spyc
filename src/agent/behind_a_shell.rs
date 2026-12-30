@@ -548,9 +548,117 @@ fn with_words(script: &str, given: &[String]) -> String {
     out + rest
 }
 
+/// Whether all that `command` does is start an agent, once it has gone to a
+/// directory or set variables: `cd api && exec claude`, `env A=1 codex`, `sh -c
+/// claude`. A substitution may run anything, and so may a program spyc doesn't
+/// know, so a line with either does more.
+pub fn only_starts_an_agent(command: &str) -> bool {
+    starts_an_agent_alone(command, 0)
+}
+
+/// Words that start the program after them and do nothing else.
+const ONLY_START_THE_REST: &[&str] = &["command", "env", "exec"];
+/// Commands that change only the shell that runs them.
+const CHANGE_THE_SHELL: &[&str] = &["cd", "export"];
+
+fn starts_an_agent_alone(script: &str, depth: u8) -> bool {
+    if depth == DEEPEST || script.contains('`') || script.contains("$(") {
+        return false;
+    }
+    let pieces = shell_pieces(script);
+    let only_joined = pieces.iter().all(|(piece, span)| match piece {
+        Piece::Word => true,
+        Piece::Redirect => false,
+        Piece::Separator => matches!(script[span.clone()].trim(), "&&" | ";"),
+    });
+    let mut commands: Vec<Vec<String>> = pieces
+        .split(|(piece, _)| *piece == Piece::Separator)
+        .filter(|words| !words.is_empty())
+        .map(|words| {
+            words
+                .iter()
+                .map(|(_, w)| unquoted(&script[w.clone()]))
+                .collect()
+        })
+        .collect();
+    let Some(last) = commands.pop().filter(|_| only_joined) else {
+        return false;
+    };
+    let assigns = |word: &String| crate::shell::assignments::is_assignment(word);
+    let changes_the_shell = |words: &Vec<String>| {
+        CHANGE_THE_SHELL.contains(&words[0].as_str()) || words.iter().all(assigns)
+    };
+    let starts_the_rest = |w: &String| assigns(w) || ONLY_START_THE_REST.contains(&w.as_str());
+    let mut words = last.iter().skip_while(|w| starts_the_rest(w));
+    let program = words.next().map_or("", |word| last_part(word).0);
+    let starts_one = if SHELLS.contains(&program) {
+        // `-ilc SCRIPT`, and nothing after it.
+        let given: Vec<&str> = words.map(String::as_str).collect();
+        given.split_last().is_some_and(|(script, options)| {
+            let plain = |o: &&str| {
+                (o.strip_prefix('-')).is_some_and(|o| o.chars().all(|c| "cil".contains(c)))
+            };
+            options.last().is_some_and(|option| option.ends_with('c'))
+                && options.iter().all(plain)
+                && starts_an_agent_alone(script, depth + 1)
+        })
+    } else {
+        super::detect(program).kind() != crate::state::sessions::AgentKind::Other
+    };
+    starts_one && commands.iter().all(changes_the_shell)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::gives_an_agent_a_prompt;
+    use super::{gives_an_agent_a_prompt, only_starts_an_agent};
+
+    /// What a restore may start again as it does an agent (#2788): nothing on the
+    /// line but the agent does any work.
+    #[test]
+    fn a_line_only_starts_an_agent_where_nothing_else_on_it_does_work() {
+        for alone in [
+            "claude",
+            "cd api && claude",
+            "cd \"my api\"; exec /opt/bin/claude --model opus",
+            "cd ~/src/api && FOO=1 codex -m o3;",
+            "export A=1 && cd $HOME/api && agy",
+            "A=1; claude",
+            "env A=1 B=2 claude",
+            "sh -c 'exec claude'",
+            "/bin/zsh -ilc 'cd api && claude'",
+            "bash -l -c claude",
+        ] {
+            assert!(only_starts_an_agent(alone), "{alone:?}");
+        }
+        for more in [
+            "",
+            "zsh",
+            "cat",
+            "npm run dev",
+            "make deploy && claude",
+            "claude && make deploy",
+            "claude; make deploy",
+            "cd api && make deploy; claude",
+            "cd api || claude",
+            "make deploy & claude",
+            "cat notes | claude",
+            "claude > out",
+            "cd $(make deploy) && claude",
+            "A=`make deploy` claude",
+            "cd api && $(make deploy) && claude",
+            "cd api\nmake deploy\nclaude",
+            "sh -c 'make deploy; claude'",
+            "sh -c 'exec \"$@\"' _ claude",
+            "sh claude",
+            "bash -xc claude",
+            "command -v claude",
+            "vim claude",
+            "./start-claude",
+            "$AGENT",
+        ] {
+            assert!(!only_starts_an_agent(more), "{more:?}");
+        }
+    }
 
     #[test]
     fn a_prompt_is_seen_wherever_the_command_line_starts_the_agent() {

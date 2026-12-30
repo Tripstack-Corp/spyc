@@ -171,13 +171,13 @@ pub use exit_watch::ExitWatch;
 pub use facts::JarFacts;
 pub use kitty_owner::{KittyOwnerAnswer, KittyWake, SuspendedAnswer};
 pub use link::bytes_of;
-pub use link::{EXIT_UNKNOWN, Lost};
-pub use not_started::{NoUsableJar, takes_a_socket};
+pub use link::{EXIT_UNKNOWN, Lost, note_of_record, note_was_shown};
+pub use not_started::{NoUsableJar, takes_a_socket, takes_a_start, takes_a_token};
 pub use place::Place;
 use session::LINK_WAIT;
 use snapshots::choose;
 pub use snapshots::{SnapshotSink, Snapshotter};
-pub use spec::{Spec, caught_starting, jar_of, spec_for};
+pub use spec::{AfterQuit, Spec, caught_starting, jar_of, spec_for};
 pub use stand_ins::{detached, ended, ended_at, ended_unknown, no_token_screen, starting_watched};
 pub use take::{
     ASK_AGAIN_EVERY, ASK_AGAIN_FOR, HANDED_INSTANCE, NoJarToTake, NoToken, OtherSpyc, Owned,
@@ -348,6 +348,8 @@ pub struct Adoption {
     /// The (rows, cols) the program has: the tab's, or its own
     /// ([`Watch::may_keep`]).
     pub size: (u16, u16),
+    /// Its program had ended before this spyc had it.
+    pub ended_away: bool,
 }
 
 /// `text`'s lines as a terminal shows them.
@@ -738,6 +740,7 @@ pub fn spawn(
         offsets: offsets::Offsets::new(base),
         gate: ReplayGate::open(),
         far: None,
+        ended_away: false,
     };
     let left = (process, process_of(child_pid));
     let connects = || connect(client, from, &socket, (rows, cols), place.repaint_hold);
@@ -760,7 +763,7 @@ fn take_back_or_look(
             take::Back::Taken(jarred) => return Ok(ControlFlow::Break(jarred)),
             // The jar said its program ended, so what the save names is looked
             // for: only a jar that went with no word may have run another.
-            take::Back::EndedByQuit => earlier = spec.after_quit.unwrap_or(earlier),
+            take::Back::EndedByQuit => earlier = spec.after_quit.map_or(earlier, |a| a.saved),
             take::Back::Gone => {}
         }
     }
@@ -826,6 +829,8 @@ struct Resume {
     /// The host of a jar on another one (#2182), `pid` then a number of that
     /// host's, which means nothing here.
     far: Option<String>,
+    /// Its program ended before this spyc had the jar.
+    ended_away: bool,
 }
 
 /// Reach the jar just started as `jar` at `socket` and take its welcome.
@@ -949,6 +954,7 @@ fn connect(
         pid: if here { from.pid } else { 0 },
         leads: from.pid,
         far: from.far,
+        ended_away: from.ended_away,
         jar,
         fg: std::sync::atomic::AtomicU32::new(0),
         exit: Mutex::new(None),

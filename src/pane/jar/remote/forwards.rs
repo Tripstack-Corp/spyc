@@ -2,10 +2,7 @@
 //! outermost of the socket directories, beside `jars/`, so a sweep of this
 //! machine's jars reads none of them.
 
-use std::io;
 use std::path::{Path, PathBuf};
-
-use anyhow::Context as _;
 
 use crate::pane::jar::{Place, place, take};
 use crate::remote::{Ready, Target};
@@ -38,17 +35,17 @@ pub(super) fn listens_in(dirs: &[PathBuf], host: &str, socket: &str) -> PathBuf 
     place::socket_in(&dir(dirs), &format!("{host}\0{socket}\0{spyc}"))
 }
 
+/// [`dir`], and what it is in, made this user's alone; why not, when it can't be.
+pub(super) fn made(dirs: &[PathBuf]) -> anyhow::Result<PathBuf> {
+    place::prepare_dirs(dirs)?;
+    let dir = dir(dirs);
+    place::prepare_dirs(std::slice::from_ref(&dir))?;
+    Ok(dir)
+}
+
 /// [`listens`], its directory made this user's alone; why not, when it can't be.
 pub(super) fn ready(place: &Place, host: &str, socket: &str) -> anyhow::Result<PathBuf> {
-    use std::os::unix::fs::DirBuilderExt;
-    place.prepare()?;
-    let dir = dir(&place.dirs);
-    match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
-        Ok(()) => {}
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-        Err(e) => return Err(e).with_context(|| format!("create {}", dir.display())),
-    }
-    place::private_dir(&dir)?;
+    made(&place.dirs)?;
     let forward = listens(place, host, socket);
     if let Some(long) = place::too_long(&forward) {
         anyhow::bail!("no forward to {host}: {long}");

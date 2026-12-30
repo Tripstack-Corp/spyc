@@ -20,16 +20,36 @@ use std::path::{Path, PathBuf};
 
 use crate::pane::earlier::Earlier;
 use crate::pane::jar::start_mark::{Start, mid_start};
+use crate::proc_group::Exact;
 use crate::state::sessions::{Manifest, SavedProgramState, SavedTab};
 
 /// `manifest` with each tab `starts` says was started since it was saved
 /// named as that start left it.
 pub(super) fn follow(manifest: &mut Manifest, starts: &[Start]) {
+    let saver = manifest.pid.map(|pid| (pid, manifest.process_exact.into()));
     for tab in tabs_of(manifest) {
         if let Some(start) = since(tab, starts) {
             name(tab, start);
+        } else if restart_began_nothing(tab, saver, starts) {
+            begins_nothing(tab);
         }
     }
+}
+
+/// Whether `^a R` ended the program `tab`'s save names, and the spyc that made
+/// the save, `saver`, went before the start in its place began anything (#2788):
+/// the program didn't end by itself, and the tab was to start. A mark another
+/// spyc left may be older than the save, and says nothing of it.
+fn restart_began_nothing(tab: &SavedTab, saver: Option<(u32, Exact)>, starts: &[Start]) -> bool {
+    let named = matches!(
+        tab.program_state,
+        SavedProgramState::Running | SavedProgramState::Ended
+    );
+    let its = |s: &&Start| s.by == saver && s.replaces.contains(&tab.pane_id);
+    let exact = saver.is_some_and(|(_, exact)| exact != Exact::NONE);
+    (named && exact && !tab.pane_id.is_empty())
+        && (starts.iter().filter(its)).any(Start::got_no_further)
+        && Earlier::of_saved(tab).shown_ended().is_ok()
 }
 
 fn tabs_of(session: &mut Manifest) -> impl Iterator<Item = &mut SavedTab> {
@@ -182,8 +202,7 @@ fn since_its_end(tab: &SavedTab, start: &Start) -> bool {
 /// `tab` as a save made once `start` had got so far would have it.
 fn name(tab: &mut SavedTab, start: &Start) {
     if start.got_no_further() {
-        // It began once the program before it was found ended.
-        tab.program_state = SavedProgramState::Ended;
+        begins_nothing(tab);
         return;
     }
     let was = tab.jar_socket.take();
@@ -199,12 +218,22 @@ fn name(tab: &mut SavedTab, start: &Start) {
     tab.program_state = match start.program {
         _ if start.told => SavedProgramState::ToldToEnd,
         Some(_) => SavedProgramState::Running,
-        // It began once the program before it was found ended.
-        None if start.ran_nothing() => SavedProgramState::Ended,
         None => SavedProgramState::Starting,
     };
+    if !start.told && start.ran_nothing() {
+        begins_nothing(tab);
+    }
     tab.unopened = false;
     tab.copy_of = None;
+}
+
+/// `tab` as one whose start ran nothing: that began once the program before it
+/// was found ended, so nothing of the tab runs, and its save names nothing
+/// that did ([`SavedTab::says_it_ran`]).
+const fn begins_nothing(tab: &mut SavedTab) {
+    tab.program_state = SavedProgramState::Ended;
+    tab.jar_process = None;
+    tab.jar_program = None;
 }
 
 #[cfg(test)]
@@ -242,6 +271,7 @@ mod tests {
             program: program.map(process),
             unasked: false,
             told: false,
+            by: None,
         }
     }
 

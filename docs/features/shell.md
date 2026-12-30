@@ -152,7 +152,9 @@ mode, where these keys work:
 - **Change:** `x`, `D`, `C`, `r` and a character, `s`, and `~` for upper or lower case
 - **Change with a motion:** `dw`, `cw`, `db`, `d$`, `dd`, `cc` and so on
 - **Type again:** `i`, `a`, `I` and `A`
-- **Older and newer commands:** `k` and `j`. `Up` and `Down` do it in either mode
+- **Older and newer commands:** `k` and `j`. `Up` and `Down` do it in either mode. What
+  you change on an older command is there when you come back to it, until you run a command
+  or leave the prompt. The history itself keeps the command as you ran it
 
 spyc keeps the history for your next sessions. A command you use again moves to the end
 instead of appearing twice. The pane's prompts have histories of their own, so your shell

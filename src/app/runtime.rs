@@ -165,6 +165,8 @@ pub(super) struct HandoverState {
     pub(super) start_wait: super::detach::StartWait,
     /// What the user did since, and the `^d` or `:upgrade` its end began.
     pub(super) at_work: super::detach::AtWork,
+    /// The `^d` that waits for a program to read its input.
+    pub(super) read_wait: super::detach::ReadWait,
     /// `:upgrade`'s look at the installed spyc.
     pub(super) upgrade_ask: super::detach::UpgradeAsk,
     /// The `spyc/upgrade`s accepted, their answers still to be written.

@@ -412,6 +412,18 @@ impl Pane {
         }
     }
 
+    /// Whether the tab has a program whose end isn't in, for a quit or a close
+    /// to tell to end. One in a jar is looked at first, as its jar may have said
+    /// so just now. A look at spyc's own child would take its exit, after which
+    /// its pid may be another's, and the one who asks signals it next. A detached
+    /// tab's program is out of reach, so nothing tells it.
+    pub fn has_one_to_end(&mut self) -> bool {
+        if self.jarred() {
+            self.try_harvest_exit_status();
+        }
+        !self.starting && !self.host.detached() && self.host.exit_status.is_none()
+    }
+
     /// Whether the terminal has closed and the program runs on past it, as far
     /// as spyc has seen: closing the tab ends it. A look, which takes its exit
     /// if that has come.

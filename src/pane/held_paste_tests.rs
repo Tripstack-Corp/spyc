@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use spyc_jar::proto::Msg;
 
 use super::engine::Engine as _;
@@ -837,16 +837,19 @@ fn lines_pasted_at_nobody_known_are_held_as_for_a_shell() {
 }
 
 /// What is typed as a tab starts, at a shell landed `ago`: `keys`, each a key
-/// or an Enter, then two lines.
+/// or an Enter, or by its byte `^c` or `^j`, or for a tab a `Ctrl+Tab`, which waits
+/// 10 s for the kitty flags; then two lines.
 fn typed_ahead(tab: &mut Tab, keys: &str, ago: Duration) {
     use super::early::{Early, Landed};
     let mut held = super::send::HeldInput::default();
     for c in keys.chars() {
-        let code = match c {
-            '\r' => KeyCode::Enter,
-            c => KeyCode::Char(c),
+        let key = match c {
+            '\r' => KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+            '\n' => KeyEvent::new(KeyCode::Char('j'), KeyModifiers::CONTROL),
+            '\x03' => KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
+            '\t' => KeyEvent::new(KeyCode::Tab, KeyModifiers::CONTROL),
+            c => KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE),
         };
-        let key = KeyEvent::new(code, KeyModifiers::NONE);
         held.held.push_back(super::send::Held::Key(key));
     }
     (held.held).push_back(super::send::Held::Paste(LINES.into(), None));
@@ -889,6 +892,180 @@ fn early_lines_behind_a_command_wait_for_the_prompt_after_it() {
     assert!(tab.pane.lines_held().is_some(), "sent to the command");
     tab.runs(SHELL, &format!("{ON}zsh% "));
     assert_eq!(tab.sent(), format!("cat\r{MARKED}z"));
+}
+
+/// The same behind more commands than one: the lines wait for the prompt after
+/// the last of them, whoever is in front as each goes (#2779).
+#[test]
+fn early_lines_behind_two_commands_wait_for_the_prompt_after_the_last() {
+    for keys in ["true\rcat\r", "true\rtrue\rcat\r"] {
+        let mut tab = Tab::new("zsh");
+        typed_ahead(&mut tab, keys, Duration::ZERO);
+        let commands = keys.matches('\r').count();
+        for command in 0..commands {
+            tab.prints(&format!("{ON}zsh% "));
+            assert!(tab.pane.lines_held().is_some(), "{keys:?}: at {command}");
+            tab.prints(OFF);
+            tab.runs(JOB, "reading");
+            assert!(tab.pane.lines_held().is_some(), "{keys:?}: to {command}");
+            tab.fronts(SHELL);
+        }
+        tab.prints(&format!("{ON}zsh% "));
+        assert_eq!(tab.sent(), format!("{keys}{MARKED}z"));
+    }
+}
+
+/// The wait of what was typed early is over, and the loop has looked.
+fn early_wait_over(tab: &mut Tab) {
+    let (landed, early) = tab.pane.early.unwrap();
+    tab.pane.early = Some((landed.checked_sub(Duration::from_hours(1)).unwrap(), early));
+    tab.pane.drain_output();
+}
+
+/// Nor before a command that went before the shell had asked for anything is read:
+/// the prompt that asks first is that one's.
+#[test]
+fn early_lines_wait_behind_commands_sent_before_and_after_the_first_prompt() {
+    let mut tab = Tab::new("zsh");
+    typed_ahead(&mut tab, "true\r\tcat\r", Duration::from_secs(2));
+    tab.printed(&format!("{ON}zsh% "));
+    early_wait_over(&mut tab);
+    assert!(tab.pane.lines_held().is_some(), "at the first command's");
+    tab.prints(OFF);
+    tab.runs(JOB, "true");
+    tab.runs(SHELL, &format!("{ON}zsh% "));
+    assert!(tab.pane.lines_held().is_some(), "at the second's");
+    tab.prints(OFF);
+    tab.runs(JOB, "reading");
+    tab.runs(SHELL, &format!("{ON}zsh% "));
+    let sent = tab.sent();
+    assert!(sent.starts_with("true\r"), "{sent:?}");
+    assert!(sent.ends_with(&format!("cat\r{MARKED}z")), "{sent:?}");
+}
+
+/// Lines pasted at a prompt with its marks on, behind a command that still waits, are
+/// for the prompt after it as well.
+#[test]
+fn lines_pasted_at_a_prompt_wait_behind_a_command_still_held() {
+    use super::early::{Early, Landed};
+    use super::send::{Held, HeldInput};
+    let mut tab = Tab::new("zsh");
+    tab.prints(&format!("{ON}zsh% "));
+    let mut held = HeldInput::default();
+    for (code, mods) in [
+        (KeyCode::Tab, KeyModifiers::CONTROL),
+        (KeyCode::Char('w'), KeyModifiers::NONE),
+        (KeyCode::Enter, KeyModifiers::NONE),
+    ] {
+        held.held.push_back(Held::Key(KeyEvent::new(code, mods)));
+    }
+    let of = Landed {
+        agent: false,
+        resuming: false,
+    };
+    tab.pane.take_early(held, of);
+    let (landed, _) = tab.pane.early.unwrap();
+    tab.pane.early = Some((landed, Early::new(of, false)));
+    tab.pane.send_paste(LINES).unwrap();
+    early_wait_over(&mut tab);
+    assert!(tab.pane.lines_held().is_some(), "sent with the command");
+    tab.prints(OFF);
+    tab.runs(JOB, "reading");
+    assert!(tab.pane.lines_held().is_some(), "sent to the command");
+    tab.runs(SHELL, &format!("{ON}zsh% "));
+    let sent = tab.sent();
+    assert!(sent.ends_with(&format!("w\r{MARKED}z")), "{sent:?}");
+}
+
+/// A `^j` runs what stands on the line as an Enter does, and a shell asks once
+/// more for a `^c`, which runs nothing.
+#[test]
+fn early_lines_wait_behind_a_command_run_by_ctrl_j_and_behind_a_ctrl_c() {
+    for (keys, prompts) in [("cat\n", 1), ("\x03cat\r", 2)] {
+        let mut tab = Tab::new("zsh");
+        typed_ahead(&mut tab, keys, Duration::ZERO);
+        for prompt in 0..prompts {
+            tab.prints(&format!("{ON}zsh% "));
+            assert!(tab.pane.lines_held().is_some(), "{keys:?}: at {prompt}");
+            tab.prints(OFF);
+        }
+        tab.runs(JOB, "reading");
+        assert!(tab.pane.lines_held().is_some(), "{keys:?}: to the command");
+        tab.runs(SHELL, &format!("{ON}zsh% "));
+        assert_eq!(tab.sent(), format!("{keys}{MARKED}z"));
+    }
+}
+
+/// Typing that stopped goes on by a `^c`, not by that key let go: the one pressed
+/// may have found no room either.
+#[test]
+fn letting_go_of_an_interrupt_starts_no_typing_that_stopped() {
+    let mut tab = Tab::new("cat");
+    tab.pane.stop_typing(1);
+    let ctrl_c = |kind| KeyEvent::new_with_kind(KeyCode::Char('c'), KeyModifiers::CONTROL, kind);
+    tab.pane.send_key(ctrl_c(KeyEventKind::Release)).unwrap();
+    let key = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE);
+    assert!(tab.pane.send_key(key).is_err(), "it goes on");
+    tab.pane.send_key(ctrl_c(KeyEventKind::Press)).unwrap();
+    assert_eq!(tab.sent(), "\x03z");
+}
+
+/// Typing that stopped is still stopped in the pane that takes the tab back: what comes
+/// next belongs to the text that was cut.
+#[test]
+fn typing_that_stopped_stays_so_in_the_pane_that_takes_the_tab_back() {
+    let (mut lapsed, mut tab) = (Tab::new("cat"), Tab::new("cat"));
+    lapsed.pane.stop_typing(1);
+    tab.pane.carry_held_input(lapsed.pane.take_held_input());
+    let key = |c, mods| KeyEvent::new(KeyCode::Char(c), mods);
+    let more = tab.pane.send_key(key('x', KeyModifiers::NONE));
+    assert!(more.is_err(), "it goes on");
+    assert!(tab.pane.send_paste("more").is_err(), "a paste goes on");
+    (tab.pane.send_key(key('c', KeyModifiers::CONTROL))).unwrap();
+    assert_eq!(tab.sent(), "\x03z");
+}
+
+/// A tab that holds lines from its start stops the typing at the most it holds. A
+/// `^c` would only wait behind them, so what is said names the chord that starts it
+/// again, and that does.
+#[test]
+fn typing_past_what_a_starting_tab_holds_goes_on_once_that_is_dropped() {
+    let mut tab = Tab::new("zsh");
+    typed_ahead(&mut tab, "", Duration::ZERO);
+    let nearly = vec![b'x'; (1 << 20) - LINES.len() - 2];
+    tab.pane.send_bytes(&nearly).unwrap();
+    tab.key('a');
+    tab.key('b');
+    let key = |c, mods| KeyEvent::new(KeyCode::Char(c), mods);
+    for (c, mods) in [
+        ('x', KeyModifiers::NONE),
+        ('c', KeyModifiers::CONTROL),
+        ('y', KeyModifiers::NONE),
+    ] {
+        let said = tab.pane.send_key(key(c, mods)).unwrap_err().to_string();
+        assert!(said.contains("^a Del") && !said.contains("^c"), "{said}");
+    }
+    assert!(tab.pane.drop_held_lines().is_some());
+    tab.prints(&format!("{ON}zsh% "));
+    assert_eq!(tab.sent(), "z");
+}
+
+/// Lines behind commands wait too at a shell that asks before spyc first looks: its
+/// marks are on for the first command, not for them.
+#[test]
+fn early_lines_behind_a_command_wait_though_the_shell_asked_first() {
+    let mut tab = Tab::new("zsh");
+    tab.prints(&format!("{ON}zsh% "));
+    typed_ahead(&mut tab, "true\rcat\r", Duration::ZERO);
+    assert!(tab.pane.lines_held().is_some(), "at the first prompt");
+    for _ in 0..2 {
+        tab.prints(OFF);
+        tab.runs(JOB, "reading");
+        assert!(tab.pane.lines_held().is_some(), "to a command");
+        tab.fronts(SHELL);
+        tab.printed(&format!("{ON}zsh% "));
+    }
+    assert_eq!(tab.sent(), format!("true\rcat\r{MARKED}z"));
 }
 
 /// On another host a group goes by its number there, and nothing is asked of

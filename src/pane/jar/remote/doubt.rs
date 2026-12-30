@@ -69,8 +69,35 @@ impl Doubt {
     }
 }
 
+impl super::FarStart<'_> {
+    /// The stand-in for a tab whose program isn't started once it has gone;
+    /// `ran` when it is known to have run.
+    pub(super) fn instead_of_starting(&self, ran: bool) -> Option<crate::pane::jar::Jarred> {
+        use super::Why;
+        let host = &self.tab.host;
+        let why = match self.reason {
+            Why::TakenOver if ran => ended_before(host),
+            Why::Found => ended_before(host),
+            Why::LeftEnded if ran => ended_away(host),
+            Why::Back => ended_meanwhile(host),
+            Why::OnlyBack => return Some(held(held_for_its_prompt(self.command), self.size)),
+            _ => return None,
+        };
+        Some(crate::pane::jar::ended_unknown(&why, self.size))
+    }
+}
+
+/// What a restored tab says whose command had ended before spyc came back (#2788).
+fn ended_away(host: &str) -> String {
+    format!(
+        "This tab's program on {host} had ended when this spyc came back for it,\nso it wasn't run \
+         again. What it last showed and how it ended weren't kept.\n^a R runs it \
+         again; ^a x closes this tab."
+    )
+}
+
 /// What a tab says whose program ended before this spyc had it.
-pub(super) fn ended_before(host: &str) -> String {
+fn ended_before(host: &str) -> String {
     format!(
         "This tab's program on {host} ended before this spyc took the tab over, so it wasn't \
          started again.\n^a R starts it again; ^a x closes this tab."
@@ -78,7 +105,7 @@ pub(super) fn ended_before(host: &str) -> String {
 }
 
 /// What a tab says whose program ended while spyc had no link to it.
-pub(super) fn ended_meanwhile(host: &str) -> String {
+fn ended_meanwhile(host: &str) -> String {
     format!(
         "This tab's program on {host} ended while there was no link to it, so it wasn't \
          started again.\n^a R starts it again; ^a x closes this tab."
@@ -95,7 +122,7 @@ pub fn held_for_its_prompt(command: &str) -> &'static str {
 }
 
 /// A stand-in that says `why`, text of spyc's own, for a tab left unstarted.
-pub(super) fn held(why: &'static str, size: (u16, u16)) -> crate::pane::jar::Jarred {
+fn held(why: &'static str, size: (u16, u16)) -> crate::pane::jar::Jarred {
     crate::pane::jar::ended(why, crate::pane::jar::Lost::Unstarted, size)
 }
 

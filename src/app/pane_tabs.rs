@@ -459,6 +459,7 @@ impl App {
         }
         if let Some((was, tab)) = renamed {
             self.rename_poster(&was, &tab);
+            self.forget_unsent_images(&was);
         }
         self.say_never_sent(held);
     }
@@ -668,16 +669,7 @@ impl App {
             self.state.scope_registry.retain(|c| c.owner != owner);
         }
         if let Some(id) = &closing_id {
-            self.state
-                .active_project_mut()
-                .pane
-                .pending_images
-                .remove(id);
-            self.state
-                .active_project_mut()
-                .pane
-                .image_capture_epochs
-                .remove(id);
+            self.forget_unsent_images(id);
         }
         // The closed tab may have had a stashed scrollback pager whose stream is
         // parked by id; reclaim it now that the tab is gone.
@@ -753,7 +745,7 @@ impl App {
         let label = info.label.as_given(AsGiven::RestartKeepsName).to_owned();
         let owner = info.claim_owner.clone();
         // SPYC-TRAP(remote-never-local): before anything of a local tab's.
-        if self.restarts_far(idx, &label) {
+        if self.has_no_room_to_restart(idx) || self.restarts_far(idx, &label) {
             return;
         }
         let restart = match self.restart_of(idx) {

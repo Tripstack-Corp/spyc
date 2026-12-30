@@ -32,8 +32,8 @@ fn failed(world: &mut World, program: &str) -> Failed {
     f
 }
 
-/// [`Failed`] in `world`, the tab one `spyc -r` starts afresh: the program and
-/// the jar its session names have ended.
+/// [`Failed`] in `world`, the tab one that `spyc -r` left ended, as the program
+/// and the jar its session names have, and that `^a R` then starts.
 fn failed_restored(world: &mut World, program: &str) -> Failed {
     let mut a = one_tab_in(world, &home_running(world, program));
     saved_as(world, "running", &a);
@@ -45,6 +45,8 @@ fn failed_restored(world: &mut World, program: &str) -> Failed {
     (world.knobs).push(("SPYC_PANIC_AT", "tui.jar-parts.err:1".into()));
     let acts = world.pause_fifo();
     let r = restored(world);
+    left_ended(world, 1, &r);
+    start_ended(&r);
     let stands = hold(&acts, "the new jar stands as it acts on its owner");
     failed_as(world, r, stands, 2)
 }
@@ -390,7 +392,7 @@ fn restarts(world: &World, f: &Failed, n: usize) -> String {
     shown_since(&f.a, from)
 }
 
-/// A restored tab's own start fails, and its program ends: `^a R` starts the tab,
+/// The start of a restored tab fails, and its program ends: `^a R` starts the tab,
 /// one copy, its jar gone or still standing as it is asked.
 #[test]
 fn a_restart_of_a_restored_tab_whose_start_failed_starts_it() {

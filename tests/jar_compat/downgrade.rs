@@ -108,6 +108,164 @@ fn a_released_jar_as_the_upgrade_target_takes_a_blob_it_reads() {
     end(&mut jar, &mut owner);
 }
 
+/// A ring that reads of any one power of two fill to where a first event of 8190
+/// bytes, whole, no longer fits beside them.
+const RING: u64 = 62_976;
+
+/// A `!` capture's jar of `binary`'s whose owner acknowledged `acked` of the 8190
+/// bytes printed, a place inside one event of the log, and went; and the
+/// directory in which a file `go` lets its program print a million `b`s and `END`.
+fn acknowledged_inside_an_event(binary: PathBuf, acked: u64) -> (OldJar, tempfile::TempDir) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let go = dir.path().join("go");
+    let program = format!(
+        "stty -echo; head -c 8190 /dev/zero | tr '\\0' a; {}; head -c 1000000 /dev/zero | tr '\\0' b; echo; echo END",
+        test_programs::held_until(&go)
+    );
+    let mut jar = OldJar::start_lingering(
+        binary,
+        false,
+        &["--ring", &RING.to_string(), "--window", "32768"],
+        &program,
+        Some(spyc_jar::cli::UNTIL_READ),
+    );
+    let mut owner = jar.owner();
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    owner.until("the first event", |_, s| s.end == 8190);
+    acknowledges(owner, acked);
+    (jar, dir)
+}
+
+/// `owner` acknowledges up to `acked`, and goes once the jar has taken it.
+fn acknowledges(mut owner: Owner, acked: u64) {
+    owner.send(&Msg::Ack { offset: acked }).expect("ack");
+    owner.send(&Msg::Ping { n: 1 }).expect("ping");
+    owner.until("the ack taken", |m, _| matches!(m, Msg::Pong { n: 1 }));
+}
+
+/// The next owner of `jar`, once the last has gone.
+fn next_owner(jar: &mut OldJar) -> Owner {
+    let mut patience = super::patience::Patience::new("the last owner to go");
+    while field(jar, "owner").as_deref() == Some("connected") {
+        patience.tick(String::new);
+        std::thread::sleep(super::READ_POLL);
+    }
+    jar.owner()
+}
+
+/// Let `jar`'s program print, with nobody there, until it waits for room, all
+/// from `acked` on unread.
+fn fills(jar: &OldJar, dir: &Path, acked: u64) {
+    std::fs::write(dir.join("go"), "").expect("let the program print");
+    let mut patience = super::patience::Patience::new("the jar to fill its ring");
+    let printed = || -> u64 {
+        let log = field(jar, "log").expect("the log");
+        let n = log.split(", ").nth(1).and_then(|s| s.split(' ').next());
+        n.and_then(|n| n.parse().ok()).expect("what it printed")
+    };
+    while printed() <= acked + RING - 8_192 {
+        patience.tick(String::new);
+        std::thread::sleep(super::READ_POLL);
+    }
+}
+
+/// The first byte `jar` holds.
+fn holds_from(jar: &OldJar) -> u64 {
+    let log = field(jar, "log").expect("the log");
+    let from = log.rsplit(' ').next().and_then(|n| n.parse().ok());
+    from.unwrap_or_else(|| panic!("no first byte in {log:?}"))
+}
+
+/// `owner` asks from the last byte of the first event, unread, and has every
+/// byte from there on.
+fn has_every_byte(jar: &mut OldJar, mut owner: Owner) {
+    owner.seen.output.clear();
+    owner.send(&Msg::Replay { from: 8189 }).expect("replay");
+    let mut end = 8189;
+    while !owner.seen.output.ends_with(b"END\r\n") {
+        owner.until("more of the output", |m, _| match m {
+            Msg::Output { offset, bytes } => {
+                assert_eq!(*offset, end, "no hole");
+                end += bytes.len() as u64;
+                true
+            }
+            Msg::Gap { .. } => panic!("{m:?}"),
+            _ => false,
+        });
+        owner.send(&Msg::Ack { offset: end }).expect("ack");
+    }
+    assert_eq!(owner.seen.output.len(), 1 + 1_000_000 + "\r\nEND\r\n".len());
+    owner.until("the program's exit", |m, _| matches!(m, Msg::Exited { .. }));
+    owner.send(&Msg::AckExit).expect("ack the exit");
+    jar.ends();
+}
+
+/// A log that starts inside an event, as this build's jar cuts one, is a blob a
+/// released jar takes: it goes on with every byte.
+#[test]
+fn a_released_jar_takes_a_log_that_starts_inside_an_event() {
+    let (released, _) = released_jar();
+    let this = PathBuf::from(env!("CARGO_BIN_EXE_spyc-jar"));
+    let (mut jar, dir) = acknowledged_inside_an_event(this, 8189);
+    drop(next_owner(&mut jar));
+    fills(&jar, dir.path(), 8189);
+    let mut owner = next_owner(&mut jar);
+    let target = jar.copy_of(&released);
+    upgrade_into(&mut owner, &target).expect("the released jar takes it");
+    assert!(runs(&jar, &target), "the jar runs the released image");
+    has_every_byte(&mut jar, owner);
+}
+
+/// A released jar whose owner's place is inside an event, upgraded to this
+/// build before it fills, drops nothing unread as it does.
+#[test]
+fn a_released_jar_upgraded_before_it_fills_keeps_every_byte() {
+    let (released, _) = released_jar();
+    let (mut jar, dir) = acknowledged_inside_an_event(released, 8189);
+    let mut owner = next_owner(&mut jar);
+    let target = jar.next_binary();
+    upgrade_into(&mut owner, &target).expect("the upgrade");
+    drop(owner);
+    drop(next_owner(&mut jar));
+    fills(&jar, dir.path(), 8189);
+    let owner = next_owner(&mut jar);
+    has_every_byte(&mut jar, owner);
+}
+
+/// A released jar that stands full, its owner's place inside its first event
+/// and none of it dropped yet, upgraded to this build as it stands: it has every
+/// byte for the next owner, and still has once that one has acknowledged more of
+/// the event and gone, and the ring has filled again.
+#[test]
+fn a_full_released_jar_upgraded_as_it_stands_keeps_every_byte() {
+    // So little of the event read that a full ring still holds it whole.
+    const FIRST: u64 = 1001;
+    let (released, _) = released_jar();
+    let (mut jar, dir) = acknowledged_inside_an_event(released, FIRST);
+    drop(next_owner(&mut jar));
+    fills(&jar, dir.path(), FIRST);
+    assert_eq!(holds_from(&jar), 0, "premise: the first event is whole");
+    let mut owner = next_owner(&mut jar);
+    let target = jar.next_binary();
+    upgrade_into(&mut owner, &target).expect("the upgrade");
+    assert!(runs(&jar, &target), "the jar runs this build's image");
+    owner.send(&Msg::Replay { from: FIRST }).expect("replay");
+    owner.until("the unread output", |m, _| match m {
+        Msg::Output { offset, .. } => {
+            assert_eq!(*offset, FIRST, "no hole");
+            true
+        }
+        Msg::Gap { .. } => panic!("{m:?}"),
+        _ => false,
+    });
+    acknowledges(owner, 8189);
+    drop(next_owner(&mut jar));
+    fills(&jar, dir.path(), 8189);
+    assert_eq!(holds_from(&jar), 8189, "only the read part went");
+    let owner = next_owner(&mut jar);
+    has_every_byte(&mut jar, owner);
+}
+
 /// A blob of a later version than the released jar reads: a jar built to
 /// differ (blob version 2) asks to upgrade into it, is refused with reason 6,
 /// and runs on, its program still answering.

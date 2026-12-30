@@ -326,6 +326,9 @@ fn a_restored_project_starts_its_tabs_with_its_variables() {
 
         let mut saved = read_manifest(&state_root, 9312);
         saved["projects"][0]["env"] = serde_json::json!({ name: "back" });
+        // As a quit that ended it says: one that ended by itself isn't run
+        // again (#2788).
+        saved["projects"][0]["tabs"][0]["program_state"] = "told_to_end".into();
         let mut manifest = crate::state::sessions::parse_manifest(saved).expect("parses");
         end_stand_ins(app, &mut manifest.projects[0].tabs);
         // A restore reads the file again: one that differs is a newer save.

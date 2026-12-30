@@ -105,7 +105,8 @@ agents call tools. The first time you start one, spyc offers to connect it: pres
 `spyc --install-skill` gives your agents a guide to these tools.
 
 A strip below an agent shows its model, usage and more (`:agent hud off` hides it). `^a g` shows
-the images an agent received. In an Antigravity (`agy`) tab, `^a t` shows its thinking.
+the images an agent received, and one you pasted shows small above its prompt till you send it.
+In an Antigravity (`agy`) tab, `^a t` shows its thinking.
 
 See [Agents and MCP](docs/features/agents.md).
 

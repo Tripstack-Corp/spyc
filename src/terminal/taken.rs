@@ -34,9 +34,7 @@ pub fn leave(said: &str, typed: bool) {
             drop_output();
         }
     }
-    // CAN: a sequence cut short takes nothing of what follows.
-    let mut last = String::from(if caught_up { "" } else { "\x18" });
-    last.push_str(&super::terminal_restore_seq());
+    let mut last = last_words(caught_up, &super::held_images::delete_all());
     last.push_str(said);
     last.push_str("\r\n");
     if typed {
@@ -45,6 +43,17 @@ pub fn leave(said: &str, typed: bool) {
     put(last.as_bytes(), until);
     modes_as_before();
     crate::stderr_capture::without_terminal();
+}
+
+/// What puts the terminal back, `deletes` first, for one that `caught_up` or one
+/// that may be left inside a sequence.
+fn last_words(caught_up: bool, deletes: &str) -> String {
+    // CAN, then ST: a sequence cut short takes nothing of what follows. CAN ends
+    // no image's data in Kitty and no passthrough in tmux.
+    let mut last = String::from(if caught_up { "" } else { "\x18\x1b\\" });
+    last.push_str(deletes);
+    last.push_str(&super::terminal_restore_seq());
+    last
 }
 
 /// Whether input waits in the terminal, unread.
@@ -90,5 +99,21 @@ fn put(mut bytes: &[u8], until: Instant) {
             }
             Err(_) => return,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// CAN ends no image's data in Kitty and no passthrough in tmux, which take
+    /// ST: without it, a cut one would swallow the first delete.
+    #[test]
+    fn an_images_data_cut_short_swallows_no_delete() {
+        let deletes = "\x1b_Ga=d,d=I,i=7,q=2\x1b\\";
+        let cut = last_words(false, deletes);
+        assert!(cut.starts_with(&format!("\x18\x1b\\{deletes}")), "{cut:?}");
+        let whole = last_words(true, deletes);
+        assert!(whole.starts_with(deletes), "{whole:?}");
     }
 }

@@ -290,7 +290,7 @@ pub struct PaneConfig {
     /// True lets a codex pane join the shared server anyway.
     pub codex_daemon: bool,
     /// When true, spyc reads the system clipboard as you paste an image into an
-    /// agent pane, so `^a g` can show it before you send. The capture only ever
+    /// agent pane, so a small preview and `^a g` can show it before you send. The capture only ever
     /// runs on an agent that declares a paste key, and nothing is written to
     /// disk. Set false to keep spyc's hands off the clipboard entirely.
     /// Default true.

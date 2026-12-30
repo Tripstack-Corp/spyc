@@ -307,6 +307,7 @@ impl App {
         // never launched) and the listing refresh is harmless.
         // Child may have clobbered our title; force a re-emit on next draw.
         self.view.last_term_title = None;
+        self.view.paste_previews.screen_was_cleared();
         // The listing may have changed (mv, rm, chmod, etc).
         self.state.refresh_listing();
         // If we were editing a pager buffer, restore it.

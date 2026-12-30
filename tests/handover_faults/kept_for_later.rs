@@ -19,10 +19,11 @@
 //! jar listed by a running spyc's session.
 
 use super::detach_window::{
-    LOOKED, Stopped, crashed_plain, crashed_plain_in, crashed_with_a_task,
+    FRAME_END, LOOKED, Stopped, crashed_plain, crashed_plain_in, crashed_with_a_task,
     each_session_takes_back_its_own, hold, jars_kept_unopened_by, listed, made_elsewhere,
     ownerless, signal, spyc_r_picks, spyc_r_row_in,
 };
+use super::saved_since::tabs_saved_by;
 use super::*;
 
 /// The point the `-r` spyc's look stands at before it reads any jar.
@@ -765,8 +766,8 @@ fn a_pick_says_the_programs_ended_whose_jars_answered_its_picker() {
 }
 
 /// #2380: a jar of a crashed session already gone when a `-r` spyc's picker
-/// (D) asks, its lock free, was ended before anyone asked: a pick starts its
-/// tab again and says nothing of it, as of a crash's jar.
+/// (D) asks, its lock free, was ended before anyone asked: a pick leaves its
+/// tab ended and says nothing of it, as of a crash's jar.
 #[test]
 fn a_pick_says_nothing_of_a_jar_gone_before_its_picker_asked() {
     let _turn = Turn::take();
@@ -781,15 +782,7 @@ fn a_pick_says_nothing_of_a_jar_gone_before_its_picker_asked() {
         String::new,
     );
     let (d, _, number) = spyc_r_row_in(&world, &name, "hd");
-    let asked = d.text().len();
-    spyc_r_picks(&world, &d, number);
-    // The tab starts again with a new program: the flash is drawn by then.
-    eventually(
-        "the gone jar's tab starts again",
-        || pid_of(&jars[0], "program_pid").is_some_and(|p| p != program),
-        || d.tail(),
-    );
-    let said = squeezed(d.text().get(asked..).unwrap_or_default());
+    let said = pick(&world, &d, number, &jars[..1]);
     assert!(said.contains("sessionrestored"), "D's pick: {}", d.tail());
     assert!(
         !said.contains("notbythisspyc") && !said.contains("endedelsewhere"),
@@ -861,18 +854,19 @@ fn a_pick_names_an_ended_program_before_the_copys_name() {
     );
     let asked = d.text().len();
     spyc_r_picks(&world, &d, number);
-    let said = || squeezed(d.text().get(asked..).unwrap_or_default());
+    // To the end of a frame: its line is drawn whole by then.
+    let said = || {
+        let text = d.text();
+        let since = text.get(asked..).unwrap_or_default();
+        squeezed(&since[..since.rfind(FRAME_END).unwrap_or(0)])
+    };
     eventually(
         "D's pick says what it kept",
         || said().contains("keptsavedforalaterrestore"),
         || d.tail(),
     );
-    // The tab starts again with a new program: the flash is drawn by then.
-    eventually(
-        "the gone jar's tab starts again",
-        || pid_of(&jars[0], "program_pid").is_some_and(|p| p != programs[0]),
-        || d.tail(),
-    );
+    leaves_ended(&world, &d, 1);
+    assert_eq!(world.starts().len(), TABS, "{}", d.tail());
     assert!(
         said().contains("laterrestore;sh(in"),
         "D's pick doesn't name the program that ended right after what it kept, on a \
@@ -914,7 +908,7 @@ fn a_program_ended_has_let_its_jars_lock_go() {
 
 /// #2523: a jar that ends lets its lock go, then its process ends.
 /// [`ends_every_program`] returns once that has gone too, however long the
-/// jar stands before it, so a pick made then starts every tab again. One made
+/// jar stands before it, so a pick made then leaves every tab ended. One made
 /// sooner doesn't: it leaves the tab `[detached]`, a fault of spyc's own
 /// (#2553), which this wait keeps out of the tests of what a pick says.
 #[test]
@@ -1026,18 +1020,40 @@ fn ends_every_program_while(
     );
 }
 
-/// `d` picks the row `number`; what it then says, squeezed, once every one
-/// of `jars`, all gone, has a program again: the pick's flash is drawn by
-/// then.
+/// Wait until the session `d` saved has `n` tabs left ended.
+fn leaves_ended(world: &World, d: &Spyc, n: usize) {
+    let ended = || {
+        let tabs = tabs_saved_by(world, d);
+        (tabs.iter().filter(|t| t["program_state"] == "ended")).count()
+    };
+    eventually(
+        &format!("D's pick leaves {n} tabs ended"),
+        || ended() == n,
+        || format!("{:?}; {}", tabs_saved_by(world, d), d.tail()),
+    );
+}
+
+/// `d` picks the row `number`; what it then says, squeezed, once its flash is
+/// drawn, to the end of a frame, and the tab of each of `jars`, all gone, is
+/// left ended: the pick starts none.
 fn pick(world: &World, d: &Spyc, number: u8, jars: &[PathBuf]) -> String {
+    let before = world.starts().len();
     let asked = d.text().len();
     spyc_r_picks(world, d, number);
+    let said = || {
+        let text = d.text();
+        let since = text.get(asked..).unwrap_or_default();
+        squeezed(&since[..since.rfind(FRAME_END).unwrap_or(0)])
+    };
     eventually(
-        "D's pick starts every tab whose jar had gone again",
-        || jars.iter().all(|j| pid_of(j, "program_pid").is_some()),
+        "D's pick says that it restored the session",
+        || said().contains("sessionrestored"),
         || d.tail(),
     );
-    squeezed(d.text().get(asked..).unwrap_or_default())
+    leaves_ended(world, d, jars.len());
+    assert_eq!(world.starts().len(), before, "D's pick started a tab again");
+    // Read once the tabs have come back, for a caller that asks what isn't said.
+    said()
 }
 
 /// #2380 with #2225: a plain spyc (A) runs its session, with `two` projects
@@ -1046,9 +1062,8 @@ fn pick(world: &World, d: &Spyc, number: u8, jars: &[PathBuf]) -> String {
 /// A spyc started then (C) offers them, and its `d` then `Y` end every
 /// program, or with `!all` every one but the last tab's, whose jar is stopped
 /// while C looks. D's pick asks the jars again, A having gone, and restores
-/// the session whole: it takes back the jar C didn't end, starts each ended
-/// tab again, once, and names each program C ended as ended, not by this
-/// spyc.
+/// the session whole: it takes back the jar C didn't end, leaves each ended
+/// tab ended, and names each program C ended as ended, not by this spyc.
 fn a_pick_of_a_running_row_names_what_ended_since(two: bool, all: bool) {
     let _turn = Turn::take();
     let world = World::new();
@@ -1141,16 +1156,10 @@ fn a_pick_of_a_running_row_names_what_ended_since(two: bool, all: bool) {
          ({names}): {said}"
     );
     assert!(!said.contains("acopy"), "D's pick is a copy: {said}");
-    // A program has its pid before it has written its line.
-    eventually(
-        "each program D started has written its line",
-        || world.starts().len() >= before + ended.len(),
-        || d.tail(),
-    );
     assert_eq!(
         world.starts().len(),
-        before + ended.len(),
-        "D starts each ended tab again, once: {:?}",
+        before,
+        "D starts no ended tab again: {:?}",
         world.starts()
     );
 }
@@ -1174,9 +1183,9 @@ fn a_pick_of_a_running_row_names_what_ended_since_two_projects_some() {
 /// tab, so its saved session goes on naming the jar, which has gone. A `-r`
 /// spyc's picker (D) opens after that and marks the row `running`; then A is
 /// killed. With `another_since`, a spyc started then (C) ends the other
-/// program. D's pick restores the session whole, each ended tab started
-/// again, once, and names only what C ended: the program that ended before
-/// the picker opened is said as nothing.
+/// program. D's pick restores the session whole, each ended tab left ended,
+/// and names only what C ended: the program that ended before the picker
+/// opened is said as nothing.
 fn a_pick_of_a_running_row_whose_program_ended_before(another_since: bool) {
     let _turn = Turn::take();
     let world = World::new();
@@ -1254,16 +1263,10 @@ fn a_pick_of_a_running_row_whose_program_ended_before(another_since: bool) {
         );
     }
     assert!(!said.contains("acopy"), "D's pick is a copy: {said}");
-    // A program has its pid before it has written its line.
-    eventually(
-        "each program D started has written its line",
-        || world.starts().len() >= before + gone.len(),
-        || d.tail(),
-    );
     assert_eq!(
         world.starts().len(),
-        before + gone.len(),
-        "D starts each ended tab again, once: {:?}",
+        before,
+        "D starts no ended tab again: {:?}",
         world.starts()
     );
 }

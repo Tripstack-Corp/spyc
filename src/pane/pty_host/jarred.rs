@@ -86,6 +86,19 @@ impl PtyHost {
         self.jar_facts.keep_looking_for(program);
     }
 
+    /// This stand-in's tab ran `program`, in the jar `process`, and they have
+    /// ended: the next save names them, so says that something ran (#2788).
+    pub const fn had_run(
+        &mut self,
+        process: Option<crate::pane::jar::JarProcess>,
+        program: Option<crate::pane::jar::JarProcess>,
+    ) {
+        self.jar_facts.process = process;
+        if let Some(program) = program {
+            self.keep_looking_for(program);
+        }
+    }
+
     /// This stand-in's restart never saw `program` end: the tab names what of
     /// it still runs, and starts by nothing it says (#2025).
     pub const fn left_unended(&mut self, program: crate::pane::jar::JarProcess) {
@@ -313,12 +326,22 @@ impl PtyHost {
         self.adopted
     }
 
+    /// Whether its program had ended when this spyc took its jar back.
+    pub const fn ended_away(&self) -> bool {
+        self.ended_away
+    }
+
     /// Whether its jar was given more input than a terminal surely holds,
     /// since it was last known to hold none: some may wait there, and the jar
     /// drops it as spyc goes (`pane::unread`). Of a program on another host
     /// that can't be told, and isn't said.
     pub(crate) fn input_outran_terminal(&self) -> bool {
         self.jar.is_some() && !self.runs_far() && self.input.given() > crate::pane::unread::SURE
+    }
+
+    /// How much input its jar was given since it was last known to hold none.
+    pub(crate) fn input_given(&self) -> usize {
+        self.input.given()
     }
 
     /// Whether its jar is on another host.
@@ -354,6 +377,17 @@ impl PtyHost {
     pub(crate) fn input_on_its_way(&self) -> bool {
         (self.input_writing() && !self.runs_far())
             || !crate::pane::unread::unread([((), self)].into_iter()).is_empty()
+    }
+
+    /// Whether input waits in spyc's own queue that, with what the jar was given,
+    /// is more than a terminal surely holds. As [`Self::input_outran_terminal`],
+    /// never of a program on another host.
+    pub(crate) fn input_queued_past_terminal(&self) -> bool {
+        let waiting = self.input.waiting();
+        self.jar.is_some()
+            && !self.runs_far()
+            && waiting > 0
+            && self.input.given() + waiting > crate::pane::unread::SURE
     }
 
     /// Whether spyc is still sending the jar input.

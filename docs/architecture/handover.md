@@ -82,8 +82,9 @@ wakes it.
 ## A handover starts nothing for a tab whose program has ended
 
 <!-- SPYC-TRAP: handover-starts-no-ended-tab -->
-A saved tab whose program had ended has nothing to look for, so a restore
-starts it at once. After a quit that is right: the session is started again.
+A saved tab whose program had ended has nothing to look for, so a start of
+it runs at once. After a quit that is right for a shell or an agent: the session
+is started again.
 In a handover it runs a finished `make deploy` a second time, with no word, as
 3.0.0 and 3.0.1 did. The two are told apart by what those already write: a
 handover's save (`App::save_released`, `App::session_of`) names no pid, since
@@ -93,14 +94,15 @@ handover too, whosever pid is in it: `spyc attach` starts it for a session
 whose spyc went with its terminal. So an `:upgrade` from 3.0.0 or 3.0.1 starts
 nothing either. The new spyc's first save has its own pid: a crash before it
 leaves the handover for `spyc -r` to finish by this rule, and one after it is a
-crash like any other.
+crash like any other. After a crash a command that ran comes back ended too, and a shell
+and an agent start ([Tab states](tab-states.md#how-each-is-saved-and-comes-back)).
 
 In a handover (`session_restore/unsent.rs`) a tab saved `ended`, or saved
 `running` or `told_to_end` with its jar and its program gone since, comes back on a stand-in,
 `[exit unknown]`. One whose jar is there is only ever taken back
 (`Record::TakingBack`), since its program may end before the jar is asked: a
-restore after a quit starts again what a signal ended (`quit_ended.rs`), and no
-quit sent this one. A jar that still holds an ended program tells its exit and
+restore after a quit starts again what the quit's signal ended (`quit_ended.rs`),
+and no quit sent this one. A jar that still holds an ended program tells its exit and
 shows its last screen; the save has neither, so a tab saved ended shows none. A
 tab caught as it started, a `^a R` still ending the program before it included,
 comes back as after a quit: the person asked for that start. One only being
@@ -292,6 +294,12 @@ or the new image would read a jar that spyc still names as another's and leave
 the tab detached (#2153). Once that spyc has gone the new image knows it for
 gone, so a jar that never answers holds no upgrade up.
 
+A `^d` met while a program has a long paste to read waits for it in the loop,
+before `prepare_handover` (`app/detach/read_wait.rs`): nothing is saved or
+started yet, so `^c` ends the wait with nothing to take back. The wait in
+`release_jars` comes after that save and can't be stopped. It stays for what is
+sent later, and for every handover that no `^d` asked for.
+
 <!-- SPYC-TRAP: session-bound-by-its-own-jar -->
 A session goes by a name once its own jar is bound at `sessions/<NAME>.sock`
 (#1742), so `session::start` counts a start as its own only when the jar
@@ -305,7 +313,7 @@ another name. A jar that never answers is waited for with no time limit:
 after a few seconds `^d` says so, and `^d` again ends the start's own jar by
 its pid. Read from a clock instead, a slow welcome, or a jar that bound and
 died before its welcome, was called another session's, and `^d` renamed away
-for nothing. For a `^d` that waited for a tab (`app/detach/at_work.rs`), input
+for nothing. For a `^d` that waited for a tab or for a paste to be read (`app/detach/at_work.rs`), input
 read while that jar starts is kept and ends the start the same way. Its jar
 running, the worker asks the loop before it lets go of it
 (`StartNotes::keeps`), and the loop looks for input and leaves in one step: no

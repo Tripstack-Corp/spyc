@@ -202,7 +202,7 @@ You can keep Ctrl down for the second key if it is a small letter. The exception
 | `^a .` | Menu for the tab, with why its agent needs you. Works as `.` does |
 | `^a !` | Go to the agent that needs you, in any project (as `Space !`) |
 | `:pane-info` | What the tab runs: the command, its jar and the process in front now |
-| `:start-held` | Start this project's held tabs; asks first. A tab is held when you restored [a copy of another machine's session](features/projects.md#a-session-saved-on-another-machine), or when starting it would [send its prompt again](features/projects.md#tabs-that-were-given-a-prompt) |
+| `:start-held` | Start this project's held tabs; asks first. A tab is held when you restored [a copy of another machine's session](features/projects.md#a-session-saved-on-another-machine), or when starting it would [send its prompt again](features/projects.md#tabs-that-were-given-a-prompt). It starts [tabs that came back ended](features/projects.md#start-the-tabs-that-a-restore-left) too |
 
 ### Keyboard, size and columns
 
@@ -577,6 +577,8 @@ In the pane, `^d` goes to the program, so press `^a Space d`. From another termi
   none of this and doesn't ask.
 - **If a tab is still starting,** `^d` waits for it, then detaches if you did nothing meanwhile.
   `Esc` or `^c` stops the wait.
+- **If a program is still reading a long paste** after you answer yes, `^d` waits for it, up to 40
+  seconds. `^c`, `Esc` or any other key keeps you in spyc, and the paste isn't lost.
 
 [When `^d` refuses](features/projects.md#when-d-refuses) has the rest.
 

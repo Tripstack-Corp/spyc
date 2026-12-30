@@ -38,8 +38,7 @@ impl App {
             return None;
         }
         let entry = self.runtime.project().pane_tabs.as_ref()?.tabs().get(idx)?;
-        let process = entry.pane.host.jar_facts().process;
-        let socket = entry.pane.jar_socket()?;
+        let (socket, process) = last_jar(&entry.pane)?;
         (jar::held(Some(socket), process).is_some() || entry.pane.host.own_link().is_some())
             .then(|| (socket.to_path_buf(), process))
     }
@@ -137,7 +136,7 @@ impl App {
             .as_ref()?
             .tabs()
             .iter()
-            .find(|entry| entry.pane.jar_socket() == Some(socket))
+            .find(|entry| last_jar(&entry.pane).is_some_and(|(at, _)| at == socket))
             .map(|entry| entry.pane.host.jar_facts())
     }
 
@@ -313,6 +312,42 @@ impl App {
                 && jar::held(pane.jar_socket(), pane.host.jar_facts().process).is_some()
     }
 
+    /// Whether a restart of the tab at `idx` is refused, saying why, as spyc
+    /// can't keep what the start in its place needs: the program that its jar
+    /// holds, here or on its host, would end for nothing. The start's worker asks
+    /// again before it ends one here, but a tab handed to a start is no longer
+    /// as it was.
+    pub(in crate::app) fn has_no_room_to_restart(&mut self, idx: usize) -> bool {
+        let tabs = self.runtime.project().pane_tabs.as_ref();
+        let Some(entry) = tabs.and_then(|tabs| tabs.tabs().get(idx)) else {
+            return false;
+        };
+        let pane = &entry.pane;
+        let (runs, room) = if let Some(far) = &entry.info.far {
+            if pane.host.saw_program_end() || !far.jar().may_run() {
+                return false;
+            }
+            let room = jar::remote::mark::takes_a_far_start(far.place.as_ref());
+            (pane.jarred(), room)
+        } else {
+            if self.held_jar_of(idx).is_none() {
+                return false;
+            }
+            let told = pane.host.jar_facts().told_to_end;
+            (!told, jar::takes_a_start(self.runtime.jar_place.as_ref()))
+        };
+        let Err(e) = room else {
+            return false;
+        };
+        let what = if runs {
+            "the program runs on"
+        } else {
+            "nothing was ended or started"
+        };
+        self.state.flash_error(format!("restart: {what}: {e:#}"));
+        true
+    }
+
     /// Whether a restart nobody confirmed leaves the tab at `idx` alone: its
     /// jar may still hold its program, and nothing of it runs here.
     pub(in crate::app) fn refuses_restart_beside_its_jar(&mut self, idx: usize) -> bool {
@@ -436,6 +471,14 @@ impl App {
             .filter(|at| Some(*at) == socket)
             .is_some_and(|s| !jar::token_known(self.runtime.jar_place.as_ref(), s))
     }
+}
+
+/// The jar `pane`'s tab names: its own, or the one its last start left as it
+/// failed, told to end and perhaps not gone yet, with its program (#2788).
+fn last_jar(pane: &Pane) -> Option<(&Path, Option<jar::JarProcess>)> {
+    let own = pane.jar_socket();
+    own.map(|at| (at, pane.host.jar_facts().process))
+        .or_else(|| pane.host.forget.left_jar())
 }
 
 /// `pane`, a tab left detached with no program named, in place of

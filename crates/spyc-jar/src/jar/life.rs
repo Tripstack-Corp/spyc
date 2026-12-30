@@ -119,7 +119,8 @@ pub(super) fn pump_pty(shared: &Shared, mut reader: File) {
         // jar read them.
         kitty.read(&buf[..n], st.fg);
         kitty.note(&mut st.info);
-        let at = st.log.head;
+        let (at, acked) = (st.log.head, st.acked);
+        st.log.make_room(n, acked);
         st.log.push(Event::Out(at, buf[..n].to_vec()));
         if let Some(keep) = st.snapshots.iter().map(|s| s.offset).min() {
             st.log.trim(keep);

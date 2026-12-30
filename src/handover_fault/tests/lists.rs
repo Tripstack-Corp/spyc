@@ -1613,7 +1613,7 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/pane/jar/place.rs",
-        "prepare",
+        "prepare_dirs",
         "makes the jars' directories, private: it writes no session, token or socket",
     ),
     (
@@ -1670,11 +1670,6 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "forget_far_jar",
         "removes the socket this spyc's ssh listened at for a remote tab's jar that has gone, which \
          no other spyc reads: no session, token or session jar's socket",
-    ),
-    (
-        "src/pane/jar/remote/forwards.rs",
-        "ready",
-        "makes the directory the forwards to other hosts' jars listen in: no session, token or socket",
     ),
     (
         "src/pane/jar/remote/mark.rs",

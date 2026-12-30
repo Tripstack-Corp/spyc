@@ -5,15 +5,18 @@
 //! A terminal with the kitty protocol is asked to report repeats and releases
 //! while the question is up and while the hold lasts
 //! ([`App::key_releases_wanted`]): a repeat says that it is one, and the
-//! release ends the hold. Any other sends a repeat as one more press, and only
-//! its timing tells. So a word typed at the agent that begins with the same
-//! letter, within [`FIRST_REPEAT`] of the answer, loses it there.
+//! release ends the hold. Any other sends a repeat as one more press, and its
+//! timing says no more than that it may be one. Such a press goes to where text
+//! is typed, the agent's prompt above all: a letter too many there is seen and
+//! deleted, and a typed one that is dropped isn't missed (#2796). Anywhere else
+//! it would act, so there it is dropped: it answers no question of spyc's, nor
+//! an agent's that spyc knows of, and is no key of the file list's.
 
 use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
-use crate::app::{App, Mode, Prompt, PromptKind};
+use crate::app::{App, Mode, Prompt, PromptKind, route};
 
 /// The longest a held key is taken to wait for its first repeat, past the
 /// 660 ms of the slowest usual setting, X's.
@@ -74,8 +77,8 @@ impl App {
         self.view.held_answer = held.map(|held| (held, Instant::now()));
     }
 
-    /// Whether `key` is that answer's, still held: it goes nowhere. Any other
-    /// key ends the hold.
+    /// Whether `key` is that answer's, still held, and goes nowhere: a repeat, or
+    /// a press that may be one and would act. Any other key ends the hold.
     pub(super) fn answer_still_held(&mut self, key: KeyEvent) -> bool {
         let held = self.view.held_answer.take();
         self.view.held_answer = held.and_then(|(mut held, last)| {
@@ -83,6 +86,23 @@ impl App {
             still.then(|| (held, Instant::now()))
         });
         self.view.held_answer.is_some()
+            && (key.kind == KeyEventKind::Repeat || !self.would_type(key))
+    }
+
+    /// Whether `key`, a letter, would be text where it goes, and answer nothing.
+    fn would_type(&self, key: KeyEvent) -> bool {
+        match route::route_input(self.route_snapshot(), route::InputKind::Key(key)) {
+            route::InputSink::BottomPane => {
+                let tabs = self.runtime.project().pane_tabs.as_ref();
+                let is = tabs.map(|tabs| tabs.active_info().activity);
+                is != Some(crate::pane::AgentActivity::Blocked)
+            }
+            route::InputSink::Prompt => matches!(
+                &self.state.mode,
+                Mode::Prompting(prompt) if !Self::answers_on_one_key(&prompt.kind)
+            ),
+            _ => false,
+        }
     }
 
     /// Whether `key`, let go, is that answer's, which ends the hold.

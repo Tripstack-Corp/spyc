@@ -128,16 +128,17 @@ impl App {
             return Vec::new();
         }
         // The last key of a chord that just focused the pane is spyc's.
-        if self
-            .view
-            .focus_chord_completed
-            .is_some_and(|(_, code)| code == key.code)
-        {
-            return Vec::new();
+        let chords = (self.view.focus_chord_completed).is_some_and(|(_, code)| code == key.code);
+        if chords {
+            self.view.focus_chord_completed = None;
         }
-        // A key whose press spyc took: a pane chord's keys, a binding's.
-        if let Some(at) = self.view.keys_spyc_took.iter().position(|c| *c == key.code) {
+        // A key whose press spyc took: a pane chord's keys, a binding's. The chord's
+        // is noted here too, and this release is the only one it has.
+        let took = self.view.keys_spyc_took.iter().position(|c| *c == key.code);
+        if let Some(at) = took {
             self.view.keys_spyc_took.remove(at);
+        }
+        if chords || took.is_some() {
             return Vec::new();
         }
         let target = match route::route_input(self.route_snapshot(), route::InputKind::Key(key)) {
@@ -189,9 +190,13 @@ impl App {
     /// Whether the active tab or an open top overlay holds a program that
     /// asked for key repeats and releases, whatever has focus; or spyc wants
     /// them itself, to tell the answer to its question from that key held
-    /// (`key_dispatch/held_answer.rs`).
+    /// (`key_dispatch/held_answer.rs`), or the `^c` that stopped `^d`'s wait
+    /// (`detach/at_work.rs`).
     pub(super) fn key_releases_wanted(&self) -> bool {
-        if self.asks_to_connect() || self.view.held_answer.is_some() {
+        if self.asks_to_connect()
+            || self.view.held_answer.is_some()
+            || self.a_held_key_may_stop_it()
+        {
             return true;
         }
         let project = self.runtime.project();
@@ -252,7 +257,11 @@ impl App {
                         self.state.active_project_mut().pane.last_pane_prompt = Some(trimmed);
                     }
                     self.state.active_project_mut().pane.pane_prompt_buf.clear();
-                    self.clear_pending_images_for_active_tab();
+                    // With a modifier it is a new line (`encode_key`), which
+                    // sends nothing.
+                    if key.modifiers.is_empty() {
+                        self.clear_pending_images_for_active_tab();
+                    }
                 }
                 KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                     self.state.active_project_mut().pane.pane_prompt_buf.clear();

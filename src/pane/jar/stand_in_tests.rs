@@ -130,6 +130,7 @@ pub(super) fn spawn(
         offsets: offsets::Offsets::new(base),
         gate: ReplayGate::open(),
         far: None,
+        ended_away: false,
     };
     connect(client, from, socket, size, spec.place.repaint_hold)
 }

@@ -421,6 +421,8 @@ pub struct ViewState {
     /// The `^a g` gallery popup, when open.
     pub(super) image_gallery: Option<ImageGallery>,
     pub(super) image_gallery_epoch: u64,
+    /// The previews of images pasted and not sent (`app::paste_preview`).
+    pub(super) paste_previews: super::paste_preview::PastePreviews,
     pub(super) pager_pending_bracket: Option<char>,
     /// True after a bare `z` in the pager — the vim fold prefix, awaiting
     /// `a` / `R` / `M`. Its own flag rather than a second use of
@@ -497,8 +499,8 @@ pub struct ViewState {
     pub(super) scroll_pending_g: bool,
     /// Whether the MCP socket server is running.
     pub(super) mcp_running: bool,
-    /// When a focus-switch chord just completed: (when, completing key) —
-    /// the next dispatch drops a Press/Repeat of that key within ~60 ms.
+    /// When a focus-switch chord completed and its last key, till another key
+    /// comes or that one is let go: its repeats are dropped.
     pub(super) focus_chord_completed: Option<(std::time::Instant, KeyCode)>,
     /// The answer to the question whether to connect an agent, while its key
     /// may still be down, and when it was last pressed.
@@ -741,6 +743,24 @@ impl ViewState {
         self.no_colour && self.theme.mono
     }
 
+    /// Whether what [`Self::settle_colours`] leaves of a cell still shows an
+    /// image sent by `protocol`: Kitty's cells name it by a 24-bit colour, half
+    /// blocks are its colours, and the others send it whole.
+    pub(super) fn shows_image_colours(
+        &self,
+        protocol: ratatui_image::picker::ProtocolType,
+    ) -> bool {
+        use ratatui_image::picker::ProtocolType;
+        match protocol {
+            ProtocolType::Iterm2 | ProtocolType::Sixel => true,
+            ProtocolType::Halfblocks => !self.draws_no_colour(),
+            ProtocolType::Kitty => {
+                !self.draws_no_colour()
+                    && self.color_depth == crate::ui::color_depth::ColorDepth::TrueColor
+            }
+        }
+    }
+
     /// Where a frame has no colour, tell the marks of the program just drawn in
     /// `area` from the background it paints its screen with.
     pub(super) fn part_ground(
@@ -783,6 +803,7 @@ impl ViewState {
             image_view: None,
             image_gallery: None,
             image_gallery_epoch: 0,
+            paste_previews: super::paste_preview::PastePreviews::default(),
             pager_pending_bracket: None,
             pager_pending_z: false,
             pager_was_open: false,

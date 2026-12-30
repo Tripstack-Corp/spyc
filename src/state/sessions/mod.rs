@@ -260,6 +260,20 @@ impl SavedTab {
     pub fn is_an_agents(&self) -> bool {
         self.agent_hint.is_some() || self.effective_kind() != AgentKind::Other
     }
+
+    /// The agent its command launches: the save of a tab on another host names
+    /// none beside it.
+    pub fn launches(&self) -> AgentKind {
+        crate::agent::detect(&self.command).kind()
+    }
+
+    /// Whether the save says that a program of the tab's ran, by naming it or
+    /// its jar: one saved `ended` that names neither may have run nothing (#2788).
+    pub fn says_it_ran(&self) -> bool {
+        self.jar_program.is_some()
+            || self.jar_process.is_some()
+            || (self.remote.as_ref()).is_some_and(|far| !far.instance.is_empty())
+    }
 }
 
 /// Persisted vertical-split state for `-r` restore. Primitives only, so the

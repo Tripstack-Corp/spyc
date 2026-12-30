@@ -1,3 +1,4 @@
+| [`docs/drafts/ENDED_WHILE_AWAY.md`](docs/drafts/ENDED_WHILE_AWAY.md) | Draft: a tab's command that ended with no spyc there isn't run again by `spyc -r` ([#2788](https://github.com/Tripstack-Corp/spyc/issues/2788)). Three questions wait for the owner. |
 # spyc roadmap
 
 The strategy layer — thesis, current state, the 2.2, 2.3 and 3.0 arcs,

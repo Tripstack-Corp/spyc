@@ -543,7 +543,7 @@ fn running_in_a_jar(tab: crate::state::sessions::SavedTab) -> crate::state::sess
 
 /// Taking a session over makes its tabs' jars this spyc's: a tab comes back
 /// under its id, in the jar its id names, and the token for that jar is this
-/// spyc's, no longer the other's.
+/// spyc's, no longer the other's. A shell, which starts again after any end.
 #[test]
 fn taking_a_session_over_makes_its_tabs_jar_token_this_spycs() {
     let dir = super::jar_start::short_dir();
@@ -561,7 +561,7 @@ fn taking_a_session_over_makes_its_tabs_jar_token_this_spycs() {
             "ELSEWHERE_TEST",
             crate_root(),
             vec![running_in_a_jar(elsewhere::tab(
-                "cat",
+                "sh",
                 crate_root(),
                 id,
                 &socket,
