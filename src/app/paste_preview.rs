@@ -361,17 +361,28 @@ impl App {
         shown.is_some_and(|s| s.rect.contains(ratatui::layout::Position::new(column, row)))
     }
 
-    /// A click on the preview: its image full-screen, unless it was sent since.
+    /// A click on the preview: its image full-screen, unless it was sent or
+    /// its tab left since that frame.
     pub(super) fn open_shown_preview(&self) -> Vec<Effect> {
-        let shown = self.view.paste_previews.shown();
-        let image = shown.and_then(|shown| {
+        let shown = self.view.paste_previews.shown().map(|shown| &shown.key);
+        let image = shown.filter(|key| self.is_of_this_draft(key));
+        let image = image.and_then(|key| {
             let images = self.active_unsent_images().iter();
-            images.rev().find(|image| image.seq == shown.key.seq)
+            images.rev().find(|image| image.seq == key.seq)
         });
         image
             .map(|image| self.show_unsent_image(image))
             .into_iter()
             .collect()
+    }
+
+    /// Whether `key` is of an image pasted into the message that the tab in
+    /// front has now.
+    fn is_of_this_draft(&self, key: &PreviewKey) -> bool {
+        let tabs = self.runtime.project().pane_tabs.as_ref();
+        let epochs = &self.state.active_project().pane.image_capture_epochs;
+        tabs.is_some_and(|tabs| tabs.active_info().id == key.tab_id)
+            && epochs.get(&key.tab_id).copied().unwrap_or(0) == key.epoch
     }
 
     /// Whether a pager, a menu or a question is over the pane, or its

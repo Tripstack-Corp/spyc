@@ -956,3 +956,24 @@ fn a_label_is_not_the_next_images_while_its_own_is_being_read() {
         assert_eq!(spyc.previewed(), (800, 400));
     });
 }
+
+/// A key and a click can come between two frames: what was clicked is the image
+/// that was drawn there, not one of the tab that is in front since.
+#[test]
+fn a_click_on_a_preview_that_was_left_opens_no_other_image() {
+    if ran_on_its_own_terminal("a_click_on_a_preview_that_was_left_opens_no_other_image") {
+        return;
+    }
+    with_spyc(ProtocolType::Kitty, WIDE, |spyc| {
+        let cwd = spyc.app.state.active_project().left.listing.dir.clone();
+        spyc.paste(png(800, 400));
+        spyc.open_tab(&cwd, "claude");
+        spyc.frame();
+        spyc.says(&[""]);
+        spyc.paste(png(300, 600));
+        let shown = spyc.preview().expect("a preview");
+        spyc.chord('1');
+        spyc.click(shown.x, shown.y);
+        assert!(!spyc.opening, "another tab's image");
+    });
+}
