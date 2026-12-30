@@ -30,8 +30,8 @@
 
 use super::early::{Early, Landed, Needs, try_again_in};
 use super::held_paste::{Job, Knew};
+use super::held_queue::{HeldQueue, Text};
 use super::{Pane, input, preview_bytes};
-use std::collections::VecDeque;
 use std::time::Instant;
 
 /// The most a tab that is starting holds: far more than anyone types ahead, and
@@ -45,10 +45,10 @@ pub(super) enum Held {
     Bytes(Vec<u8>),
     /// A paste's text, marked by the program's mode as it goes, and who it was
     /// pasted at, if known.
-    Paste(String, Option<Job>),
+    Paste(Text, Option<Job>),
     /// The same of a text that would run by itself: it goes once the marks are
     /// on.
-    Lines(String, Option<Job>),
+    Lines(Text, Option<Job>),
     /// A confirmed file-pipe's payload.
     Pipe(Vec<u8>),
 }
@@ -58,7 +58,7 @@ pub(super) enum Held {
 /// ([`Pane::take_held_input`], [`Pane::carry_held_input`]).
 #[derive(Default)]
 pub struct HeldInput {
-    pub(super) held: VecDeque<Held>,
+    pub(super) held: HeldQueue,
     pub(super) knew: Knew,
     /// The wait of what was typed as the tab started, if some of it is left.
     early: Option<(Instant, Early)>,
@@ -71,7 +71,7 @@ pub struct HeldInput {
 
 impl Held {
     /// How much was typed, a key as one byte.
-    const fn len(&self) -> usize {
+    pub(super) fn len(&self) -> usize {
         match self {
             Self::Key(_) => 1,
             Self::Bytes(bytes) | Self::Pipe(bytes) => bytes.len(),
@@ -82,8 +82,8 @@ impl Held {
 
 impl HeldInput {
     /// How much was typed, a key as one byte.
-    pub(crate) fn bytes(&self) -> usize {
-        self.held.iter().map(Held::len).sum()
+    pub(crate) const fn bytes(&self) -> usize {
+        self.held.bytes()
     }
 }
 
@@ -194,9 +194,9 @@ impl Pane {
         let replayed = self.host.replay_ended();
         let at = self.pasted_at();
         if replayed && self.would_run(text) {
-            return self.hold(Held::Lines(text.to_owned(), at));
+            return self.hold(Held::Lines(text.into(), at));
         }
-        let held = Held::Paste(text.to_owned(), at);
+        let held = Held::Paste(text.into(), at);
         if self.holding(&held) || !replayed {
             return self.hold(held);
         }
@@ -314,7 +314,7 @@ impl Pane {
     pub fn carry_held_input(&mut self, earlier: HeldInput) {
         self.know(earlier.knew);
         let later = std::mem::replace(&mut self.held_input.held, earlier.held);
-        self.held_input.held.extend(later);
+        self.held_input.held.append(later);
         self.held_input.refused |= earlier.refused;
         self.held_input.stopped = earlier.stopped.or(self.held_input.stopped);
         self.early = earlier.early.or(self.early);
@@ -352,6 +352,27 @@ impl Pane {
         }
     }
 
+    /// When what is held for the program's terminal goes at the latest.
+    #[cfg(test)]
+    pub(crate) fn long_wait_ends(&self) -> Option<Instant> {
+        let (landed, early) = self.early?;
+        let needs = Needs::default().and_raw(true);
+        early.at_most(needs).map(|most| landed + most)
+    }
+
+    /// This tab landed `by` earlier than it did.
+    #[cfg(test)]
+    pub(crate) fn landed_earlier(&mut self, by: std::time::Duration) {
+        if let Some((landed, _)) = &mut self.early {
+            *landed = landed.checked_sub(by).expect("a time before");
+        }
+    }
+
+    /// Whether what is held was typed before the program ran.
+    pub(super) const fn holds_early(&self) -> bool {
+        self.early.is_some()
+    }
+
     /// Whether what is held waits for the tab's `/resume`.
     pub(super) fn resuming(&self) -> bool {
         self.early.is_some_and(|(_, early)| early.resuming)
@@ -383,7 +404,7 @@ impl Pane {
     }
 
     /// How much this pane holds.
-    pub(crate) fn held_bytes(&self) -> usize {
+    pub(crate) const fn held_bytes(&self) -> usize {
         self.held_input.bytes()
     }
 
@@ -405,7 +426,8 @@ impl Pane {
         }
         if self.early_waits(next) {
             let (landed, early) = self.early?;
-            return early.at_most(Needs::of(next)).map(|most| landed + most);
+            let looked = early.looks_again(self.needs(next), landed.elapsed());
+            return looked.map(|after| landed + after);
         }
         let stuck = self.stuck.map_or_default(|since| since.elapsed());
         Some(Instant::now() + try_again_in(stuck))
@@ -498,8 +520,12 @@ impl Pane {
     /// has ended.
     fn early_waits(&self, held: &Held) -> bool {
         self.early.is_some_and(|(landed, early)| {
-            self.is_closed() || early.waits(self.modes.get(), Needs::of(held), landed.elapsed())
+            self.is_closed() || early.waits(self.modes.get(), self.needs(held), landed.elapsed())
         })
+    }
+
+    fn needs(&self, held: &Held) -> Needs {
+        Needs::of(held).and_raw(self.line.cuts_early())
     }
 
     /// Whether a paste is held that the replay, not yet read, says how to send.
@@ -538,6 +564,7 @@ impl Pane {
                 return;
             };
             let earlier = self.pastes.own_lines();
+            self.say_if_cuts_early(&next);
             match self.send_held(&next) {
                 Err(e) if queue_full(&e) => {
                     self.stuck.get_or_insert_with(Instant::now);
@@ -550,6 +577,7 @@ impl Pane {
                     if self.early.is_some() {
                         self.pastes.sent_lines_ahead(prompts_for(&next), earlier);
                     }
+                    self.look_at_the_next_line();
                 }
             }
         }
