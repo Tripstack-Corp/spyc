@@ -92,7 +92,7 @@ mod checks {
             "a key's ask which folder a program is in: running out reads nothing and says so, and the key can be pressed again",
         ),
         (
-            "src/pane/jar/remote.rs",
+            "src/pane/jar/remote/end.rs",
             "END_GRACE",
             "a program's time to end before it is killed, as a local tab's restart gives",
         ),
