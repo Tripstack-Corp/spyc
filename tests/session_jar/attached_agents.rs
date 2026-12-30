@@ -34,8 +34,7 @@ fn an_agents_tools_and_hooks_work_with_no_terminal_attached() {
     ];
     std::fs::write(&asks, calls.map(|call| format!("{call}\n")).concat()).unwrap();
     own_jar::fifo(dirs.root.path(), "open");
-    let spyc = env!("CARGO_BIN_EXE_spyc").replace('\'', r"'\''");
-    let spyc = format!("'{spyc}'");
+    let spyc = env!("CARGO_BIN_EXE_spyc");
     let script = format!(
         "{spyc} --report-status blocked < /dev/null; echo $?. > {hooked}; \
          cat {asks} {open} | {spyc} --mcp > {answers}\n",
