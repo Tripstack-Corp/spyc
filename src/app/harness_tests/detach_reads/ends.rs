@@ -375,3 +375,19 @@ fn key_repeats_are_asked_for_while_a_held_key_could_stop_the_wait() {
         assert!(!app.key_releases_wanted(), "asked for with nothing held");
     });
 }
+
+/// The program had no press of the `^c` that stopped the wait, so it has no
+/// release of it either.
+#[test]
+fn the_release_of_the_key_that_stopped_the_wait_is_spycs() {
+    with_an_unread_paste(|app, _, _| {
+        focus_pane(app, true);
+        detaches(app, now());
+        assert!(app.input_held_for_handover(Some(&ctrl('c'))));
+        let mut release = ctrl('c');
+        release.kind = KeyEventKind::Release;
+        goes_on(app, Some(release));
+        let sent = app.handle_key_release(release);
+        assert!(sent.is_empty(), "the program is sent {sent:?}");
+    });
+}
