@@ -359,22 +359,30 @@ fn talk(agent: &mut impl Agent, dice: &mut Dice) -> Vec<Asked> {
             _ => agent.hear(Duration::from_micros(dice.roll(1_000))),
         }
     }
-    // More calls, until every spyc that goes has: the last answers all. Then
-    // a wait that patience bounds.
-    for n in 100..112 {
-        if waits(&agent.lines(), &asked) {
-            asked.push(ask(n, dice));
+    // More calls, until every spyc that goes has: the last answers all. After
+    // the first few, one now and then: a spyc that answers nothing goes only
+    // once it has read enough, and those said as the proxy followed may all
+    // have been lost with the one before.
+    let mut patience = crate::patience::Patience::new("every request's answer");
+    for look in 0.. {
+        agent.hear(PACE);
+        let read = agent.lines();
+        if !waits(&read, &asked) {
+            break;
+        }
+        patience.tick(|| {
+            let lost = (asked.iter()).filter(|a| answers(&read, &a.id).is_empty());
+            let lost: Vec<_> = lost.map(|a| (&a.id, a.cancelled)).collect();
+            format!("no answer to {lost:?} (id, cancelled)")
+        });
+        if look < 12 || look % 100 == 0 {
+            asked.push(ask(100 + look, dice));
             agent.say(&asked[asked.len() - 1].text);
             let fill = json!({"jsonrpc": "2.0", "method": "notifications/progress",
                               "params": {"pad": "p".repeat(LONG as usize)}});
             agent.say(&fill.to_string());
-            agent.hear(PACE);
         }
     }
-    crate::patience::until("every request's answer", Duration::ZERO, || {
-        agent.hear(PACE);
-        !waits(&agent.lines(), &asked)
-    });
     asked
 }
 
