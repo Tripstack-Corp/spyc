@@ -10,7 +10,7 @@
 
 use super::apart::{self, Apart};
 use super::flushed::{Arrived, ToDisk};
-use super::moved::Closes;
+use super::moved::{Closes, NotKept};
 use super::named::Named as _;
 use super::one_name::{Empty, Listed, Skipped, Why, is_new_form};
 use super::replaces::May;
@@ -55,6 +55,8 @@ pub struct Copies {
     pub(super) skipped: Vec<Skipped>,
     /// The sources a move left whole, for what was skipped in them.
     pub(super) kept: Vec<PathBuf>,
+    /// What it couldn't give the copies it made.
+    pub(super) not_kept: NotKept,
     /// The folders that a move is to close at its end.
     pub(super) closes: Vec<Closes>,
     /// What a move copied whole, whose source is still to go.
@@ -83,6 +85,7 @@ impl Copies {
             left_out: Vec::new(),
             skipped: Vec::new(),
             kept: Vec::new(),
+            not_kept: NotKept::default(),
             closes: Vec::new(),
             arrived: Vec::new(),
             may: None,

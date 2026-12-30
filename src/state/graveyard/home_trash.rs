@@ -17,7 +17,8 @@ use std::path::{Path, PathBuf};
 use rustix::fs::statfs;
 
 /// The folder the home trash is in, or, before there is a trash, the nearest one above
-/// it that is there, for the entry whose tarball is `stored`.
+/// it that is there, for the entry whose tarball is `stored`. What a killed spyc's purge
+/// left in one of those goes.
 pub(super) fn beside(stored: &File) -> io::Result<PathBuf> {
     let trash = crate::fs::trash::home_trash()?;
     let there = trash.ancestors().find_map(|at| at.canonicalize().ok());
@@ -38,6 +39,8 @@ pub(super) fn beside(stored: &File) -> io::Result<PathBuf> {
             )));
         }
     }
+    // A killed one was further up if there was no trash yet, nor the folders for one.
+    crate::fs::ops::take_what_purges_left(&trash);
     Ok(beside.to_path_buf())
 }
 

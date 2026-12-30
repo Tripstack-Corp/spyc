@@ -534,7 +534,6 @@ lists them all.
 **Pipes, sockets and devices.** A named pipe is made anew, and spyc never reads it. A socket
 or a device can't be copied: `not copied: 'run/app.sock' (a socket)`. The same goes for a
 pipe on a disk that holds none, such as exFAT.
-
 ### What a move does
 
 On the same disk, `M` is a rename. It replaces a file of the same name there even if that is
@@ -558,6 +557,10 @@ before it removes any here, so that it waits for the disk once and not for each.
   far as the other disk can hold them and you may set them. On macOS, a folder's ACL entries
   and flags aren't kept. A folder that was there already keeps what it has, also when you
   make a failed `M` again.
+- **A group or attributes that couldn't be kept** don't stop the move. spyc says so once at
+  its end, with the first file and how many more there are:
+  `moved 3 item(s) to /media/usb; not kept: the group of src/a.txt and 11 more`. `c` says it
+  too, for a file it replaced whose group you may not give.
 - **What was left out stays here,** and so does all of the folder it is in:
   `all of src is kept`. The rest of that folder is on the other disk too.
 - **An exFAT disk,** as many USB sticks are, may refuse to remove a file with an accent in
@@ -588,6 +591,9 @@ restore of a file into the same directory removes it, except:
   next copy there and no spyc is running, you can delete it.
 - one that another spyc is still copying into
 - one you copy a file out of
+
+On Linux, moving an entry of the [graveyard](#graveyard--soft-delete-recovery) to the system
+trash also removes those in your home folder and the others that the trash is in.
 
 One that can't be removed doesn't stop the copy. `:events` names it, and the next copy there
 tries again.
@@ -630,6 +636,10 @@ When spyc starts and the graveyard is over 500 MB, the oldest entries go to the 
 trash until it is under that. spyc says how many. They are uncompressed there, so you can
 look through them in Finder or your file manager.
 
+An entry leaves the graveyard only once what the trash has is written to its disk, so a
+power cut doesn't lose it. If the disk can't write it, the entry stays and spyc says why. The
+trash may have it too then.
+
 On macOS, spyc asks Finder to move them. If Finder refuses, as when your terminal has no
 permission to control it, spyc moves them itself. Finder may then have no "Put Back" for
 them. If neither works, the entry stays in the graveyard and spyc shows Finder's reason.
@@ -653,14 +663,21 @@ Extended attributes, ACLs and macOS resource forks don't, and the file belongs t
 restores it. A link comes back as a link. A folder that has the graveyard itself in it, such
 as `~/.local`, is not removed.
 
-A restore brings all of a file or a folder back, or none of it. One that fails, as on a
-full disk, or is cut short, as when the terminal closes, leaves nothing, and the entry stays
-in the graveyard. spyc unpacks it in a hidden `.spyc-copy-` folder, as with
-[`c`](#file-operations). When spyc ends it waits a second at most for that folder to go, so
-a large one may stay until the next restore, `c` or `p` there.
+Where nothing of its name is, a restore brings all of a file or a folder back, or none of it.
+One that fails, as on a full disk, or is cut short, as when the terminal closes, leaves
+nothing, and the entry stays in the graveyard. spyc unpacks it in a hidden `.spyc-copy-`
+folder, as with [`c`](#file-operations). When spyc ends it waits a second at most for that
+folder to go, so a large one may stay until the next restore, `c` or `p` there.
 
 If a folder of the same name is there, it takes what it hasn't got. But if a file is in
-both, nothing is restored.
+both, nothing is restored, unless the two are the same: bytes, permissions and time. Then the
+one that is there stays.
+
+Into such a folder the parts go one by one. One that can't go in takes the others out again.
+But if spyc ends in the middle, those that are in stay. The entry is still in the graveyard,
+so the next `:undo` brings the rest. If you changed one of them meanwhile, that is a file in
+both: spyc names it, and `p` restores the entry somewhere else. A quit asks first while an
+`:undo` runs.
 
 ## Marks
 

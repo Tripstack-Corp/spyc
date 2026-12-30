@@ -376,6 +376,11 @@ impl Copies {
         std::mem::take(&mut self.kept)
     }
 
+    /// What it couldn't give the copies it made.
+    pub fn take_not_kept(&mut self) -> super::NotKept {
+        std::mem::take(&mut self.not_kept)
+    }
+
     /// The folders of its own that it couldn't remove, and why.
     pub fn take_stays(&mut self) -> Vec<(PathBuf, io::Error)> {
         self.apart.take_stays()

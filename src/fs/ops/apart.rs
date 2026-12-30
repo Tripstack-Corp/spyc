@@ -529,6 +529,18 @@ fn take_what_was_left(folder: &Path, spared: &HashSet<(u64, u64)>) {
     }
 }
 
+/// Remove what killed purges left in the folders that the system trash `trash` is in: a
+/// purge unpacks in the nearest that is there, which before the first one may be the home
+/// (#2749). One that takes nothing from this user has none of them.
+#[cfg(any(not(target_os = "macos"), test))]
+pub fn take_what_purges_left(trash: &Path) {
+    for folder in trash.ancestors().skip(1) {
+        if rustix::fs::access(folder, rustix::fs::Access::WRITE_OK).is_ok() {
+            take_what_was_left(folder, &HashSet::new());
+        }
+    }
+}
+
 /// Whether `name` is where macOS keeps a file's attributes on a disk with none.
 pub(super) fn is_beside_a_file(name: &OsStr) -> bool {
     name.as_bytes().starts_with(b"._")
