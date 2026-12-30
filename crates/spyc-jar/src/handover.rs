@@ -680,6 +680,25 @@ mod tests {
         h.state.owner = None;
         assert!(decode(&encode(&h)).is_ok());
     }
+
+    /// A log cut inside an event, its snapshots older than its base, crosses an
+    /// upgrade as it is.
+    #[test]
+    fn a_log_that_starts_inside_an_event_round_trips() {
+        let mut h = decode(&sample_blob()).expect("the sample decodes");
+        h.cfg.ring_cap = 64;
+        h.state.log.cap = 64;
+        let read = h.state.acked;
+        h.state.log.make_room(49, read);
+        assert_eq!(h.state.log.base, read, "premise: cut inside `world`");
+        assert!(h.state.snapshots.iter().all(|s| s.offset < read));
+        h.state.log.push(Event::Out(125, vec![b'x'; 49]));
+        assert_eq!(h.state.log.base, read, "nothing unread went");
+        let blob = encode(&h);
+        let back = decode(&blob).expect("it decodes");
+        assert_eq!(back.state.log, h.state.log);
+        assert_eq!(encode(&back), blob);
+    }
 }
 
 /// `SPYC_JAR_SEED_DIR=fuzz/seeds/jar_handover cargo test -p spyc-jar --lib

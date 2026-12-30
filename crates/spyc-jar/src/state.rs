@@ -120,6 +120,36 @@ impl Log {
         self.trim(0);
     }
 
+    /// Drop the oldest output before `read`, which the owner has, until `n`
+    /// bytes more fit: whole events, then, of the event that `read` is inside,
+    /// the part before it.
+    // SPYC-TRAP(jar-drops-only-the-read-part): [`Self::trim`] drops whole
+    // events, so where output joined an event after the owner acknowledged it,
+    // its unread end would go with its read start.
+    pub(crate) fn make_room(&mut self, n: usize, read: u64) {
+        while self.held + n > self.cap {
+            match self.events.front_mut() {
+                Some((_, Event::Out(o, b))) if *o + b.len() as u64 > read => {
+                    let had = usize::try_from(read.saturating_sub(*o)).unwrap_or(0);
+                    if had > 0 {
+                        b.drain(..had);
+                        *o = read;
+                        self.held -= had;
+                        self.base = read;
+                    }
+                    return;
+                }
+                Some((_, Event::Resized(o, ..))) if *o >= read => return,
+                None => return,
+                Some(_) => {}
+            }
+            if let Some((_, Event::Out(o, b))) = self.events.pop_front() {
+                self.held -= b.len();
+                self.base = o + b.len() as u64;
+            }
+        }
+    }
+
     /// Drop events wholly below `keep_from`, then the oldest until the log
     /// fits its cap.
     pub(crate) fn trim(&mut self, keep_from: u64) {
@@ -428,5 +458,173 @@ mod tests {
             cost(&log),
             log.held
         );
+    }
+
+    /// Output pushed as a jar that waits pushes it, acknowledged at any byte,
+    /// against a plain copy of all of it: every byte and every resize from the
+    /// acknowledged one on is still there for the next owner, in its place, the
+    /// log is within its cap, starts no later than one that drops whole events
+    /// alone, and moves at most one event's bytes for each acknowledgement.
+    #[test]
+    fn a_log_that_waits_keeps_every_unread_byte() {
+        const CAP: usize = 40 << 10;
+        const READ: usize = crate::jar::PTY_READ;
+        let empty = || Log {
+            events: VecDeque::new(),
+            next_seq: 0,
+            head: 0,
+            base: 0,
+            held: 0,
+            cap: CAP,
+        };
+        // Any numbers do, the same each run.
+        let mut seed = 1510_u64;
+        let mut any = move |below: usize| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            usize::try_from(seed >> 33).unwrap() % below
+        };
+        let mut cut_inside = 0;
+        for _ in 0..60 {
+            let (mut log, mut whole_events) = (empty(), empty());
+            let (mut all, mut sizes) = (Vec::<u8>::new(), Vec::<u64>::new());
+            let (mut acked, mut moved, mut acks) = (0_u64, 0, 0);
+            let most = [1, 200, READ][any(3)];
+            for _ in 0..1500 {
+                let unread = usize::try_from(log.head - acked).unwrap();
+                match any(20) {
+                    0 => {
+                        acked += any(unread + 1) as u64;
+                        acks += 1;
+                    }
+                    1 => {
+                        sizes.push(log.head);
+                        for log in [&mut log, &mut whole_events] {
+                            log.push(Event::Resized(log.head, 24, 80));
+                        }
+                    }
+                    // The program waits (`pump_pty`).
+                    _ if unread + READ > CAP => {}
+                    _ => {
+                        let n = 1 + any(most);
+                        let bytes: Vec<u8> = (0..n).map(|_| any(256) as u8).collect();
+                        all.extend(&bytes);
+                        let inside = !log.events.iter().any(|(_, e)| e.offset() == acked);
+                        log.make_room(n, acked);
+                        // Cut there: an event starts at the acknowledged byte
+                        // that none did.
+                        if let Some((_, Event::Out(o, b))) = log.events.front()
+                            && inside
+                            && *o == acked
+                        {
+                            moved += b.len();
+                            cut_inside += 1;
+                        }
+                        for log in [&mut log, &mut whole_events] {
+                            log.push(Event::Out(log.head, bytes.clone()));
+                        }
+                    }
+                }
+                assert!(log.held <= CAP, "{} held", log.held);
+                assert!(log.base <= acked, "{} past {acked}", log.base);
+                assert!(log.base <= whole_events.base);
+                assert!(moved <= acks * READ, "{moved} moved for {acks} acks");
+                let mut at = log.base;
+                let mut kept = Vec::new();
+                for (_, e) in &log.events {
+                    assert_eq!(e.offset(), at, "the events tile the log");
+                    match e {
+                        Event::Out(o, b) => {
+                            let o = usize::try_from(*o).unwrap();
+                            assert!(all[o..].starts_with(b), "its own bytes");
+                            at += b.len() as u64;
+                        }
+                        Event::Resized(o, ..) => kept.push(*o),
+                    }
+                }
+                assert_eq!((at, log.head), (log.head, all.len() as u64));
+                assert_eq!(log.held as u64, log.head - log.base);
+                let unseen = |of: &[u64]| -> Vec<u64> {
+                    of.iter().copied().filter(|o| *o >= acked).collect()
+                };
+                assert_eq!(unseen(&kept), unseen(&sizes), "each size still to lay out");
+            }
+        }
+        assert!(cut_inside > 100, "premise: {cut_inside} cuts in an event");
+    }
+
+    /// Room is made only of what was read, and of no more of it than is needed
+    /// but for the event its end is inside: from that byte on every byte stays,
+    /// and a resize at it.
+    #[test]
+    fn room_is_made_only_of_what_was_read() {
+        // Bytes wanted, the byte read to; the log's first byte and its events.
+        for (n, read, base, left) in [
+            (0, 18, 10, 3),
+            (1, 0, 10, 3),
+            (1, 10, 10, 3),
+            (1, 11, 11, 3),
+            (1, 13, 13, 3),
+            (1, 14, 14, 2),
+            (8, 14, 14, 2),
+            (1, 15, 14, 2),
+            (5, 15, 15, 1),
+            (8, 17, 17, 1),
+            (8, 18, 18, 0),
+            (8, u64::MAX, 18, 0),
+        ] {
+            let mut log = Log {
+                events: VecDeque::from([
+                    (3, Event::Out(10, b"abcd".to_vec())),
+                    (4, Event::Resized(14, 30, 90)),
+                    (5, Event::Out(14, b"efgh".to_vec())),
+                ]),
+                next_seq: 6,
+                head: 18,
+                base: 10,
+                held: 8,
+                cap: 8,
+            };
+            log.make_room(n, read);
+            let case = format!("room for {n}, read to {read}");
+            assert_eq!((log.base, log.events.len()), (base, left), "{case}");
+            let mut kept = Vec::<u8>::new();
+            for (_, e) in &log.events {
+                assert_eq!(e.offset(), base + kept.len() as u64, "{case}");
+                if let Event::Out(_, b) = e {
+                    kept.extend(b);
+                }
+            }
+            let from = usize::try_from(base - 10).unwrap();
+            assert_eq!(kept, b"abcdefgh"[from..], "{case}");
+            assert_eq!(log.held, kept.len(), "{case}");
+        }
+    }
+
+    /// A jar that waits fills its 4 MiB, by reads as a Linux terminal hands
+    /// them over, with the owner's place inside the first event: that event's end
+    /// is moved once, and nothing after it.
+    #[test]
+    fn filling_the_log_moves_the_bytes_of_one_event_once() {
+        const CAP: usize = 4 << 20;
+        const READ: usize = 4095;
+        let mut log = Log {
+            events: VecDeque::new(),
+            next_seq: 0,
+            head: 0,
+            base: 0,
+            held: 0,
+            cap: CAP,
+        };
+        log.push(Event::Out(0, vec![b'a'; JOINED]));
+        let read = JOINED as u64 - 1;
+        let mut bases = Vec::new();
+        while log.head - read + JOINED as u64 <= CAP as u64 {
+            log.make_room(READ, read);
+            log.push(Event::Out(log.head, vec![b'b'; READ]));
+            bases.push(log.base);
+        }
+        bases.dedup();
+        assert_eq!(bases, [0, read], "one cut");
+        assert_eq!(log.held as u64, log.head - read);
     }
 }
