@@ -225,12 +225,21 @@ fn left_alone(path: &std::path::Path) -> Option<String> {
 /// Put `path` in the graveyard and remove it, or what is said when either fails, or when it
 /// isn't what was `seen` there. That is asked again before the removal: a large folder is
 /// long on its way to the graveyard.
-fn bury(path: &std::path::Path, seen: Option<&AsSeen>) -> Result<(), String> {
+fn bury(path: &Path, seen: Option<&AsSeen>) -> Result<(), String> {
+    bury_by(path, seen, |path| Graveyard::write_entry(path).map(drop))
+}
+
+/// [`bury`], where `keep` puts it in the graveyard.
+fn bury_by(
+    path: &Path,
+    seen: Option<&AsSeen>,
+    keep: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> Result<(), String> {
     let another = || seen.and_then(|seen| seen.another_at(path));
     if let Some(why) = another() {
         return Err(format!("{}: {why} — NOT removed", path.display()));
     }
-    Graveyard::write_entry(path).map_err(|e| {
+    keep(path).map_err(|e| {
         let at = path.display();
         format!("{at}: graveyard archive failed: {e} — file NOT removed")
     })?;
@@ -606,6 +615,50 @@ mod tests {
         match run_graveyard_op(GraveyardOp::Archive { paths }) {
             GraveyardOutcome::Archived { archived, failures } => (archived, failures),
             other => panic!("{other:?}"),
+        }
+    }
+
+    /// Something else is at `at` now. The old one is kept, so that no disk gives its number
+    /// again.
+    #[cfg(unix)]
+    fn another_comes(at: &std::path::Path, folder: bool) {
+        std::fs::rename(at, at.with_extension("was")).unwrap();
+        if folder {
+            std::fs::create_dir(at).unwrap();
+        }
+        let file = if folder { at.join("in") } else { at.into() };
+        std::fs::write(file, "theirs").unwrap();
+    }
+
+    /// Before the graveyard has a copy, none is made. Once it has one, as a large folder is
+    /// long on its way there, what came meanwhile stays too, and the copy is named.
+    #[cfg(unix)]
+    #[test]
+    fn what_comes_to_the_path_on_the_way_to_the_graveyard_is_not_removed() {
+        use crate::fs::entry::AsSeen;
+        for (folder, while_kept) in [(true, true), (false, true), (true, false), (false, false)] {
+            let tmp = tempdir().unwrap();
+            let at = tmp.path().join("y");
+            std::fs::write(&at, "mine").unwrap();
+            let seen = AsSeen::now(&at);
+            let (said, kept) = crate::state::with_state_root(&tmp.path().join("state"), || {
+                if !while_kept {
+                    another_comes(&at, folder);
+                }
+                let done = super::bury_by(&at, seen.as_ref(), |path| {
+                    Graveyard::write_entry(path)?;
+                    if while_kept {
+                        another_comes(path, folder);
+                    }
+                    Ok(())
+                });
+                (done.unwrap_err(), Graveyard::load().entries.len())
+            });
+            let theirs = if folder { at.join("in") } else { at };
+            assert_eq!(std::fs::read_to_string(theirs).unwrap(), "theirs", "{said}");
+            assert_eq!(kept, usize::from(while_kept), "{said}");
+            assert_eq!(said.contains("a copy is in the graveyard"), while_kept);
+            assert!(said.contains("NOT removed"), "{said}");
         }
     }
 
