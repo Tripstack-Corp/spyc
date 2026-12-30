@@ -18,6 +18,8 @@ use crate::pane::engine_ghostty::GhosttyEngine;
 use crate::pane::tabs::{PaneTabs, TabEntry, TabInfo};
 use crate::term_out::{TermOut, handed_over};
 
+mod sent;
+
 /// What Kitty draws a cell of an image over.
 const KITTY_CELL: char = '\u{10EEEE}';
 /// What stands for a cell iTerm2 painted, in [`Spyc::paint`].
@@ -34,6 +36,8 @@ struct Spyc {
     size: (u16, u16),
     /// An image was asked for full-screen since the last frame.
     opening: bool,
+    /// What the terminal was sent (`sent::Spyc::sent`).
+    sent: String,
 }
 
 fn png(width: u32, height: u32) -> Vec<u8> {
@@ -121,6 +125,7 @@ fn size_terminal((cols, rows): (u16, u16)) {
 /// Run `body` over an app in a state root of its own, its mouse on.
 fn with_spyc(protocol: ProtocolType, size: (u16, u16), body: impl FnOnce(&mut Spyc)) {
     let _lock = crate::mouse_test_lock();
+    crate::terminal::held_images::another_terminal();
     let tmp = tempfile::tempdir().unwrap();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         crate::set_mouse_capture_for_test(true);
@@ -154,6 +159,7 @@ impl Spyc {
             seen: GhosttyEngine::new(size.1, size.0, 0),
             size,
             opening: false,
+            sent: String::new(),
         };
         spyc.open_tab(cwd, "claude");
         spyc.app.state.active_project_mut().focus = state::Focus::Pane;
@@ -346,7 +352,9 @@ impl Spyc {
         });
         let bytes = handed.concat();
         self.seen.process(&bytes);
-        String::from_utf8(bytes).unwrap()
+        let sent = String::from_utf8(bytes).unwrap();
+        self.sent.push_str(&sent);
+        sent
     }
 
     /// The terminal at another size, as its resize event leaves it.
@@ -655,8 +663,8 @@ fn the_preview_follows_a_resize_and_leaves_a_pane_too_small() {
     });
 }
 
-/// A clear drops the images a terminal holds, Ghostty's too: the frame after
-/// it sends the preview's again.
+/// A clear drops the image, but in the few terminals known to keep it
+/// (`sent`): the frame after it sends the preview's again.
 #[test]
 fn a_cleared_screen_gets_the_image_again() {
     if ran_on_its_own_terminal("a_cleared_screen_gets_the_image_again") {

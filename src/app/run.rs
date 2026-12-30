@@ -435,6 +435,7 @@ impl App {
             // round-trip hangs/errs over SSH and races the input reader.
             crate::force_full_repaint(terminal)?;
         }
+        self.send_preview_images(pending_clear, terminal.backend_mut())?;
         let draw_start = std::time::Instant::now();
         let frame_area = terminal
             .draw(|frame| {

@@ -585,6 +585,9 @@ On a terminal that can't show images it is drawn in blocks of colour, which is e
 one screenshot from another but not to read it. With no colours (`NO_COLOR`) it shows only in
 iTerm2 and in terminals with Sixel images.
 
+If the box is there with no image in it, say after you attach to tmux from another terminal,
+press `^L` in the file list. spyc then sends the image again.
+
 These copies are only in memory, unless you save one or open it with `o`. They end with spyc:
 after `:upgrade`, an image can still be in the agent's message with no preview. They go when you
 press `Enter` in the tab, even an `Enter` that doesn't send the message, such as one that

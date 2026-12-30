@@ -36,6 +36,7 @@ pub fn leave(said: &str, typed: bool) {
     }
     // CAN: a sequence cut short takes nothing of what follows.
     let mut last = String::from(if caught_up { "" } else { "\x18" });
+    last.push_str(&super::held_images::delete_all());
     last.push_str(&super::terminal_restore_seq());
     last.push_str(said);
     last.push_str("\r\n");

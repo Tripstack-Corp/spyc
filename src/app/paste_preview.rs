@@ -6,13 +6,13 @@
 //!
 //! - **Built** once for each image and size, on the image worker
 //!   ([`App::kick_paste_preview`]). What it makes is the *cells* the image
-//!   takes, not a `Protocol`: `ratatui-image` gives Kitty's image out with the
-//!   first draw only, and a terminal cleared since (Ghostty drops every image
-//!   on `ESC[2J`) would then show nothing. The cells always hold it, and
-//!   ratatui's diff sends them when they differ from the last frame's: once,
-//!   and again after a clear.
+//!   takes, not a `Protocol`: ratatui's diff sends them when they differ from
+//!   the last frame's, once and again after a clear. iTerm2 and Sixel have the
+//!   whole image in the first cell. Kitty's are placeholders that name the image
+//!   by its id, and its data is kept apart.
 //! - **Settled** before each frame ([`App::settle_paste_preview`]): the box's
-//!   place, or none while something covers the pane.
+//!   place, or none while something covers the pane. Kitty's data goes then, if
+//!   the terminal hasn't got it ([`App::send_preview_images`]).
 //! - **Drawn** by `render/overlays.rs`, a copy of cells.
 //!
 //! An image taken out of the message takes its preview along where the agent's
@@ -72,10 +72,38 @@ impl PreviewKey {
     }
 }
 
-/// What the worker made for a key; no cells for an image it can't show.
+/// What the worker made for a key; nothing for an image it can't show.
 pub struct BuiltPreview {
     key: PreviewKey,
-    cells: Option<Buffer>,
+    image: Option<BuiltImage>,
+}
+
+struct BuiltImage {
+    cells: Buffer,
+    /// What the cells name, in Kitty's protocol.
+    kept: Option<KeptImage>,
+}
+
+/// An image that the terminal keeps by its id once it has the data.
+#[derive(Debug, PartialEq, Eq)]
+struct KeptImage {
+    id: u32,
+    /// The escapes that hand it over.
+    data: String,
+}
+
+impl KeptImage {
+    /// The image whose data is in `first`, the text of its first cell as
+    /// `ratatui-image` draws it at first, and no more in `again`, as it draws it
+    /// from then on.
+    fn between(first: &str, again: &str) -> Option<Self> {
+        let data = first.strip_suffix(again)?;
+        let (_, id) = data.split_once(",i=")?;
+        Some(Self {
+            id: id.split(',').next()?.parse().ok()?,
+            data: data.to_owned(),
+        })
+    }
 }
 
 /// The preview as the next frame has it.
@@ -120,11 +148,21 @@ impl PastePreviews {
 
     /// The image's cells for what is shown.
     pub fn cells(&self, shown: &ShownPreview) -> Option<&Buffer> {
+        self.image(shown).map(|image| &image.cells)
+    }
+
+    fn image(&self, shown: &ShownPreview) -> Option<&BuiltImage> {
         self.built
             .get(&shown.key.tab_id)
             .filter(|built| built.key == shown.key)?
-            .cells
+            .image
             .as_ref()
+    }
+
+    /// Whether a tab's preview is of the image the terminal keeps as `id`.
+    fn wants(&self, id: u32) -> bool {
+        let mut kept = (self.built.values()).filter_map(|b| b.image.as_ref()?.kept.as_ref());
+        kept.any(|image| image.id == id)
     }
 }
 
@@ -157,7 +195,7 @@ fn place(pane: Rect, free: u16, image: Size) -> Option<Rect> {
 }
 
 /// `encoded` as the cells it takes in `room`. On the image worker.
-fn build(encoded: &[u8], picker: &Picker, room: Size) -> Option<Buffer> {
+fn build(encoded: &[u8], picker: &Picker, room: Size) -> Option<BuiltImage> {
     let (image, _) = crate::fs::picture::decode(encoded).ok()?;
     let font = picker.font_size();
     let wide = u32::from(room.width) * u32::from(font.width);
@@ -172,9 +210,28 @@ fn build(encoded: &[u8], picker: &Picker, room: Size) -> Option<Buffer> {
     let protocol = image_ops::raster_to_protocol(image, picker, room.width, room.height).ok()?;
     let size = protocol.size();
     let area = Rect::new(0, 0, size.width, size.height);
-    let mut cells = Buffer::empty(area);
-    ratatui::widgets::Widget::render(ratatui_image::Image::new(&protocol), area, &mut cells);
-    (!area.is_empty()).then_some(cells)
+    if area.is_empty() {
+        return None;
+    }
+    let draw = || {
+        let mut cells = Buffer::empty(area);
+        ratatui::widgets::Widget::render(ratatui_image::Image::new(&protocol), area, &mut cells);
+        cells
+    };
+    let first = draw();
+    if picker.protocol_type() == ProtocolType::Kitty {
+        let again = draw();
+        if let Some(kept) = KeptImage::between(first[(0, 0)].symbol(), again[(0, 0)].symbol()) {
+            return Some(BuiltImage {
+                cells: again,
+                kept: Some(kept),
+            });
+        }
+    }
+    Some(BuiltImage {
+        cells: first,
+        kept: None,
+    })
 }
 
 impl App {
@@ -322,14 +379,14 @@ impl App {
         let (room, failed) = (key.room, key.clone());
         self.spawn_image_work_or(
             move |picker| {
-                let cells = picker.and_then(|picker| build(&encoded, &picker, room));
-                image_ops::ImageOutcome::Previewed(BuiltPreview { key, cells })
+                let image = picker.and_then(|picker| build(&encoded, &picker, room));
+                image_ops::ImageOutcome::Previewed(BuiltPreview { key, image })
             },
             // The image can still be opened from `^a g`, which says why not.
             move |_why| {
                 image_ops::ImageOutcome::Previewed(BuiltPreview {
                     key: failed,
-                    cells: None,
+                    image: None,
                 })
             },
         );
@@ -356,6 +413,31 @@ impl App {
         sends && (previews.shown.as_ref()).is_some_and(|s| s.key.is_one_escape())
     }
 
+    /// Have the terminal delete the images that no preview is of any more, and
+    /// hand it the shown one's data unless it has it. For a frame about to be
+    /// drawn, after its clear if it is `cleared` first: the data goes ahead of
+    /// the cells that name it.
+    pub(super) fn send_preview_images(
+        &self,
+        cleared: bool,
+        out: &mut impl std::io::Write,
+    ) -> std::io::Result<()> {
+        use crate::terminal::held_images;
+        if cleared {
+            held_images::screen_was_cleared();
+        }
+        let previews = &self.view.paste_previews;
+        out.write_all(held_images::delete_unless(|id| previews.wants(id)).as_bytes())?;
+        let shown = previews.shown().and_then(|shown| previews.image(shown));
+        if let Some(image) = shown.and_then(|image| image.kept.as_ref())
+            && !held_images::has(image.id)
+        {
+            out.write_all(image.data.as_bytes())?;
+            held_images::sent(image.id);
+        }
+        Ok(())
+    }
+
     fn preview_to_show(&self) -> Option<ShownPreview> {
         if self.active_unsent_images().is_empty() || self.something_covers_the_pane() {
             return None;
@@ -363,9 +445,13 @@ impl App {
         let layout = self.preview_layout()?;
         let key = self.paste_preview_wanted(&layout)?;
         let built = self.view.paste_previews.built.get(&key.tab_id)?;
-        let image = built.cells.as_ref().filter(|_| built.key == key)?.area;
+        let image = built.image.as_ref().filter(|_| built.key == key)?;
         let pane = layout.pane?;
-        let rect = place(pane, self.rows_above_the_prompt(pane)?, image.as_size())?;
+        let rect = place(
+            pane,
+            self.rows_above_the_prompt(pane)?,
+            image.cells.area.as_size(),
+        )?;
         let of = self.previewed_images().count();
         let covered = rect.intersects(layout.prompt) || self.activity_hud_covers(rect);
         (!covered).then_some(ShownPreview { key, rect, of })
@@ -474,10 +560,35 @@ mod tests {
             image::DynamicImage::new_rgb8(w, h)
                 .write_to(&mut png, image::ImageFormat::Png)
                 .unwrap();
-            let built = build(png.get_ref(), &picker, room).expect("cells");
-            assert_eq!((built.area.width, built.area.height), cells, "{w}x{h}");
+            let area = build(png.get_ref(), &picker, room)
+                .expect("cells")
+                .cells
+                .area;
+            assert_eq!((area.width, area.height), cells, "{w}x{h}");
         }
         assert!(build(b"no image", &picker, room).is_none());
+    }
+
+    /// The data is all that `ratatui-image` puts in front of the first
+    /// placeholder, and the cells name the image by the id in it.
+    #[test]
+    fn kittys_data_is_apart_from_its_cells() {
+        let mut picker = Picker::halfblocks();
+        picker.set_protocol_type(ProtocolType::Kitty);
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(800, 400)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        let built = build(png.get_ref(), &picker, Size::new(14, 5)).expect("an image");
+        let kept = built.kept.expect("its data apart");
+        assert!(kept.data.contains(&format!("i={},a=T,U=1,", kept.id)));
+        assert!(kept.data.ends_with("\x1b\\"), "whole escapes");
+        assert!(!kept.data.contains('\u{10EEEE}'));
+        let mut cells = built.cells.content().iter();
+        assert!(cells.all(|cell| cell.symbol().starts_with('\u{10EEEE}')));
+        let [_, r, g, b] = kept.id.to_be_bytes();
+        assert_eq!(built.cells[(0, 0)].fg, ratatui::style::Color::Rgb(r, g, b));
+        assert_eq!(KeptImage::between("x", "x"), None);
     }
 
     #[test]
