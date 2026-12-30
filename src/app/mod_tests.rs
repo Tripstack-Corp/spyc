@@ -1011,6 +1011,7 @@ mod guard_tests {
             "proc",
             "run",
             "tasks",
+            "view_state",
             "watch",
             "wiring",
         ];
