@@ -662,6 +662,9 @@ in the graveyard. spyc unpacks it in a hidden `.spyc-copy-` folder, as with
 [`c`](#file-operations). When spyc ends it waits a second at most for that folder to go, so
 a large one may stay until the next restore, `c` or `p` there.
 
+The keys work while `p`, `P` or `:undo` restores, and the entry's row stays until it is
+back. `:q` and the first `^d` ask first, as they do while a removal runs.
+
 If a folder of the same name is there, it takes what it hasn't got. But if a file is in
 both, nothing is restored.
 

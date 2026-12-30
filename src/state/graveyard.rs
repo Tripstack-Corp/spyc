@@ -39,7 +39,7 @@
 #[cfg(not(target_os = "macos"))]
 mod home_trash;
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -297,6 +297,23 @@ impl Graveyard {
         crate::fs::ops::unpack_new(tarball, &entry.filename, dest_dir)
     }
 
+    /// [`Self::restore`], and the entry leaves the graveyard. One that another restore or
+    /// a purge has is left to it.
+    pub fn take_back(entry: &Entry, dest_dir: &Path) -> std::io::Result<()> {
+        let _on_its_way = OnItsWay::begin_as(entry, Way::Back).map_err(|way| {
+            std::io::Error::other(match way {
+                Way::Back => "it is being restored already",
+                Way::ToTrash => "it is on its way to the system trash",
+            })
+        })?;
+        if Self::stored(entry).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+            return Err(std::io::Error::other("it has left the graveyard already"));
+        }
+        Self::restore(entry, dest_dir)?;
+        Self::delete_entry(entry);
+        Ok(())
+    }
+
     /// `entry`'s compressed tarball, open to read.
     fn stored(entry: &Entry) -> std::io::Result<std::fs::File> {
         let dir = graveyard_dir()
@@ -327,8 +344,10 @@ impl Graveyard {
     /// entry stays put so the user can retry. One that is on its way
     /// is not sent beside itself.
     pub fn cascade_entry_to_trash(entry: &Entry) -> std::io::Result<Purge> {
-        let Some(_on_its_way) = OnItsWay::begin(entry) else {
-            return Ok(Purge::Underway);
+        let _on_its_way = match OnItsWay::begin_as(entry, Way::ToTrash) {
+            Ok(on_its_way) => on_its_way,
+            Err(Way::ToTrash) => return Ok(Purge::Underway),
+            Err(Way::Back) => return Ok(Purge::Restoring),
         };
         if Self::stored(entry).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
             return Ok(Purge::Gone);
@@ -420,28 +439,46 @@ pub enum Purge {
     Moved,
     /// Another purge in this spyc has it, and hasn't ended.
     Underway,
+    /// A restore in this spyc has it, and hasn't ended.
+    Restoring,
     /// It had left the graveyard.
     Gone,
 }
 
-/// The tarballs whose purge goes on in this spyc: `dd`, `Z` and the trim at the start
-/// each have a thread of their own, and one may wait on Finder for long.
-static ON_THEIR_WAY: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+/// Where an entry goes from the graveyard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Way {
+    ToTrash,
+    Back,
+}
+
+/// The tarballs whose purge or restore goes on in this spyc: `dd`, `Z`, `p`, `:undo` and
+/// the trim at the start each have a thread of their own, and one may wait on Finder for
+/// long.
+static ON_THEIR_WAY: Mutex<BTreeMap<PathBuf, Way>> = Mutex::new(BTreeMap::new());
 
 /// An entry's place in [`ON_THEIR_WAY`], until this drops.
 struct OnItsWay(PathBuf);
 
 impl OnItsWay {
-    /// None when another has it.
-    fn begin(entry: &Entry) -> Option<Self> {
+    /// The way another takes it, when one has it.
+    fn begin_as(entry: &Entry, way: Way) -> Result<Self, Way> {
         let tarball = graveyard_dir()
             .unwrap_or_default()
             .join(format!("{}.tar.zst", entry.id));
+        let mut on_their_way = on_their_way();
         // None is made when refused: its drop would take the other's place.
-        if !on_their_way().insert(tarball.clone()) {
-            return None;
+        if let Some(way) = on_their_way.get(&tarball) {
+            return Err(*way);
         }
-        Some(Self(tarball))
+        on_their_way.insert(tarball.clone(), way);
+        Ok(Self(tarball))
+    }
+
+    /// To the system trash; none when another has it.
+    #[cfg(test)]
+    fn begin(entry: &Entry) -> Option<Self> {
+        Self::begin_as(entry, Way::ToTrash).ok()
     }
 }
 
@@ -463,7 +500,7 @@ impl Drop for OnItsWay {
     }
 }
 
-fn on_their_way() -> MutexGuard<'static, BTreeSet<PathBuf>> {
+fn on_their_way() -> MutexGuard<'static, BTreeMap<PathBuf, Way>> {
     ON_THEIR_WAY.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -1075,6 +1112,26 @@ mod tests {
             assert!(purge().is_err(), "one that failed may be tried again");
             Graveyard::delete_entry(&entry);
             assert_eq!(purge().unwrap(), Purge::Gone);
+        });
+    }
+
+    /// Else a purge would remove the archive a restore reads, or a restore bring back what
+    /// goes to the trash too.
+    #[test]
+    fn an_entry_goes_one_way_at_a_time() {
+        let root = fresh_root();
+        crate::state::with_state_root(root.path(), || {
+            plant_undeletable_entries(1, 10);
+            let entry = Graveyard::load().entries.remove(0);
+            let back = || Graveyard::take_back(&entry, root.path()).unwrap_err();
+            let restore = OnItsWay::begin_as(&entry, Way::Back).unwrap();
+            let purge = Graveyard::cascade_entry_to_trash(&entry);
+            assert_eq!(purge.unwrap(), Purge::Restoring);
+            assert_eq!(back().to_string(), "it is being restored already");
+            drop(restore);
+            let _purge = OnItsWay::begin(&entry).unwrap();
+            assert_eq!(back().to_string(), "it is on its way to the system trash");
+            assert_eq!(Graveyard::load().entries.len(), 1);
         });
     }
 
