@@ -191,6 +191,12 @@ impl SnapshotSink {
         self.0.replay_note.clone()
     }
 
+    /// How much the jar's log keeps, as far as this knows; 0 for not at all.
+    #[cfg(test)]
+    pub fn log_keeps(&self) -> u64 {
+        self.0.copies.ring.load(Ordering::Acquire)
+    }
+
     /// Whether the pane has parsed up to the jar's head at take-back.
     pub fn replay_ended(&self) -> bool {
         self.0.gate.has_ended()
