@@ -1040,20 +1040,20 @@ fn pick(world: &World, d: &Spyc, number: u8, jars: &[PathBuf]) -> String {
     let before = world.starts().len();
     let asked = d.text().len();
     spyc_r_picks(world, d, number);
-    let mut said = String::new();
+    let said = || {
+        let text = d.text();
+        let since = text.get(asked..).unwrap_or_default();
+        squeezed(&since[..since.rfind(FRAME_END).unwrap_or(0)])
+    };
     eventually(
         "D's pick says that it restored the session",
-        || {
-            let text = d.text();
-            let since = text.get(asked..).unwrap_or_default();
-            said = squeezed(&since[..since.rfind(FRAME_END).unwrap_or(0)]);
-            said.contains("sessionrestored")
-        },
+        || said().contains("sessionrestored"),
         || d.tail(),
     );
     leaves_ended(world, d, jars.len());
     assert_eq!(world.starts().len(), before, "D's pick started a tab again");
-    said
+    // Read once the tabs have come back, for a caller that asks what isn't said.
+    said()
 }
 
 /// #2380 with #2225: a plain spyc (A) runs its session, with `two` projects
