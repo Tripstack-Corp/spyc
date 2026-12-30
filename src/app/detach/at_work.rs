@@ -139,7 +139,7 @@ impl App {
 
     /// Whether a key held down may stop what a wait is at, or has: its repeats
     /// are then to be told from a key pressed for the program.
-    pub(in crate::app) fn a_held_key_may_stop_it(&self) -> bool {
+    pub(in crate::app) const fn a_held_key_may_stop_it(&self) -> bool {
         let stopped_by = self.runtime.handover_state.at_work.stopped_by;
         self.awaits_reads() || self.a_wait_began_it() || stopped_by.is_some()
     }
