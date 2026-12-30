@@ -1012,3 +1012,23 @@ fn iterm2s_image_comes_back_after_a_program_had_the_screen() {
         });
     }
 }
+
+/// A session in its own jar goes from a terminal to tmux, which takes an image
+/// only in its passthrough: one made for the last terminal shows nothing there.
+#[test]
+fn a_terminal_attached_later_gets_the_image_its_own_way() {
+    if ran_on_its_own_terminal("a_terminal_attached_later_gets_the_image_its_own_way") {
+        return;
+    }
+    with_spyc(ProtocolType::Kitty, WIDE, |spyc| {
+        spyc.paste(png(800, 400));
+        assert!(spyc.preview().is_some(), "{}", spyc.screen());
+        let tmux = "TERM=tmux-256color\nTMUX=/tmp/tmux-1/default,1,0\n";
+        crate::terminal::named::attached(Some(crate::terminal::Named::from_text(tmux)));
+        spyc.app.runtime.attach.seen += 1;
+        spyc.app.view.needs_full_repaint = true;
+        let sent = spyc.frame();
+        assert!(spyc.preview().is_some(), "{}", spyc.screen());
+        assert!(sent.contains("\x1bPtmux;"), "{sent:?}");
+    });
+}

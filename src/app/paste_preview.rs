@@ -59,6 +59,9 @@ pub struct PreviewKey {
     protocol: ProtocolType,
     /// The terminal's cell in pixels.
     cell: (u16, u16),
+    /// Which of the terminals attached to spyc's own jar it is for: one in tmux
+    /// takes the same image in its passthrough.
+    attach: u64,
 }
 
 impl PreviewKey {
@@ -270,6 +273,7 @@ impl App {
             room: room_in(layout.pane?)?,
             protocol,
             cell: (font.width, font.height),
+            attach: self.runtime.attach.seen,
         })
     }
 
@@ -477,6 +481,7 @@ mod tests {
             room: Size::new(14, 5),
             protocol,
             cell: (10, 20),
+            attach: 0,
         };
         assert!(key(ProtocolType::Iterm2).is_one_escape());
         assert!(key(ProtocolType::Sixel).is_one_escape());
