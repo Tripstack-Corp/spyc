@@ -13,10 +13,10 @@
 use std::time::{Duration, Instant};
 
 use super::super::App;
-use crate::pane::jar::WRITE_STALL;
+use crate::pane::jar::{JarProcess, WRITE_STALL};
 use crate::pane::pty_host::PtyHost;
 use crate::pane::tabs::TabEntry;
-use crate::pane::unread::{LOOK_EVERY, Looks, unread};
+use crate::pane::unread::{LOOK_EVERY, Look, Looks, unread};
 
 /// How long a program may read nothing, all of its input sent, before spyc
 /// goes without it. Its terminal's count, or its jar's thread that fills it
@@ -61,6 +61,86 @@ pub(in crate::app) fn never_went(tab: &str, bytes: usize) -> String {
     format!("{bytes} typed into {tab} may not have reached its program; again goes on without")
 }
 
+/// A wait for every program to have read what was sent it, a look at a time.
+/// Each stall has its limit: a jar's in taking input a write's, and a
+/// program's in reading it [`READ_WAIT`].
+#[derive(Clone)]
+pub(super) struct Reads {
+    sent_by: Instant,
+    at_most: Instant,
+    /// When it is given up unless something is seen to be read or sent.
+    read_by: Instant,
+    /// What the last look found of each program with some unread.
+    before: Vec<Look>,
+    /// The looks at each jar's, whichever still has a tab.
+    looks: Vec<(Option<JarProcess>, Looks)>,
+}
+
+/// What one look of [`Reads`] finds.
+pub(super) enum Reading {
+    /// Every program has read its input.
+    All,
+    /// Some haven't, the `first` of them by name.
+    Some { first: String },
+    /// The wait is over, with these not having read all of theirs.
+    GivenUp(Vec<String>),
+}
+
+impl Reads {
+    pub(super) fn new(start: Instant) -> Self {
+        Self {
+            sent_by: start + WRITE_STALL,
+            at_most: start + WRITE_STALL * 2,
+            read_by: start + READ_WAIT,
+            before: Vec::new(),
+            looks: Vec::new(),
+        }
+    }
+
+    /// Look once at `hosts`, [`LOOK_EVERY`] or more after the last look.
+    pub(super) fn look<'a>(
+        &mut self,
+        hosts: impl Iterator<Item = (String, &'a PtyHost)>,
+        now: Instant,
+    ) -> Reading {
+        let mut earlier = std::mem::take(&mut self.looks);
+        let (mut left, mut unread, mut sends) = (Vec::new(), Vec::new(), false);
+        for (what, host) in hosts {
+            let writing = host.input_writing();
+            if !writing && !host.input_outran_terminal() {
+                continue;
+            }
+            let jar = host.jar_facts().process;
+            let at = earlier.iter().position(|(of, _)| *of == jar);
+            let mut looks = at.map_or_else(Looks::default, |at| earlier.swap_remove(at).1);
+            if writing {
+                (looks, sends) = (Looks::default(), true);
+                left.push(what);
+            } else {
+                let look = host.input_look();
+                if !looks.settled(look) {
+                    unread.push(look);
+                    left.push(what);
+                }
+            }
+            self.looks.push((jar, looks));
+        }
+        if left.is_empty() {
+            return Reading::All;
+        }
+        if (sends && now < self.sent_by) || unread != self.before {
+            self.read_by = (now + READ_WAIT).min(self.at_most);
+        }
+        self.before = unread;
+        if now >= self.read_by {
+            return Reading::GivenUp(left);
+        }
+        Reading::Some {
+            first: left.swap_remove(0),
+        }
+    }
+}
+
 impl App {
     /// The programs in jars that haven't read all their input, in words: a tab
     /// on another host included whose link has kept some from it, and one spyc
@@ -99,49 +179,27 @@ impl App {
     }
 
     /// Before the jars are let go: wait until every program has read what was
-    /// sent it, saying so on the terminal. Each stall has its limit: a jar's
-    /// in taking input a write's, and a program's in reading it
-    /// [`READ_WAIT`]. What a program hadn't read by then is said on `say`.
+    /// sent it, saying so on the terminal, for as long as [`Reads`] gives them.
+    /// What a program hadn't read by then is said on `say`.
     pub(in crate::app) fn wait_for_reads(&self, say: &mut dyn std::io::Write) {
         let start = Instant::now();
-        let (sent_by, at_most) = (start + WRITE_STALL, start + WRITE_STALL * 2);
-        let mut read_by = start + READ_WAIT;
-        let mut waits: Vec<(String, &PtyHost, Looks)> = (self.jar_hosts())
-            .map(|(what, host)| (what, host, Looks::default()))
-            .collect();
-        let (mut before, mut said) = (Vec::new(), false);
+        let mut reads = Reads::new(start);
+        let mut said = false;
         loop {
-            let (mut unread, mut sends) = (Vec::new(), false);
-            waits.retain_mut(|(_, host, looks)| {
-                if host.input_writing() {
-                    (*looks, sends) = (Looks::default(), true);
-                    return true;
+            let first = match reads.look(self.jar_hosts(), Instant::now()) {
+                Reading::All => return,
+                Reading::GivenUp(left) => {
+                    for what in left {
+                        let _ = writeln!(
+                            say,
+                            "spyc: {what} hadn't read all its input, and may have lost the rest"
+                        );
+                    }
+                    return;
                 }
-                if !host.input_outran_terminal() {
-                    return false;
-                }
-                let look = host.input_look();
-                unread.push(look);
-                !looks.settled(look)
-            });
-            let Some((first, ..)) = waits.first() else {
-                return;
+                Reading::Some { first } => first,
             };
-            let now = Instant::now();
-            if (sends && now < sent_by) || unread != before {
-                read_by = (now + READ_WAIT).min(at_most);
-            }
-            before = unread;
-            if now >= read_by {
-                for (what, ..) in waits {
-                    let _ = writeln!(
-                        say,
-                        "spyc: {what} hadn't read all its input, and may have lost the rest"
-                    );
-                }
-                return;
-            }
-            if !said && now >= start + SAID_AFTER {
+            if !said && start.elapsed() >= SAID_AFTER {
                 said = true;
                 let _ = writeln!(say, "spyc: waiting for {first} to read its input…");
             }

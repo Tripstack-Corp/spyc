@@ -93,7 +93,7 @@ impl Look {
 
 /// The looks in a row that found a program's terminal empty and its jar's
 /// feeder asleep, not having run since the look before.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Looks {
     quiet: u32,
     last: Option<Feeder>,
