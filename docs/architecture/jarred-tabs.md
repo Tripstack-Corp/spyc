@@ -367,7 +367,11 @@ decides what a build does by its version (`src/version_guard.rs`).
   has the socket of the jar asked first, as a restored tab's does. A restore
   whose jar has gone by the time its start looks goes by the program its save
   names only where that jar was the process the save names
-  (`held::held_by_its_saves_jar`, #2553): a jar runs one program in its life. A
+  (`held::held_by_its_saves_jar`, #2553): a jar runs one program in its life. That
+  takes two looks, at the jar's lock and at the process, so a jar that goes
+  between them is looked for once more (`held::looked`), never taken for
+  another's. Guarded by
+  `a_tab_restored_as_its_jar_goes_between_two_looks_starts_again`. A
   jar at the same socket that is another process may have run a later program,
   so then nothing starts and the tab can't be restarted. A restore's
   start that waits for its jar, its program ended, is never replaced (#2680): a

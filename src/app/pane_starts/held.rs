@@ -457,19 +457,26 @@ pub(super) fn left_detached(
 }
 
 /// The jar `look` finds holding `record`'s tab, and whether it is the one its
-/// save names ([`held_by_its_saves_jar`]).
+/// save names ([`held_by_its_saves_jar`]). Two looks at a jar that ends as they
+/// are taken: one the save names that ran before the first and has gone by the
+/// second is the one the first found, never a stranger's, so it looks again.
 pub(super) fn looked<'a>(
     record: Record,
     own: &Path,
     look: impl Fn() -> Option<&'a Path>,
 ) -> (Option<&'a Path>, bool) {
     let its_saves = || held_by_its_saves_jar(record, own);
+    let ran = its_saves();
     let held = look();
     #[cfg(test)]
     if let Some(run) = BETWEEN_LOOKS.take() {
         run();
     }
-    (held, its_saves())
+    let still = its_saves();
+    if ran && !still {
+        return (look(), its_saves());
+    }
+    (held, still)
 }
 
 #[cfg(test)]
