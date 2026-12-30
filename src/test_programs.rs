@@ -794,6 +794,7 @@ pub fn catalog(dir: &Path) -> Vec<Program> {
         term("notes_each_size_in", notes_each_size_in(&file)),
         term("draws_only_at_a_new_size", draws_only_at_a_new_size(dir)),
         term("counts_to", counts_to(3000)),
+        term("waits_for_go_in", waits_for_go_in(dir)),
         term("shows_the_date", shows_the_date()),
         term("counts_flat_out", counts_flat_out()),
         term("counts_and_echoes", counts_and_echoes()),
