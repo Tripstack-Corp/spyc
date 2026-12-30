@@ -19,23 +19,30 @@ impl App {
     /// Show `view`, from the pager's history, in the shared slot, `said` in its
     /// title.
     pub(in crate::app) fn show_closed(&mut self, view: PagerView, said: String) {
-        let mut view = self.read_again(view);
+        let mut view = self.read_again(view, None);
         view.flash = Some(said);
         self.view.project_mut().pager = Some(view);
         self.view.needs_full_repaint = true;
     }
 
-    /// `row`, its text on its way if it was let go of.
-    fn read_again(&mut self, row: PagerView) -> PagerView {
+    /// `row`, its text on its way if it was let go of, markdown laid out for
+    /// `wrap_width`.
+    pub(in crate::app) fn read_again(
+        &mut self,
+        mut row: PagerView,
+        wrap_width: Option<u16>,
+    ) -> PagerView {
         let (Some(let_go), Some(path)) = (row.let_go, &row.source_path) else {
             return row;
         };
         if row.loading.is_some() {
             return row;
         }
-        let mut view = self.view_loading(path, None, let_go.other_side, true);
+        let mut view = self.view_loading(path, wrap_width, let_go.other_side, true);
         view.look_like(&row);
         view.let_go = row.let_go;
+        view.kept = row.kept.take();
+        view.no_history = row.no_history;
         view.position_key.clone_from(&row.position_key);
         view.file = row.file;
         view.open_at_place(let_go.place);
@@ -45,7 +52,7 @@ impl App {
 }
 
 /// The file at `path` as it is now, to be read again.
-pub(super) fn look_again(path: &Path) -> Result<Option<Stamp>, String> {
+pub(in crate::app) fn look_again(path: &Path) -> Result<Option<Stamp>, String> {
     let read = crate::state::private::member_path(path).map_err(|e| format!("{e:#}"))?;
     #[cfg(test)]
     crate::fs::read_watch::on_read(&read);

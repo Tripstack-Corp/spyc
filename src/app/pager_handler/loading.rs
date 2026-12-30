@@ -644,6 +644,7 @@ fn take_in(view: &mut PagerView, piece: Piece) -> bool {
             view.loading = None;
         }
     }
+    view.take_up_what_was_kept();
     true
 }
 

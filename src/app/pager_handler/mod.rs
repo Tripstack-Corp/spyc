@@ -64,6 +64,7 @@ mod table;
 
 pub(super) use arriving::{FileAsked, FileSeek, FoundFile, Tell, waits_for};
 pub(super) use beside::Beside;
+pub(super) use closed::look_again;
 pub(super) use file_view::{
     FarLook, build_far_view, build_pager_view, build_pager_view_on, side_to_read_again,
 };

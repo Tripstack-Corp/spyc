@@ -427,7 +427,7 @@ impl App {
                 self.say_navigated(side);
                 Vec::new()
             }
-            After::Restored(saved) => {
+            After::Restored(saved) | After::Reopened(saved) => {
                 self.b_restored(side, &saved, row.as_deref());
                 Vec::new()
             }
