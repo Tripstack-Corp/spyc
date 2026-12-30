@@ -59,6 +59,14 @@ impl AppState {
         refusal(self.asked_dir(), what)
     }
 
+    /// How many columns, in every open project, show a folder on `host`.
+    pub fn columns_on(&self, host: &str) -> usize {
+        self.open_projects()
+            .flat_map(|p| std::iter::once(&p.left).chain(&p.right))
+            .filter(|c| far_path::split(&c.listing.dir).is_some_and(|(on, _)| on == host))
+            .count()
+    }
+
     /// Put `side` in the folder of another host that was read, as going to one
     /// here does: its picks, filter, git and cursor are the last folder's.
     pub(super) fn install_far(&mut self, side: Side, listing: Listing) {

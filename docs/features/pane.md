@@ -1184,12 +1184,12 @@ you added it in spyc. It doesn't change your `.spycrc.toml`, and a host with a t
 project stays in view.
 
 **When you disconnect a host**, its tabs stay and their programs run on. spyc asks first,
-and says how many tabs that cuts off. Each then says that you disconnected the host, and its
-label says `[disconnected]`. Nothing connects the host again until you do, with `c`,
-`:remote connect`, `^a R` on one of its tabs or a new tab there. Then each tab has its
-program back. If you close such a tab meanwhile, spyc can't end its program and says so.
-A disconnect lasts as long as this spyc: after `:upgrade`, or `spyc -r`, the tabs connect
-to their hosts again.
+and says how many tabs that cuts off, and whether a [file list](#folders-on-a-host) of the
+host stays open too. Each tab then says that you disconnected the host, and its label says
+`[disconnected]`. Nothing connects the host again until you do, with `c`, `:remote connect`,
+`^a R` on one of its tabs or a new tab there. Then each tab has its program back.
+If you close such a tab meanwhile, spyc can't end its program and says so. A disconnect lasts as
+long as this spyc: after `:upgrade`, or `spyc -r`, the tabs connect to their hosts again.
 
 **`Enter` on a connected host lists the programs spyc started there**, each with who has it.
 `q` goes back to the hosts. spyc asks each connected host once when you open the list. A
@@ -1484,7 +1484,8 @@ always means that one. A relative path (`:cd buildbox:src`) starts from your hom
   [session](projects.md) keeps, the folder of a tab an agent opens, and the second column's.
   A session that you leave on a host opens again in that folder, and connects nothing.
 - **When you disconnect the host**, the column keeps the list it has. Its folders open again once
-  you connect the host, or `:cd` there by its name.
+  you connect the host, or `:cd` there by its name. If spyc asks before it disconnects, it names
+  the file lists that stay open.
 - **An agent's tools** don't read the host. `get_spyc_context` says which folder you look at, and
   a search needs a `root` of its own.
 
