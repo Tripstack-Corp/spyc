@@ -730,6 +730,9 @@ offers it with the [jars that no spyc owns](#jars-that-no-spyc-owns).
   before you were back, the tab shows how, such as `[exited 0]`, and `^a R` starts it. One
   that caught the signal and then exited, often with `[exited 143]`, counts as ended by
   itself. After `spyc attach`, only `^a R` starts one that has ended.
+- **An agent that a line only leads to, such as `sh -c 'cd api && claude'`, counts as an
+  agent.** A script of your own that starts one is a command, unless you name its `agent`
+  in [`[[pane.tab]]`](../../CONFIGURATION.md#startup-tabs--pane-tabs).
 - What you type or paste while spyc takes a tab back reaches the program once the tab is
   back. `^d` and `:upgrade` ask first, since it would be lost. If the program you pasted
   lines at has ended by then, [the lines wait](#paste-lines-into-a-shell) for its shell.

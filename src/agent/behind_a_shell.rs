@@ -556,8 +556,56 @@ pub fn only_starts_an_agent(command: &str) -> bool {
     starts_an_agent_alone(command, 0)
 }
 
+/// Words that start the program after them and do nothing else.
+const ONLY_START_THE_REST: &[&str] = &["command", "env", "exec"];
+/// Commands that change only the shell that runs them.
+const CHANGE_THE_SHELL: &[&str] = &["cd", "export"];
+
 fn starts_an_agent_alone(script: &str, depth: u8) -> bool {
-    false
+    if depth == DEEPEST || script.contains('`') || script.contains("$(") {
+        return false;
+    }
+    let pieces = shell_pieces(script);
+    let only_joined = pieces.iter().all(|(piece, span)| match piece {
+        Piece::Word => true,
+        Piece::Redirect => false,
+        Piece::Separator => matches!(script[span.clone()].trim(), "&&" | ";"),
+    });
+    let mut commands: Vec<Vec<String>> = pieces
+        .split(|(piece, _)| *piece == Piece::Separator)
+        .filter(|words| !words.is_empty())
+        .map(|words| {
+            words
+                .iter()
+                .map(|(_, w)| unquoted(&script[w.clone()]))
+                .collect()
+        })
+        .collect();
+    let Some(last) = commands.pop().filter(|_| only_joined) else {
+        return false;
+    };
+    let assigns = |word: &String| crate::shell::assignments::is_assignment(word);
+    let changes_the_shell = |words: &Vec<String>| {
+        CHANGE_THE_SHELL.contains(&words[0].as_str()) || words.iter().all(assigns)
+    };
+    let starts_the_rest = |w: &String| assigns(w) || ONLY_START_THE_REST.contains(&w.as_str());
+    let mut words = last.iter().skip_while(|w| starts_the_rest(w));
+    let program = words.next().map_or("", |word| last_part(word).0);
+    let starts_one = if SHELLS.contains(&program) {
+        // `-ilc SCRIPT`, and nothing after it.
+        let given: Vec<&str> = words.map(String::as_str).collect();
+        given.split_last().is_some_and(|(script, options)| {
+            let plain = |o: &&str| {
+                (o.strip_prefix('-')).is_some_and(|o| o.chars().all(|c| "cil".contains(c)))
+            };
+            options.last().is_some_and(|option| option.ends_with('c'))
+                && options.iter().all(plain)
+                && starts_an_agent_alone(script, depth + 1)
+        })
+    } else {
+        super::detect(program).kind() != crate::state::sessions::AgentKind::Other
+    };
+    starts_one && commands.iter().all(changes_the_shell)
 }
 
 #[cfg(test)]
