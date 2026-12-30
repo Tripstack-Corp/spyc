@@ -451,6 +451,12 @@ pub fn on_its_way(entry: &Entry) -> impl Drop + use<> {
     OnItsWay::begin(entry).expect("no other purge has it")
 }
 
+/// Hold up whatever would take an entry, until what this gives drops.
+#[cfg(test)]
+pub fn none_begins() -> impl Drop {
+    on_their_way()
+}
+
 impl Drop for OnItsWay {
     fn drop(&mut self) {
         on_their_way().remove(&self.0);

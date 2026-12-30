@@ -691,6 +691,7 @@ mod quick_select;
 mod remote_hosts;
 mod remote_tab;
 mod restart_resume;
+mod restore_keys;
 mod restore_prompts;
 mod row_clicks;
 mod saved_in_time;
