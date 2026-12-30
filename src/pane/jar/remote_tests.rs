@@ -29,6 +29,15 @@ fn a_dropped_links_words_lead_to_the_program_itself() {
     assert!(!said.contains("spyc -r"), "{said}");
 }
 
+/// A command that the host ended may do another time, as a lost connection may.
+#[test]
+fn a_command_the_host_ended_is_tried_again() {
+    let step = "looking";
+    let said = String::new();
+    assert!(back::passing(&Failure::Ended { step, said }));
+    assert!(!back::passing(&Failure::Other("no".into())));
+}
+
 impl FarTab {
     /// Where this spyc's connection reaches its jar.
     pub fn listens(&self) -> PathBuf {

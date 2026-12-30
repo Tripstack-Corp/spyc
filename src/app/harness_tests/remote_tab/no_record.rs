@@ -59,10 +59,7 @@ fn answers_by_its_name(scene: &Scene, other: &SshHost) {
                 args: client.args,
                 env: client.env,
                 control_dir: scene.dir.path().join("ctl"),
-                alive: Alive {
-                    interval_secs: 1,
-                    count: 2,
-                },
+                alive: Alive::default(),
                 compression: true,
             },
             alias: client.host.to_string(),
@@ -72,8 +69,23 @@ fn answers_by_its_name(scene: &Scene, other: &SshHost) {
     crate::remote::ssh::hosts().end(scene.name);
 }
 
+/// A scene whose jars never look whether their files are still there. A jar does so
+/// each minute, and makes them again: past that, "another" machine has the first's.
+fn whose_jars_dont_look(name: &'static str) -> Option<Scene> {
+    let never = "3600000";
+    let far_env = &[
+        ("SPYC_JAR_SOCKET_FIRST_CHECK_MS", never),
+        ("SPYC_JAR_SOCKET_CHECK_MS", never),
+    ];
+    let setup = Setup {
+        far_env,
+        ..Setup::default()
+    };
+    Scene::set_up(name, &setup)
+}
+
 /// What only the machine the tab ran on has goes from where another would
-/// look: the jar's socket and its lock.
+/// look: the jar's socket and its lock. For [`whose_jars_dont_look`].
 fn only_there(socket: &str) {
     for file in [socket.to_string(), format!("{socket}.lock")] {
         std::fs::rename(&file, format!("{file}.there")).expect("the jar's file");
@@ -113,10 +125,15 @@ fn left_alone(scene: &Scene, app: &mut App, why: &str) {
 
 /// Go round the loop until the tab, its link or its jar gone, says `why`.
 fn comes_to(app: &mut App, why: &str) {
-    eventually(&format!("the tab to say {why:?}"), || {
+    let mut patience = crate::patience::Patience::new(format!("the tab to say {why:?}"));
+    while !shown(app).contains(why) {
+        patience.tick(|| {
+            let starting = tabs(app).active().starting();
+            format!("starting: {starting}; it shows {:?}", shown(app))
+        });
         super::stall::turn(app);
-        shown(app).contains(why)
-    });
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 /// `^a R` as pressed: the question it asks.
@@ -151,7 +168,7 @@ fn starts_another_only_when_asked(scene: &Scene, app: &mut App, why: &str) {
 /// once the name reaches the first again.
 #[test]
 fn a_restore_on_another_machine_of_that_name_starts_nothing() {
-    let Some(scene) = Scene::new("rt-another") else {
+    let Some(scene) = whose_jars_dont_look("rt-another") else {
         return;
     };
     scene.run(|scene| {
@@ -200,7 +217,7 @@ fn a_restore_on_another_machine_of_that_name_starts_nothing() {
 /// user has said yes to the risk.
 #[test]
 fn a_take_back_on_another_machine_of_that_name_starts_nothing() {
-    let Some(scene) = Scene::new("rt-another-r") else {
+    let Some(scene) = whose_jars_dont_look("rt-another-r") else {
         return;
     };
     scene.run(|scene| {
@@ -246,7 +263,7 @@ fn elsewhere(scene: &Scene, machine: Option<&str>) {
 /// record, its pids being the first's, and says nothing of what they are.
 #[test]
 fn a_restore_on_a_machine_sharing_the_home_starts_nothing() {
-    let Some(scene) = Scene::new("rt-nodes") else {
+    let Some(scene) = whose_jars_dont_look("rt-nodes") else {
         return;
     };
     scene.run(|scene| {
@@ -273,7 +290,7 @@ fn a_restore_on_a_machine_sharing_the_home_starts_nothing() {
 /// boot, so its command is left ended as after any crash, and `^a R` runs it.
 #[test]
 fn a_restarted_hosts_command_is_left_ended() {
-    let Some(scene) = Scene::new("rt-reboot") else {
+    let Some(scene) = whose_jars_dont_look("rt-reboot") else {
         return;
     };
     scene.run(|scene| {
@@ -303,7 +320,7 @@ fn a_restarted_hosts_command_is_left_ended() {
 /// start was heard is enough to know the program ran.
 #[test]
 fn a_host_that_lost_its_record_starts_nothing() {
-    let Some(scene) = Scene::new("rt-wiped") else {
+    let Some(scene) = whose_jars_dont_look("rt-wiped") else {
         return;
     };
     scene.run(|scene| {
@@ -328,7 +345,7 @@ fn a_host_that_lost_its_record_starts_nothing() {
 /// copy: that was no word to end the first, which is taken back.
 #[test]
 fn a_yes_to_another_copy_takes_back_one_found_running() {
-    let Some(scene) = Scene::new("rt-found") else {
+    let Some(scene) = whose_jars_dont_look("rt-found") else {
         return;
     };
     scene.run(|scene| {
@@ -361,7 +378,7 @@ fn a_yes_to_another_copy_takes_back_one_found_running() {
 /// the first.
 #[test]
 fn an_unanswered_start_isnt_sent_again_to_another_machine() {
-    let Some(scene) = Scene::new("rt-unheard-b") else {
+    let Some(scene) = whose_jars_dont_look("rt-unheard-b") else {
         return;
     };
     scene.run(|scene| {

@@ -148,7 +148,10 @@ worker → landing → `Wake` template). The masters sit in a registry the loop 
 the workers share, one per host: a connect that finds the host's master still
 logging in, another project's say, waits for the answer of the connect that
 started it and shares it, never using a master before it answers. A stalled link
-is ended by ssh's own keepalive, not by a clock of spyc's.
+is ended by ssh's own keepalive, not by a clock of spyc's. A helper says nothing of its
+own when the master goes, so what a user reads is the master's last word since its login
+(`remote/lost.rs`). Where the master stands, only the command there was ended, and spyc
+says that instead.
 
 A master leads the one process group of its session, and spyc ends that group,
 so a jump host's `ssh` goes with it. The group's number is the master's pid, which
@@ -158,7 +161,9 @@ the terminal reaches it, spyc itself ends it in each of these:
 - a quit, a handover, a terminal seen to close and a panic, through the registry;
 - `SIGTERM` and `SIGHUP`, which a closed window or a logout sends: the handler
   that restores the terminal signals each group first, from a fixed table of
-  atomics, as it can take no lock.
+  atomics, as it can take no lock. A master's process also notes itself, in a page it
+  shares with spyc: the thread that starts one may be waiting for `malloc`'s lock, which
+  on musl the thread that the handler stopped can hold.
 
 A spyc ended by `SIGKILL` leaves its masters running. The next spyc to make a
 connection ends them (`remote/control.rs`): a control socket's name holds the pid of its

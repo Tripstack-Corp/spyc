@@ -18,11 +18,11 @@ use super::super::{ADOPT_WAIT, Signals, Watch};
 use super::{Failure, FarStart, FarTab, Jarred, Link, Lost, Pace, Reached, Ready, Why, ssh};
 
 /// Whether trying a host again may mend `failure`: a connection that couldn't
-/// be made, or went, or that the user ended.
+/// be made, or went, or that the user ended, or a command the host ended.
 pub(super) const fn passing(failure: &Failure) -> bool {
     matches!(
         failure,
-        Failure::CantConnect(_) | Failure::Lost { .. } | Failure::CutOff
+        Failure::CantConnect(_) | Failure::Lost { .. } | Failure::Ended { .. } | Failure::CutOff
     )
 }
 

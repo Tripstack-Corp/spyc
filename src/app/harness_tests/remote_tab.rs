@@ -80,8 +80,10 @@ struct Scene {
     ssh: SshHost,
     dir: TestDir,
     name: &'static str,
-    /// Seconds between the master's keepalives, two unanswered ending it.
+    /// Seconds between the master's keepalives, `unanswered` of them ending
+    /// it: spyc's own, so that a busy machine ends no connection.
     keepalive: u32,
+    unanswered: u32,
 }
 
 impl Scene {
@@ -117,12 +119,21 @@ impl Scene {
         names.push(name);
         drop(names);
         assert!(!another, "two tests name their host {name}");
+        let alive = Alive::default();
         Some(Self {
             ssh: SshHost::start_set_up(setup)?,
             dir: short_dir(),
             name,
-            keepalive: 1,
+            keepalive: alive.interval_secs,
+            unanswered: alive.count,
         })
+    }
+
+    /// Have the master give up a host that says nothing for about three seconds:
+    /// for a test that waits for that. A busy machine can bring it on too.
+    fn giving_up_soon(mut self) -> Self {
+        (self.keepalive, self.unanswered) = (1, 2);
+        self
     }
 
     /// Run `test` with this scene's state directory, then end the host's
@@ -149,7 +160,7 @@ impl Scene {
                 control_dir: self.dir.path().join("ctl"),
                 alive: Alive {
                     interval_secs: self.keepalive,
-                    count: 2,
+                    count: self.unanswered,
                 },
                 compression: true,
             },

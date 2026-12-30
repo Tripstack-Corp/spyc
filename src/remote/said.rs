@@ -4,7 +4,9 @@
 //! A host and every jump host on the way write there too (a banner), so nothing
 //! in it is taken for more than text but an address that parses as one.
 
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr};
+
+use super::ssh::OUTPUT_MAX;
 
 /// Has `ssh` say where it is connected to ([`connected_to`]), whatever the user's
 /// configuration has it say.
@@ -35,6 +37,21 @@ pub(super) fn parsed(text: &str) -> Option<IpAddr> {
     address.parse().ok().map(|at: IpAddr| at.to_canonical())
 }
 
+/// What an `ssh` that `said` this wrote of its connection after it had logged in: a
+/// host's banner is before that, and is never why a connection went. Nor is what it says
+/// of one channel or forward, while the connection goes on. Nothing where `said` is as
+/// much as is read, as its end may be missing.
+pub(super) fn after_login(said: &str) -> String {
+    if u64::try_from(said.len()).is_ok_and(|len| len >= OUTPUT_MAX) {
+        return String::new();
+    }
+    let note = said.rsplit_once(LOGGED_IN).map(|(_, note)| note);
+    let after = note.and_then(|note| note.split_once('\n'));
+    let lines = after.map_or("", |(_, after)| after).lines();
+    let of_one = |line: &&str| line.starts_with("channel ") || line.starts_with("connect_to ");
+    lines.filter(|l| !of_one(l)).collect::<Vec<_>>().join("\n")
+}
+
 /// How the other lines begin that `ssh` says only as [`WITH_ITS_ADDRESS`] has it:
 /// what the connection carried, and the host's keys it has kept
 /// (`UpdateHostKeys`), which come after the login and may name the address.
@@ -58,19 +75,31 @@ fn before_a_note(line: &str) -> &str {
 
 /// `line` with each address in it as `(address)`: a reason is flashed and kept in
 /// the event log, where no host's address goes.
-fn without_addresses(line: &str) -> String {
-    let words = line.split(' ').map(|word| {
-        // `me@ADDRESS:`, `[ADDRESS]:22`.
-        let at = word.rsplit(['@', '[', '(']).next().unwrap_or_default();
-        let at = at.split([']', ')']).next().unwrap_or_default();
-        let at = at.trim_end_matches([':', '.', ',', ';']);
-        if parsed(at).is_some() {
-            word.replacen(at, "(address)", 1)
-        } else {
-            word.to_string()
-        }
-    });
-    words.collect::<Vec<_>>().join(" ")
+pub(super) fn without_addresses(line: &str) -> String {
+    let part = |c: char| c.is_alphanumeric() || matches!(c, ':' | '.' | '%' | '-' | '_');
+    // `me@ADDRESS:`, `[ADDRESS]:22`, `ADDRESS:22,`.
+    let clean = |word: &str| {
+        let whole = [word, word.trim_end_matches([':', '.'])];
+        let at = whole.into_iter().find(|at| parsed(at).is_some());
+        let at = at.or_else(|| {
+            let (at, _) = word.split_once(':')?;
+            at.parse::<Ipv4Addr>().ok().map(|_| at)
+        });
+        at.map_or_else(
+            || word.to_string(),
+            |at| format!("(address){}", &word[at.len()..]),
+        )
+    };
+    let mut cleaned = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(start) = rest.find(part) {
+        let (between, from) = rest.split_at(start);
+        let (word, after) = from.split_at(from.find(|c| !part(c)).unwrap_or(from.len()));
+        cleaned.push_str(between);
+        cleaned.push_str(&clean(word));
+        rest = after;
+    }
+    cleaned + rest
 }
 
 /// The line of `said`, all an `ssh` said, that tells why it ended, without the
@@ -98,6 +127,7 @@ pub(super) fn why_ended(said: &str) -> String {
         l.contains("UNKNOWN port")
             || l.starts_with("kex_exchange_")
             || l == "stdio forwarding failed"
+            || l.starts_with("client_loop: send disconnect: ")
             || l.starts_with("Disconnected from ")
     };
     let mut last = None;
@@ -136,6 +166,40 @@ mod tests {
         assert_eq!(at(&real).as_deref(), Some("192.0.2.14"));
         assert_eq!(at(&format!("{forged}{}", note("via proxy"))), None);
         assert_eq!(at(""), None);
+    }
+
+    /// A connection that went after its login has no banner for its reason.
+    #[test]
+    fn a_banner_is_never_why_a_connection_went() {
+        let up = "Welcome\r\nAuthenticated to box ([192.0.2.14]:22) using \"publickey\".\r\n";
+        let why = |said: &str| why_ended(&after_login(said));
+        assert_eq!(why(up), "");
+        let reason = "Timeout, server box not responding.";
+        assert_eq!(why(&format!("{up}{reason}\r\n")), reason);
+        assert_eq!(why("Welcome\r\n"), "", "no login");
+        // Then ssh can't say goodbye either.
+        let reset = "Read from remote host 192.0.2.14: Connection reset by peer";
+        let goodbye = "client_loop: send disconnect: Broken pipe";
+        assert_eq!(
+            why(&format!("{up}{reset}\r\n{goodbye}\r\n")),
+            reset.replace("192.0.2.14", "(address)")
+        );
+    }
+
+    /// What a master says of one channel is no word on the connection, which went on
+    /// for days after it; nor is anything when its last words can't be had.
+    #[test]
+    fn a_word_on_a_channel_is_never_why_a_connection_went() {
+        let up = "Authenticated to box ([192.0.2.14]:22) using \"publickey\".\r\n";
+        let old = "channel 3: open failed: connect failed: open failed\r\n\
+                   connect_to /run/user/1/spyc/door: failed.\r\n";
+        let why = |said: &str| why_ended(&after_login(said));
+        assert_eq!(why(&format!("{up}{old}")), "");
+        let reason = "Timeout, server box not responding.";
+        assert_eq!(why(&format!("{up}{reason}\r\n{old}")), reason);
+        let most = usize::try_from(super::super::ssh::OUTPUT_MAX).unwrap();
+        let long = format!("{up}{}", "an old word\r\n".repeat(most / 13 + 1));
+        assert_eq!(why(&long[..most]), "", "its end wasn't read");
     }
 
     /// What `ssh` notes of the connection is never why it ended, so no address
@@ -190,6 +254,14 @@ mod tests {
             (
                 "Timeout, server fe80::1%en0 not responding.",
                 "Timeout, server (address) not responding.",
+            ),
+            (
+                "socat: connect(5, AF=2 192.0.2.14:22, 16): \"192.0.2.14\"\trefused",
+                "socat: connect(5, AF=2 (address):22, 16): \"(address)\"\trefused",
+            ),
+            (
+                "std::bad at ::1:, cafe::",
+                "std::bad at (address):, (address)",
             ),
             (
                 "box.example: OpenSSH_10.5 at 12:30:07, port 22: refused",

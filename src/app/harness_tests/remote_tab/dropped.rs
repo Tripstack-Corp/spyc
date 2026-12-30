@@ -7,7 +7,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 
 use spyc_jar::proto::{self, Msg, Role};
 
-use super::stall::{keeping, let_go, lines_in, turn};
+use super::stall::{keeping_in_the_loop, let_go, lines_in, turn};
 use super::*;
 
 /// What a gate does with the owner's hellos.
@@ -146,7 +146,7 @@ fn keys_typed_as_the_link_drops_are_said_or_sent_once() {
     scene.keepalive = 60;
     scene.run(|scene| {
         let mut app = scene.app();
-        let program = keeping(scene, &mut app);
+        let program = keeping_in_the_loop(scene, &mut app);
         // Nothing of what is typed now gets there.
         let link = scene.ssh.stall_link();
         // An Enter goes alone, so what follows waits behind it.
@@ -170,12 +170,12 @@ fn keys_typed_as_the_link_drops_are_said_or_sent_once() {
 /// moves again later.
 #[test]
 fn keys_typed_in_a_stall_that_ends_in_a_drop_are_said_or_sent_once() {
-    let Some(scene) = Scene::new("rt-stall-drop") else {
+    let Some(scene) = Scene::new("rt-stall-drop").map(Scene::giving_up_soon) else {
         return;
     };
     scene.run(|scene| {
         let mut app = scene.app();
-        let program = keeping(scene, &mut app);
+        let program = keeping_in_the_loop(scene, &mut app);
         let link = scene.ssh.stall_link();
         for key in [b"o", b"n", b"e", b"\r"] {
             type_into(&mut app, key);
@@ -206,7 +206,7 @@ fn a_link_that_drops_as_its_tab_is_taken_back_loses_no_key() {
     scene.keepalive = 60;
     scene.run(|scene| {
         let mut app = scene.app();
-        let program = keeping(scene, &mut app);
+        let program = keeping_in_the_loop(scene, &mut app);
         let link = scene.ssh.stall_link();
         let_go(&mut app);
         gate(&mut app, Hellos::OwnersHeld);
@@ -229,12 +229,12 @@ fn a_link_that_drops_as_its_tab_is_taken_back_loses_no_key() {
 /// `:detach project` asking about it, and goes once the tab is back.
 #[test]
 fn a_key_typed_into_a_tab_whose_host_is_away_is_kept() {
-    let Some(scene) = Scene::new("rt-drop-key") else {
+    let Some(scene) = Scene::new("rt-drop-key").map(Scene::giving_up_soon) else {
         return;
     };
     scene.run(|scene| {
         let mut app = scene.app();
-        let program = keeping(scene, &mut app);
+        let program = keeping_in_the_loop(scene, &mut app);
         eventually("the jar to have what was typed", || {
             !tabs(&mut app).active().host.input_writing()
         });
@@ -260,7 +260,7 @@ fn a_key_typed_into_a_tab_whose_host_is_away_is_kept() {
 /// meanwhile. It goes to the same program, once, after the tab is back.
 #[test]
 fn what_a_started_tab_holds_as_its_link_drops_goes_once_it_is_back() {
-    let Some(scene) = Scene::new("rt-drop-early") else {
+    let Some(scene) = Scene::new("rt-drop-early").map(Scene::giving_up_soon) else {
         return;
     };
     scene.run(|scene| {
@@ -304,7 +304,7 @@ fn a_take_back_whose_hello_was_cut_short_is_made_again() {
     scene.keepalive = 60;
     scene.run(|scene| {
         let mut app = scene.app();
-        let (pid, typed) = keeping(scene, &mut app);
+        let (pid, typed) = keeping_in_the_loop(scene, &mut app);
         let link = scene.ssh.stall_link();
         type_into(&mut app, b"on its way\r");
         let_go(&mut app);
@@ -312,11 +312,25 @@ fn a_take_back_whose_hello_was_cut_short_is_made_again() {
         type_into(&mut app, b"waiting\r");
         drop(link);
         let mut said = String::new();
-        eventually("the tab to be back with its program, or given up", || {
+        let what = "the tab to be back with its program, or given up";
+        let mut patience = crate::patience::Patience::new(what);
+        while !(lines_in(&typed).last().is_some_and(|l| l == "waiting") || said.contains("^a x")) {
+            patience.tick(|| {
+                let flash = app.flash_text().map(str::to_string);
+                let tab = tabs(&mut app).active();
+                format!(
+                    "connected: {}, starting: {}, holds input: {}; it shows {said:?}, spyc says \
+                     {flash:?}, the program had {:?}",
+                    tab.jarred(),
+                    tab.starting(),
+                    tab.holds_input(),
+                    lines_in(&typed)
+                )
+            });
             turn(&mut app);
             said = shown(&mut app);
-            lines_in(&typed).last().is_some_and(|l| l == "waiting") || said.contains("^a x")
-        });
+            std::thread::sleep(Duration::from_millis(20));
+        }
         assert_eq!(
             lines_in(&typed).last().map(String::as_str),
             Some("waiting"),

@@ -44,18 +44,48 @@ pub(super) fn turn(app: &mut App) {
     app.apply_pane_starts();
 }
 
-/// A tab whose program keeps what is typed: its pid, and where it keeps it.
+/// A tab whose program keeps what is typed: its pid, and where it keeps it. The loop
+/// goes round meanwhile, so a tab whose connection ends is taken back.
+pub(super) fn keeping_in_the_loop(scene: &Scene, app: &mut App) -> (i32, PathBuf) {
+    let typed = opens_a_keeper(scene, app);
+    let mut patience = crate::patience::Patience::new("the program to have what was typed");
+    while lines_in(&typed) != ["before"] {
+        turn(app);
+        patience.tick(|| {
+            let (flash, shows) = (app.flash_text().map(str::to_string), shown(app));
+            let tab = tabs(app).active();
+            format!(
+                "it has {:?}; connected {}, starting {}, {} bytes held, spyc says {flash:?}, the \
+                 tab {shows:?}",
+                lines_in(&typed),
+                tab.jarred() && !tab.is_closed(),
+                tab.starting(),
+                tab.held_bytes()
+            )
+        });
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    (scene.start(1), typed)
+}
+
+/// [`keeping_in_the_loop`], with the loop at rest until the program has it.
 pub(super) fn keeping(scene: &Scene, app: &mut App) -> (i32, PathBuf) {
+    let typed = opens_a_keeper(scene, app);
+    eventually("the program to have what was typed", || {
+        lines_in(&typed) == ["before"]
+    });
+    (scene.start(1), typed)
+}
+
+/// A tab whose program keeps what is typed, "before" typed into it: where it keeps it.
+fn opens_a_keeper(scene: &Scene, app: &mut App) -> PathBuf {
     let typed = scene.dir.path().join("typed");
     let noting = scene.noting();
     let program = noting.replace("exec cat", &format!("exec tee {}", typed.display()));
     app.dispatch_command(&format!("tab @{} {program}", scene.name));
     land(app);
     type_into(app, b"before\r");
-    eventually("the program to have what was typed", || {
-        lines_in(&typed) == ["before"]
-    });
-    (scene.start(1), typed)
+    typed
 }
 
 pub(super) fn lines_in(file: &std::path::Path) -> Vec<String> {
@@ -73,7 +103,7 @@ fn a_tab_whose_link_stood_still_is_taken_back() {
     scene.keepalive = 60;
     scene.run(|scene| {
         let mut app = scene.app();
-        let (pid, typed) = keeping(scene, &mut app);
+        let (pid, typed) = keeping_in_the_loop(scene, &mut app);
         let link = scene.ssh.stall_link();
         type_into(&mut app, b"on its way\r");
         let_go(&mut app);
@@ -139,7 +169,7 @@ fn a_program_taken_while_the_link_stood_still_is_left_to_its_owner() {
     scene.keepalive = 60;
     scene.run(|scene| {
         let mut app = scene.app();
-        let (pid, typed) = keeping(scene, &mut app);
+        let (pid, typed) = keeping_in_the_loop(scene, &mut app);
         let link = scene.ssh.stall_link();
         let socket = let_go(&mut app);
         let (_reads, other) = taken_by_a_terminal(&mut app, &socket);

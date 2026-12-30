@@ -207,7 +207,7 @@ const CONNECT_TIMEOUT_SECS: u32 = 30;
 /// How often a new master is looked at while it logs in.
 const MASTER_POLL: Duration = Duration::from_millis(50);
 /// The most of a command's output read back.
-const OUTPUT_MAX: u64 = 64 * 1024;
+pub(super) const OUTPUT_MAX: u64 = 64 * 1024;
 
 /// What a command run on the far side came to.
 #[derive(Debug)]
@@ -377,7 +377,12 @@ pub struct Master {
 impl Master {
     /// Start the master for `alias` at `control`, with the options `ssh`
     /// `knows`, not yet waited for.
-    fn spawn(ssh: &Ssh, alias: &str, control: PathBuf, knows: MayKnow) -> Result<Self, Failure> {
+    pub(super) fn spawn(
+        ssh: &Ssh,
+        alias: &str,
+        control: PathBuf,
+        knows: MayKnow,
+    ) -> Result<Self, Failure> {
         // ssh has no way to be given a `${` it won't read as a variable's.
         if control.to_string_lossy().contains("${") {
             return Err(Failure::Other(format!(
@@ -404,7 +409,8 @@ impl Master {
                 NoPlace::Ending => "spyc is ending".into(),
             })
         })?;
-        place.signals_as_before(&mut command);
+        place.starts(&mut command);
+        crate::pause::at("remote.master-starts");
         let child = crate::fork_lock::forking(|| command.spawn())
             .map_err(|e| Failure::CantConnect(format!("run {}: {e}", ssh.program.display())))?;
         crate::pause::at("remote.master-started");
@@ -563,7 +569,7 @@ impl Master {
     }
 
     /// All that the `ssh` of the master has said.
-    fn said(&self) -> String {
+    pub(super) fn said(&self) -> String {
         let text = crate::child_io::written(
             &mut self.said.lock().unwrap_or_else(PoisonError::into_inner),
             OUTPUT_MAX,
@@ -599,7 +605,7 @@ impl Master {
     ) -> Result<Ran, Failure> {
         self.link(ssh)
             .script_with(script, input, step)
-            .map_err(Unrun::into_failure)
+            .map_err(|unrun| self.with_its_reason(unrun.into_failure()))
     }
 }
 
@@ -702,7 +708,7 @@ impl Link {
         if ran.code == Some(255) || ran.code.is_none() {
             return Err(Unrun::Cut(Failure::Lost {
                 step,
-                said: last_line(&ran.err),
+                said: super::lost::words(status, &ran.err),
             }));
         }
         Ok(ran)

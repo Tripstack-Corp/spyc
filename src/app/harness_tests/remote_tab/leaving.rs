@@ -79,7 +79,7 @@ fn a_quit_in_a_new_tabs_login_goes_at_once() {
 /// tab's program, says for which host, and `^c` leaves that.
 #[test]
 fn a_handover_that_waits_for_a_closed_tab_is_left_by_ctrl_c() {
-    let Some(scene) = Scene::new("rt-lc") else {
+    let Some(scene) = Scene::new("rt-lc").map(Scene::giving_up_soon) else {
         return;
     };
     scene.run(|scene| {
@@ -145,7 +145,7 @@ fn ctrl_c_leaves_a_start_on_another_host_and_none_here() {
 /// the one login there is.
 #[test]
 fn a_closed_tabs_start_leaves_the_login_to_who_wants_it() {
-    let Some(scene) = Scene::new("rt-lx") else {
+    let Some(scene) = Scene::new("rt-lx").map(Scene::giving_up_soon) else {
         return;
     };
     scene.run(|scene| {
