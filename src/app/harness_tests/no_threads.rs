@@ -85,7 +85,12 @@ const CASES: &[Case] = &[
     ),
     (
         "an image",
-        |app, _| app.spawn_image_work(|_| ImageOutcome::NothingCaptured),
+        |app, _| {
+            app.spawn_image_work(|_| ImageOutcome::NothingCaptured {
+                tab_id: String::new(),
+                paste: 0,
+            });
+        },
         |app| {
             app.apply_image_outcomes();
         },

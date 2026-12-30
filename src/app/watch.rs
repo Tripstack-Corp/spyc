@@ -229,9 +229,11 @@ impl App {
     }
 
     /// `^L`: draw the whole screen afresh, and look again for files and git
-    /// changes the watcher may have missed.
+    /// changes the watcher may have missed. Nothing tells spyc that its terminal
+    /// was reset, so what images it holds is taken for lost.
     pub(super) fn redraw(&mut self) {
         self.view.needs_full_repaint = true;
+        crate::terminal::held_images::may_be_lost();
         self.reread_columns();
         self.state.walk_all();
     }

@@ -246,6 +246,8 @@ impl App {
         // drain + `mark_exited` finalized `is_closed` and BEFORE `recv` (see
         // `snapshot_pane_routing`).
         self.snapshot_pane_routing();
+        // Whatever changed the tab, its screen, the image or the size came before.
+        self.kick_paste_preview();
         // The long searches in tables come after the rows they may go on in.
         if self.apply_agent_hud_updates() | self.apply_claim_looks() | self.settle_table_searches()
         {

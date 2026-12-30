@@ -561,12 +561,47 @@ The agent reads your clipboard itself when you press its paste key: `^v` for all
 also `Ctrl+Alt+V` for Codex and `Alt+V` for Antigravity, on a terminal that passes them on.
 spyc reads the clipboard at the same moment and keeps a copy. The agent's paste isn't
 changed. In a shell tab, spyc doesn't look. For an agent on another host, it
-[sends the image there](pane.md#paste-an-image-to-an-agent-on-a-host) instead, and keeps no copy.
+[sends the image there](pane.md#paste-an-image-to-an-agent-on-a-host) instead. It keeps no copy, and
+no preview shows.
 
-These copies are only in memory, unless you save one or open it with `o`. They go when you
-press `Enter` in the tab, even an `Enter` that doesn't send the message. Once it is sent,
-the image is in the agent's record. To turn this off, set `preview_pasted_images = false`
-under `[pane]`.
+While an image waits to be sent, a small preview of it shows in the bottom right corner of
+the tab's pane, above the agent's prompt:
+
+```
+ ⏺ Done. What next?                                           ┌──────────────┐
+                                                              │              │
+                                                              │  (the image) │
+                                                              │              │
+                                                              └──────────────┘
+ ─────────────────────────────────────────────────────────────────────────────
+ ❯ what is wrong in this one? [Image #1]
+```
+
+A click on it opens the image full-screen. With several unsent images it is the newest, and
+its border says `2 of 2`.
+
+It goes when you send the message, or when you take the image out of the message again. spyc
+sees the second by the image's label, while your message is one or two lines long. In a
+longer message the preview stays till you send it. Codex gives the images that are left new
+numbers, so with Codex or agy the previews go once the message has no image at all.
+
+It hides while the agent has a question in the place of its prompt, and while another tab, a
+menu, a pager or the tab's scrollback is in front. Nor does it show where the pane has no room
+for it: in a pane under 45 columns, or one without some 5 to 12 rows above the prompt, as the
+size of the pane and the shape of the image have it.
+On a terminal that can't show images it is drawn in blocks of colour, which is enough to tell
+one screenshot from another but not to read it. With no colours (`NO_COLOR`) it shows only in
+iTerm2 and in terminals with Sixel images.
+
+If the box is there with no image in it, say after you attach to tmux from another terminal,
+press `^L` in the file list. spyc then sends the image again.
+
+These copies are only in memory, unless you save one or open it with `o`. They end with spyc:
+after `:upgrade`, an image can still be in the agent's message with no preview. They go when you
+press `Enter` in the tab, even an `Enter` that doesn't send the message, such as one that
+picks from a list. `Shift+Enter`, `Alt+Enter` and `Ctrl+Enter`, which start a new line, keep
+them. Once it is sent, the image is in the agent's record. To turn off both the copies and
+the preview, set `preview_pasted_images = false` under `[pane]`.
 
 ### Labels and repeats
 

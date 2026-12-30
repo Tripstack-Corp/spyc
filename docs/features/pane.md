@@ -1463,7 +1463,7 @@ it: paste the image again. Until then they take up room on the host, often in it
 (`/run/user`). So a tab keeps its last 20 images there, or fewer if they pass 100 MB. The oldest
 go first.
 
-The setting `preview_pasted_images` has no say in this: it is about the copies that `^a g` shows.
+The setting `preview_pasted_images` has no say in this: it is about the copies that the preview and `^a g` show.
 
 ### spyc's tools for an agent on a host
 
