@@ -352,6 +352,11 @@ impl Pane {
         }
     }
 
+    /// Whether what is held was typed before the program ran.
+    pub(super) const fn holds_early(&self) -> bool {
+        self.early.is_some()
+    }
+
     /// Whether what is held waits for the tab's `/resume`.
     pub(super) fn resuming(&self) -> bool {
         self.early.is_some_and(|(_, early)| early.resuming)
@@ -405,7 +410,7 @@ impl Pane {
         }
         if self.early_waits(next) {
             let (landed, early) = self.early?;
-            return early.at_most(Needs::of(next)).map(|most| landed + most);
+            return early.at_most(self.needs(next)).map(|most| landed + most);
         }
         let stuck = self.stuck.map_or_default(|since| since.elapsed());
         Some(Instant::now() + try_again_in(stuck))
@@ -498,8 +503,12 @@ impl Pane {
     /// has ended.
     fn early_waits(&self, held: &Held) -> bool {
         self.early.is_some_and(|(landed, early)| {
-            self.is_closed() || early.waits(self.modes.get(), Needs::of(held), landed.elapsed())
+            self.is_closed() || early.waits(self.modes.get(), self.needs(held), landed.elapsed())
         })
+    }
+
+    fn needs(&self, held: &Held) -> Needs {
+        Needs::of(held).and_raw(self.line.cuts_early())
     }
 
     /// Whether a paste is held that the replay, not yet read, says how to send.
@@ -538,6 +547,7 @@ impl Pane {
                 return;
             };
             let earlier = self.pastes.own_lines();
+            self.say_if_cuts_early(&next);
             match self.send_held(&next) {
                 Err(e) if queue_full(&e) => {
                     self.stuck.get_or_insert_with(Instant::now);

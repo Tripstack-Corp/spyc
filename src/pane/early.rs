@@ -24,7 +24,7 @@ use super::send::Held;
 /// How long a program that has asked for nothing is waited for.
 const PLAIN: Duration = Duration::from_secs(1);
 /// The same for an agent, which always asks, and for input that a program that
-/// hasn't asked yet could take for something else ([`Needs`]). A test's is
+/// hasn't asked yet could take for something else or lose ([`Needs`]). A test's is
 /// long: no slow machine ends it before the program asks.
 const SURE: Duration = Duration::from_secs(if cfg!(test) { 120 } else { 10 });
 /// How soon a program's full input queue is tried again, and how seldom at the
@@ -43,6 +43,9 @@ pub(super) struct Needs {
     kitty: bool,
     /// That other key does nearly the same.
     near: bool,
+    /// Its terminal raw: what was typed is longer than a line it takes
+    /// ([`super::long_line`]).
+    raw: bool,
 }
 
 impl Needs {
@@ -52,12 +55,19 @@ impl Needs {
             marks: matches!(held, Held::Paste(text, _) | Held::Lines(text, _) if lines(text)),
             kitty: matches!(held, Held::Key(key) if only_kitty_tells(*key)),
             near: matches!(held, Held::Key(key) if near_its_plain_form(*key)),
+            raw: false,
         }
     }
 
-    /// Whether a program that asks for nothing would do something else with it.
+    /// These, and the terminal raw if `raw`.
+    pub(super) const fn and_raw(self, raw: bool) -> Self {
+        Self { raw, ..self }
+    }
+
+    /// Whether a program that asks for nothing would do something else with it,
+    /// or never get it whole.
     const fn differs(self) -> bool {
-        self.marks || (self.kitty && !self.near)
+        self.marks || self.raw || (self.kitty && !self.near)
     }
 }
 

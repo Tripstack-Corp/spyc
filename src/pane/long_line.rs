@@ -11,6 +11,10 @@
 //! What a job in front reads key by key, as a pager does, is on no line that the
 //! shell gets.
 //!
+//! Keys typed as the tab started count as one line with all else typed then. Too
+//! long a one waits longer for its program, shell or not, to set its terminal
+//! ([`super::early`]), and it is said if it goes by the line after all.
+//!
 //! The terminal is asked only while such a line is held or sent, or something is
 //! sent to a job, never for a frame: what it said last ([`At`]) is kept for that.
 
@@ -43,6 +47,15 @@ pub(super) struct Line {
     at: At,
     /// How much of it went.
     so_far: usize,
+    /// What was typed as the tab started has a line that its terminal, as last
+    /// looked, would cut.
+    cuts_early: bool,
+}
+
+impl Line {
+    pub(super) const fn cuts_early(&self) -> bool {
+        self.cuts_early
+    }
 }
 
 /// The longest line in `text`, the first one behind `so_far` bytes.
@@ -89,15 +102,52 @@ impl Pane {
     /// Say that `text`, about to be sent, may be cut, if it may.
     pub(super) fn say_if_cut(&mut self, text: &[u8]) {
         if is_text(text) && self.is_long(text) && self.host.reads_by_the_line() {
-            self.note_input(format!(
-                "the tab's program reads by the line: its terminal may have cut what was sent, a \
-                 line of over {MOST} bytes, and lost its Enter"
-            ));
+            self.say_cut();
         }
+    }
+
+    fn say_cut(&mut self) {
+        self.note_input(format!(
+            "the tab's program reads by the line: its terminal may have cut what was sent, a \
+             line of over {MOST} bytes, and lost its Enter"
+        ));
+    }
+
+    /// Say, once, that the line `held` is a key of may be cut, if it may: other
+    /// text is looked at as it goes.
+    pub(super) fn say_if_cuts_early(&mut self, held: &Held) {
+        if matches!(held, Held::Key(_)) && std::mem::take(&mut self.line.cuts_early) {
+            self.say_cut();
+        }
+    }
+
+    /// Whether what is held from before the program ran has a long line, what
+    /// went of it included.
+    fn early_line_is_long(&self) -> bool {
+        if self.starting || !self.holds_early() {
+            return false;
+        }
+        let mut line = self.line.so_far;
+        self.held_input.held.iter().any(|held| {
+            let key;
+            let text = match held {
+                Held::Key(k) => {
+                    key = super::input::encode_key(*k, false);
+                    &key[..]
+                }
+                Held::Bytes(bytes) | Held::Pipe(bytes) => bytes,
+                Held::Paste(text, _) | Held::Lines(text, _) => text.as_bytes(),
+            };
+            let long = longest(text, line) > MOST;
+            let end = text.iter().rposition(|b| matches!(b, b'\n' | b'\r'));
+            line = end.map_or(line + text.len(), |at| text.len() - at - 1);
+            long
+        })
     }
 
     /// Look where a long line would arrive, if `held` or what waits has one.
     pub(super) fn look_at_the_line(&mut self, held: Option<&Held>) {
+        self.line.cuts_early = self.early_line_is_long() && self.host.reads_by_the_line();
         let long = |held: &Held| self.long_text(held).is_some();
         if !held.is_some_and(long) && !self.held_input.held.iter().any(long) {
             return;
