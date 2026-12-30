@@ -246,7 +246,8 @@ a nameless `spyc attach` has for its person, which sessions are open in another
 terminal: spyc's screen hides what `spyc attach` prints, so spyc flashes it,
 once, as that terminal attaches. A client its jar dropped for silence writes the
 file again before it attaches again, with how much of what was typed was lost with
-the last connection. It never sends that on: the jar drops what it holds unread as its
+the last connection, and only once the jar says that no other terminal attached
+meanwhile: that one's own words stand in it by then. It never sends that on: the jar drops what it holds unread as its
 owner leaves, so the program would read the rest behind a hole. An older spyc passes
 the line over. It isn't sent to the jar: a
 pair a spyc reads back from a jar's description is part of version 1's frozen
