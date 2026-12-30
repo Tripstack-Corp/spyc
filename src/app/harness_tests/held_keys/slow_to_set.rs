@@ -125,8 +125,9 @@ fn only_a_line_that_would_be_cut_waits_for_the_terminal() {
             tabs(&mut app).switch_to(n);
             types(&mut app, ".");
             let read = read_to(&mut app, dir.path(), &format!("p{n}"), b".");
-            // A terminal set raw hands on a `^d` that waits there as it was typed.
-            let read = read.replace('\x04', "");
+            // A terminal set raw hands on a `^d` that waits there: as it was typed
+            // on macOS, as a NUL on Linux.
+            let read = read.replace(['\x04', '\0'], "");
             if plain(&read) != plain(&format!("{reads}.")) {
                 let (got, all) = (read.len(), reads.len() + 1);
                 wrong.push(format!("{what}: read {got} bytes, not {all}"));
