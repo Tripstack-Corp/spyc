@@ -14,7 +14,7 @@ mod checks {
 
     /// Where the waits on a jar are: directories are read whole, test files
     /// and the test jar (`fake.rs`, `test_dir.rs`) left out.
-    const SOURCES: [&str; 15] = [
+    const SOURCES: [&str; 17] = [
         "src/pane/jar",
         "src/app/pane_starts.rs",
         "src/app/pane_starts/far.rs",
@@ -30,6 +30,8 @@ mod checks {
         "src/app/pager_handler/pager_action.rs",
         "crates/spyc-jar/src/client.rs",
         "crates/spyc-jar/src/client/rest.rs",
+        "crates/spyc-jar/src/attach.rs",
+        "crates/spyc-jar/src/attach",
     ];
 
     /// Waits asserted to outlast a parked jar, in `src/pane/jar/mod.rs`.
@@ -45,7 +47,7 @@ mod checks {
     ];
 
     /// The rest, by file and name, with what running out costs.
-    const SHORTER: [(&str, &str, &str); 64] = [
+    const SHORTER: [(&str, &str, &str); 72] = [
         (
             "src/pane/jar/kitty_owner.rs",
             "STOP_SHOWS",
@@ -366,6 +368,46 @@ mod checks {
             "crates/spyc-jar/src/client/rest.rs",
             "ASK_EVERY",
             "how often a read of a message's rest asks whether its tab is still wanted, not a wait",
+        ),
+        (
+            "crates/spyc-jar/src/attach.rs",
+            "ATTACH_WAIT",
+            "a terminal's wait to attach: running out attaches nothing, leaves the session as it is and says so, and the user can attach again",
+        ),
+        (
+            "crates/spyc-jar/src/attach.rs",
+            "ATTACH_PING",
+            "how often an attached client pings its jar, not a wait",
+        ),
+        (
+            "crates/spyc-jar/src/attach.rs",
+            "WRITE_STALL",
+            "an attached client's wait on a write: asserted beside it to outlast a parked jar (`PARKED_AT_MOST`)",
+        ),
+        (
+            "crates/spyc-jar/src/attach.rs",
+            "DESCRIBE_PATIENCE",
+            "when a client that waits for its jar says so: asserted beside it to outlast a parked jar, and the wait goes on",
+        ),
+        (
+            "crates/spyc-jar/src/attach.rs",
+            "SIZE_POLL",
+            "how often an attached client looks at its window's size, not a wait",
+        ),
+        (
+            "crates/spyc-jar/src/attach.rs",
+            "RECONNECT_RETRY",
+            "how often a client its jar dropped asks it again, not a wait",
+        ),
+        (
+            "crates/spyc-jar/src/attach.rs",
+            "HOLD_LOOK",
+            "how often a debug build's held keys look for a test's word to go on, not a wait on a jar",
+        ),
+        (
+            "crates/spyc-jar/src/attach/typed.rs",
+            "INPUT_RETRY",
+            "how often what was typed goes again to a jar whose inbox was full, not a wait: the jar's answer decides, and it ends with the connection",
         ),
     ];
 
