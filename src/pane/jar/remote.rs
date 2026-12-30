@@ -38,7 +38,6 @@ use crate::pane::pty_host::PtyHost;
 use crate::remote::far_jar::{self, Began, Word};
 use crate::remote::given_up::Wanting;
 use crate::remote::{Failure, ForwardRequest, ForwardSpec, Link, Ready, ssh};
-use crate::state::sessions::{SavedProgramState, SavedRemote};
 
 mod back;
 mod doubt;
@@ -49,6 +48,7 @@ mod images;
 pub mod kept;
 mod mark;
 mod pace;
+mod saved;
 mod tools;
 
 use back::passing;
@@ -103,6 +103,11 @@ pub struct FarJar {
     /// Its jar was heard, or a save says its program ran: a host with no
     /// record of it has lost it, not never had it.
     heard: bool,
+    /// This spyc told its program to end over a connection of its own.
+    pub ended_from_here: bool,
+    /// A signal such as a quit's that ended its program starts it again: a quit told
+    /// it to end, says the save it comes from, or it is no command (#2788).
+    signal_restarts: bool,
     /// Why its host couldn't say that it has gone.
     pub doubt: Option<Doubt>,
     /// The doubt `^a R` last asked the user about, for a yes to answer that one
@@ -176,38 +181,6 @@ impl FarTab {
             made: Arc::default(),
             login: None,
             tools: tools::Tools::default(),
-        }
-    }
-
-    /// The tab `id` a saved session records as `saved`, in the far directory
-    /// `cwd`, its program `ran` so.
-    pub fn from_saved(id: &str, saved: &SavedRemote, cwd: &Path, ran: SavedProgramState) -> Self {
-        let tab = Self::new(id, &saved.host, cwd.to_str());
-        *tab.lock() = FarJar {
-            socket: saved.socket.clone(),
-            instance: saved.instance.clone(),
-            gone: ran == SavedProgramState::Ended,
-            asked: true,
-            heard: ran == SavedProgramState::Running || !saved.instance.is_empty(),
-            ..FarJar::default()
-        };
-        tab
-    }
-
-    /// What a saved session records of it: no jar once that has gone.
-    pub fn saved(&self) -> SavedRemote {
-        let jar = self.jar();
-        let host = self.host.clone();
-        if !jar.may_run() {
-            return SavedRemote {
-                host,
-                ..SavedRemote::default()
-            };
-        }
-        SavedRemote {
-            host,
-            instance: jar.instance,
-            socket: jar.socket,
         }
     }
 
@@ -429,6 +402,8 @@ pub enum Why {
     /// is started in its place once it has gone. A start the last spyc never
     /// got to is made.
     TakenOver,
+    /// A restored one whose command isn't run again (#2788): as `TakenOver`.
+    LeftEnded,
     /// One opened from what its host lists: taken back while it runs, and never
     /// started, whatever its tab's mark names by now.
     Found,
@@ -543,23 +518,6 @@ impl FarStart<'_> {
                     Next::Ask
                 }
             };
-        }
-    }
-
-    /// The stand-in for a tab whose program isn't started once it has gone;
-    /// `ran` when it is known to have run.
-    fn instead_of_starting(&self, ran: bool) -> Option<Jarred> {
-        match self.reason {
-            Why::Found | Why::TakenOver if ran || self.reason == Why::Found => {
-                let why = doubt::ended_before(&self.tab.host);
-                Some(super::ended_unknown(&why, self.size))
-            }
-            Why::Back => {
-                let why = doubt::ended_meanwhile(&self.tab.host);
-                Some(super::ended_unknown(&why, self.size))
-            }
-            Why::OnlyBack => Some(doubt::held(held_for_its_prompt(self.command), self.size)),
-            _ => None,
         }
     }
 
@@ -807,16 +765,21 @@ impl Reached<'_> {
                 Ok(answered) => answered,
                 Err(e) => return self.not_taken(&e, &forward),
             };
-        if matches!(self.start.reason, Why::Restored | Why::OnlyBack)
+        let reason = self.start.reason;
+        if matches!(reason, Why::Restored | Why::OnlyBack)
+            && jar.signal_restarts
             && !own
             && quit_ended::ended_by_quit(&mut client, 0).map_err(|e| self.unanswered(&e))?
         {
             return Ok(Next::Ask);
         }
+        let exit = |c: &mut Client| quit_ended::exit_of(c, 0).map_err(|e| self.unanswered(&e));
+        let ended_away = reason == Why::LeftEnded && !own && exit(&mut client)?.is_some();
         let jarred = self
-            .connected(client, welcome, &forward, own)
+            .connected(client, welcome, &forward, own, ended_away)
             .and_then(|jarred| Self::names_tools(tools, &jarred).map(|()| jarred))
             .map_err(|e| self.unanswered(&e))?;
+        tab.lock().signal_restarts = false;
         tab.far_start_made(&jarred);
         Ok(Next::Done(Box::new(jarred)))
     }
@@ -828,6 +791,7 @@ impl Reached<'_> {
         welcome: Msg,
         forward: &Path,
         own: bool,
+        ended_away: bool,
     ) -> anyhow::Result<Jarred> {
         let (place, size) = (&self.start.place, self.start.size);
         let host = Some(self.start.tab.host.as_str());
@@ -846,10 +810,16 @@ impl Reached<'_> {
                 offsets: super::offsets::Offsets::new(base),
                 gate: super::ReplayGate::open(),
                 far: host.map(str::to_string),
+                ended_away: false,
             };
             super::connect(client, from, forward, size, place.repaint_hold)?
         } else {
-            take::take(client, welcome, place, forward, size, None, host)?
+            let known = take::KnownOfIt {
+                far: host,
+                ended_away,
+                ..take::KnownOfIt::default()
+            };
+            take::take(client, welcome, place, forward, size, known)?
         };
         // The forward is a path of this machine's: no save or restart reads it
         // as the tab's jar, which [`FarTab`] names.
@@ -934,6 +904,7 @@ impl Reached<'_> {
             return Ok(Next::Ask);
         }
         let mut host = PtyHost::around_jar(*jarred, self.start.size)?;
+        self.start.tab.lock().ended_from_here = true;
         host.end_unless_restarted(END_GRACE);
         host.close_jar_and_wait(Instant::now() + WRITE_STALL);
         Ok(Next::Ask)

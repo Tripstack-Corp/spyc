@@ -651,6 +651,26 @@ all such tabs of the project in view, also once you press `y`.
 - **An agent on another host** has no conversation that spyc knows. Its tab is held
   whenever its command gives it a prompt, for Codex too.
 
+### Start the tabs that a restore left
+
+`:start-held` starts, in one go, the tabs of the project in view that a restore didn't
+start:
+
+- a tab held [for its prompt](#tabs-that-were-given-a-prompt)
+- a tab held in [a copy of another machine's
+  session](#a-session-saved-on-another-machine)
+- a tab that came back ended, such as `[exit unknown]`. After a crash or a restart of the
+  machine, that is each command that was running, your dev servers too
+
+It names each command and asks first, since each may do again what it did. `y` starts
+them, and any other key starts none. A tab whose program may still run is left out, and
+the message counts it.
+
+**After you update from 3.0,** the first `spyc -r` of a session that you had quit brings
+its commands back ended, your dev servers too. 3.0 didn't save that your quit ended them,
+so spyc can't tell them from ones that had finished. This happens once for each such
+session. `:start-held` starts them. Run it in each project that has some.
+
 ### Projects and tabs that don't come back
 
 **A project stays shut** when its directory has gone, such as a worktree you removed, or
@@ -881,8 +901,9 @@ What doesn't:
 - the last screen of a tab whose program has ended, and how it ended. The tab shows
   `[exit unknown]`, or `[not started]` if its command would send an agent a prompt
   again. `^a R` starts it. The same goes for `:upgrade`, `:detach project` and
-  `:attach`. After a quit, `spyc -r` does start such a tab again, unless that would
-  [send a prompt again](#tabs-that-were-given-a-prompt).
+  `:attach`. After a quit, `spyc -r` does start a shell or an agent that had ended,
+  unless that would [send a prompt again](#tabs-that-were-given-a-prompt). A command
+  stays ended there too.
 
 ### When `^d` asks first
 
@@ -1096,8 +1117,9 @@ systemd's own default is `yes`, and distributions differ. To keep spyc running:
 terminal open while you are away, or set `instanceIdleTimeout = -1` under `[general]` in
 `%UserProfile%\.wslconfig`.
 
-After either, `spyc -r` brings the session back from its last save and starts its
-programs afresh.
+After either, `spyc -r` brings the session back from its last save. It starts the shells
+and agents afresh. A tab that ran a command comes back ended. `^a R` runs it again, and
+[`:start-held`](#start-the-tabs-that-a-restore-left) runs all such tabs of the project.
 
 **macOS.** Access to devices on your local network belongs to the app that a program was
 started from. A session you started from a terminal app has that app's permission. Once

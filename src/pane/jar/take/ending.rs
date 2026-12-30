@@ -44,7 +44,7 @@ pub(super) fn lets_go(socket: &Path) -> bool {
 /// save names, a jar runs one program in its life, and nothing of that one is
 /// left.
 fn program_ended(spec: &Spec, socket: &Path) -> bool {
-    let Some(saved @ Earlier::Ran { .. }) = spec.after_quit else {
+    let Some(saved @ Earlier::Ran { .. }) = spec.after_quit.map(|a| a.saved) else {
         return false;
     };
     socket.symlink_metadata().is_err()

@@ -176,6 +176,7 @@ fn fake_jar_host(
         offsets: offsets::Offsets::new(0),
         gate,
         far: None,
+        ended_away: false,
     };
     let jarred = connect(client, fresh, &socket, (24, 80), repaint_hold).unwrap();
     let host = PtyHost::around_jar(jarred, (24, 80)).unwrap();
@@ -2240,6 +2241,7 @@ fn an_owner_outwaits_a_jar_parked_for_its_longest_upgrade() {
         offsets: offsets::Offsets::new(0),
         gate: ReplayGate::open(),
         far: None,
+        ended_away: false,
     };
     let jarred = connect(client, fresh, &socket, (24, 80), Duration::from_secs(2)).unwrap();
     let mut host = PtyHost::around_jar(jarred, (24, 80)).unwrap();

@@ -621,6 +621,7 @@ pub fn host_from(socket: &Path, from: u64, head: u64, far: Option<&str>) -> PtyH
             ReplayGate::until(head)
         },
         far: far.map(str::to_string),
+        ended_away: false,
     };
     let jarred = connect(
         client,

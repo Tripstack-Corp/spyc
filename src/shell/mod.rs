@@ -201,6 +201,19 @@ pub fn command_is_shell(command: &str) -> bool {
         })
 }
 
+/// Whether `command` is a shell alone, given nothing to run: no word after its
+/// name but one that makes it interactive or a login shell, and no assignment
+/// before it, which could run something. `sh -c '…'` and `bash deploy.sh`
+/// aren't.
+pub fn is_a_bare_shell(command: &str) -> bool {
+    const ALONE: [&str; 6] = ["-i", "-l", "-il", "-li", "--login", "--interactive"];
+    let mut words = command.split_whitespace();
+    words
+        .next()
+        .is_none_or(|name| !name.contains('=') && command_is_shell(name))
+        && words.all(|word| ALONE.contains(&word))
+}
+
 /// Builds the `$SHELL -i -c <cmd>` invocation, taking the SHELL value as an
 /// argument. Tests call this directly so they don't need to mutate the
 /// process-global env var.
@@ -247,6 +260,27 @@ mod tests {
         let (sh, args) = pane_invocation("cat", true, &[], None);
         assert_eq!(sh, "/bin/sh");
         assert_eq!(args, vec!["-c", "exec cat"]);
+    }
+
+    /// Only a shell given nothing to run is bare: whatever else its line has may
+    /// do work, and a restore would do it again (#2788).
+    #[test]
+    fn a_shell_is_bare_only_with_nothing_to_run() {
+        for bare in ["zsh", "/bin/zsh -l", "bash --login", " fish  -i ", ""] {
+            assert!(is_a_bare_shell(bare), "{bare:?}");
+        }
+        for runs in [
+            "sh -c 'make deploy'",
+            "bash deploy.sh",
+            "zsh -s",
+            "FOO=$(deploy) zsh",
+            "zsh; deploy",
+            "zsh && deploy",
+            "exec zsh",
+            "./deploy.sh",
+        ] {
+            assert!(!is_a_bare_shell(runs), "{runs:?}");
+        }
     }
 
     #[test]
