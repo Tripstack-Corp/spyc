@@ -40,6 +40,7 @@ mod prompts;
 mod refused;
 mod reopened;
 mod stall;
+mod stood_still;
 mod tools;
 mod typing;
 mod unread;
