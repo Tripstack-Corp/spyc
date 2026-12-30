@@ -753,6 +753,9 @@ meanwhile.
   startup files stops them there, so what comes after in them isn't set.
 - Lines that you paste follow [the rule for a shell](#paste-lines-into-a-shell): one that
   never asks for paste marks gets them only by `^a >`.
+- A program that is slow to set up its terminal would lose the end of a long line (over
+  1,000 bytes on macOS, 4,000 on Linux). So a line that long waits up to 10 seconds for it.
+  If the line goes in after all, spyc says that the terminal may have cut it.
 - If the program doesn't start, or you close or restart the tab first, none of it is sent
   and spyc says how much it was.
 - A tab holds up to 1 MiB, and says so when that is reached.
