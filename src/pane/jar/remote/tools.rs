@@ -21,9 +21,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use super::super::{OWNER_MCP, tokens};
 use super::images::Images;
-use super::{FarTab, ForwardRequest, ForwardSpec, Jarred, Link, Msg, Reached, forwards, ssh};
+use super::{FarTab, Jarred, Link, Msg, Reached, forwards, ssh};
 use crate::mcp::far::{Door, FarCaller, no_tools};
 use crate::mcp_cmd::McpRequest;
+use crate::remote::{ForwardRequest, ForwardSpec};
 
 /// The variables a program there gets from here, beside what its host gives
 /// it: what its terminal is, and, when spyc's `tools` have a socket there, that

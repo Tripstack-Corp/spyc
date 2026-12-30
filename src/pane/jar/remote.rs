@@ -37,7 +37,7 @@ use crate::handover_fault::{self, Point};
 use crate::pane::pty_host::PtyHost;
 use crate::remote::far_jar::{self, Began, Word};
 use crate::remote::given_up::Wanting;
-use crate::remote::{Failure, ForwardRequest, ForwardSpec, Link, Ready, ssh};
+use crate::remote::{Failure, Link, Ready, ssh};
 
 mod back;
 mod doubt;
@@ -915,27 +915,6 @@ impl Reached<'_> {
 
     fn done(&self, why: &str) -> Next {
         Next::Done(Box::new(self.start.left(why)))
-    }
-
-    /// Where the forward to the jar at `socket` there listens here.
-    fn forward_of(&self, socket: &str) -> anyhow::Result<PathBuf> {
-        forwards::ready(&self.start.place, &self.start.tab.host, socket)
-    }
-
-    /// Have the master forward `local` here to `socket` there; one it
-    /// forwards already stays, unless what it listens on here has been tidied
-    /// away, as macOS does in `$TMPDIR` after three days.
-    fn forward(&self, local: &Path, socket: &str) -> Result<(), String> {
-        let spec = forwards::spec(local, socket)?;
-        let ask = |request| {
-            (self.link.ask_forward(request, ForwardSpec::Local(&spec))).map_err(|e| e.to_string())
-        };
-        ask(ForwardRequest::Forward)?;
-        if local.symlink_metadata().is_err() {
-            ask(ForwardRequest::Cancel)?;
-            ask(ForwardRequest::Forward)?;
-        }
-        Ok(())
     }
 }
 

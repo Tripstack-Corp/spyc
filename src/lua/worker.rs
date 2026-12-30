@@ -1185,9 +1185,9 @@ mod tests {
                 snapshot: dummy_snapshot(),
             })
             .unwrap();
-        rx.recv_timeout(crate::patience::HANG_GUARD).unwrap();
-        let named = worker.commands();
         let look = Duration::from_millis(2);
+        crate::patience::until("the script ends", look, || rx.try_recv().is_ok());
+        let named = worker.commands();
         let there = |name: &str| dir.path().join(name).exists();
         crate::patience::until("the command runs", look, || there("STARTED"));
         drop(worker);
