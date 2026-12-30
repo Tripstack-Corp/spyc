@@ -633,6 +633,13 @@ const SECTIONS: &[Section] = &[
         ],
     },
     Section {
+        title: "Files not on this Mac",
+        rows: &[(
+            "[⇣]",
+            "after a name: in iCloud only, so opening it downloads it",
+        )],
+    },
+    Section {
         title: "Divider glyphs",
         rows: &[
             ("[N+]", "task #N has new unread output"),

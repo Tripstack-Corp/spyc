@@ -101,6 +101,14 @@ These are the names. Use them in code and when writing.
     `=` is lavender and `#` the bold red of a conflict; on the cursor's row
     both take its text colour, as Git's red marks do on its red bar.
 
+  - **The mark of what isn't on this Mac yet** (#2837) is not in the gutter: `⇣`
+    comes right after the name, dim, after its `/` or `*`. It takes no width: where
+    its name is the longest of a column it is in the gap after that column, and only
+    a name that goes to the list's edge gives it its last cell. So no name moves as
+    a file comes or is taken away again, and a list with none looks as it always
+    has. On a row with a bar it has the name's colour. It is not part of the name:
+    a copy of the row leaves it out.
+
   A list without the cell, then with it and claims:
 
   ```
@@ -328,6 +336,7 @@ Used sparingly — every glyph below has a specific meaning.
 | `>` | git-renamed marker; a renamed archive member |
 | `=` | left of Git's marker in the list: an agent claimed the file, or one in the folder |
 | `#` | the same, claimed by several agents |
+| `⇣` | after a name in the list: on this Mac in name only, opening it downloads it |
 | `↪` | live pane cwd has drifted from spawn cwd |
 | `↻` | when a plan window resets, on the agent strip |
 | `│` | dim, under the agent strip's activity dot: the rows that belong to it |

@@ -201,6 +201,7 @@ impl App {
                 display: (*n).to_string(),
                 kind: EntryKind::File,
                 deleted: false,
+                away: false,
                 entry_id: None,
             })
             .collect();

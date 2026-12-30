@@ -795,7 +795,11 @@ pub fn file_type_label(path: &Path) -> String {
     };
     let ft = md.file_type();
     if ft.is_dir() {
-        return "directory".to_string();
+        return if super::not_here::is_away(path, &md) {
+            "directory, not on this Mac: opening it downloads its names".to_string()
+        } else {
+            "directory".to_string()
+        };
     }
     if ft.is_symlink() {
         let tgt = fs::read_link(path).map_or_default(|p| p.display().to_string());
@@ -810,7 +814,10 @@ pub fn file_type_label(path: &Path) -> String {
     }
 
     if let Some(size) = super::not_here::size_to_download(path, &md) {
-        return format!("not on this Mac, {}", format_size(size));
+        return format!(
+            "not on this Mac: opening it downloads {}",
+            format_size(size)
+        );
     }
 
     // Peek at up to 512 bytes of the head for magic-byte sniffing.

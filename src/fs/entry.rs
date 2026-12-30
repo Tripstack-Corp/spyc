@@ -47,6 +47,8 @@ pub struct Entry {
     pub id: Option<FileId>,
     /// The number of the disk it is on; `None` for one that isn't on a disk.
     pub disk: Option<u64>,
+    /// It is here in name only ([`super::not_here`]).
+    pub away: bool,
 }
 
 impl Entry {
@@ -59,6 +61,7 @@ impl Entry {
 
     fn from_parts(path: PathBuf, name: String, md: &Metadata) -> Self {
         let kind = classify(md);
+        let away = super::not_here::is_away(&path, md);
         let size = md.len();
         let mtime = md.modified().unwrap_or(SystemTime::UNIX_EPOCH);
         Self {
@@ -69,6 +72,7 @@ impl Entry {
             mtime,
             id: FileId::of(md),
             disk: Some(std::os::unix::fs::MetadataExt::dev(md)),
+            away,
         }
     }
 
@@ -87,6 +91,7 @@ impl Entry {
             mtime: SystemTime::UNIX_EPOCH,
             id: None,
             disk: None,
+            away: false,
         }
     }
 
@@ -171,6 +176,7 @@ mod kind_suffix_tests {
             mtime: SystemTime::UNIX_EPOCH,
             id: None,
             disk: None,
+            away: false,
         };
         assert_eq!(mk("d", EntryKind::Dir).display_name(), "d/");
         assert_eq!(mk("x", EntryKind::Executable).display_name(), "x*");

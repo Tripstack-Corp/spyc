@@ -782,6 +782,21 @@ it opens. spyc says `<Empty>` only of a folder it has read that holds nothing.
   What one that failed or was refused left undone is picked again, unless you have picked
   other files or left the folder by then.
 
+### Files that aren't on your Mac
+
+macOS can keep a file in iCloud, or in a service like it, and leave only its name on your
+Mac. The list shows a dim `⇣` right after such a name, as in `report.pdf⇣`. A directory
+can be like that too. The mark never moves the list.
+
+- **To open it downloads it.** So does anything else that reads it. `L` on the file says
+  `(not on this Mac)`, and `:filetype` how much there is to download.
+- **The mark goes** once the file is there: when you open it, or when the list next looks,
+  as it does at `^L`.
+- **The [tree that `L` shows](#see-sizes-and-details)** does go into such a directory. That
+  fetches the names in it, but no file.
+
+A link to such a file has no mark. On Linux there are none.
+
 ### When a file is slow to come
 
 A file in iCloud that isn't on your Mac is downloaded when you open it. That can take

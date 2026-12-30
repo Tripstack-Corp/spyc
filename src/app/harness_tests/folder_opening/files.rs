@@ -47,6 +47,7 @@ const OPENERS: [(&str, Open); 6] = [
             display: "z.txt".into(),
             kind: crate::fs::EntryKind::File,
             deleted: false,
+            away: false,
             entry_id: None,
         }];
         col.cursor.index = 0;

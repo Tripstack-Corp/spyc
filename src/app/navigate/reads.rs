@@ -8,6 +8,7 @@
 //! agent's fails sooner, past [`AGENTS_MOST`] of theirs, so that agents alone
 //! can't use up the reads the user needs.
 
+use super::Reread;
 use crate::app::file_ops::{FileOp, FileOutcome};
 use crate::app::state::ProjectId;
 use crate::app::state::folder::{FolderAsked, FolderOpen};
@@ -158,7 +159,23 @@ impl App {
         };
         let reads = &mut self.runtime.listing_refresh.out;
         let at = reads.iter().position(|read| read.number == number);
-        let number = at.map_or(number, |at| reads.remove(at).serves);
+        let out = at.map(|at| reads.remove(at));
+        if out.as_ref().is_some_and(|out| out.to_download.is_some()) && read.is_ok() {
+            self.reread_what_was_away();
+        }
+        let number = out.map_or(number, |out| out.serves);
         FileOutcome::FolderOpened { number, read }
+    }
+
+    /// A file has been downloaded: read the folders again that show one as not
+    /// here, for its mark to go. The time of its folder stays, and nothing says
+    /// that the watch hears of it.
+    fn reread_what_was_away(&mut self) {
+        for side in self.state.active_sides() {
+            let col = self.state.col(side);
+            if !col.unread && col.listing.entries.iter().any(|entry| entry.away) {
+                self.reread(side, Reread::Always);
+            }
+        }
     }
 }

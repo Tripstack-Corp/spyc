@@ -127,6 +127,7 @@ impl AppState {
                     ),
                     kind: crate::fs::EntryKind::File,
                     deleted: false,
+                    away: false,
                     entry_id: Some(item.id.clone()),
                 })
                 .collect(),
@@ -160,6 +161,7 @@ impl AppState {
                         display: format!("{glyph} {}{count_tag} ({age})  ← {parent}", e.filename),
                         kind,
                         deleted: false,
+                        away: false,
                         entry_id: Some(e.id.clone()),
                     }
                 })

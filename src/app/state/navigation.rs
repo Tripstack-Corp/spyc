@@ -282,6 +282,7 @@ mod scroll_side_tests {
                 display: format!("f{i}"),
                 kind: crate::fs::EntryKind::File,
                 deleted: false,
+                away: false,
                 entry_id: None,
             })
             .collect();

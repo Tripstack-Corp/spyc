@@ -134,7 +134,7 @@ fn a_search_of_contents_passes_by_what_isnt_here_and_says_so() {
         let hits = |lines: &[String]| {
             let mut hits: Vec<_> = lines.iter().filter(|l| l.ends_with(": needle")).collect();
             hits.sort();
-            hits.into_iter().map(|l| l.clone()).collect::<Vec<_>>()
+            hits.into_iter().cloned().collect::<Vec<_>>()
         };
         let all = [
             "0dir/c.txt:1:1: needle",

@@ -441,6 +441,7 @@ fn vsplit_toggle_on_directory_warns_and_stays_closed() {
             display: "sub".to_string(),
             kind: EntryKind::Dir,
             deleted: false,
+            away: false,
             entry_id: None,
         }];
         app.state.active_project_mut().left.cursor.index = 0;

@@ -594,6 +594,7 @@ fn an_inventory_item_opens_once_its_folder_has() {
             display: "later.txt".into(),
             kind: crate::fs::EntryKind::File,
             deleted: false,
+            away: false,
             entry_id: None,
         }];
         col.cursor.index = 0;

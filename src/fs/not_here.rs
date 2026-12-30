@@ -38,7 +38,7 @@ pub fn is_away(path: &Path, md: &Metadata) -> bool {
 /// The size of the file at `path`, which `md` is of, if a read would have to
 /// download it.
 pub fn size_to_download(path: &Path, md: &Metadata) -> Option<u64> {
-    let size = (md.is_file() && is_away(path, md)).then(|| md.len());
+    let size = (md.is_file() && is_away(path, md)).then_some(md.len());
     #[cfg(test)]
     stand_in::read_now(path);
     size
@@ -181,6 +181,28 @@ mod tests {
         // `UF_COMPRESSED`, `UF_HIDDEN`, `SF_RESTRICTED`: all of it is here.
         for flags in [0, 0x20, 0x8000, 0x0008_0000, 0x8000_0000, 0x2000_0000] {
             assert!(!not_here(flags), "{flags:#x}");
+        }
+    }
+
+    /// `:filetype` and `L` say it, and what a look at the contents would cost.
+    #[test]
+    fn the_details_say_what_isnt_here() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (file, dir) = (tmp.path().join("a.txt"), tmp.path().join("d"));
+        std::fs::write(&file, "x".repeat(2048)).unwrap();
+        std::fs::create_dir(&dir).unwrap();
+        let long = || crate::fs::long_listing::format_long_listing(&[&file, &dir]).join("\n");
+        assert!(!long().contains("not on this Mac"));
+        let _away = [&file, &dir].map(|path| stand_in::NotHere::of(path));
+
+        let label = crate::fs::ops::file_type_label;
+        let size = crate::fs::ops::format_size(2048);
+        let want = format!("not on this Mac: opening it downloads {size}");
+        assert_eq!(label(&file), want);
+        assert!(label(&dir).starts_with("directory, not on this Mac"));
+        let long = long();
+        for shown in ["a.txt (not on this Mac)", "d/ (not on this Mac)"] {
+            assert!(long.contains(shown), "{long}");
         }
     }
 

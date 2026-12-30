@@ -124,6 +124,7 @@ fn a_click_in_the_graveyard_and_the_inventory_copies_nothing() {
                     display: name.into(),
                     kind: crate::fs::EntryKind::File,
                     deleted: false,
+                    away: false,
                     entry_id: None,
                 })
                 .into();
