@@ -286,6 +286,15 @@ mod tests {
         assert_eq!(app.files_cut_short(), None);
     }
 
+    /// What a question or a refusal says may reach a log or another spyc.
+    #[test]
+    fn a_scripts_command_is_said_without_the_values_it_sets() {
+        let said = runs_on(&["API_TOKEN=private curl example.org".to_string()]);
+        let said = said.unwrap_or_default();
+        assert!(!said.contains("private"), "{said}");
+        assert!(said.contains("curl example.org"), "{said}");
+    }
+
     /// The loop simmers the pepper only while a worker cooks past the grace,
     /// arms a wake only then, and stops both once the work is done.
     #[test]

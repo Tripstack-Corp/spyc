@@ -1128,4 +1128,39 @@ mod tests {
         });
         assert_eq!(notify_text(&outcome), "1:main");
     }
+
+    /// A script may leave a command it reads from open. No later script is said to run it,
+    /// and spyc's end doesn't wait for it, though Lua does as its interpreter goes.
+    #[test]
+    fn a_command_left_open_is_no_later_scripts_and_holds_no_end() {
+        let dir = tempfile::tempdir().unwrap();
+        let command = crate::test_programs::waits_for_go_in(dir.path());
+        std::fs::write(
+            dir.path().join("t.lua"),
+            format!("left = io.popen([[{command}]])"),
+        )
+        .unwrap();
+        let (tx, rx) = mpsc::channel::<()>();
+        let worker = LuaWorker::spawn(move || {
+            let _ = tx.send(());
+        });
+        worker
+            .submit(LuaJob::RunFile {
+                name: "t".to_string(),
+                lua_dir: dir.path().to_path_buf(),
+                snapshot: dummy_snapshot(),
+            })
+            .unwrap();
+        rx.recv_timeout(crate::patience::HANG_GUARD).unwrap();
+        let named = worker.commands();
+        let look = Duration::from_millis(2);
+        let there = |name: &str| dir.path().join(name).exists();
+        crate::patience::until("the command runs", look, || there("STARTED"));
+        drop(worker);
+        let waited = there("ENDED");
+        std::fs::write(dir.path().join("GO"), "").unwrap();
+        crate::patience::until("the command ends", look, || there("ENDED"));
+        assert_eq!(named, Vec::<String>::new());
+        assert!(!waited, "the end waited for the command");
+    }
 }
