@@ -51,9 +51,11 @@ type Places = [AtomicI32; MOST];
 /// Beside each place of [`LEADERS`], the process that starts there, noted by that
 /// process itself in memory it shares with spyc. The thread that starts it may never
 /// come to noting it: where one lock serves all of a process's `malloc`, as musl's
-/// does, the handler may have stopped another thread that holds it. (An `ssh` that
-/// couldn't be run is reaped a moment before its note goes.)
-static NOTED: OnceLock<Option<&'static Places>> = OnceLock::new();
+/// does, the handler may have stopped another thread that holds it. An `ssh` that
+/// couldn't be run is reaped a moment before its note goes, so the handler asks whether
+/// a number is still its child's.
+static NOTED: Noted = OnceLock::new();
+type Noted = OnceLock<Option<&'static Places>>;
 
 fn shared() -> Option<&'static Places> {
     // SAFETY: a mapping of its own, aligned to a page and never taken away. It is all
@@ -198,7 +200,14 @@ impl Place {
             .ok()
             .and_then(Pid::from_raw)
             .expect("a child's pid is a positive number");
-        self.at.store(group.as_raw_pid(), Ordering::SeqCst);
+        // Not where the handler has ended it by its note: `Leader::end` then finds the
+        // place without its group and doesn't reap it.
+        let _ = self.at.compare_exchange(
+            TAKEN,
+            group.as_raw_pid(),
+            Ordering::SeqCst,
+            Ordering::SeqCst,
+        );
         Leader {
             place: self.at,
             group,
@@ -280,6 +289,13 @@ impl Leader {
         )
     }
 
+    /// The signal that ended it, if one did; it is left unreaped, as by [`Self::alive`].
+    pub fn ended_by(&self) -> Option<i32> {
+        let look = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+        let ended = rustix::process::waitid(WaitId::Pid(self.group), look);
+        ended.ok().flatten()?.terminating_signal()
+    }
+
     /// End it and what it started: `SIGTERM`, which lets ssh take its socket
     /// away, then `SIGKILL` to what is left once it has gone or [`END_WAIT`]
     /// has passed. Then it is reaped.
@@ -312,22 +328,31 @@ impl Leader {
 /// spyc straight after. One with no process yet is waited for, two seconds at
 /// most; spyc's log says so when that wasn't enough.
 ///
-/// Async-signal-safe: atomics and bare system calls (`kill`, `getpid`,
+/// Async-signal-safe: atomics and bare system calls (`waitid`, `kill`, `getpid`,
 /// `nanosleep`, `write`), with no lock and no allocation.
 pub fn end_from_a_signal_handler() {
-    ENDING.store(true, Ordering::SeqCst);
-    let noted = NOTED.get().copied().flatten();
-    for _ in 0..LOOKS {
-        let starting = signal_all(&LEADERS, noted);
+    if !end_all_in(&LEADERS, &NOTED, &ENDING, LOOKS) {
+        // SAFETY: `write` is handed a constant and its length. A failure can't be
+        // told to anyone.
+        unsafe { libc::write(libc::STDERR_FILENO, LEFT.as_ptr().cast(), LEFT.len()) };
+    }
+}
+
+/// Have no more masters start, and end each in `leaders`: whether each had a process
+/// within `looks` looks. For the signal handler.
+fn end_all_in(leaders: &Places, noted: &Noted, ending: &AtomicBool, looks: usize) -> bool {
+    ending.store(true, Ordering::SeqCst);
+    // Read after that: whoever has a place by now made the page before.
+    let noted = noted.get().copied().flatten();
+    for _ in 0..looks {
+        let starting = signal_all(leaders, noted);
         if !starting || std::process::id() != OURS.load(Ordering::SeqCst) {
-            return;
+            return true;
         }
         // SAFETY: `nanosleep` reads a constant and writes nothing back.
         unsafe { libc::nanosleep(&raw const LOOK_AGAIN, std::ptr::null_mut()) };
     }
-    // SAFETY: `write` is handed a constant and its length. A failure can't be
-    // told to anyone.
-    unsafe { libc::write(libc::STDERR_FILENO, LEFT.as_ptr().cast(), LEFT.len()) };
+    false
 }
 
 /// `SIGTERM` to each master in `leaders`; whether one has no process yet. For the
@@ -347,11 +372,20 @@ fn signal_all(leaders: &Places, noted: Option<&Places>) -> bool {
         }
         // Zeroed first, which tells `Leader::end` not to reap it.
         let taken = place.compare_exchange(held, 0, Ordering::SeqCst, Ordering::SeqCst);
-        if let (Some(group), Ok(_)) = (Pid::from_raw(group), taken) {
+        if let (Some(group), Ok(_)) = (Pid::from_raw(group), taken)
+            && is_unreaped_child(group)
+        {
             let _ = rustix::process::kill_process_group(group, Signal::TERM);
         }
     }
     starting
+}
+
+/// Whether `pid` is this process's child and not reaped yet, so that no other program
+/// has its number. A bare system call.
+fn is_unreaped_child(pid: Pid) -> bool {
+    let look = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+    rustix::process::waitid(WaitId::Pid(pid), look).is_ok()
 }
 
 #[cfg(test)]
@@ -442,6 +476,42 @@ mod tests {
             assert_eq!(ended.signal(), Some(libc::SIGTERM));
             drop(place);
         }
+    }
+
+    /// The handler gives no place once it has begun, and waits for a start that had one
+    /// until its process is there to be ended.
+    #[test]
+    fn the_handler_waits_for_a_start_and_lets_no_other_begin() {
+        use crate::fork_lock::Fork as _;
+        use std::os::unix::process::ExitStatusExt as _;
+        static LEADERS: Places = [const { AtomicI32::new(0) }; MOST];
+        static NOTED: Noted = OnceLock::new();
+        OURS.store(std::process::id(), Ordering::SeqCst);
+        let (ending, noted) = (AtomicBool::new(false), *NOTED.get_or_init(shared));
+        let place =
+            Place::take_from(&LEADERS, noted, &ending).unwrap_or_else(|_| panic!("a place"));
+        let mut command = Command::new("sleep");
+        apart(command.arg("600"));
+        place.starts(&mut command);
+        std::thread::scope(|s| {
+            let handler = s.spawn(|| end_all_in(&LEADERS, &NOTED, &ending, usize::MAX));
+            crate::patience::until("the handler to begin", END_POLL, || {
+                ending.load(Ordering::SeqCst)
+            });
+            let another = Place::take_from(&LEADERS, noted, &ending);
+            assert!(matches!(another, Err(NoPlace::Ending)));
+            // Time for a handler that doesn't wait to be done.
+            std::thread::sleep(Duration::from_millis(50));
+            let waited = !handler.is_finished();
+            let mut child = command.fork_spawn().expect("sleep");
+            assert!(handler.join().expect("the handler"));
+            if !waited {
+                let _ = child.kill();
+            }
+            let ended = child.wait().expect("its end");
+            assert_eq!(ended.signal(), Some(libc::SIGTERM), "it didn't wait");
+        });
+        drop(place);
     }
 
     /// A start that goes on once the handler has ended its process doesn't reap it: the

@@ -3,7 +3,8 @@
 //! The `ssh` that runs a step through the master says nothing of its own when
 //! the master ends: it exits 255, or tells of a pipe that broke. The master's
 //! `ssh` knows why (the host stopped answering, or hung up), and writes that
-//! before it lets go of the other.
+//! before it lets go of the other. What the other says may be a far shell's, so it is
+//! never given as why the connection went.
 
 use std::os::unix::process::ExitStatusExt as _;
 use std::process::ExitStatus;
@@ -12,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use super::Failure;
 use super::own_session::{END_POLL, Leader};
-use super::said::{after_login, why_ended};
+use super::said::{after_login, why_ended, without_addresses};
 use super::ssh::{Master, last_line};
 
 /// How long a master has to end once it has let go of a step's `ssh`. One that
@@ -28,13 +29,13 @@ pub(super) fn words(status: ExitStatus, err: &str) -> String {
         Some(signal) if said.is_empty() && spyc_jar::client::rest::still_wanted() => {
             format!("signal {signal} ended ssh here")
         }
-        _ => said,
+        _ => without_addresses(&said),
     }
 }
 
 /// What became of a master.
 enum Gone {
-    /// It ended by itself, saying this since its login.
+    /// It ended by itself, saying this since its login, or by a signal, which is said.
     Saying(String),
     /// spyc ended it.
     EndedHere,
@@ -43,16 +44,19 @@ enum Gone {
 }
 
 impl Master {
-    /// `failure` of a step through this master, in the master's own words where
-    /// it is the master that has gone, and as no lost connection where it runs on and
-    /// the step's `ssh` had nothing to say: the host ended the command alone.
+    /// `failure` of a step through this master, in the master's own words alone where
+    /// it is the master that has gone, and as no lost connection where it runs on: the
+    /// command alone ended, with what was said of that.
     pub(super) fn with_its_reason(&self, failure: Failure) -> Failure {
         match failure {
             Failure::Lost { step, said } if spyc_jar::client::rest::still_wanted() => {
                 match self.gone() {
-                    Gone::Stands if said.is_empty() => Failure::Ended { step },
-                    Gone::Saying(why) if !why.is_empty() => Failure::Lost { step, said: why },
-                    _ => Failure::Lost { step, said },
+                    Gone::Stands => Failure::Ended { step, said },
+                    Gone::Saying(said) => Failure::Lost { step, said },
+                    Gone::EndedHere => Failure::Lost {
+                        step,
+                        said: String::new(),
+                    },
                 }
             }
             other => other,
@@ -65,9 +69,15 @@ impl Master {
         loop {
             let process = self.process.lock().unwrap_or_else(PoisonError::into_inner);
             let runs = process.as_ref().map(Leader::alive);
+            let signal = process.as_ref().and_then(Leader::ended_by);
             drop(process);
             match runs {
-                Some(false) => return Gone::Saying(why_ended(after_login(&self.said()))),
+                Some(false) => {
+                    return Gone::Saying(signal.map_or_else(
+                        || why_ended(&after_login(&self.said())),
+                        |signal| format!("signal {signal} ended ssh here"),
+                    ));
+                }
                 Some(true) if Instant::now() < until => std::thread::sleep(END_POLL),
                 Some(true) => return Gone::Stands,
                 None => return Gone::EndedHere,

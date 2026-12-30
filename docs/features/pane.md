@@ -1102,6 +1102,9 @@ Otherwise it says one of these:
   stopped answering, say, or closed the connection. Try again.
 - **`the host ended spyc's command while …`**. The connection is up, but the host stopped
   what spyc ran there, as one short of memory may. Try again.
+- **`spyc's command failed while …, though the connection stands`** and what was said of
+  it. The connection is up: what follows is from the host or from the ssh that ran the
+  command.
 - **`it runs <system>, and spyc has no build for it`** or
   **`this spyc carries no build for …`**. spyc has builds for Linux on x86_64 and ARM64
   and for macOS on Apple silicon. Homebrew and the release tarballs install all of them,
