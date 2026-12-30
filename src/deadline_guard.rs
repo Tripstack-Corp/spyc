@@ -238,7 +238,7 @@ const VERDICT_PINS: &[(&str, usize)] = &[
     ("src/pane/jar/test_dir.rs", 1),
     ("src/pane/jar/tests.rs", 8),
     ("src/pane/pty_host.rs", 1),
-    ("src/pane/pty_host/input_writer.rs", 17),
+    ("src/pane/pty_host/input_writer.rs", 15),
     ("src/pane/tests.rs", 2),
     ("src/proc_group.rs", 1),
     ("src/state/event_log.rs", 3),

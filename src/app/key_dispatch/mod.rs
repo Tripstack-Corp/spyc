@@ -108,32 +108,16 @@ impl App {
             return Ok(Vec::new());
         }
 
-        // Swallow a Press/Repeat of the chord-completing key when it
-        // arrives within ~60 ms of a focus-switch chord. Without this
-        // guard, fast-typing `^a-j` (or holding the chord-completing
-        // key even briefly) produces a stray byte to the now-focused
-        // pane child — the j Press completes the chord, but a Repeat
-        // or too-quick second Press follows with the new focus already
-        // active, so it gets forwarded to the pane as raw input.
-        // 60 ms covers system-key-repeat (~30-50 ms) and kitty-keyboard
-        // Repeat events without affecting deliberate double-taps.
         if super::util::is_post_chord_bounce(
             self.view.focus_chord_completed,
             key,
             self.state.resolver.is_pending(),
         ) {
-            crate::key_trace::log("  swallowed (post-chord bounce)");
+            crate::key_trace::log("  swallowed (the held chord key)");
             return Ok(Vec::new());
         }
-        // Expire the stamp once its window has passed so it can't
-        // suppress a deliberate same-key press later.
-        if self
-            .view
-            .focus_chord_completed
-            .is_some_and(|(at, _)| at.elapsed() >= super::util::POST_CHORD_BOUNCE_WINDOW)
-        {
-            self.view.focus_chord_completed = None;
-        }
+        // Another key, or a new press: the chord's was let go.
+        self.view.focus_chord_completed = None;
         self.dispatch_key(key)
     }
 
@@ -381,9 +365,7 @@ impl App {
     /// `ForegroundExec`, which must be the tick's last effect.
     fn dispatch_key_action(&mut self, action: Action, code: KeyCode) -> Result<Vec<Effect>> {
         self.clear_chord_hint();
-        // Stamp focus-switch chord completions so the next
-        // ~60 ms suppresses a same-key Repeat or bouncy second
-        // Press from leaking into the now-focused pane.
+        // Its repeats aren't for the pane that has the keys from now on.
         if matches!(action, Action::PaneFocusDown | Action::PaneFocusUp) {
             self.view.focus_chord_completed = Some((std::time::Instant::now(), code));
         }
@@ -522,7 +504,7 @@ impl App {
                 }
                 // Splice into the active prompt buffer. Strip newlines (prompts
                 // are single-line). A question one key answers has none to show it
-                // in, and a paste is no answer.
+                // in, and a paste is no answer: it says that beside itself.
                 if let Mode::Prompting(ref mut p) = self.state.mode
                     && !Self::answers_on_one_key(&p.kind)
                 {
@@ -536,6 +518,8 @@ impl App {
                         // Simple prompt (search, mkdir, …): no cursor, append.
                         p.buffer.push_str(&clean);
                     }
+                } else if let Mode::Prompting(ref mut p) = self.state.mode {
+                    p.suggestion = Some("paste dropped: one key answers this".to_owned());
                 }
                 self.follow_search();
                 Vec::new()

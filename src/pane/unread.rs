@@ -20,6 +20,9 @@
 //! Neither can be read of a program on another host, so nothing is said of
 //! what its jar has: only input its jar hasn't answered for, at every look,
 //! counts.
+//!
+//! What still waits in spyc's own queue counts with what the jar was given: a
+//! jar that answers slowly has had little of what was typed.
 
 use std::time::Duration;
 
@@ -127,7 +130,9 @@ impl Looks {
 pub fn unread<'a, T>(hosts: impl Iterator<Item = (T, &'a PtyHost)>) -> Vec<T> {
     let mut hosts: Vec<(T, &PtyHost, Looks, Option<bool>)> = hosts
         .filter(|(_, host)| {
-            host.input_outran_terminal() || (host.runs_far() && host.input_writing())
+            host.input_outran_terminal()
+                || host.input_queued_past_terminal()
+                || (host.runs_far() && host.input_writing())
         })
         .map(|(what, host)| (what, host, Looks::default(), None))
         .collect();
@@ -141,6 +146,9 @@ pub fn unread<'a, T>(hosts: impl Iterator<Item = (T, &'a PtyHost)>) -> Vec<T> {
         for (_, host, looks, unread) in &mut hosts {
             if unread.is_none() && host.runs_far() {
                 *unread = (!host.input_writing()).then_some(false);
+            } else if unread.is_none() && host.input_queued_past_terminal() {
+                // An empty terminal says nothing of what the jar is yet to get.
+                *looks = Looks::default();
             } else if unread.is_none() {
                 let look = host.input_look();
                 if looks.settled(look) {

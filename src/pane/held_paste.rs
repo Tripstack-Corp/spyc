@@ -100,9 +100,15 @@ pub(super) struct Pastes {
 }
 
 impl Pastes {
-    /// A line typed as the tab started was sent to its shell.
-    pub(super) fn sent_a_line_ahead(&mut self) {
-        self.knew.who.sent_a_line_ahead();
+    /// The lines the tab's own shell was sent with its marks off.
+    pub(super) fn own_lines(&self) -> u32 {
+        self.knew.who.own_lines()
+    }
+
+    /// `lines` lines typed as the tab started were sent to its shell, which had
+    /// `earlier` before them ([`Self::own_lines`]).
+    pub(super) fn sent_lines_ahead(&mut self, lines: u32, earlier: u32) {
+        self.knew.who.sent_lines_ahead(lines, earlier);
     }
 }
 
@@ -259,13 +265,17 @@ impl Pane {
     }
 
     /// Whether the held paste `text` goes as things are: whom it was pasted at
-    /// is still in front and would get it at once.
+    /// is still in front and would get it at once. At the tab's own shell that is
+    /// not before it has read the lines typed ahead.
     fn paste_may_go(&self, text: &str, at: Option<Job>) -> bool {
         let runs_nothing = !text.contains(['\n', '\r']);
         !self.pastes.guarded
             || self.user_lets_in()
             || runs_nothing
-            || (!self.would_run(text) && at.is_some() && at == self.in_front())
+            || (!self.would_run(text)
+                && at.is_some()
+                && at == self.in_front()
+                && !(self.pastes.knew.who.runs_a_line() && self.is_for_the_shell(at)))
     }
 
     /// Whether who is in front takes a paste as text: at a prompt with its marks
@@ -502,6 +512,8 @@ impl Pane {
         let held = self.lines_held()?;
         let from = self.first_waiting()?;
         self.held_input.held.truncate(from);
+        // The text that typing stopped in went with them.
+        self.held_input.stopped = None;
         Some(held)
     }
 
