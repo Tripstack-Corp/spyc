@@ -239,6 +239,9 @@ impl App {
         }
         let picked: Vec<_> = paths.iter().map(PathBuf::as_path).collect();
         self.state.will_work_on(&picked);
+        // A copy loses nothing of its source, whichever file that is by now.
+        let seen = is_move.then(|| self.state.seen_at(picked.iter().copied()));
+        self.state.folders.work.was_seen(seen.unwrap_or_default());
         let base_dir = self.state.asked_dir().to_path_buf();
 
         // Per-file `%` expansion: each source resolves the destination against
