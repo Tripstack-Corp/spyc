@@ -103,8 +103,9 @@ pub(in crate::app) fn cmd_tab_order(app: &mut App, args: &str) -> Vec<Effect> {
             .flash_info(format!("tab-order: {}", order.join("  ")));
         return Vec::new();
     }
+    // `+1` parses as 1, and may be meant as one place on.
     match args.parse::<usize>() {
-        Ok(n) if (1..=open).contains(&n) => {
+        Ok(n) if (1..=open).contains(&n) && !args.starts_with('+') => {
             app.move_tab(at, n - 1);
             app.say_tab_place(n - 1);
         }
