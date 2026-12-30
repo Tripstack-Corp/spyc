@@ -461,3 +461,32 @@ fn a_file_that_lands_as_the_user_waits_at_the_split_stays_closed() {
         });
     }
 }
+
+/// Keys typed for a split on its way are not a pager's that opened since over the
+/// list the user went back to.
+#[test]
+fn keys_typed_for_a_split_are_never_another_pagers() {
+    with_loop(|on| {
+        let next = on.here.join("next.txt");
+        std::fs::write(&next, "a line\n".repeat(400)).unwrap();
+        on.app.state.refresh_listing();
+        let slow = ReadWatch::holding(&on.here.join("z.txt"));
+        super::files::split(on);
+        on.ctrl('a');
+        on.keys("ljj");
+        on.ctrl('a');
+        on.keys("h");
+        on.on(&next);
+        on.keys("\n");
+        super::files::land_file(on);
+        assert_eq!(pager(on).expect("a pager").scroll, 0, "premise");
+        slow.let_go();
+        on.land();
+        assert_eq!(
+            pager(on).expect("a pager").scroll,
+            0,
+            "`jj` was for the split"
+        );
+        assert_eq!(on.said(), crate::app::state::folder::DROPPED);
+    });
+}

@@ -142,11 +142,12 @@ fn what_isnt_here_is_counted_once_and_only_where_it_was_to_be_searched() {
     for mut seed in 1..=12 {
         let tmp = tempfile::tempdir().unwrap();
         let root = std::fs::canonicalize(tmp.path()).unwrap();
-        let mut all: Vec<PathBuf> = tree(&root, 240, &mut seed);
-        all.remove(0);
+        let dirs = tree(&root, 240, &mut seed);
+        let mut all = dirs[1..].to_vec();
         // Repositories inside, one of which the outer one may ignore.
         for n in 0..3 {
-            let at = all[next(&mut seed, all.len() as u64) as usize].join(format!("clone{n}"));
+            let at = &dirs[next(&mut seed, dirs.len() as u64) as usize];
+            let at = at.join(format!("clone{n}"));
             std::fs::create_dir_all(at.join(".git")).unwrap();
             for name in ["f1.txt", "f2.log", "d1"] {
                 let path = at.join(name);
