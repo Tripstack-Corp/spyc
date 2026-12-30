@@ -1,6 +1,7 @@
 //! What a connect says when its connection goes half way: why, in the words of
 //! the `ssh` that held it. The one that ran the step through it has none.
 
+use super::quit::{end_by_pid, masters_under};
 use super::ssh_host::SshHost;
 use super::{Far, connect_through};
 
@@ -61,4 +62,53 @@ fn a_command_the_host_ended_is_no_lost_connection() {
         "the host ended spyc's command while sending spyc's build, though the connection stands";
     assert_eq!(said, whole, "{}", far.host.said());
     assert_eq!(far.host.connections(), before + 1, "it stands");
+}
+
+/// The same of one that had said something first, as a shell's start-up files may: it
+/// is said, and never as why a connection went.
+#[test]
+fn a_command_that_ended_with_a_word_is_no_lost_connection() {
+    let Some(far) = Far::start() else { return };
+    let push = "[ $# -eq 0 ] || exec /bin/cat \"$@\"; echo 'no locale at 192.0.2.14' >&2; \
+                kill -9 $PPID; exit 1";
+    let _held = far.host.hold_far("cat", push);
+    let said = far.connect().expect_err("its push was ended").to_string();
+    let whole = "spyc's command failed while sending spyc's build, though the connection \
+                 stands: no locale at (address)";
+    assert_eq!(said, whole, "{}", far.host.said());
+}
+
+/// A connection whose `ssh` a signal ended: that is why, and not what this `ssh` had
+/// said of a forward before.
+#[test]
+fn a_connection_whose_ssh_was_killed_says_that() {
+    let Some(mut far) = Far::start() else { return };
+    let (ssh, control) = (far.host.client(), far.ssh.control_dir.clone());
+    let said = said_of_a_push(&mut far, |host| {
+        let socket = std::fs::read_dir(&control)
+            .expect("the control directory")
+            .map(|e| e.expect("an entry").path())
+            .next()
+            .expect("the master's socket");
+        // A forward to nothing there: its `ssh` says so as it is used.
+        let near = host.local_dir().join("to-nothing");
+        let spec = format!(
+            "{}:{}",
+            near.display(),
+            host.remote_dir().join("no").display()
+        );
+        let mut ask = std::process::Command::new(&ssh.program);
+        ask.args(&ssh.args)
+            .envs(ssh.env.iter().filter_map(|(k, v)| Some((k, v.as_ref()?))));
+        let asked = (ask.arg("-S").arg(&socket))
+            .args(["-O", "forward", "-L", &spec, ssh.host])
+            .fork_status();
+        assert!(asked.expect("ask for a forward").success(), "premise");
+        let mut used = std::os::unix::net::UnixStream::connect(&near).expect("the forward");
+        let _ = std::io::Read::read(&mut used, &mut [0]);
+        let masters = masters_under(&control);
+        assert_eq!(masters.len(), 1, "premise");
+        end_by_pid(&masters);
+    });
+    assert_eq!(said, format!("{SENDING}signal 9 ended ssh here"));
 }

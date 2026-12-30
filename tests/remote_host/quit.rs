@@ -279,7 +279,7 @@ fn scratch() -> (tempfile::TempDir, PathBuf) {
 
 /// The masters spyc made: `ssh` with `ControlMaster=yes` whose control
 /// socket is under `root`.
-fn masters_under(root: &Path) -> Vec<u32> {
+pub(super) fn masters_under(root: &Path) -> Vec<u32> {
     processes_naming(&root.display().to_string())
         .into_iter()
         .filter(|(_, args)| args.contains("ControlMaster=yes"))
@@ -288,7 +288,7 @@ fn masters_under(root: &Path) -> Vec<u32> {
 }
 
 /// End each of `pids` by its pid.
-fn end_by_pid(pids: &[u32]) {
+pub(super) fn end_by_pid(pids: &[u32]) {
     for &pid in pids {
         if let Some(pid) = i32::try_from(pid)
             .ok()

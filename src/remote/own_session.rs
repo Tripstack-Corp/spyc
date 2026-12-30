@@ -418,4 +418,82 @@ mod tests {
         drop(place);
         assert!(noted.is_some_and(|noted| noted[0].load(Ordering::SeqCst) == 0));
     }
+
+    /// What the first signal of two masters started at the same time finds: each is
+    /// ended by its own note.
+    #[test]
+    fn two_masters_started_at_once_are_both_ended() {
+        use crate::fork_lock::Fork as _;
+        use std::os::unix::process::ExitStatusExt as _;
+        static LEADERS: Places = [const { AtomicI32::new(0) }; MOST];
+        let noted = shared();
+        let start = || {
+            let place = Place::take_from(&LEADERS, noted, &AtomicBool::new(false))
+                .unwrap_or_else(|_| panic!("a place"));
+            let mut command = Command::new("sleep");
+            apart(command.arg("600"));
+            place.starts(&mut command);
+            (place, command.fork_spawn().expect("sleep"))
+        };
+        let both = [start(), start()];
+        assert!(!signal_all(&LEADERS, noted), "still waited for");
+        for (place, mut child) in both {
+            let ended = child.wait().expect("its end");
+            assert_eq!(ended.signal(), Some(libc::SIGTERM));
+            drop(place);
+        }
+    }
+
+    /// A start that goes on once the handler has ended its process doesn't reap it: the
+    /// number is no one else's for as long as the handler may signal it.
+    #[test]
+    fn a_master_ended_as_it_starts_is_left_unreaped() {
+        use crate::fork_lock::Fork as _;
+        static LEADERS: Places = [const { AtomicI32::new(0) }; MOST];
+        let noted = shared();
+        let place = Place::take_from(&LEADERS, noted, &AtomicBool::new(false))
+            .unwrap_or_else(|_| panic!("a place"));
+        let mut command = Command::new("sleep");
+        apart(command.arg("600"));
+        place.starts(&mut command);
+        let child = command.fork_spawn().expect("sleep");
+        let pid = Pid::from_child(&child);
+        assert!(!signal_all(&LEADERS, noted), "premise: ended by its note");
+        place.lead(child).end();
+        let look = WaitIdOptions::EXITED | WaitIdOptions::NOHANG;
+        let left = rustix::process::waitid(WaitId::Pid(pid), look);
+        assert!(matches!(left, Ok(Some(_))), "reaped: {left:?}");
+    }
+
+    /// The note of an `ssh` that couldn't be run stands for a moment after it is reaped:
+    /// its number may be another program's then, whose group is let be.
+    #[test]
+    fn a_note_of_a_process_that_was_reaped_signals_nobody() {
+        use crate::fork_lock::Fork as _;
+        use rustix::event::{PollFd, PollFlags, Timespec, poll};
+        use std::io::Read as _;
+        static LEADERS: Places = [const { AtomicI32::new(0) }; MOST];
+        let noted = shared();
+        let place = Place::take_from(&LEADERS, noted, &AtomicBool::new(false))
+            .unwrap_or_else(|_| panic!("a place"));
+        // Its group outlives it, as another program's would be there.
+        let mut command = Command::new("/bin/sh");
+        apart(command.args(["-c", "sleep 600 & echo up"]));
+        command.stdout(std::process::Stdio::piped());
+        place.starts(&mut command);
+        let mut child = command.fork_spawn().expect("sh");
+        let group = Pid::from_child(&child);
+        let mut held = child.stdout.take().expect("its output");
+        held.read_exact(&mut [0; 3]).expect("it is up");
+        child.wait().expect("reaped");
+        assert!(!signal_all(&LEADERS, noted), "waited for");
+        // The `sleep` holds the pipe for as long as it lives.
+        let wait = Timespec {
+            tv_sec: 0,
+            tv_nsec: 300_000_000,
+        };
+        let ended = poll(&mut [PollFd::new(&held, PollFlags::IN)], Some(&wait));
+        let _ = rustix::process::kill_process_group(group, Signal::KILL);
+        assert_eq!(ended, Ok(0), "the group was signalled");
+    }
 }

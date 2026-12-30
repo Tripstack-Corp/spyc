@@ -207,7 +207,7 @@ const CONNECT_TIMEOUT_SECS: u32 = 30;
 /// How often a new master is looked at while it logs in.
 const MASTER_POLL: Duration = Duration::from_millis(50);
 /// The most of a command's output read back.
-const OUTPUT_MAX: u64 = 64 * 1024;
+pub(super) const OUTPUT_MAX: u64 = 64 * 1024;
 
 /// What a command run on the far side came to.
 #[derive(Debug)]

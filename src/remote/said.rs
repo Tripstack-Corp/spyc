@@ -165,6 +165,22 @@ mod tests {
         );
     }
 
+    /// What a master says of one channel is no word on the connection, which went on
+    /// for days after it; nor is anything when its last words can't be had.
+    #[test]
+    fn a_word_on_a_channel_is_never_why_a_connection_went() {
+        let up = "Authenticated to box ([192.0.2.14]:22) using \"publickey\".\r\n";
+        let old = "channel 3: open failed: connect failed: open failed\r\n\
+                   connect_to /run/user/1/spyc/door: failed.\r\n";
+        let why = |said: &str| why_ended(&after_login(said));
+        assert_eq!(why(&format!("{up}{old}")), "");
+        let reason = "Timeout, server box not responding.";
+        assert_eq!(why(&format!("{up}{reason}\r\n{old}")), reason);
+        let most = usize::try_from(super::super::ssh::OUTPUT_MAX).unwrap();
+        let long = format!("{up}{}", "an old word\r\n".repeat(most / 13 + 1));
+        assert_eq!(why(&long[..most]), "", "its end wasn't read");
+    }
+
     /// What `ssh` notes of the connection is never why it ended, so no address
     /// gets into a failure that way.
     #[test]
@@ -217,6 +233,14 @@ mod tests {
             (
                 "Timeout, server fe80::1%en0 not responding.",
                 "Timeout, server (address) not responding.",
+            ),
+            (
+                "socat: connect(5, AF=2 192.0.2.14:22, 16): \"192.0.2.14\"\trefused",
+                "socat: connect(5, AF=2 (address):22, 16): \"(address)\"\trefused",
+            ),
+            (
+                "std::bad at ::1:, cafe::",
+                "std::bad at (address):, (address)",
             ),
             (
                 "box.example: OpenSSH_10.5 at 12:30:07, port 22: refused",
