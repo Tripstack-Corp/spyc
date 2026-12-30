@@ -332,7 +332,32 @@ pub(in crate::app) fn with_login_shell<T>(shell: Option<&str>, run: impl FnOnce(
 
 #[cfg(test)]
 mod tests {
-    use super::{CopyOf, is_the_users_shell, started_here};
+    use super::{CopyOf, is_the_users_shell, runs_a_command, started_here};
+
+    /// #2788: an agent and a shell start again however they are started; a
+    /// command, and what spyc can't tell from one, waits for the user.
+    #[test]
+    fn an_agent_behind_a_cd_or_a_hint_is_no_command() {
+        use serde_json::json;
+        for (command, more, runs_one) in [
+            ("claude", json!({"agent_kind": "claude"}), false),
+            ("./start-it", json!({"agent_hint": "claude"}), false),
+            ("npx @openai/codex", json!({"agent_hint": "codex"}), false),
+            ("cd api && claude", json!({}), false),
+            ("sh -c 'cd api && exec codex -m o3'", json!({}), false),
+            ("env A=1 claude", json!({}), false),
+            ("bash -l", json!({}), false),
+            ("make deploy && claude", json!({}), true),
+            ("./start-it", json!({}), true),
+            ("npm run dev", json!({}), true),
+        ] {
+            let mut tab = json!({"command": command, "label": "x", "cwd": "/"});
+            let fields = tab.as_object_mut().unwrap();
+            fields.extend(more.as_object().unwrap().clone());
+            let tab = serde_json::from_value(tab).unwrap();
+            assert_eq!(runs_a_command(&tab), runs_one, "{command:?}");
+        }
+    }
 
     /// #1997: a copy of a session running here starts every agent's tab,
     /// one an older spyc recorded only by its conversation and a wrapper

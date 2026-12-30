@@ -31,6 +31,7 @@ mod no_thread_left;
 mod nothing_left;
 mod old_save;
 mod random_orders;
+mod reboot;
 mod refused_token;
 mod refuted;
 mod reopened;

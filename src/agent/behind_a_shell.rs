@@ -548,9 +548,69 @@ fn with_words(script: &str, given: &[String]) -> String {
     out + rest
 }
 
+/// Whether all that `command` does is start an agent, once it has gone to a
+/// directory or set variables: `cd api && exec claude`, `env A=1 codex`, `sh -c
+/// claude`. A substitution may run anything, and so may a program spyc doesn't
+/// know, so a line with either does more.
+pub fn only_starts_an_agent(command: &str) -> bool {
+    starts_an_agent_alone(command, 0)
+}
+
+fn starts_an_agent_alone(script: &str, depth: u8) -> bool {
+    false
+}
+
 #[cfg(test)]
 mod tests {
-    use super::gives_an_agent_a_prompt;
+    use super::{gives_an_agent_a_prompt, only_starts_an_agent};
+
+    /// What a restore may start again as it does an agent (#2788): nothing on the
+    /// line but the agent does any work.
+    #[test]
+    fn a_line_only_starts_an_agent_where_nothing_else_on_it_does_work() {
+        for alone in [
+            "claude",
+            "cd api && claude",
+            "cd \"my api\"; exec /opt/bin/claude --model opus",
+            "cd ~/src/api && FOO=1 codex -m o3;",
+            "export A=1 && cd $HOME/api && agy",
+            "A=1; claude",
+            "env A=1 B=2 claude",
+            "sh -c 'exec claude'",
+            "/bin/zsh -ilc 'cd api && claude'",
+            "bash -l -c claude",
+        ] {
+            assert!(only_starts_an_agent(alone), "{alone:?}");
+        }
+        for more in [
+            "",
+            "zsh",
+            "cat",
+            "npm run dev",
+            "make deploy && claude",
+            "claude && make deploy",
+            "claude; make deploy",
+            "cd api && make deploy; claude",
+            "cd api || claude",
+            "make deploy & claude",
+            "cat notes | claude",
+            "claude > out",
+            "cd $(make deploy) && claude",
+            "A=`make deploy` claude",
+            "cd api && $(make deploy) && claude",
+            "cd api\nmake deploy\nclaude",
+            "sh -c 'make deploy; claude'",
+            "sh -c 'exec \"$@\"' _ claude",
+            "sh claude",
+            "bash -xc claude",
+            "command -v claude",
+            "vim claude",
+            "./start-claude",
+            "$AGENT",
+        ] {
+            assert!(!only_starts_an_agent(more), "{more:?}");
+        }
+    }
 
     #[test]
     fn a_prompt_is_seen_wherever_the_command_line_starts_the_agent() {

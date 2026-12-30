@@ -16,6 +16,8 @@ mod began_nothing;
 mod chk_not_begun;
 #[path = "chk_not_begun_2.rs"]
 mod chk_not_begun_2;
+#[path = "commands_wait.rs"]
+mod commands_wait;
 #[path = "handed_states.rs"]
 mod handed_states;
 #[path = "mid_start.rs"]
