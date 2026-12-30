@@ -149,6 +149,41 @@ pub fn with_image<R>(image: Option<ClipboardImage>, body: impl FnOnce() -> R) ->
     body()
 }
 
+/// What a test has take a copied picture in the clipboard's place.
+#[cfg(test)]
+type ImagePut =
+    std::sync::Arc<dyn Fn(&arboard::ImageData<'static>) -> Result<(), String> + Send + Sync>;
+
+/// Where [`copy_image`] puts a picture in a test, process-global for the reason
+/// [`PASTE_STUB`] is.
+#[cfg(test)]
+static IMAGE_PUT: std::sync::RwLock<Option<ImagePut>> = std::sync::RwLock::new(None);
+
+/// Serializes [`with_image_copies`]: another test's waits for this one's body to end.
+#[cfg(test)]
+static IMAGE_PUT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Test-only: run `body` with each picture that is copied handed to `put`.
+#[cfg(test)]
+pub fn with_image_copies<R>(
+    put: impl Fn(&arboard::ImageData<'static>) -> Result<(), String> + Send + Sync + 'static,
+    body: impl FnOnce() -> R,
+) -> R {
+    let set = |to| {
+        *IMAGE_PUT
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = to;
+    };
+    let _g = std::mem::DropGuard::new(
+        IMAGE_PUT_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+        |_lock| set(None),
+    );
+    set(Some(std::sync::Arc::new(put)));
+    body()
+}
+
 /// Read the system clipboard as text — the middle-click paste source.
 ///
 /// Shell-based for the same reason [`copy`] is (no crate dependency, mirroring
@@ -306,6 +341,16 @@ fn capture(prog: &str, args: &[&str]) -> io::Result<String> {
 /// after the owning process exits without a clipboard manager).
 pub fn copy_image(encoded: &[u8]) -> Result<(), String> {
     let data = pixels_of(encoded)?;
+    #[cfg(test)]
+    {
+        let put = IMAGE_PUT.read();
+        let put = put
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        if let Some(put) = put {
+            return put(&data);
+        }
+    }
     arboard::Clipboard::new()
         .and_then(|mut cb| cb.set_image(data))
         .map_err(|e| format!("clipboard: {e}"))

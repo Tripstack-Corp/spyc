@@ -613,6 +613,7 @@ mod history_editor;
 mod host_addresses;
 mod hostile_label;
 mod hud_model;
+mod image_copy;
 mod jar_cancel;
 mod jar_captures;
 mod jar_ends;
