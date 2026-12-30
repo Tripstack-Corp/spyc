@@ -8,7 +8,9 @@
 //! name is, since the runtime directory's cleanup would reach it (#1572) and
 //! a spyc that upgrades in place reads it again. With it goes the line `spyc
 //! attach` has for its person, if any, which that spyc shows once as the
-//! terminal attaches: what `spyc attach` prints itself is hidden by then. And
+//! terminal attaches: what `spyc attach` prints itself is hidden by then. A client
+//! that attaches again after its jar dropped it leaves another, how much of what
+//! was typed was lost with the last connection (#2602). And
 //! the file the terminal's shell reads the last directory from (`--cwd-file`),
 //! which that spyc writes as it quits. An older spyc passes both over.
 
