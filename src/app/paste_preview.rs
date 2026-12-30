@@ -109,6 +109,12 @@ impl PastePreviews {
         self.building
     }
 
+    /// spyc's screen was cleared outside a frame, as it is after a program that
+    /// had the terminal: the next frame sends the image again.
+    pub fn screen_was_cleared(&mut self) {
+        self.drawn = None;
+    }
+
     /// The image's cells for what is shown.
     pub fn cells(&self, shown: &ShownPreview) -> Option<&Buffer> {
         self.built

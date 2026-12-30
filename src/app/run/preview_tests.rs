@@ -977,3 +977,38 @@ fn a_click_on_a_preview_that_was_left_opens_no_other_image() {
         assert!(!spyc.opening, "another tab's image");
     });
 }
+
+/// A program run in spyc's place (`$`, an editor) has the screen cleared after
+/// it, so the next frame sends the image, and iTerm2 drops one in a sync wrap.
+#[test]
+fn iterm2s_image_comes_back_after_a_program_had_the_screen() {
+    if ran_on_its_own_terminal("iterm2s_image_comes_back_after_a_program_had_the_screen") {
+        return;
+    }
+    // As spyc does, whose terminal the program takes and gives back.
+    crate::terminal::install_signal_handlers();
+    for protocol in [ProtocolType::Iterm2, ProtocolType::Kitty] {
+        with_spyc(protocol, WIDE, |spyc| {
+            spyc.paste(png(800, 400));
+            assert!(spyc.preview().is_some(), "{}", spyc.screen());
+            spyc.run(vec![Effect::ForegroundExec {
+                program: "/bin/sh".into(),
+                args: vec!["-c".into(), ":".into()],
+                pause_after: false,
+                subshell: false,
+                cwd: None,
+            }]);
+            let flash = spyc.app.flash_text().unwrap_or_default().to_owned();
+            assert!(!flash.contains("/bin/sh"), "premise: it ran: {flash}");
+            let sent = spyc.frame();
+            if protocol == ProtocolType::Iterm2 {
+                assert_eq!(sent.matches("1337;File").count(), 1);
+                assert!(!sent.contains("\x1b[?2026"), "the image was in a sync wrap");
+            } else {
+                assert!(sent.contains("\x1b_G"), "no image after the program");
+            }
+            let next = spyc.frame();
+            assert!(!next.contains("1337;File"), "sent twice");
+        });
+    }
+}
