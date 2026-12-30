@@ -153,6 +153,17 @@ impl Early {
         })
     }
 
+    /// When to look again whether what is held still waits, its tab having
+    /// `landed` that long ago: as its wait ends, and sooner while only a terminal
+    /// set raw would end it, as nothing says that to spyc. Then ever less often.
+    pub(super) fn looks_again(self, needs: Needs, landed: Duration) -> Option<Duration> {
+        let (end, plain) = (self.at_most(needs)?, self.at_most(needs.and_raw(false))?);
+        if landed < plain {
+            return Some(plain);
+        }
+        Some(end.min(landed + try_again_in(landed)))
+    }
+
     /// Whether what is held still waits, its tab having `landed` that long ago.
     pub(super) fn waits(self, modes: Modes, needs: Needs, landed: Duration) -> bool {
         self.at_most(needs)

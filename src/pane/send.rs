@@ -426,7 +426,8 @@ impl Pane {
         }
         if self.early_waits(next) {
             let (landed, early) = self.early?;
-            return early.at_most(self.needs(next)).map(|most| landed + most);
+            let looked = early.looks_again(self.needs(next), landed.elapsed());
+            return looked.map(|after| landed + after);
         }
         let stuck = self.stuck.map_or_default(|since| since.elapsed());
         Some(Instant::now() + try_again_in(stuck))
