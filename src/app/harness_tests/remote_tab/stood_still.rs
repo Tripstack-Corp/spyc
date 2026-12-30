@@ -50,7 +50,10 @@ fn a_quit_in_a_stall_ends_its_wait_at_its_bound() {
         app.runtime.handover_state.far_wait = Some(Duration::from_millis(200));
         app.run_teardown();
         let events = events(&app);
-        for words in [unavailable("rt-quit-bound").as_str(), "not waited for after "] {
+        for words in [
+            unavailable("rt-quit-bound").as_str(),
+            "not waited for after ",
+        ] {
             assert!(events.contains(words), "no {words:?}: {events}");
         }
         assert!(!events.contains("after ^c"), "{events}");

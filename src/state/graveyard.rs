@@ -472,6 +472,7 @@ impl OnItsWay {
             return Err(*way);
         }
         on_their_way.insert(tarball.clone(), way);
+        drop(on_their_way);
         Ok(Self(tarball))
     }
 

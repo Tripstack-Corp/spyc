@@ -173,7 +173,7 @@ impl App {
     /// way out, and is said only if it waits for a command.
     fn script_cut_short(&self) -> Option<String> {
         let lua = self.runtime.lua.as_ref().filter(|lua| lua.is_busy());
-        let commands = lua.map(crate::lua::LuaWorker::commands).unwrap_or_default();
+        let commands = lua.map_or_default(crate::lua::LuaWorker::commands);
         let runs_on = runs_on(&commands);
         let script = if let Some(inflight) = &self.runtime.lua_inflight {
             let name = spyc_jar::clean::shown_name(&inflight.name);

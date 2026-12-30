@@ -126,12 +126,17 @@ mod tests {
         lua.load("f = io.popen('echo a')").exec().unwrap();
         assert_eq!(commands.running(), ["echo a"]);
         lua.load("os.execute('true')").exec().unwrap();
-        assert_eq!(commands.running(), ["echo a"], "one that has ended has gone");
+        assert_eq!(
+            commands.running(),
+            ["echo a"],
+            "one that has ended has gone"
+        );
         lua.load("f:close()").exec().unwrap();
         assert!(commands.running().is_empty());
         lua.load("io.close(io.popen('echo b'))").exec().unwrap();
         assert!(commands.running().is_empty());
-        let refused = "assert(not pcall(io.popen, 'true', 'no')); assert(not pcall(os.execute, {}))";
+        let refused =
+            "assert(not pcall(io.popen, 'true', 'no')); assert(not pcall(os.execute, {}))";
         lua.load(refused).exec().unwrap();
         assert!(commands.running().is_empty(), "{:?}", commands.running());
     }

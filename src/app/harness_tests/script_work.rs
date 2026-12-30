@@ -261,6 +261,9 @@ fn a_stopped_scripts_command_is_asked_about() {
     let question = asked(&mut app);
     std::fs::write(dir.join("GO"), "").unwrap();
     crate::patience::until("the command ends", look, || dir.join("ENDED").exists());
-    assert!(question.contains("a Lua script that was stopped"), "{question:?}");
+    assert!(
+        question.contains("a Lua script that was stopped"),
+        "{question:?}"
+    );
     assert!(question.contains("may run on: `cd "), "{question:?}");
 }

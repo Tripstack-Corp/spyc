@@ -490,8 +490,8 @@ impl App {
     /// read its hooks already: its restart is asked for from the outcome, which
     /// lands once the files are there.
     pub(super) fn wire_codex_home(&self, home: &Path) {
-        let results = (self.runtime.wiring.homes)
-            .sender(self.runtime.pane_wake_tx.clone(), Wake::Wiring);
+        let results =
+            (self.runtime.wiring.homes).sender(self.runtime.pane_wake_tx.clone(), Wake::Wiring);
         let home = home.to_path_buf();
         let work = move || codex_home_wired(&home);
         let work = crate::state::on_this_root(wiring::on_this_env(work));
