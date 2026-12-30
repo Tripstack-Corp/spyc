@@ -663,6 +663,7 @@ mod pane_fork;
 mod pane_info;
 mod pane_sizes;
 mod path_clicks;
+mod paused_lines;
 mod per_column;
 mod pick_jump;
 mod picker_routing;
