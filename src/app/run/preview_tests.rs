@@ -1032,3 +1032,20 @@ fn a_terminal_attached_later_gets_the_image_its_own_way() {
         assert!(sent.contains("\x1bPtmux;"), "{sent:?}");
     });
 }
+
+/// Claude Code started from a shell and quit with its message unsent: the
+/// image is above no prompt but the shell's.
+#[test]
+fn an_agent_that_ended_in_a_shell_tab_takes_the_preview_along() {
+    if ran_on_its_own_terminal("an_agent_that_ended_in_a_shell_tab_takes_the_preview_along") {
+        return;
+    }
+    with_spyc(ProtocolType::Kitty, WIDE, |spyc| {
+        spyc.paste(png(800, 400));
+        assert!(spyc.preview().is_some(), "{}", spyc.screen());
+        spyc.tabs().active_info_mut().command = "zsh".into();
+        spyc.frame();
+        assert!(spyc.preview().is_none(), "{}", spyc.screen());
+        assert_eq!(spyc.count(KITTY_CELL), 0, "{}", spyc.screen());
+    });
+}

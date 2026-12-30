@@ -262,7 +262,13 @@ impl App {
             return None;
         }
         let newest = self.previewed_images().next_back()?;
-        let tab_id = &self.runtime.project().pane_tabs.as_ref()?.active_info().id;
+        let info = self.runtime.project().pane_tabs.as_ref()?.active_info();
+        // An agent that was started from a shell and has ended took its
+        // message along.
+        if info.agent().image_paste_keys().is_empty() {
+            return None;
+        }
+        let tab_id = &info.id;
         let font = picker.font_size();
         Some(PreviewKey {
             tab_id: tab_id.clone(),
