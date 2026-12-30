@@ -30,8 +30,8 @@
 
 use super::early::{Early, Landed, Needs, try_again_in};
 use super::held_paste::{Job, Knew};
+use super::held_queue::HeldQueue;
 use super::{Pane, input, preview_bytes};
-use std::collections::VecDeque;
 use std::time::Instant;
 
 /// The most a tab that is starting holds: far more than anyone types ahead, and
@@ -58,7 +58,7 @@ pub(super) enum Held {
 /// ([`Pane::take_held_input`], [`Pane::carry_held_input`]).
 #[derive(Default)]
 pub struct HeldInput {
-    pub(super) held: VecDeque<Held>,
+    pub(super) held: HeldQueue,
     pub(super) knew: Knew,
     /// The wait of what was typed as the tab started, if some of it is left.
     early: Option<(Instant, Early)>,
@@ -314,7 +314,7 @@ impl Pane {
     pub fn carry_held_input(&mut self, earlier: HeldInput) {
         self.know(earlier.knew);
         let later = std::mem::replace(&mut self.held_input.held, earlier.held);
-        self.held_input.held.extend(later);
+        self.held_input.held.append(later);
         self.held_input.refused |= earlier.refused;
         self.held_input.stopped = earlier.stopped.or(self.held_input.stopped);
         self.early = earlier.early.or(self.early);
@@ -349,6 +349,22 @@ impl Pane {
     pub(crate) fn early_wait_ends(&mut self) {
         if !self.resuming() {
             self.early = None;
+        }
+    }
+
+    /// When what is held for the program's terminal goes at the latest.
+    #[cfg(test)]
+    pub(crate) fn long_wait_ends(&self) -> Option<Instant> {
+        let (landed, early) = self.early?;
+        let needs = Needs::default().and_raw(true);
+        early.at_most(needs).map(|most| landed + most)
+    }
+
+    /// This tab landed `by` earlier than it did.
+    #[cfg(test)]
+    pub(crate) fn landed_earlier(&mut self, by: std::time::Duration) {
+        if let Some((landed, _)) = &mut self.early {
+            *landed = landed.checked_sub(by).expect("a time before");
         }
     }
 

@@ -446,7 +446,7 @@ impl Pane {
     /// meanwhile.
     pub(super) fn keep_what_would_run(&mut self) {
         let mut all = std::mem::take(&mut self.held_input.held);
-        for held in &mut all {
+        for held in all.iter_mut() {
             if let Held::Paste(text, at) = held
                 && !self.paste_may_go(text, *at)
             {
@@ -478,7 +478,7 @@ impl Pane {
     /// all that is held behind them.
     pub fn lines_held(&self) -> Option<LinesHeld> {
         let from = self.first_waiting()?;
-        let first = &self.held_input.held[from];
+        let first = self.held_input.held.iter().nth(from)?;
         let mut all = LinesHeld {
             lines: 0,
             keys: 0,

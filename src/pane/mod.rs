@@ -37,6 +37,9 @@ mod early;
 #[cfg(unix)]
 mod end_wake;
 pub mod held_paste;
+mod held_queue;
+#[cfg(test)]
+pub(crate) use held_queue::LOOKED_AT;
 pub mod in_hand;
 mod in_turn;
 pub mod jar;
