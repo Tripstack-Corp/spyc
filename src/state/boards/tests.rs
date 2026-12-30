@@ -775,6 +775,26 @@ fn a_post_from_a_clock_set_back_outlives_the_ones_before_it() {
     }
 }
 
+/// The same where they go while the clock is still set back: once it is right, theirs
+/// is the time of the one that stays.
+#[test]
+fn a_post_from_a_clock_set_back_outlives_what_goes_meanwhile() {
+    let back = NOW - 40 * DAY;
+    let mut big = line(1, NOW);
+    big["body"] = json!("x".repeat(CAP as usize));
+    let full = Place::new();
+    full.holds(1, &[big, line(3, back)]);
+    assert_eq!(found(&full, back), [3]);
+    let taken_off = Place::new();
+    taken_off.holds(1, &[line(1, NOW), line(3, back)]);
+    assert_eq!(taken_off.board().take_off(1, 1, back).1, Ok(1));
+    for place in [full, taken_off] {
+        assert_eq!(found(&place, NOW), [3]);
+        assert_eq!(found(&place, NOW + 30 * DAY), [3]);
+        assert_eq!(found(&place, NOW + 30 * DAY + 1), [0; 0]);
+    }
+}
+
 /// A line that says the time of others goes with them only where nothing needs it: a
 /// board that stays as it is isn't written again at each start.
 #[test]

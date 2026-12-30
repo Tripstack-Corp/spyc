@@ -251,31 +251,41 @@ pub(super) fn without(text: &str, root: u64, newest: u64, at: i64) -> Without {
 
 /// The lines that `stay`, by their place and what they say, as written. A line whose
 /// clock was set back is as young as those before it: where they go, one that says
-/// their time stands in their place.
+/// their time stands in their place, and no other does. A time ahead of `now` is said
+/// apart: it may be `now` that is set back.
 fn left(
     lines: &[(&str, Map<String, Value>)],
     stay: impl Fn(usize, &Map<String, Value>) -> bool,
     now: i64,
 ) -> String {
     let mut kept = String::new();
-    let (mut clock, mut said) = (i64::MIN, i64::MIN);
+    // Of the times believed, and of those ahead.
+    let (mut clock, mut said) = ([i64::MIN; 2], [i64::MIN; 2]);
     for (place, (text, line)) in lines.iter().enumerate() {
         let at = line.get("at").and_then(Value::as_i64);
-        let believed = believed(at, now).unwrap_or(i64::MIN);
-        clock = clock.max(believed);
-        if !stay(place, line) {
+        let ahead = usize::from(believed(at, now).is_none());
+        let at = at.unwrap_or(i64::MIN);
+        clock[ahead] = clock[ahead].max(at);
+        if is_time(line) || !stay(place, line) {
             continue;
         }
-        if said < clock && at.is_some_and(|at| at < clock) {
-            kept.push_str(&of_time(clock));
-            kept.push('\n');
-            said = clock;
+        for (clock, said) in clock.iter().zip(&mut said) {
+            if *said < *clock && (i64::MIN + 1..*clock).contains(&at) {
+                kept.push_str(&of_time(*clock));
+                kept.push('\n');
+                *said = *clock;
+            }
         }
-        said = said.max(believed);
+        said[ahead] = said[ahead].max(at);
         kept.push_str(text);
         kept.push('\n');
     }
     kept
+}
+
+/// Whether `line` is one of [`of_time`]'s.
+fn is_time(line: &Map<String, Value>) -> bool {
+    line.len() == 1 && line.contains_key("at")
 }
 
 /// `at`, but for one too far ahead of the clock.
@@ -390,8 +400,8 @@ struct Together {
     /// Which line the last of them is: those that end first go first.
     order: usize,
     stays: bool,
-    /// It says that a tab goes on: it stays with that tab's posts.
-    renames: bool,
+    /// It says that a tab goes on, or a time: it stays with the posts it is about.
+    follows: bool,
 }
 
 /// The tab that began each thread, under the id it goes by at the end: by the
@@ -455,7 +465,7 @@ pub(super) fn trim(text: &str, now: i64, most: u64) -> Trimmed {
                 last: None,
                 order,
                 stays: true,
-                renames: renamed(line).is_some(),
+                follows: renamed(line).is_some() || is_time(line),
             });
         }
         let with = &mut together[place];
@@ -468,7 +478,7 @@ pub(super) fn trim(text: &str, now: i64, most: u64) -> Trimmed {
         with.stays = with.last.is_none_or(|last| last >= since);
     }
     let mut bytes: u64 = together.iter().filter(|t| t.stays).map(|t| t.bytes).sum();
-    let posts = (0..together.len()).filter(|&place| !together[place].renames);
+    let posts = (0..together.len()).filter(|&place| !together[place].follows);
     let mut by_age: Vec<usize> = posts.collect();
     by_age.sort_by_key(|&place| together[place].order);
     let begun = begun(&lines, &of_line);
@@ -501,7 +511,7 @@ pub(super) fn trim(text: &str, now: i64, most: u64) -> Trimmed {
             tabs.extend(together[place].stays.then_some(tab));
         }
     }
-    let stay = together.iter().filter(|t| t.stays && !t.renames);
+    let stay = together.iter().filter(|t| t.stays && !t.follows);
     let text = left(&lines, |place, _| together[of_line[place]].stays, now);
     Trimmed {
         less: !text.lines().eq(lines.iter().map(|(line, _)| *line)),
