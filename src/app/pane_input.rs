@@ -190,9 +190,13 @@ impl App {
     /// Whether the active tab or an open top overlay holds a program that
     /// asked for key repeats and releases, whatever has focus; or spyc wants
     /// them itself, to tell the answer to its question from that key held
-    /// (`key_dispatch/held_answer.rs`).
+    /// (`key_dispatch/held_answer.rs`), or the `^c` that stopped `^d`'s wait
+    /// (`detach/at_work.rs`).
     pub(super) fn key_releases_wanted(&self) -> bool {
-        if self.asks_to_connect() || self.view.held_answer.is_some() {
+        if self.asks_to_connect()
+            || self.view.held_answer.is_some()
+            || self.a_held_key_may_stop_it()
+        {
             return true;
         }
         let project = self.runtime.project();

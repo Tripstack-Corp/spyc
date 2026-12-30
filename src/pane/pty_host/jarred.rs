@@ -339,6 +339,11 @@ impl PtyHost {
         self.jar.is_some() && !self.runs_far() && self.input.given() > crate::pane::unread::SURE
     }
 
+    /// How much input its jar was given since it was last known to hold none.
+    pub(crate) fn input_given(&self) -> usize {
+        self.input.given()
+    }
+
     /// Whether its jar is on another host.
     pub(crate) fn runs_far(&self) -> bool {
         self.jar
