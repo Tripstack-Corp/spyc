@@ -110,10 +110,15 @@ fn left_alone(scene: &Scene, app: &mut App, why: &str) {
 
 /// Go round the loop until the tab, its link or its jar gone, says `why`.
 fn comes_to(app: &mut App, why: &str) {
-    eventually(&format!("the tab to say {why:?}"), || {
+    let mut patience = crate::patience::Patience::new(format!("the tab to say {why:?}"));
+    while !shown(app).contains(why) {
+        patience.tick(|| {
+            let starting = tabs(app).active().starting();
+            format!("starting: {starting}; it shows {:?}", shown(app))
+        });
         super::stall::turn(app);
-        shown(app).contains(why)
-    });
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 /// `^a R` as pressed: the question it asks.

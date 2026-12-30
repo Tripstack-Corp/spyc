@@ -312,11 +312,25 @@ fn a_take_back_whose_hello_was_cut_short_is_made_again() {
         type_into(&mut app, b"waiting\r");
         drop(link);
         let mut said = String::new();
-        eventually("the tab to be back with its program, or given up", || {
+        let what = "the tab to be back with its program, or given up";
+        let mut patience = crate::patience::Patience::new(what);
+        while !(lines_in(&typed).last().is_some_and(|l| l == "waiting") || said.contains("^a x")) {
+            patience.tick(|| {
+                let flash = app.flash_text().map(str::to_string);
+                let tab = tabs(&mut app).active();
+                format!(
+                    "connected: {}, starting: {}, holds input: {}; it shows {said:?}, spyc says \
+                     {flash:?}, the program had {:?}",
+                    tab.jarred(),
+                    tab.starting(),
+                    tab.holds_input(),
+                    lines_in(&typed)
+                )
+            });
             turn(&mut app);
             said = shown(&mut app);
-            lines_in(&typed).last().is_some_and(|l| l == "waiting") || said.contains("^a x")
-        });
+            std::thread::sleep(Duration::from_millis(20));
+        }
         assert_eq!(
             lines_in(&typed).last().map(String::as_str),
             Some("waiting"),
