@@ -76,6 +76,11 @@ impl Counts {
         Some(Begun { ask, paths, stop })
     }
 
+    /// How many are out.
+    pub(super) const fn out(&self) -> usize {
+        self.out.len()
+    }
+
     /// The `ask`th question's count has landed.
     pub(super) fn landed(&mut self, ask: u64) {
         self.out.retain(|count| count.ask != ask);

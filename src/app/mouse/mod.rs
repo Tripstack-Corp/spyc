@@ -493,6 +493,7 @@ impl super::App {
                 // bottom of the list back to the top is what made scrolling feel
                 // like it was flying out of control.
                 self.state.cursor_scroll_side(side, delta as isize);
+                self.drop_keys_after_a_removal(side);
                 Vec::new()
             }
             MouseSink::Pager(slot) => {
@@ -773,6 +774,7 @@ impl super::App {
                 }
                 self.focus_region(region);
                 self.state.col_mut(side).cursor.index = row;
+                self.drop_keys_after_a_removal(side);
                 self.open_entry_menu()
             }
             MenuAt::PaneBody => {

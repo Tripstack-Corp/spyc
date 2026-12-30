@@ -19,6 +19,11 @@
 //! shell reads its next command that way before it runs anything. Output can be
 //! read late, with the next program of the line in front already: that one is
 //! let in the same way, in such a tab alone. macOS's bash ran a paste that way.
+//! It may even have been seen in front before that output came. A shell that
+//! asks at each prompt has asked before it runs anything, so while that asking
+//! isn't read yet, the first to come is its own, unless what it ran has printed.
+//! With no line typed it has run nothing from a prompt: that is a program of its
+//! startup files, which asks for itself.
 //!
 //! A shell that asks does so once for each line it reads. So the lines typed
 //! at the tab's own shell with its marks off are counted: until it has asked
@@ -49,6 +54,11 @@ struct Seen {
     asks: u32,
     /// The lines typed at it with its marks off.
     lines: u32,
+    /// How many groups it ran that weren't seen before.
+    ran: u32,
+    /// It may have printed before what is read next: another has been in front
+    /// since, or the pane before this one saw it.
+    is_back: bool,
 }
 
 impl Seen {
@@ -58,6 +68,8 @@ impl Seen {
             let_in,
             asks: 0,
             lines: 0,
+            ran: 0,
+            is_back: false,
         }
     }
 
@@ -79,6 +91,8 @@ pub(super) struct WhoAsked {
     asks_always: bool,
     /// How often that had asked as a line typed ahead of it was last sent.
     typed_at: Option<u32>,
+    /// A line was typed, whoever was in front.
+    typed: bool,
 }
 
 impl WhoAsked {
@@ -108,7 +122,9 @@ impl WhoAsked {
             let Some(group) = asking.group.or(front).or(last) else {
                 continue;
             };
-            came_asking = self.comes_to(group, &runs).then_some(group);
+            let came =
+                self.comes_to(group, &runs) || (asking.at_once && self.the_shells_asking_is_due());
+            came_asking = came.then_some(group);
             if let Some(seen) = self.pile.last_mut() {
                 seen.asks = seen.asks.saturating_add(asking.times);
             }
@@ -130,15 +146,27 @@ impl WhoAsked {
         }
     }
 
+    /// Whether the tab's own program ran what is in front, and an asking of its
+    /// own from before that is still to be read, if it asks at each prompt.
+    fn the_shells_asking_is_due(&self) -> bool {
+        self.typed
+            && matches!(&self.pile[..], [own, seen]
+                if own.asks < own.ran && seen.asks == 0 && !seen.is_back)
+    }
+
     /// `group` is in front. Whether it wasn't seen before.
     fn comes_to(&mut self, group: u32, runs: &impl Fn(u32) -> bool) -> bool {
         if let Some(at) = self.pile.iter().position(|seen| seen.group == group) {
+            self.pile[at].is_back |= at + 1 < self.pile.len();
             self.pile.truncate(at + 1);
             return false;
         }
         self.drop_gone(runs);
         let asked = |below: &Seen| self.asks_always && below.asked_for_each_line();
         let let_in = (self.pile.last()).is_some_and(|below| below.let_in || asked(below));
+        if let Some(below) = self.pile.last_mut() {
+            below.ran = below.ran.saturating_add(1);
+        }
         if self.pile.len() == DEEPEST {
             self.pile.remove(1);
         }
@@ -195,6 +223,7 @@ impl WhoAsked {
     /// `lines` line ends, or none, are sent to `group`, with the marks on or
     /// off.
     pub(super) fn sent(&mut self, group: Option<u32>, lines: u32, on: bool) {
+        self.typed |= lines > 0;
         let (at_prompt, its_marks) = (self.at_its_prompt(), self.marks_are_its_own());
         let Some(seen) = self.pile.last_mut() else {
             return;
@@ -240,8 +269,9 @@ impl WhoAsked {
     }
 
     /// Take over what the pane before this one knew of the same program.
-    pub(super) fn take_over(&mut self, earlier: Self) {
-        if !earlier.pile.is_empty() {
+    pub(super) fn take_over(&mut self, mut earlier: Self) {
+        if let Some(front) = earlier.pile.last_mut() {
+            front.is_back = true;
             *self = Self {
                 a_shell: self.a_shell,
                 asks_always: self.asks_always,
@@ -253,6 +283,7 @@ impl WhoAsked {
 
 #[cfg(test)]
 mod tests {
+    use super::super::modes::{Modes, SharedModes};
     use super::*;
 
     /// A look with every group running.
@@ -260,6 +291,7 @@ mod tests {
         let asking = Asking {
             group: None,
             times: 1,
+            at_once: false,
         };
         let askings = if asked { &[asking][..] } else { &[] };
         who.look((Some(1), front), (askings, on), |_| true);
@@ -382,6 +414,7 @@ mod tests {
         let asking = Asking {
             group: Some(2),
             times: 1,
+            at_once: false,
         };
         let mut who = WhoAsked::default();
         who.look((Some(1), Some(2)), (&[asking], false), |g| g == 1);
@@ -397,9 +430,130 @@ mod tests {
         let asking = Asking {
             group: Some(2),
             times: 1,
+            at_once: false,
         };
         who.look((Some(1), Some(3)), (&[asking], false), |g| g != 2);
         assert!(!who.lets_in(), "what the shell ran after it");
+    }
+
+    /// What spyc comes to know, in the order it does.
+    #[derive(Clone, Copy)]
+    enum News {
+        /// The jar says that a group is in front.
+        Front(u32),
+        /// Output, read with that group in front, that blinks the marks or not.
+        Output { by: u32, blinks: bool },
+    }
+
+    /// Who is let in after `news`, of a zsh typed at, the loop having looked after
+    /// each that `looks` has a bit for and at the end; and whether `JOB` was seen
+    /// in front before the look that read the marks.
+    fn told(news: &[News], looks: u32, far: bool) -> (bool, bool) {
+        const JOB: u32 = 2;
+        let modes = SharedModes::default();
+        let mut who = WhoAsked::default();
+        who.runs_a_shell(true, true);
+        who.look((Some(1), Some(1)), (&[], false), |_| true);
+        who.sent(Some(1), 1, false);
+        let (mut front, mut seen_first) = (1, false);
+        let looks = looks | 1 << (news.len() - 1);
+        for (at, news) in news.iter().enumerate() {
+            match *news {
+                News::Front(group) => front = group,
+                News::Output { by, blinks } => {
+                    modes.read_with_in_front(Some(by));
+                    if blinks {
+                        modes.note_asked();
+                    }
+                    modes.publish(Modes::default());
+                }
+            }
+            if looks & (1 << at) != 0 {
+                let (askings, on) = modes.take_askings();
+                if !askings.is_empty() {
+                    seen_first = who.pile.iter().any(|seen| seen.group == JOB);
+                }
+                let runs = |group| !far || group == 1 || group == front;
+                who.look((Some(1), Some(front)), (&askings, on), runs);
+            }
+        }
+        (who.lets_in(), seen_first)
+    }
+
+    const fn output(by: u32, blinks: bool) -> News {
+        News::Output { by, blinks }
+    }
+
+    /// A shell that never asks, run by the tab's own and at its prompt, runs a
+    /// program that does: read late or in time, and whenever the loop looks, that
+    /// lets nothing into the shell once it was seen in front.
+    #[test]
+    fn what_a_program_ran_lets_nothing_into_it_in_any_order() {
+        use News::Front;
+        let in_time = [
+            Front(2),
+            output(2, false),
+            Front(3),
+            output(3, true),
+            Front(2),
+            output(2, false),
+        ];
+        let late = [
+            Front(2),
+            output(2, false),
+            Front(3),
+            output(3, false),
+            Front(2),
+            output(2, true),
+        ];
+        let mut looked_at = 0;
+        for news in [in_time, late] {
+            for (looks, far) in (0..1 << 6).flat_map(|looks| [(looks, false), (looks, true)]) {
+                let (let_in, seen_first) = told(&news, looks, far);
+                looked_at += u32::from(seen_first);
+                assert!(!let_in || !seen_first, "looks {looks:06b}, far {far}");
+            }
+        }
+        assert!(looked_at > 64, "premise: {looked_at}");
+    }
+
+    /// A command typed ahead at a shell that asks is let in, whether that asking is
+    /// read before the command is said to be in front or after, whenever the loop
+    /// looks.
+    #[test]
+    fn a_command_typed_ahead_is_let_in_in_any_order() {
+        use News::Front;
+        let orders = [
+            [
+                output(1, false),
+                output(1, true),
+                Front(2),
+                output(2, false),
+            ],
+            [
+                output(1, false),
+                Front(2),
+                output(2, true),
+                output(2, false),
+            ],
+            [
+                output(1, true),
+                Front(2),
+                output(2, false),
+                output(2, false),
+            ],
+            [
+                Front(2),
+                output(2, true),
+                output(2, false),
+                output(2, false),
+            ],
+        ];
+        for news in &orders {
+            for (looks, far) in (0..1 << 4).flat_map(|looks| [(looks, false), (looks, true)]) {
+                assert!(told(news, looks, far).0, "looks {looks:04b}, far {far}");
+            }
+        }
     }
 
     /// An earlier pane that knew nobody leaves what this one has seen.
