@@ -44,6 +44,14 @@ impl App {
                 files: small_file,
                 ..scenario("small_file_enter_to_frame", 2_000, enter_to_frame)
             },
+            Scenario {
+                files: two_small_files,
+                ..scenario("j_beside_a_split_to_frame", 2_000, step_beside_a_split)
+            },
+            Scenario {
+                files: two_small_files,
+                ..scenario("next_file_in_the_split_to_frame", 1_000, next_in_the_split)
+            },
             scenario("diff_open_500_files", 30, open_500_files),
             scenario("diff_scroll_500_files", 300, scroll_500_files),
         ]
@@ -192,6 +200,74 @@ fn enter_to_frame(dir: &Path) -> Box<dyn FnMut()> {
             .expect("a test backend never fails");
         press(&mut app, KeyCode::Char('q'));
         assert!(app.view.project().pager.is_none(), "`q` closes it");
+    })
+}
+
+fn two_small_files() -> Vec<(String, String)> {
+    let (_, text) = small_file().remove(0);
+    ["a.rs", "b.rs"]
+        .map(|name| (name.to_owned(), text.clone()))
+        .to_vec()
+}
+
+/// The keys of an `App` on `dir` with `a.rs` in the split, each up to a frame:
+/// one that sends a file to the split, up to the frame that shows it.
+fn beside_a_split(dir: &Path) -> impl FnMut(&str, Option<&str>) + use<> {
+    let mut app = App::perf_app(dir);
+    app.state.chdir(dir).expect("the folder is read");
+    app.state.focus_on_path(&dir.join("a.rs"));
+    let (wake, woken) = std::sync::mpsc::channel();
+    app.runtime.pane_wake_tx = Some(wake);
+    let mut terminal = test_terminal();
+    let mut keys = move |keys: &str, shows: Option<&str>| {
+        for c in keys.chars() {
+            let key = match c {
+                '^' => KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL),
+                c => KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE),
+            };
+            for effect in app.handle_key(key).expect("a key is taken") {
+                if let Effect::FileOp(op) = effect {
+                    app.spawn_file_op(op);
+                }
+            }
+        }
+        let shown = |app: &App| {
+            let view = app.view.project().right_pager.as_ref();
+            shows.is_none_or(|name| view.is_some_and(|view| view.title == name))
+        };
+        while !shown(&app) {
+            woken.recv().expect("the worker wakes the loop");
+            app.apply_file_outcomes();
+        }
+        terminal
+            .draw(|frame| app.render(frame))
+            .expect("a test backend never fails");
+    };
+    keys("^|", Some("a.rs"));
+    keys
+}
+
+/// `j` and `k` in the list with a file in the split, each up to its frame.
+fn step_beside_a_split(dir: &Path) -> Box<dyn FnMut()> {
+    let mut keys = beside_a_split(dir);
+    let mut down = false;
+    Box::new(move || {
+        down = !down;
+        keys(if down { "j" } else { "k" }, None);
+    })
+}
+
+/// `j ^s |` and `k ^s |`: the next file into the split, up to its frame.
+fn next_in_the_split(dir: &Path) -> Box<dyn FnMut()> {
+    let mut keys = beside_a_split(dir);
+    let mut down = false;
+    Box::new(move || {
+        down = !down;
+        if down {
+            keys("j^|", Some("b.rs"));
+        } else {
+            keys("k^|", Some("a.rs"));
+        }
     })
 }
 
