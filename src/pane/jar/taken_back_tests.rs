@@ -215,7 +215,7 @@ fn fifty_megabytes_come_whole_through_five_owners_gone() {
             let jar = host.jar_signals().unwrap();
             std::thread::spawn(move || jar.upgrade(&built_jar(), UPGRADE_WAIT))
         });
-        let until = ALL / 6 * gone;
+        let until = ALL / 10 * gone;
         reads_in_place(&host, &all, &mut read, |read| {
             read >= until
                 && upgrading
@@ -225,29 +225,64 @@ fn fifty_megabytes_come_whole_through_five_owners_gone() {
         if let Some(answer) = upgrading.map(|u| u.join().unwrap()) {
             assert!(matches!(answer, UpgradeAnswer::Upgraded(_)), "{answer:?}");
         }
-        assert!(read < ALL, "premise: owner {gone} goes in the middle");
-        goes(host);
-        host = start(next_owner(&place, &socket, Some(read as u64)));
+        let from = let_go(host, &all, &mut read);
+        // At most a window of what it read, and one read more, was not yet
+        // acknowledged: the program prints on past this, then waits for room.
+        let full = from + RING - WINDOW - 2 * (8 << 10);
+        assert!(
+            full < ALL as u64,
+            "premise: owner {gone} goes in the middle"
+        );
+        waited_for("the program to fill what its jar keeps", || {
+            log_printed_and_base(&socket).0 >= full
+        });
+        host = start(next_owner(&place, &socket, Some(from)));
     }
     reads_in_place(&host, &all, &mut read, |read| read == ALL);
     host.shutdown(END);
 }
 
+/// The jar of `host` lets it go, its program running on: where the next owner
+/// reads from, as a capture is taken back (`App::drain_pending_capture`). What
+/// `host` acknowledged runs ahead of `read`, and its jar needn't keep any of
+/// that, so it is read to its end first.
+fn let_go(mut host: PtyHost, all: &[u8], read: &mut usize) -> u64 {
+    host.sever_jar();
+    assert!(!reads_on(&host, all, read, |_| false));
+    let (_, from) = host.lapsed_lease().expect("its jar runs on");
+    assert_eq!(from, *read as u64, "where the next owner reads from");
+    std::mem::forget(host);
+    from
+}
+
 /// Read `host`'s output, which is `all` from `read` on, until `enough`.
 fn reads_in_place(host: &PtyHost, all: &[u8], read: &mut usize, enough: impl Fn(usize) -> bool) {
+    let more = reads_on(host, all, read, enough);
+    assert!(more, "the output ended at {read}");
+}
+
+/// Read `host`'s output, which is `all` from `read` on, until `enough` or its
+/// end: whether it goes on.
+fn reads_on(host: &PtyHost, all: &[u8], read: &mut usize, enough: impl Fn(usize) -> bool) -> bool {
     let rx = host.event_rx.as_ref().expect("the output");
     let mut patience = Patience::new("the numbers");
     while !enough(*read) {
         match rx.recv_timeout(POLL) {
             Ok(PtyEvent::Bytes(b)) => {
                 let end = *read + b.len();
-                assert!(all.get(*read..end) == Some(&b[..]), "not what is at {read}");
+                assert!(
+                    all.get(*read..end) == Some(&b[..]),
+                    "not what is at {read}: {} bytes came, {:?} first",
+                    b.len(),
+                    String::from_utf8_lossy(&b[..b.len().min(40)])
+                );
                 *read = end;
             }
-            Ok(PtyEvent::Closed) => panic!("the output ended at {read}"),
+            Ok(PtyEvent::Closed) => return false,
             Err(_) => patience.tick(|| format!("{read} bytes came")),
         }
     }
+    true
 }
 
 /// A pane whose program prints 10 MB as its spyc goes, five times over: each

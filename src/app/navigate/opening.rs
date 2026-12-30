@@ -21,6 +21,7 @@ use crossterm::event::{Event, KeyCode};
 use crate::Tui;
 use crate::app::file_ops::FileOp;
 use crate::app::file_ops::PagerDest;
+use crate::app::graveyard_ops::GraveyardOp;
 use crate::app::navigate::FarFile;
 use crate::app::pager_handler::{Beside, FoundFile, waits_for};
 use crate::app::route::{InputKind, InputSink, route_input};
@@ -41,6 +42,17 @@ const NOTICE_AFTER: Duration = Duration::from_millis(50);
 const fn runs_a_program(effect: &Effect) -> bool {
     matches!(effect, Effect::ForegroundExec { .. })
 }
+
+/// Whether `effect` has the graveyard's worker remove files or bring some back.
+const fn changes_files(effect: &Effect) -> bool {
+    matches!(effect, Effect::Graveyard(op) if !matches!(op, GraveyardOp::Count { .. }))
+}
+
+/// What the prompt row says as the keys after such an effect wait for it.
+const WAIT_FOR_FILES: &str = "working on files: what you typed next waits for that (Esc drops it)";
+
+/// What it says once the user has gone on from there.
+const LEFT_FILES: &str = "what you typed while spyc worked on files was dropped";
 
 /// The folder an [`Effect::ChangeDir`] asks for; `None` for any other.
 fn folder_wanted(effect: Effect) -> Option<Want> {
@@ -477,6 +489,7 @@ impl App {
             events: typed,
             to,
             after_a_chord: false,
+            after_a_removal: false,
         });
     }
 
@@ -693,7 +706,8 @@ impl App {
     /// dropped as it lands.
     pub(in crate::app) fn held_for_folder(&mut self, event: &Event) -> bool {
         let col = self.state.cur();
-        let ahead = self.state.folders.typed_ahead.is_some();
+        let ahead = self.state.folders.typed_ahead.as_ref();
+        let ahead = ahead.is_some_and(|ahead| self.is_where_typed(ahead));
         if self.coming_split_has_the_keys() || (col.opening.is_none() && !ahead) {
             return self.is_the_splits(event);
         }
@@ -765,38 +779,68 @@ impl App {
         self.state.flash_info(said);
     }
 
+    /// Whether the user is still in the column and folder `ahead` was typed for.
+    /// One who went on to a split that is still to open has left the list.
+    fn is_where_typed(&self, ahead: &TypedAhead) -> bool {
+        let left = ahead.to == InputSink::Resolver && self.coming_split_has_the_keys();
+        !left
+            && self.state.active == ahead.project
+            && self.state.focused_side() == ahead.side
+            && self.state.cur().listing.dir == ahead.dir
+    }
+
+    /// The mouse has moved `side`'s cursor: the keys that wait for a removal
+    /// there would go on from a row they weren't typed for.
+    pub(in crate::app) fn drop_keys_after_a_removal(&mut self, side: Side) {
+        let project = self.state.active;
+        let waits = |ahead: &mut TypedAhead| {
+            ahead.after_a_removal && (ahead.project, ahead.side) == (project, side)
+        };
+        if self.state.folders.typed_ahead.take_if(waits).is_some() {
+            self.state.flash_info(LEFT_FILES);
+        }
+    }
+
     /// Give the list what was typed while its folder opened, or `W l`'s what was
     /// typed before it was drawn, as if typed now,
     /// each key after a frame that nobody sees: `PageDown` moves by the pages,
     /// and a pager by the height, that a frame settles. A chord under way ends
     /// first, since a held key would end it instead.
+    ///
+    /// A key that removes files, or brings them back, holds those after it
+    /// until that is done, as they are for the rows it leaves. A user who goes
+    /// elsewhere meanwhile leaves them behind.
     pub(in crate::app) fn settle_typed_ahead(
         &mut self,
         ctx: &mut RunCtx,
         terminal: &mut Tui,
         fg: &ForegroundExec,
     ) {
-        if self.state.resolver.is_pending() {
-            if let Some(ahead) = self.state.folders.typed_ahead.as_mut() {
-                ahead.after_a_chord = true;
-            }
-            return;
-        }
-        let Some(ahead) = self.state.folders.typed_ahead.take() else {
+        let Some(mut ahead) = self.state.folders.typed_ahead.take() else {
             return;
         };
-        ctx.draw.mark(2);
+        if self.state.resolver.is_pending() {
+            ahead.after_a_chord = true;
+            self.state.folders.typed_ahead = Some(ahead);
+            return;
+        }
         let sink = self.keys_go_to();
-        let still_there = self.state.active == ahead.project
-            && self.state.focused_side() == ahead.side
-            && self.state.cur().listing.dir == ahead.dir
-            && sink == ahead.to;
+        let still_there = sink == ahead.to && self.is_where_typed(&ahead);
+        if still_there && ahead.after_a_removal && self.runtime.graveyard.changes_files() {
+            self.state.folders.typed_ahead = Some(ahead);
+            return;
+        }
+        ctx.draw.mark(2);
         let moves_on = still_there && self.folder_is_opening(ahead.side);
         // A chord that opens another folder isn't what the keys before it were
         // for. An effect that came with this one is.
         if !still_there || (moves_on && ahead.after_a_chord) {
             self.worktrees_have_been_typed_at();
-            self.say_dropped();
+            if ahead.after_a_removal {
+                self.state.flash_info(LEFT_FILES);
+            } else {
+                self.say_dropped();
+            }
             return;
         }
         let mut events = ahead.events.into_iter();
@@ -824,6 +868,7 @@ impl App {
                 }
             };
             let ends_here = effects.iter().any(runs_a_program);
+            let removes = effects.iter().any(changes_files);
             self.run_effects(effects, terminal, fg);
             // As `take_input` ends a key.
             if std::mem::take(&mut self.view.input_went_to_pager) {
@@ -836,6 +881,18 @@ impl App {
                 break;
             }
             self.snapshot_pane_routing();
+            if removes && self.runtime.graveyard.changes_files() && events.len() > 0 {
+                self.state.folders.typed_ahead = Some(TypedAhead {
+                    project: ahead.project,
+                    side: ahead.side,
+                    dir: ahead.dir,
+                    events: events.collect(),
+                    to: ahead.to,
+                    after_a_chord: false,
+                    after_a_removal: true,
+                });
+                break;
+            }
         }
         self.worktrees_have_been_typed_at();
         // A question a key raised takes what was typed ahead, as ever.
@@ -876,6 +933,10 @@ impl App {
     pub(in crate::app) fn folder_notice(&self) -> Option<String> {
         if let Some(notice) = self.worktrees_notice() {
             return Some(notice);
+        }
+        let ahead = self.state.folders.typed_ahead.as_ref();
+        if ahead.is_some_and(|ahead| ahead.after_a_removal && self.is_where_typed(ahead)) {
+            return Some(WAIT_FOR_FILES.to_owned());
         }
         let Some(opening) = self.state.cur().opening.as_ref() else {
             let beside = self.view.project().beside.as_ref();

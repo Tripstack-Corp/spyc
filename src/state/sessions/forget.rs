@@ -65,6 +65,7 @@ impl Manifest {
             || project.vsplit.is_some()
             || !project.env.is_empty()
             || project.agent_hud.is_some()
+            || !project.remote_hosts.is_empty()
             || column.is_some_and(|c| !c.picks.is_empty() || c.filter.is_some())
     }
 }

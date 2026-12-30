@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use super::FileOutcome;
 use crate::archive::taking::Left;
-use crate::fs::ops::{Copies, InTheWay, Skipped, Why};
+use crate::fs::ops::{Copies, InTheWay, NotKept, Skipped, Why};
 
 /// The most files a message names.
 const NAMED: usize = 3;
@@ -23,6 +23,8 @@ pub struct Skips {
     pub(in crate::app) left: Vec<Left>,
     /// The hidden folders of the copies that couldn't be removed, each with why.
     stays: Vec<(PathBuf, std::io::Error)>,
+    /// What it couldn't give its copies, which it brought all the same.
+    pub(super) not_kept: NotKept,
     /// What it was refused for, when that is what is where it was to go.
     pub(super) in_the_way: Option<InTheWay>,
     /// How many files there were to come out of an archive.
@@ -36,6 +38,7 @@ impl Skips {
             taken: copies.take_skipped(),
             kept: copies.take_kept(),
             stays: copies.take_stays(),
+            not_kept: copies.take_not_kept(),
             ..Self::default()
         }
     }

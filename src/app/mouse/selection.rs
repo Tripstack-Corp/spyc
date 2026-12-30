@@ -664,6 +664,7 @@ impl super::super::App {
             .modifiers
             .contains(crossterm::event::KeyModifiers::CONTROL);
         self.state.col_mut(side).cursor.index = idx;
+        self.drop_keys_after_a_removal(side);
         if self.is_list_double_click(side, idx, now) {
             return self.open_double_clicked_row();
         }

@@ -503,8 +503,8 @@ pub struct ViewState {
     pub(super) scroll_pending_g: bool,
     /// Whether the MCP socket server is running.
     pub(super) mcp_running: bool,
-    /// When a focus-switch chord just completed: (when, completing key) —
-    /// the next dispatch drops a Press/Repeat of that key within ~60 ms.
+    /// When a focus-switch chord completed and its last key, till another key
+    /// comes or that one is let go: its repeats are dropped.
     pub(super) focus_chord_completed: Option<(std::time::Instant, KeyCode)>,
     /// The answer to the question whether to connect an agent, while its key
     /// may still be down, and when it was last pressed.

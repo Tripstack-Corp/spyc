@@ -599,6 +599,7 @@ mod disk_tree;
 mod error_drawn_first;
 mod esc_guard;
 mod far_agent;
+mod far_moves;
 mod file_work;
 mod finder_batches;
 mod focused_column;
@@ -685,6 +686,8 @@ mod projects_reopen;
 mod projects_switcher;
 mod prompt_nudge;
 mod prompt_templates;
+#[cfg(target_os = "macos")]
+mod purge_flushed;
 #[cfg(target_os = "linux")]
 mod purge_trash;
 mod quick_select;
@@ -714,6 +717,7 @@ mod transcript_codex;
 mod transcript_mermaid;
 mod transcript_newest_first;
 mod transcript_parts_land;
+mod typed_ahead;
 mod unseen_ends;
 mod unseen_questions;
 mod upgrade_answers;

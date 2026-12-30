@@ -170,11 +170,11 @@ impl File {
         (others, written)
     }
 
-    /// Write that the tab `was` goes on as `tab`, on a board there is.
+    /// Write that the tab `was` goes on as `tab`, on a board that names it.
     pub(super) fn renamed(&mut self, was: &str, tab: &str, at: i64) -> Result<Read, String> {
         let held = lock(&self.dir).map_err(|e| not_locked(&e))?;
         let read = self.read()?;
-        if self.seen.is_some() {
+        if self.seen.is_some() && self.text().is_ok_and(|(_, rest)| lines::names(&rest, was)) {
             // One that isn't written costs an old post its place on a row.
             let _ = self.append(&lines::of_renamed(was, tab, at), held.is_some());
         }
@@ -476,9 +476,10 @@ fn cant(be: &str, e: &io::Error) -> String {
 
 /// Remove each board's file, and what a rewrite left, that nothing has written
 /// for [`KEPT_FOR`] at `now`. One written by a clock set back stays while a post
-/// in it does, and so does a later spyc's.
+/// in it does, and so does a later spyc's. With no lock to be had none goes: another
+/// spyc may post in it as it is looked at.
 pub(super) fn sweep(dir: &Path, now: i64) {
-    let Ok(_held) = lock(dir) else {
+    let Ok(Some(_held)) = lock(dir) else {
         return;
     };
     let since = u64::try_from(now.saturating_sub(KEPT_FOR)).unwrap_or(0);

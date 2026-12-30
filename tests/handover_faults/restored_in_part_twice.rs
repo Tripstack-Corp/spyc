@@ -56,8 +56,7 @@ fn second_restore(world: &World, name: &str) -> (Spyc, String) {
     println!("second row {status}");
     y.type_keys(&[number]);
     let said = restore_noted(world, &y);
-    // Long enough for a start of its own to run.
-    std::thread::sleep(Duration::from_secs(4));
+    settles(world, &y);
     shown(world, name, "restored by the second");
     println!("second: {said}\n{}", y.tail());
     (y, said)
@@ -70,6 +69,57 @@ fn saved_by(world: &World, r: &Spyc) -> Option<serde_json::Value> {
         .filter_map(|e| std::fs::read_to_string(e.path()).ok())
         .filter_map(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
         .find(|saved| saved["pid"] == r.pid())
+}
+
+/// Wait until nothing that spyc `r` restored can still start a program: its
+/// session, saved since, has each tab running, held or refused. One left with
+/// no tab saves nothing, so it is asked, and says that it has none.
+fn settles(world: &World, r: &Spyc) {
+    let said = restore_noted(world, r);
+    // Each is of the project in front: of all there is, when that is one.
+    let one = said.contains("session restored") && !said.contains("projects");
+    let without = || {
+        let noted = noted_by(world, r.pid());
+        let none = |l: &&String| l.contains("no pane tab is open") || l.contains("no pane open");
+        noted.iter().filter(none).count()
+    };
+    let before = without();
+    if one {
+        // The same words said twice running are noted once.
+        let ask = if before == 0 {
+            "pane-info"
+        } else {
+            "why-status"
+        };
+        r.type_keys(format!("\x01k:{ask}\r").as_bytes());
+    }
+    eventually(
+        &format!(
+            "each tab spyc {} restored runs, is held or is refused",
+            r.pid()
+        ),
+        || (one && without() > before) || saved_by(world, r).is_some_and(|s| at_rest(world, r, &s)),
+        || format!("{said}\n{:?}\n{}", saved_by(world, r), r.tail()),
+    );
+}
+
+/// Whether no tab of `saved`, spyc `r`'s session, is on its way: a program
+/// that runs, in its jar or in another spyc's, has noted its start.
+fn at_rest(world: &World, r: &Spyc, saved: &serde_json::Value) -> bool {
+    let refused = || (noted_by(world, r.pid()).iter()).any(|l| l.contains("didn't start:"));
+    let program = |tab: &serde_json::Value| {
+        let in_its_jar = || pid_of(Path::new(tab["jar_socket"].as_str()?), "program_pid");
+        let named = tab["jar_program"]["pid"].as_i64();
+        named.or_else(|| in_its_jar().map(i64::from))
+    };
+    let noted = |program| (world.starts().iter()).any(|(pid, _)| i64::from(*pid) == program);
+    (saved["projects"].as_array().unwrap().iter())
+        .flat_map(|p| p["tabs"].as_array().unwrap())
+        .all(|tab| match tab["program_state"].as_str() {
+            Some("ended") => true,
+            Some("running") => program(tab).map_or_else(refused, noted),
+            _ => false,
+        })
 }
 
 /// Whether session `saved` has a tab by the id `tab`.
@@ -105,7 +155,8 @@ fn a_tab_one_restore_is_about_to_start_isnt_started_by_the_next() {
         || !world.starts().is_empty(),
         || x.tail(),
     );
-    std::thread::sleep(Duration::from_secs(2));
+    settles(&world, &x);
+    settles(&world, &y);
     let all = world.starts().len();
     end_all(&world);
     assert_eq!(all, 1, "{said}");
@@ -133,8 +184,7 @@ fn a_tab_one_restore_has_marked_isnt_opened_by_the_next() {
     let (z, status, number) = spyc_r_row_in(&world, firsts["name"].as_str().unwrap(), "hz");
     println!("the first one's session: {status}");
     z.type_keys(&[number]);
-    restore_noted(&world, &z);
-    std::thread::sleep(Duration::from_secs(4));
+    settles(&world, &z);
     shown(&world, &name, "the first killed, its session restored");
     let all = world.starts().len();
     end_all(&world);
@@ -167,7 +217,7 @@ fn a_restore_that_cant_say_what_it_took_keeps_its_claim() {
         has(&record(&world, &name), &tab),
         "premise: it names the tab"
     );
-    let (_y, said) = second_restore(&world, &name);
+    let (y, said) = second_restore(&world, &name);
     let by_second = world.starts().len();
     if by_second > 0 {
         end_all(&world);
@@ -179,7 +229,8 @@ fn a_restore_that_cant_say_what_it_took_keeps_its_claim() {
         || !world.starts().is_empty(),
         || x.tail(),
     );
-    std::thread::sleep(Duration::from_secs(2));
+    settles(&world, &x);
+    settles(&world, &y);
     let all = world.starts().len();
     end_all(&world);
     assert_eq!(all, 1, "{said}");
@@ -201,7 +252,7 @@ fn a_restore_has_its_claim_until_the_record_is_written() {
         has(&record(&world, &name), &tab),
         "premise: it names the tab"
     );
-    let (_y, said) = second_restore(&world, &name);
+    let (y, said) = second_restore(&world, &name);
     let by_second = world.starts().len();
     if by_second > 0 {
         end_all(&world);
@@ -215,7 +266,8 @@ fn a_restore_has_its_claim_until_the_record_is_written() {
         || !world.starts().is_empty(),
         || x.tail(),
     );
-    std::thread::sleep(Duration::from_secs(2));
+    settles(&world, &x);
+    settles(&world, &y);
     let all = world.starts().len();
     end_all(&world);
     assert_eq!(all, 1, "{said}");
@@ -259,7 +311,7 @@ fn killed_at(point: &str, record_first: bool) {
         println!("{session}: {status}");
         spyc.type_keys(&[number]);
         println!("{}", restore_noted(&world, &spyc));
-        std::thread::sleep(Duration::from_secs(4));
+        settles(&world, &spyc);
         shown(&world, &name, session);
         spycs.push(spyc);
     }
@@ -306,6 +358,7 @@ fn a_second_restore_left_with_no_tab_loses_no_project() {
     };
     assert!(names_it(), "premise: the first left the project");
     let (mut y, said) = second_restore(&world, &name);
+    settles(&world, &x);
     println!("the user is told: {said}");
     assert!(names_it(), "{said}");
     crash(&mut y);

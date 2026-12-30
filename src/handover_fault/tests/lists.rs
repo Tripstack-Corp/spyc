@@ -298,6 +298,12 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
         "answers one connection of a remote tab's agent, from the loop or by reading: no file",
     ),
     (
+        "src/pane/jar/listed.rs",
+        "all_at",
+        false,
+        "asks each jar here what it runs, for another spyc's list: no file",
+    ),
+    (
         "src/pane/jar/remote/images.rs",
         "drop",
         false,
@@ -1790,7 +1796,7 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ("src/skill/mod.rs", "remove_in", "the agent skill's files"),
     (
         "src/state/boards.rs",
-        "run",
+        "tell_folder",
         "a project's board of agents' posts, which says where no program runs",
     ),
     (

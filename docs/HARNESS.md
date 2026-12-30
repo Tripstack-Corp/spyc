@@ -943,9 +943,10 @@ sharp edge, and prefer distinct worktrees.
 
 A stopped or non-reading child must leave spyc navigation, tab controls and
 pagers responsive. Child input is queued in order off the UI thread. The input
-queue normally holds at most 512 waiting batches and 8 MiB including the
-in-flight write. If it fills, spyc reports that the new input was not sent;
-retry after the child resumes reading. A single paste over 8 MiB gets a separate
+queue normally holds at most 8 MiB including the in-flight write, however many
+keys that is. If it fills, spyc reports that the new input was not sent. Paste
+again after the child resumes reading. Typing stops at the first key that
+didn't fit, and `^c` starts it again. A single paste over 8 MiB gets a separate
 size-limit error; retrying that paste cannot help.
 
 A tab whose program runs in a jar counts what waits on its way to the jar

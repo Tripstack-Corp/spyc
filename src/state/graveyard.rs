@@ -323,7 +323,8 @@ impl Graveyard {
     /// [`crate::fs::trash`]. This is what the cascade calls per entry,
     /// and what the viewer's `dd`/`x` purge also calls.
     ///
-    /// On success, the spyc artifacts are removed. On failure, the
+    /// On success, the spyc artifacts are removed: what the trash has is
+    /// on its disk by then. On failure, the
     /// entry stays put so the user can retry. One that is on its way
     /// is not sent beside itself.
     pub fn cascade_entry_to_trash(entry: &Entry) -> std::io::Result<Purge> {
@@ -361,7 +362,8 @@ impl Graveyard {
         // Usually one, by the name we tarred. One that can't be listed is an error, since
         // the entry and the temporary directory go next.
         let held = std::fs::read_dir(temp.path())?.map(|held| held.map(|held| held.path()));
-        to_trash(&held.collect::<std::io::Result<Vec<_>>>()?).inspect_err(|_| {
+        let held = held.collect::<std::io::Result<Vec<_>>>()?;
+        crate::fs::ops::kept_by_the_trash(&held, temp.path(), to_trash).inspect_err(|_| {
             // Its drop can't empty a folder that is closed to writing.
             let _ = crate::fs::ops::remove_unpacked(temp.path());
         })
@@ -775,6 +777,84 @@ mod tests {
             assert_eq!(mode, 0o555);
             assert_eq!(names(&proj), ["a.txt", "sub"]);
             assert_eq!(names(&proj.join("sub")), ["b.txt", "new.txt"]);
+        });
+    }
+
+    /// What a restore that was cut short had brought is there already: the next one brings
+    /// the rest, however much that is, into folders that are closed again too (#2701).
+    #[test]
+    fn a_restore_goes_on_from_one_cut_short() {
+        crate::state::with_state_root(fresh_root().path(), || {
+            for missing in [&["a.txt"][..], &["sub/b.txt"], &["link", "a.txt"], &[]] {
+                let (entry, dest) = removed_folder(|proj| {
+                    std::os::unix::fs::symlink("nowhere", proj.join("link")).unwrap();
+                    set_mode(&proj.join("sub"), 0o500);
+                    set_mode(proj, 0o555);
+                });
+                let proj = dest.path().join("proj");
+                Graveyard::restore(&entry, dest.path()).unwrap();
+                if !missing.is_empty() {
+                    // It closes the folders last, once all is in.
+                    set_mode(&proj, 0o755);
+                    set_mode(&proj.join("sub"), 0o700);
+                }
+                for name in missing {
+                    std::fs::remove_file(proj.join(name)).unwrap();
+                }
+                let done = Graveyard::restore(&entry, dest.path());
+                let modes = [&proj, &proj.join("sub")].map(|at| mode_of(at));
+                set_mode(&proj, 0o755);
+                set_mode(&proj.join("sub"), 0o755);
+                assert!(done.is_ok(), "{missing:?}: {done:?}");
+                assert_eq!(modes, [0o555, 0o500], "{missing:?}");
+                assert_eq!(names(&proj), ["a.txt", "link", "sub"], "{missing:?}");
+                let b = std::fs::read_to_string(proj.join("sub/b.txt"));
+                assert_eq!(b.unwrap(), "beta", "{missing:?}");
+                assert_eq!(names(dest.path()), ["proj"], "{missing:?}");
+            }
+        });
+    }
+
+    /// Only what is as the restore would make it was brought by one: a file with other
+    /// bytes, another date or another mode, and a link that leads elsewhere, is the user's.
+    #[test]
+    fn a_restore_goes_past_nothing_that_differs() {
+        type Change = fn(&Path);
+        let changes: [(&str, Change); 4] = [
+            ("bytes", |proj| {
+                let a = proj.join("a.txt");
+                let then = std::fs::metadata(&a).unwrap().modified().unwrap();
+                std::fs::write(&a, "ALPHA").unwrap();
+                let a = std::fs::File::options().write(true).open(a).unwrap();
+                a.set_modified(then).unwrap();
+            }),
+            ("date", |proj| {
+                std::fs::write(proj.join("a.txt"), "alpha").unwrap();
+            }),
+            ("mode", |proj| set_mode(&proj.join("a.txt"), 0o600)),
+            ("link", |proj| {
+                std::fs::remove_file(proj.join("link")).unwrap();
+                std::os::unix::fs::symlink("elsewhere", proj.join("link")).unwrap();
+            }),
+        ];
+        crate::state::with_state_root(fresh_root().path(), || {
+            for (what, change) in changes {
+                let (entry, dest) = removed_folder(|proj| {
+                    std::os::unix::fs::symlink("nowhere", proj.join("link")).unwrap();
+                    set_mode(&proj.join("a.txt"), 0o644);
+                    let a = std::fs::File::options()
+                        .write(true)
+                        .open(proj.join("a.txt"));
+                    a.unwrap().set_modified(std::time::UNIX_EPOCH).unwrap();
+                });
+                let proj = dest.path().join("proj");
+                Graveyard::restore(&entry, dest.path()).unwrap();
+                std::fs::remove_file(proj.join("sub/b.txt")).unwrap();
+                change(&proj);
+                let why = Graveyard::restore(&entry, dest.path()).expect_err(what);
+                assert!(why.to_string().contains("already exists"), "{what}: {why}");
+                assert_eq!(names(&proj.join("sub")), [] as [&str; 0], "{what}");
+            }
         });
     }
 

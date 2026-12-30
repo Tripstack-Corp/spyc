@@ -741,6 +741,7 @@ impl App {
                 events: coming.typed,
                 to: InputSink::PagerKey,
                 after_a_chord: false,
+                after_a_removal: false,
             });
         }
         true

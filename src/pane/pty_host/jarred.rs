@@ -302,6 +302,12 @@ impl PtyHost {
         }
     }
 
+    /// Take it for a program an earlier spyc had, as [`Self::adopted`] says.
+    #[cfg(test)]
+    pub const fn had_an_earlier_spyc(&mut self) {
+        self.adopted = true;
+    }
+
     /// Whether the program was taken back from its jar rather than started.
     pub const fn adopted(&self) -> bool {
         self.adopted
@@ -348,6 +354,17 @@ impl PtyHost {
     pub(crate) fn input_on_its_way(&self) -> bool {
         (self.input_writing() && !self.runs_far())
             || !crate::pane::unread::unread([((), self)].into_iter()).is_empty()
+    }
+
+    /// Whether input waits in spyc's own queue that, with what the jar was given,
+    /// is more than a terminal surely holds. As [`Self::input_outran_terminal`],
+    /// never of a program on another host.
+    pub(crate) fn input_queued_past_terminal(&self) -> bool {
+        let waiting = self.input.waiting();
+        self.jar.is_some()
+            && !self.runs_far()
+            && waiting > 0
+            && self.input.given() + waiting > crate::pane::unread::SURE
     }
 
     /// Whether spyc is still sending the jar input.

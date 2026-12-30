@@ -1,7 +1,7 @@
 //! The lines of a board's file: read, written, and which of them a trim keeps.
 //! Pure. The form is in the module's own doc ([`super`]).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::Path;
 
@@ -137,6 +137,11 @@ pub(super) fn of_renamed(was: &str, tab: &str, at: i64) -> String {
     serde_json::json!({"tab": tab, "was": was, "at": at}).to_string()
 }
 
+/// The line that this was the time, once those that said it have gone.
+fn of_time(at: i64) -> String {
+    serde_json::json!({"at": at}).to_string()
+}
+
 /// The line that the thread of `root` was taken off.
 fn of_off(root: u64, at: i64) -> String {
     serde_json::json!({"off": root, "at": at}).to_string()
@@ -193,6 +198,20 @@ fn has_stopped(lines: &[(&str, Map<String, Value>)], to: u64) -> bool {
     answers >= ANSWERS
 }
 
+/// Whether a line of `text` is by the tab `tab`, or says that one goes on as it.
+pub(super) fn names(text: &str, tab: &str) -> bool {
+    /// A line, for its tab alone.
+    #[derive(serde::Deserialize)]
+    struct Of<'a> {
+        #[serde(borrow)]
+        tab: Option<std::borrow::Cow<'a, str>>,
+    }
+    let mut lines = text.lines();
+    lines.any(|line| {
+        serde_json::from_str::<Of<'_>>(line).is_ok_and(|line| line.tab.as_deref() == Some(tab))
+    })
+}
+
 /// What taking a thread off leaves.
 pub(super) enum Without {
     /// The lines there are then, and how many posts went.
@@ -209,29 +228,69 @@ pub(super) enum Without {
 pub(super) fn without(text: &str, root: u64, newest: u64, at: i64) -> Without {
     let lines = objects(text);
     let threads = Threads::of(&lines);
-    let mut kept = String::with_capacity(text.len());
+    let goes = |line: &Map<String, Value>| threads.root(line) == Some(root);
     let mut gone = 0;
-    for (text, line) in &lines {
-        if threads.root(line) == Some(root) {
-            // Of a post it can't show spyc can't tell the user.
-            match said(line) {
-                Some(Said::Post(post)) if post.number > newest => {
-                    return Without::Newer(post.number);
-                }
-                Some(Said::Post(_)) => gone += 1,
-                _ => {}
+    for (_, line) in lines.iter().filter(|(_, line)| goes(line)) {
+        // Of a post it can't show spyc can't tell the user.
+        match said(line) {
+            Some(Said::Post(post)) if post.number > newest => {
+                return Without::Newer(post.number);
             }
-        } else {
-            kept.push_str(text);
-            kept.push('\n');
+            Some(Said::Post(_)) => gone += 1,
+            _ => {}
         }
     }
     if gone == 0 {
         return Without::Gone;
     }
+    let mut kept = left(&lines, |_, line| !goes(line), at);
     kept.push_str(&of_off(root, at));
     kept.push('\n');
     Without::Text(kept, gone)
+}
+
+/// The lines that `stay`, by their place and what they say, as written. A line whose
+/// clock was set back is as young as those before it: where they go, one that says
+/// their time stands in their place, and no other does. A time ahead of `now` is said
+/// apart: it may be `now` that is set back.
+fn left(
+    lines: &[(&str, Map<String, Value>)],
+    stay: impl Fn(usize, &Map<String, Value>) -> bool,
+    now: i64,
+) -> String {
+    let mut kept = String::new();
+    // Of the times believed, and of those ahead.
+    let (mut clock, mut said) = ([i64::MIN; 2], [i64::MIN; 2]);
+    for (place, (text, line)) in lines.iter().enumerate() {
+        let at = line.get("at").and_then(Value::as_i64);
+        let ahead = usize::from(believed(at, now).is_none());
+        let at = at.unwrap_or(i64::MIN);
+        clock[ahead] = clock[ahead].max(at);
+        if is_time(line) || !stay(place, line) {
+            continue;
+        }
+        for (clock, said) in clock.iter().zip(&mut said) {
+            if *said < *clock && (i64::MIN + 1..*clock).contains(&at) {
+                kept.push_str(&of_time(*clock));
+                kept.push('\n');
+                *said = *clock;
+            }
+        }
+        said[ahead] = said[ahead].max(at);
+        kept.push_str(text);
+        kept.push('\n');
+    }
+    kept
+}
+
+/// Whether `line` is one of [`of_time`]'s.
+fn is_time(line: &Map<String, Value>) -> bool {
+    line.len() == 1 && line.contains_key("at")
+}
+
+/// `at`, but for one too far ahead of the clock.
+fn believed(at: Option<i64>, now: i64) -> Option<i64> {
+    at.filter(|at| *at <= now.saturating_add(AHEAD))
 }
 
 /// The lines of `text` that are JSON objects, as written and as read.
@@ -301,11 +360,9 @@ fn said(line: &Map<String, Value>) -> Option<Said> {
     if let Some(number) = number(line, "go_on") {
         return Some(Said::GoOn { number });
     }
-    if !line.contains_key("post") {
-        return text("was").and(text("tab")).map(|_| Said::Renamed {
-            was: id("was"),
-            tab: id("tab"),
-        });
+    if let Some((was, tab)) = renamed(line) {
+        let (was, tab) = (was.to_owned(), tab.to_owned());
+        return Some(Said::Renamed { was, tab });
     }
     let title: String = text("title")?.chars().take(TITLE_READ).collect();
     let post = number(line, "post")?;
@@ -323,6 +380,12 @@ fn said(line: &Map<String, Value>) -> Option<Said> {
     }))
 }
 
+/// The tab that `line` says goes on, and as which.
+fn renamed(line: &Map<String, Value>) -> Option<(&str, &str)> {
+    let text = |name: &str| line.get(name)?.as_str();
+    (text("was").zip(text("tab"))).filter(|_| !line.contains_key("post"))
+}
+
 /// A body as a file has it, no longer than one that an agent may post.
 fn body(text: &str) -> String {
     let cut = |text: &str| text[..text.floor_char_boundary(BODY_BYTES)].to_owned();
@@ -337,6 +400,8 @@ struct Together {
     /// Which line the last of them is: those that end first go first.
     order: usize,
     stays: bool,
+    /// It says that a tab goes on, or a time: it stays with the posts it is about.
+    follows: bool,
 }
 
 /// The tab that began each thread, under the id it goes by at the end: by the
@@ -379,7 +444,7 @@ pub(super) struct Trimmed {
 /// The lines are in the order they were written, whatever the clock said: one
 /// that says an earlier time than a line before it was written by a clock set
 /// back, and is as young as that line. A line from a clock far ahead keeps
-/// itself alone.
+/// itself alone. One that says a tab goes on stays as long as a post by that tab.
 pub(super) fn trim(text: &str, now: i64, most: u64) -> Trimmed {
     let since = now.saturating_sub(KEPT_FOR);
     let lines = objects(text);
@@ -393,14 +458,14 @@ pub(super) fn trim(text: &str, now: i64, most: u64) -> Trimmed {
         let root = answers.root(line);
         let place = root.map_or(new, |root| *threads.entry(root).or_insert(new));
         let at = line.get("at").and_then(Value::as_i64);
-        let believed = at.filter(|at| *at <= now.saturating_add(AHEAD));
-        clock = clock.max(believed.unwrap_or(clock));
+        clock = clock.max(believed(at, now).unwrap_or(clock));
         if place == new {
             together.push(Together {
                 bytes: 0,
                 last: None,
                 order,
                 stays: true,
+                follows: renamed(line).is_some() || is_time(line),
             });
         }
         let with = &mut together[place];
@@ -412,8 +477,9 @@ pub(super) fn trim(text: &str, now: i64, most: u64) -> Trimmed {
     for with in &mut together {
         with.stays = with.last.is_none_or(|last| last >= since);
     }
-    let mut left: u64 = together.iter().filter(|t| t.stays).map(|t| t.bytes).sum();
-    let mut by_age: Vec<usize> = (0..together.len()).collect();
+    let mut bytes: u64 = together.iter().filter(|t| t.stays).map(|t| t.bytes).sum();
+    let posts = (0..together.len()).filter(|&place| !together[place].follows);
+    let mut by_age: Vec<usize> = posts.collect();
     by_age.sort_by_key(|&place| together[place].order);
     let begun = begun(&lines, &of_line);
     let staying = by_age.iter().copied().filter(|&n| together[n].stays);
@@ -422,28 +488,34 @@ pub(super) fn trim(text: &str, now: i64, most: u64) -> Trimmed {
         .iter()
         .map(|n| (begun.get(n).map_or("", String::as_str), together[*n].bytes))
         .collect();
-    let first = flooded(&of_tabs, left.saturating_sub(most));
+    let first = flooded(&of_tabs, bytes.saturating_sub(most));
     let first = first.into_iter().map(|n| staying[n]);
     by_age.pop();
     for place in first.chain(by_age) {
-        if left <= most {
+        if bytes <= most {
             break;
         }
         if std::mem::replace(&mut together[place].stays, false) {
-            left -= together[place].bytes;
+            bytes -= together[place].bytes;
         }
     }
-    let mut kept = String::with_capacity(left as usize);
-    for ((line, _), &place) in lines.iter().zip(&of_line) {
-        if together[place].stays {
-            kept.push_str(line);
-            kept.push('\n');
+    let kept = lines.iter().zip(&of_line);
+    let kept = kept.filter(|(_, place)| together[**place].stays);
+    let posts = kept.filter(|((_, line), _)| line.contains_key("post"));
+    let mut tabs: HashSet<&str> = posts
+        .filter_map(|((_, line), _)| line.get("tab")?.as_str())
+        .collect();
+    for ((_, line), &place) in lines.iter().zip(&of_line) {
+        if let Some((was, tab)) = renamed(line) {
+            together[place].stays = tabs.contains(was);
+            tabs.extend(together[place].stays.then_some(tab));
         }
     }
-    let stay = together.iter().filter(|t| t.stays);
+    let stay = together.iter().filter(|t| t.stays && !t.follows);
+    let text = left(&lines, |place, _| together[of_line[place]].stays, now);
     Trimmed {
-        less: together.iter().any(|t| !t.stays),
+        less: !text.lines().eq(lines.iter().map(|(line, _)| *line)),
         oldest: stay.filter_map(|t| t.last).min(),
-        text: kept,
+        text,
     }
 }

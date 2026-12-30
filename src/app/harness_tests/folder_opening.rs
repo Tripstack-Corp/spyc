@@ -809,6 +809,7 @@ mod files_beside;
 mod files_model;
 mod gap;
 mod gone;
+mod held_by_removal;
 mod joined;
 mod jumps;
 mod kept;
