@@ -482,9 +482,7 @@ impl<W: Write> Proxy<'_, W> {
     /// ([`Binding::let_go`]).
     fn gone(&mut self, error: &io::Error) -> io::Result<()> {
         mcp_log(&format!("proxy: the spyc went: {error}"));
-        let whole = (self.upstream.take())
-            .and_then(Upstream::end)
-            .unwrap_or(u64::MAX);
+        let whole = self.upstream.take().map_or(u64::MAX, Upstream::end);
         let mut chased = VecDeque::new();
         for mut p in std::mem::take(&mut self.pending) {
             p.unsent = p.nth > whole;

@@ -15,8 +15,8 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::{
-    IO_TIMEOUT, LOOK_AGAIN, LaterLookup, agent_read, answers_to, call, calls_with, initialized,
-    later_fields, later_lookup, stand_in, told_unknown,
+    IO_TIMEOUT, LOOK_AGAIN, LaterLookup, Upstream, agent_read, answers_to, call, calls_with,
+    initialized, later_fields, later_lookup, stand_in, told_unknown,
 };
 use crate::mcp::framing::{read_lsp_message, send_message};
 use crate::mcp::proxy::{Event, Proxy};
@@ -283,4 +283,30 @@ fn a_call_sent_on_whose_next_spyc_goes_too_reaches_no_third() {
         assert_eq!(calls_with(&heard[0], &json!(5)), usize::from(whole));
         assert_eq!(calls_with(&heard[1], &json!(5)), 0, "a third had it");
     }
+}
+
+/// With no thread to write on, as when the connection can't be copied, each
+/// message is counted as it is written, and one that fails isn't.
+#[test]
+fn a_message_written_with_no_writers_thread_is_counted_too() {
+    let (ours, spyc) = UnixStream::pair().unwrap();
+    let mut up = Upstream::new(ours, IO_TIMEOUT).unwrap();
+    assert_eq!([up.send("{}"), up.send("{}")], [1, 2]);
+    drop(spyc);
+    assert_eq!(up.send("{}"), 3);
+    assert_eq!(up.end(), 2);
+}
+
+/// A writer's thread that doesn't end may still write what it was given: the
+/// spyc may have had all of it, so none of it goes on.
+#[test]
+fn a_writer_that_doesnt_end_may_have_written_all_it_was_given() {
+    let (ours, _spyc) = UnixStream::pair().unwrap();
+    let mut up = Upstream::new(ours, IO_TIMEOUT).unwrap();
+    let (queue, _queued) = mpsc::channel();
+    let (_writes_on, writing) = mpsc::channel();
+    up.queue = Some(queue);
+    up.writing = Some(writing);
+    assert_eq!([up.send("{}"), up.send("{}")], [1, 2]);
+    assert_eq!(up.end(), 2, "both may have been written");
 }
