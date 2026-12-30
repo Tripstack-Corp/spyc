@@ -978,6 +978,259 @@ fn a_click_on_a_preview_that_was_left_opens_no_other_image() {
     });
 }
 
+/// Each project has its tab, and each tab its own first image.
+#[test]
+fn two_projects_have_their_own_previews() {
+    if ran_on_its_own_terminal("two_projects_have_their_own_previews") {
+        return;
+    }
+    with_spyc(ProtocolType::Kitty, WIDE, |spyc| {
+        let x = spyc.app.state.active;
+        spyc.paste(png(800, 400));
+        let home = tempfile::tempdir().unwrap();
+        let y = spyc.app.add_test_project(home.path());
+        spyc.app.make_active(y);
+        spyc.app.state.active_project_mut().pane.pane_height_pct = 60;
+        spyc.frame();
+        assert_eq!(spyc.count(KITTY_CELL), 0, "{}", spyc.screen());
+        spyc.open_tab(home.path(), "claude");
+        spyc.app.state.active_project_mut().focus = state::Focus::Pane;
+        spyc.frame();
+        spyc.says(&[""]);
+        assert!(spyc.preview().is_none(), "{}", spyc.screen());
+        spyc.paste(png(300, 600));
+        assert_eq!(spyc.previewed(), (300, 600));
+        spyc.app.make_active(x);
+        spyc.frame();
+        assert_eq!(spyc.previewed(), (800, 400));
+    });
+}
+
+/// Brings something over the pane.
+type Open = fn(&mut Spyc);
+
+/// What iTerm2 and Sixel paint stays until each of its cells is written, so
+/// whatever comes over the pane has all of them written first.
+#[test]
+fn what_comes_over_the_pane_leaves_none_of_the_image() {
+    if ran_on_its_own_terminal("what_comes_over_the_pane_leaves_none_of_the_image") {
+        return;
+    }
+    for protocol in [
+        ProtocolType::Iterm2,
+        ProtocolType::Sixel,
+        ProtocolType::Kitty,
+    ] {
+        with_spyc(protocol, WIDE, |spyc| {
+            spyc.paste(png(800, 400));
+            let shown = spyc.preview().expect("a preview");
+            let paint = |spyc: &mut Spyc| {
+                if protocol == ProtocolType::Kitty {
+                    return;
+                }
+                let image = spyc.app.view.paste_previews.shown().unwrap();
+                let area = spyc.app.view.paste_previews.cells(image).unwrap().area;
+                let left = shown.x + 1 + (shown.width - 2 - area.width) / 2;
+                let top = shown.y + 1 + (shown.height - 2 - area.height) / 2;
+                for y in top..top + area.height {
+                    let row = PAINTED.to_string().repeat(area.width.into());
+                    let row = format!("\x1b[{};{}H{row}", y + 1, left + 1);
+                    spyc.seen.process(row.as_bytes());
+                }
+            };
+            let left = |spyc: &Spyc| spyc.count(PAINTED) + spyc.count(KITTY_CELL);
+            let opened: [(&str, Open); 6] = [
+                ("the keys that go on", |s| {
+                    s.press(KeyCode::Char('a'), KeyModifiers::CONTROL);
+                    let due = s.ctx.last_refresh;
+                    s.app.view.chord_hint_due = Some(due);
+                    s.app.settle_chord_hint(due, &mut s.ctx);
+                    assert!(s.app.view.chord_hint.is_some(), "premise");
+                }),
+                ("the help", |s| {
+                    s.app.open_help();
+                }),
+                ("the pane hidden", |s| {
+                    s.app.state.active_project_mut().pane.pane_hidden = true;
+                }),
+                ("a question in a box", |s| {
+                    s.app.state.mode = crate::app::Mode::Prompting(crate::app::Prompt::simple(
+                        crate::app::PromptKind::OlderUpgrade,
+                        "an older one?",
+                    ));
+                }),
+                ("quick select", |s| {
+                    s.print(b"\x1b[2;1Hhttps://example.com/a");
+                    s.until_pane_shows("example.com");
+                    s.frame();
+                    s.press(KeyCode::Char('a'), KeyModifiers::CONTROL);
+                    s.press(KeyCode::Char('u'), KeyModifiers::NONE);
+                }),
+                ("the image let go", |s| {
+                    s.app.state.active_project_mut().pane.pending_images.clear();
+                }),
+            ];
+            for (what, open) in opened {
+                paint(spyc);
+                assert!(left(spyc) > 0, "premise");
+                open(spyc);
+                let sent = spyc.frame();
+                println!("{protocol:?} {what}\n{}", spyc.screen());
+                assert_eq!(left(spyc), 0, "{what}:\n{}", spyc.screen());
+                assert!(!sent.contains("1337;File"), "{what}");
+                spyc.app.clear_chord_hint();
+                spyc.press(KeyCode::Esc, KeyModifiers::NONE);
+                spyc.app.state.mode = crate::app::Mode::Normal;
+                spyc.app.state.active_project_mut().pane.pane_hidden = false;
+                spyc.app.state.active_project_mut().focus = state::Focus::Pane;
+                spyc.frame();
+                if what != "the image let go" {
+                    assert_eq!(spyc.preview(), Some(shown), "{what}:\n{}", spyc.screen());
+                }
+            }
+        });
+    }
+}
+
+/// Only a left click is the preview's.
+#[test]
+fn a_wheel_and_a_right_click_on_the_preview_go_where_they_went() {
+    if ran_on_its_own_terminal("a_wheel_and_a_right_click_on_the_preview_go_where_they_went") {
+        return;
+    }
+    with_spyc(ProtocolType::Kitty, WIDE, |spyc| {
+        spyc.paste(png(800, 400));
+        let shown = spyc.preview().expect("a preview");
+        // Its program takes the wheel.
+        spyc.print(b"\x1b[?1000h\x1b[?1006h\x1b[2;1Hwheel");
+        spyc.until_pane_shows("wheel");
+        spyc.frame();
+        let mut said = Vec::new();
+        // The first menu of all is noted down as seen.
+        for there in [true, true, false] {
+            if !there {
+                spyc.press(KeyCode::Enter, KeyModifiers::NONE);
+                spyc.frame();
+            }
+            assert_eq!(spyc.preview().is_some(), there, "{}", spyc.screen());
+            for kind in [
+                MouseEventKind::Down(MouseButton::Right),
+                MouseEventKind::ScrollUp,
+            ] {
+                let effects = spyc.app.handle_mouse(MouseEvent {
+                    kind,
+                    column: shown.x + 2,
+                    row: shown.y + 1,
+                    modifiers: KeyModifiers::NONE,
+                });
+                assert!(spyc.app.view.image_view.is_none(), "{kind:?}");
+                let menu = spyc.app.view.chord_hint.is_some();
+                let scrolled = spyc.app.view.project().scroll_pager.is_some();
+                said.push(format!("{effects:?} {menu} {scrolled}"));
+                spyc.press(KeyCode::Esc, KeyModifiers::NONE);
+                spyc.frame();
+            }
+        }
+        println!("{said:#?}");
+        assert!(said[2].contains("true"), "premise: a right click's menu");
+        assert!(said[3].contains("SendToPane"), "premise: the agent's wheel");
+        assert_eq!(said[2..4], said[4..]);
+    });
+}
+
+/// A file cut short, and one of more pixels than spyc decodes.
+#[test]
+fn an_image_that_cannot_be_read_has_no_preview_and_is_tried_once() {
+    if ran_on_its_own_terminal("an_image_that_cannot_be_read_has_no_preview_and_is_tried_once") {
+        return;
+    }
+    with_spyc(ProtocolType::Kitty, WIDE, |spyc| {
+        let mut cut = png(800, 400);
+        cut.truncate(200);
+        // 16,000 by 16,000 pixels, by its header alone.
+        let mut huge = png(8, 8);
+        huge[16..24].copy_from_slice(&[0, 0, 0x3e, 0x80, 0, 0, 0x3e, 0x80]);
+        for bytes in [cut, huge] {
+            let asked = spyc.press_paste();
+            spyc.app.file_image_outcome(ImageOutcome::Captured {
+                tab_id: asked.tab_id,
+                epoch: asked.epoch,
+                paste: asked.paste,
+                others: asked.others,
+                encoded: bytes,
+                dims: (800, 400),
+            });
+            spyc.frame();
+            assert!(spyc.preview().is_none(), "{}", spyc.screen());
+            spyc.app.kick_paste_preview();
+            assert!(!spyc.app.view.paste_previews.is_building(), "tried again");
+        }
+        spyc.paste(png(800, 400));
+        assert!(spyc.preview().is_some(), "{}", spyc.screen());
+    });
+}
+
+/// A message that quotes a label keeps the preview of the image pasted into it.
+#[test]
+fn a_number_the_user_wrote_is_not_the_images() {
+    if ran_on_its_own_terminal("a_number_the_user_wrote_is_not_the_images") {
+        return;
+    }
+    with_spyc(ProtocolType::Kitty, WIDE, |spyc| {
+        spyc.says(&["as in [Image #1]:"]);
+        spyc.paste(png(800, 400));
+        spyc.says(&["as in [Image #1]: [Image #2]"]);
+        spyc.says(&["as in: [Image #2]"]);
+        assert_eq!(spyc.previewed(), (800, 400));
+        spyc.says(&["as in:"]);
+        assert!(spyc.preview().is_none(), "{}", spyc.screen());
+    });
+    // The agent gives it the number that the user wrote.
+    with_spyc(ProtocolType::Kitty, WIDE, |spyc| {
+        spyc.says(&["as in [Image #1]:"]);
+        spyc.paste(png(800, 400));
+        spyc.says(&["as in [Image #1]: [Image #1]"]);
+        spyc.says(&["as in: [Image #1]"]);
+        assert_eq!(spyc.previewed(), (800, 400));
+    });
+}
+
+/// A split the height of the screen has the pane in its left column.
+#[test]
+fn the_preview_keeps_out_of_a_split_and_goes_with_its_tab() {
+    if ran_on_its_own_terminal("the_preview_keeps_out_of_a_split_and_goes_with_its_tab") {
+        return;
+    }
+    with_spyc(ProtocolType::Kitty, (200, 50), |spyc| {
+        spyc.paste(png(800, 400));
+        spyc.app.state.active_project_mut().vsplit = Some(state::VSplit {
+            mode: state::VsplitMode::FullHeight,
+            width_pct: 50,
+            focus: state::Side::Left,
+        });
+        spyc.frame();
+        spyc.says(&[""]);
+        let shown = spyc
+            .preview()
+            .unwrap_or_else(|| panic!("{}", spyc.screen()));
+        assert_eq!(shown.right(), spyc.pane().right());
+        assert!(shown.right() < 110, "{shown:?}");
+        spyc.app.state.active_project_mut().vsplit = None;
+        spyc.frame();
+        spyc.app.close_active_tab_now();
+        spyc.frame();
+        assert_eq!(spyc.count(KITTY_CELL), 0, "{}", spyc.screen());
+        assert!(
+            spyc.app
+                .state
+                .active_project()
+                .pane
+                .pending_images
+                .is_empty()
+        );
+    });
+}
+
 /// A program run in spyc's place (`$`, an editor) has the screen cleared after
 /// it, so the next frame sends the image, and iTerm2 drops one in a sync wrap.
 #[test]
@@ -1048,6 +1301,28 @@ fn an_agent_that_ended_in_a_shell_tab_takes_the_preview_along() {
         assert!(spyc.preview().is_none(), "{}", spyc.screen());
         assert_eq!(spyc.count(KITTY_CELL), 0, "{}", spyc.screen());
     });
+}
+
+/// What a frame that has to send the image again costs, for the record.
+#[test]
+fn the_bytes_of_an_image_sent_again() {
+    if ran_on_its_own_terminal("the_bytes_of_an_image_sent_again") {
+        return;
+    }
+    for protocol in [
+        ProtocolType::Kitty,
+        ProtocolType::Iterm2,
+        ProtocolType::Sixel,
+    ] {
+        with_spyc(protocol, (400, 60), |spyc| {
+            spyc.paste(png(2000, 1000));
+            assert!(spyc.preview().is_some(), "{}", spyc.screen());
+            spyc.app.view.needs_full_repaint = true;
+            let with = spyc.frame().len();
+            println!("{protocol:?}: {with} bytes for a full repaint");
+            assert!(with < 2_000_000);
+        });
+    }
 }
 
 /// An agent that asks shows what it would do to the edge of the pane, and the
