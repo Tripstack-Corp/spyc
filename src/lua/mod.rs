@@ -14,6 +14,7 @@
 
 mod api;
 mod bridge;
+mod commands;
 mod worker;
 
 pub use bridge::{LuaRequest, RegKind, Registration, Snapshot, TabRow};

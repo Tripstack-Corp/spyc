@@ -14,15 +14,31 @@
 //! tried once in a start, before the jar there is sent for, and again when the
 //! tab is next taken back.
 
+use std::ffi::OsString;
 use std::path::Path;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use super::super::{OWNER_MCP, tokens};
 use super::images::Images;
-use super::{FarTab, ForwardRequest, ForwardSpec, Jarred, Link, Msg, Reached, forwards, ssh};
+use super::{FarTab, Jarred, Link, Msg, Reached, forwards, ssh};
 use crate::mcp::far::{Door, FarCaller, no_tools};
 use crate::mcp_cmd::McpRequest;
+use crate::remote::{ForwardRequest, ForwardSpec};
+
+/// The variables a program there gets from here, beside what its host gives
+/// it: what its terminal is, and, when spyc's `tools` have a socket there, that
+/// one and the tab's id. No path of this machine's goes, nor its ssh agent.
+// SPYC-TRAP(remote-env-is-the-hosts): a local path on another host names
+// nothing, or something else.
+pub(super) fn far_env(tools: Option<&str>, tab: &str) -> Vec<(OsString, OsString)> {
+    let tools = tools.map(|there| [("SPYC_MCP_SOCK", there), ("SPYC_PANE_ID", tab)]);
+    [("TERM", "xterm-256color"), ("COLORTERM", "truecolor")]
+        .into_iter()
+        .chain(tools.into_iter().flatten())
+        .map(|(k, v)| (OsString::from(k), OsString::from(v)))
+        .collect()
+}
 
 /// What a remote tab has of its agent's tools.
 #[derive(Debug, Clone, Default)]

@@ -8,6 +8,8 @@
 
 use std::fmt::Write as _;
 use std::path::Path;
+use std::sync::PoisonError;
+use std::time::{Duration, Instant};
 
 use super::landing::{Landing, spawn_worker};
 use super::message::Wake;
@@ -45,6 +47,21 @@ pub(super) struct WiringOutcome {
     after: Result<Status, String>,
 }
 
+/// How long spyc, leaving, waits for the codex homes being wired before it
+/// says so, and in all: a few small files, each synced.
+const HOMES_SAID_AFTER: Duration = Duration::from_secs(1);
+const HOMES_WAIT: Duration = Duration::from_secs(10);
+
+/// Held while a codex home is wired, so that two tabs' workers don't write one
+/// home's files at once.
+static CODEX_HOMES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Hold up the wiring of every codex home until what this gives drops.
+#[cfg(test)]
+pub(super) fn none_wired() -> std::sync::MutexGuard<'static, ()> {
+    CODEX_HOMES.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// Why nothing can be wired without a home.
 fn no_home() -> String {
     "no $HOME, so nothing to wire".to_string()
@@ -60,6 +77,9 @@ pub(super) struct WiringWork {
     /// Where a worker lands what it read of an agent that started
     /// (`wiring/look.rs`).
     looks: Landing<look::Seen>,
+    /// Where a codex home's worker ([`App::wire_codex_home`]) lands what it
+    /// changed; none for a home that was wired already.
+    homes: Landing<Option<WiringOutcome>>,
     /// How often the user has answered for an agent: what was read before the
     /// last answer is read again.
     answers: u64,
@@ -260,7 +280,8 @@ impl App {
     /// load hooks they read only at startup. Returns whether anything landed.
     pub(super) fn apply_wiring_outcomes(&mut self) -> bool {
         let looked = self.apply_wiring_looks();
-        let landed = self.runtime.wiring.results.drain();
+        let mut landed = self.runtime.wiring.results.drain();
+        landed.extend(self.runtime.wiring.homes.drain().into_iter().flatten());
         let any = looked || !landed.is_empty();
         for outcome in landed {
             self.apply_wiring_outcome(outcome);
@@ -472,30 +493,71 @@ impl App {
     }
 
     /// A codex tab's `CODEX_HOME`, learned once its shell has run: codex reads
-    /// its hooks there, so a wired codex gets them in that home too.
+    /// its hooks there, so a wired codex gets them in that home too. On a
+    /// worker, as the files are synced (#2552). The codex that runs there has
+    /// read its hooks already: its restart is asked for from the outcome, which
+    /// lands once the files are there.
     pub(super) fn wire_codex_home(&self, home: &Path) {
-        if !wiring_consent::opted_in(AgentKind::Codex) {
-            return;
-        }
-        let Some(mut env) = Env::for_spyc() else {
-            return;
-        };
-        if env.codex_home == home {
-            return;
-        }
-        env.codex_home = home.to_path_buf();
-        let before = wiring::status(AgentKind::Codex, &env);
-        let after = wiring::install(AgentKind::Codex, &env);
-        if before == after {
-            return;
-        }
-        self.runtime.wiring.results.land(WiringOutcome {
-            kind: AgentKind::Codex,
-            op: WiringOp::Install { restart: None },
-            before,
-            after: after.ok_or_else(no_home),
+        let results = (self.runtime.wiring.homes).sender_awaited(self.loop_waker(Wake::Wiring));
+        let home = home.to_path_buf();
+        let work = move || codex_home_wired(&home);
+        let work = crate::state::on_this_root(wiring::on_this_env(work));
+        spawn_worker(results, work, |why| {
+            Some(WiringOutcome {
+                kind: AgentKind::Codex,
+                op: WiringOp::Install { restart: None },
+                before: None,
+                after: Err(why),
+            })
         });
     }
+
+    /// spyc leaves (`leaving`, as the event log names it): wait for the codex
+    /// homes being wired. A tab that `spyc -r` brings back has its home by its
+    /// save, so nothing would wire that home again. A disk that doesn't answer
+    /// in [`HOMES_WAIT`] is left to it, and the user told.
+    pub(super) fn finish_codex_homes(&mut self, leaving: &str) {
+        let start = Instant::now();
+        let mut said = false;
+        while self.runtime.wiring.homes.awaited() > 0 {
+            let until = if said { HOMES_WAIT } else { HOMES_SAID_AFTER };
+            let left = until.saturating_sub(start.elapsed());
+            if self.runtime.wiring.homes.wait(left) {
+                for outcome in self.runtime.wiring.homes.drain().into_iter().flatten() {
+                    self.apply_wiring_outcome(outcome);
+                }
+            } else if said {
+                let why = "codex's hooks weren't written in time: a new codex tab has them written";
+                crate::stderr_capture::say(format_args!("spyc: {why}"));
+                self.state.note_event(&format!("{leaving}: {why}"));
+                return;
+            } else {
+                said = true;
+                self.say_it_waits(leaving, "codex's hooks to be written");
+            }
+        }
+    }
+}
+
+/// Wire the codex home `home`, if the user wired codex: what changed there.
+fn codex_home_wired(home: &Path) -> Option<WiringOutcome> {
+    let _one_at_a_time = CODEX_HOMES.lock().unwrap_or_else(PoisonError::into_inner);
+    if !wiring_consent::opted_in(AgentKind::Codex) {
+        return None;
+    }
+    let mut env = Env::for_spyc()?;
+    if env.codex_home == home {
+        return None;
+    }
+    env.codex_home = home.to_path_buf();
+    let before = wiring::status(AgentKind::Codex, &env);
+    let after = wiring::install(AgentKind::Codex, &env);
+    (before != after).then(|| WiringOutcome {
+        kind: AgentKind::Codex,
+        op: WiringOp::Install { restart: None },
+        before,
+        after: after.ok_or_else(no_home),
+    })
 }
 
 #[cfg(test)]
@@ -678,6 +740,7 @@ mod tests {
             wiring_consent::set(AgentKind::Codex, Some(true));
             let other = root.join("work-codex");
             app.wire_codex_home(&other);
+            app.runtime.wiring.homes.wait_for_one();
             assert!(app.apply_wiring_outcomes());
             assert!(
                 std::fs::read_to_string(other.join("hooks.json"))
@@ -685,10 +748,96 @@ mod tests {
                     .contains("--report-status")
             );
             app.wire_codex_home(&other);
+            app.runtime.wiring.homes.wait_for_one();
             assert!(
                 !app.apply_wiring_outcomes(),
                 "an unchanged home reports nothing"
             );
+        });
+    }
+
+    /// Its files are synced, which may take long on a slow disk (#2552): spyc
+    /// goes on meanwhile, and hears of them once they are there.
+    #[test]
+    fn a_codex_home_is_wired_on_a_worker() {
+        with_app(|app, root| {
+            wiring_consent::set(AgentKind::Codex, Some(true));
+            let other = root.join("work-codex");
+            let held = none_wired();
+            app.wire_codex_home(&other);
+            let hooks = other.join("hooks.json");
+            assert!(!hooks.exists(), "wired on spyc's first thread");
+            drop(held);
+            let look = std::time::Duration::from_millis(2);
+            crate::patience::until("the wiring lands", look, || app.apply_wiring_outcomes());
+            let hooks = std::fs::read_to_string(hooks).unwrap();
+            assert!(hooks.contains("--report-status"), "{hooks}");
+        });
+    }
+
+    /// A tab brought back by `spyc -r` has its home by its save, so nothing would wire
+    /// that home again: the end of spyc waits for its files.
+    #[test]
+    fn a_quit_waits_for_a_codex_homes_files() {
+        with_app(|app, root| {
+            wiring_consent::set(AgentKind::Codex, Some(true));
+            let other = root.join("work-codex");
+            let (holds, is_held) = std::sync::mpsc::channel();
+            let slow = std::thread::spawn(move || {
+                let _held = none_wired();
+                let _ = holds.send(());
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            });
+            is_held.recv().unwrap();
+            app.wire_codex_home(&other);
+            app.see_closes_out("quit");
+            let hooks = other.join("hooks.json");
+            let there = hooks.exists();
+            slow.join().unwrap();
+            let look = std::time::Duration::from_millis(2);
+            crate::patience::until("its files", look, || hooks.exists());
+            assert!(there, "it left before the files were there");
+        });
+    }
+
+    /// `:hooks off` as the home waits for its turn: nothing is written there.
+    #[test]
+    fn a_codex_home_that_waits_as_hooks_go_off_isnt_wired() {
+        with_app(|app, root| {
+            wiring_consent::set(AgentKind::Codex, Some(true));
+            let other = root.join("work-codex");
+            let held = none_wired();
+            app.wire_codex_home(&other);
+            // Its worker is at the lock, or not there yet: both come to the same.
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            app.hooks_command("off codex");
+            app.apply_wiring_outcomes();
+            drop(held);
+            app.runtime.wiring.homes.wait_for_one();
+            assert!(!app.apply_wiring_outcomes());
+            assert!(!other.join("hooks.json").exists());
+        });
+    }
+
+    #[test]
+    fn two_codex_homes_at_once_are_both_wired_and_told_of() {
+        with_app(|app, root| {
+            wiring_consent::set(AgentKind::Codex, Some(true));
+            let homes = [root.join("codex-a"), root.join("codex-b")];
+            for home in &homes {
+                app.wire_codex_home(home);
+            }
+            let look = std::time::Duration::from_millis(2);
+            crate::patience::until("both to land", look, || app.runtime.wiring.homes.len() == 2);
+            assert!(app.apply_wiring_outcomes());
+            app.settle_events();
+            for home in &homes {
+                let hooks = home.join("hooks.json");
+                assert!(hooks.exists());
+                let at = crate::paths::display_tilde(&hooks);
+                let told = app.state.events.iter().any(|e| e.text.contains(&at));
+                assert!(told, "{at} goes unsaid");
+            }
         });
     }
 

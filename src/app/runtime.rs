@@ -177,6 +177,9 @@ pub(super) struct HandoverState {
     /// A test's `^c`, beside the process's.
     #[cfg(test)]
     pub(super) interrupts: std::sync::Arc<std::sync::atomic::AtomicU32>,
+    /// A test's bound on the wait for programs on other hosts at a quit.
+    #[cfg(test)]
+    pub(super) far_wait: Option<std::time::Duration>,
     /// The closed tabs' and captures' programs still ending, which a handover
     /// and a quit wait for (`App::see_closes_out`).
     pub(super) closes: crate::pane::Closes,

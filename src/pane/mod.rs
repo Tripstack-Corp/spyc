@@ -424,13 +424,6 @@ impl Pane {
         !self.starting && !self.host.detached() && self.host.exit_status.is_none()
     }
 
-    /// Whether the terminal has closed and the program runs on past it, as far
-    /// as spyc has seen: closing the tab ends it. A look, which takes its exit
-    /// if that has come.
-    pub fn outlived_its_terminal(&mut self) -> bool {
-        self.host.closed && self.host.outlived_its_terminal()
-    }
-
     /// Tell the pty about a new size. We also resize the emulator so the
     /// cell grid matches — without this, the child keeps drawing at the
     /// old dimensions.
@@ -455,6 +448,9 @@ impl Pane {
         // because only the pane calls it.
         parser.screen_mut().set_size(rows, cols);
         drop(parser);
+        // A far tab's snapshot can be due for its new size alone, and the
+        // worker of a quiet tab waits for output alone (#2834).
+        self.worker.bell.ring();
         Ok(())
     }
 

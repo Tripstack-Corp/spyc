@@ -101,6 +101,12 @@ impl Reads {
         }
     }
 
+    /// Have it over by `limit`, whatever is still read or sent.
+    fn end_by(&mut self, limit: Instant) {
+        self.at_most = self.at_most.min(limit);
+        self.read_by = self.read_by.min(self.at_most);
+    }
+
     /// When it is given up, unless a look finds something read or sent first.
     pub(super) const fn given_up_at(&self) -> Instant {
         self.read_by
@@ -212,12 +218,23 @@ impl App {
     /// on in the loop (`read_wait`) goes on where it stood: a program that has
     /// read nothing since gets no more time, unless more was sent.
     pub(in crate::app) fn wait_for_reads(&self, say: &mut dyn std::io::Write) {
+        self.wait_for_reads_within(say, WRITE_STALL * 2);
+    }
+
+    /// [`Self::wait_for_reads`], all of it over by `limit`, though a program
+    /// still reads.
+    pub(in crate::app) fn wait_for_reads_within(
+        &self,
+        say: &mut dyn std::io::Write,
+        limit: Duration,
+    ) {
         let start = Instant::now();
         let given_up = self.runtime.handover_state.read_wait.given_up.as_ref();
         let mut reads = given_up
             .filter(|reads| !reads.sent_more(self.jar_hosts()))
             .cloned()
             .unwrap_or_else(|| Reads::new(start));
+        reads.end_by(start + limit);
         let mut said = false;
         loop {
             let first = match reads.look(self.jar_hosts(), Instant::now()) {

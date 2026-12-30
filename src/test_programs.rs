@@ -217,6 +217,17 @@ pub fn counts_to(n: u32) -> String {
     ))
 }
 
+/// Goes to `dir`, writes `STARTED` there, waits for the file `GO` until the
+/// cap and writes `ENDED`: a command that a Lua script waits for (#2808). No
+/// terminal: `os.execute` runs it.
+pub fn waits_for_go_in(dir: &Path) -> String {
+    format!(
+        "cd '{}'; : > STARTED; n=0; while [ ! -e GO ] && [ $n -lt {looks} ]; do n=$((n+1)); sleep 0.05; done; : > ENDED",
+        dir.display(),
+        looks = looks(20)
+    )
+}
+
 /// Prints the date each second, by counting to the cap.
 pub fn shows_the_date() -> String {
     let looks = looks(1);
@@ -793,6 +804,7 @@ pub fn catalog(dir: &Path) -> Vec<Program> {
         term("notes_each_size_in", notes_each_size_in(&file)),
         term("draws_only_at_a_new_size", draws_only_at_a_new_size(dir)),
         term("counts_to", counts_to(3000)),
+        term("waits_for_go_in", waits_for_go_in(dir)),
         term("shows_the_date", shows_the_date()),
         term("counts_flat_out", counts_flat_out()),
         term("counts_and_echoes", counts_and_echoes()),

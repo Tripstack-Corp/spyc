@@ -142,6 +142,9 @@ A script ends when spyc does. So the first `^d` in a session, `:q` and `:upgrade
 ask first while one is running: `the Lua script mymacro is still running and would
 be cut short`. A later `^d` only frees your terminal, and the script goes on.
 
+A command that the script started with `os.execute` or `io.popen` doesn't end with it. spyc
+leaves without waiting for it, and the question names it: `what it started may run on`.
+
 ## Stop a script, or turn Lua off
 
 spyc keeps working while a script runs. After about a second it asks

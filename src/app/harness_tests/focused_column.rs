@@ -6,6 +6,18 @@ use crate::app::View;
 use crate::app::graveyard_ops::GraveyardOutcome;
 use crate::state::graveyard::Graveyard;
 
+/// Press `p` or `P` in a graveyard and run its restore to its end, as a worker
+/// would, here.
+fn restore_by(app: &mut App, c: char) {
+    for effect in app.handle_key(key(c)).unwrap() {
+        if let Effect::Graveyard(op) = effect {
+            let outcome = crate::app::graveyard_ops::run_graveyard_op(op);
+            app.file_graveyard_outcome(outcome);
+        }
+    }
+    app.apply_graveyard_outcomes();
+}
+
 /// Columns `a` and `b` holding the named files, `b` open and focused.
 fn two_columns(
     tmp: &std::path::Path,
@@ -78,7 +90,7 @@ fn the_graveyard_in_column_b_moves_and_restores_bs_cursor_entry() {
         );
 
         let under_cursor = app.state.graveyard[2].filename.clone();
-        app.handle_key(key('p')).unwrap();
+        restore_by(&mut app, 'p');
         assert!(
             b.join(&under_cursor).exists(),
             "p restored the entry under b's cursor ({under_cursor}) into b; flash: {:?}",
@@ -110,6 +122,7 @@ fn an_undo_landing_refreshes_the_graveyard_open_in_column_b() {
         app.file_graveyard_outcome(GraveyardOutcome::Restored {
             filename: restored.filename,
             dest: b,
+            by: crate::app::graveyard_ops::RestoredBy::Undo,
             result: Ok(()),
         });
         app.apply_graveyard_outcomes();
@@ -365,7 +378,7 @@ fn a_copy_in_a_leaves_bs_graveyard_cursor_on_its_version() {
 
         assert_eq!(b_col(&app).cursor.index, 1, "b's cursor stays on the older");
         keyboard_in(&mut app, state::Side::Right);
-        app.handle_key(key('P')).unwrap();
+        restore_by(&mut app, 'P');
         let restored = std::fs::read_to_string(tmp.path().join("buried/one.txt")).unwrap();
         assert_eq!(restored, "older");
     });
@@ -388,13 +401,14 @@ fn an_undo_in_a_leaves_bs_graveyard_cursor_on_its_version() {
         app.file_graveyard_outcome(run_graveyard_op(GraveyardOp::Restore {
             entry: Box::new(newest),
             dest: a,
+            by: crate::app::graveyard_ops::RestoredBy::Undo,
         }));
         app.apply_graveyard_outcomes();
 
         assert_eq!(b_col(&app).rows.len(), 2, "premise: the undo is shown");
         assert_eq!(b_col(&app).cursor.index, 0, "b's cursor stays on its row");
         keyboard_in(&mut app, state::Side::Right);
-        app.handle_key(key('P')).unwrap();
+        restore_by(&mut app, 'P');
         let restored = std::fs::read_to_string(tmp.path().join("buried/one.txt")).unwrap();
         assert_eq!(restored, "middle");
     });
@@ -412,7 +426,7 @@ fn a_restore_in_a_leaves_b_restoring_the_version_it_shows() {
         put_bs_cursor_on(&mut app, 1);
         keyboard_in(&mut app, state::Side::Left);
         app.state.open_graveyard_view();
-        app.handle_key(key('p')).unwrap();
+        restore_by(&mut app, 'p');
         assert_eq!(
             std::fs::read_to_string(a.join("one.txt")).unwrap(),
             "newest",
@@ -420,7 +434,7 @@ fn a_restore_in_a_leaves_b_restoring_the_version_it_shows() {
         );
 
         keyboard_in(&mut app, state::Side::Right);
-        app.handle_key(key('P')).unwrap();
+        restore_by(&mut app, 'P');
         let restored = std::fs::read_to_string(tmp.path().join("buried/one.txt")).unwrap();
         assert_eq!(restored, "middle");
     });
@@ -501,7 +515,7 @@ fn a_restore_in_a_leaves_b_purging_the_version_it_shows() {
             put_bs_cursor_on(&mut app, 1);
             keyboard_in(&mut app, state::Side::Left);
             app.state.open_graveyard_view();
-            app.handle_key(key('p')).unwrap();
+            restore_by(&mut app, 'p');
 
             keyboard_in(&mut app, state::Side::Right);
             let mut effects = Vec::new();
@@ -582,7 +596,7 @@ fn leaving_the_graveyard_in_a_leaves_bs_its_entries() {
             keyboard_in(&mut app, state::Side::Right);
             app.state.rebuild_rows();
             assert_eq!(b_col(&app).rows.len(), 2, "{how}: b's rows");
-            app.handle_key(key('p')).unwrap();
+            restore_by(&mut app, 'p');
             let restored = ["x", "y"].iter().filter(|n| b.join(n).exists()).count();
             assert_eq!(restored, 1, "{how}: {:?}", app.flash_text());
         });
@@ -623,8 +637,15 @@ fn an_entry_taken_in_a_leaves_bs_graveyard_rows() {
             app.state.open_graveyard_view();
             for c in k.chars() {
                 for effect in app.handle_key(key(c)).unwrap() {
-                    let Effect::Graveyard(GraveyardOp::Purge { entry }) = effect else {
-                        panic!("{effect:?}");
+                    let entry = match effect {
+                        Effect::Graveyard(GraveyardOp::Purge { entry }) => entry,
+                        // A restore, as its worker does.
+                        Effect::Graveyard(op @ GraveyardOp::Restore { .. }) => {
+                            let outcome = crate::app::graveyard_ops::run_graveyard_op(op);
+                            app.file_graveyard_outcome(outcome);
+                            continue;
+                        }
+                        effect => panic!("{effect:?}"),
                     };
                     // As its worker does, but for the trash, which is the user's.
                     Graveyard::delete_entry(&entry);

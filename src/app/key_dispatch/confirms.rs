@@ -246,6 +246,7 @@ impl App {
         vec![Effect::Graveyard(GraveyardOp::Restore {
             entry: Box::new(latest),
             dest,
+            by: crate::app::graveyard_ops::RestoredBy::Undo,
         })]
     }
 

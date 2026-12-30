@@ -102,6 +102,7 @@ impl<T> Landing<T> {
     }
 
     /// Land `value` from the loop itself, which needs no wake.
+    #[cfg(test)]
     pub fn land(&self, value: T) {
         // The receiver is `self.rx`, alive as long as this sender.
         let _ = self.tx.send(value);

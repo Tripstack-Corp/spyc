@@ -37,7 +37,7 @@ use crate::handover_fault::{self, Point};
 use crate::pane::pty_host::PtyHost;
 use crate::remote::far_jar::{self, Began, Word};
 use crate::remote::given_up::Wanting;
-use crate::remote::{Failure, ForwardRequest, ForwardSpec, Link, Ready, ssh};
+use crate::remote::{Failure, Link, Ready, ssh};
 
 mod back;
 mod doubt;
@@ -56,6 +56,7 @@ pub use doubt::{Doubt, PROGRAM_NOT_TOLD, held_for_its_prompt};
 pub use end::end_there;
 pub use images::GivenUp;
 use pace::{Pace, wanted};
+use tools::far_env;
 
 /// A tab whose program runs on another host.
 #[derive(Debug, Clone)]
@@ -583,7 +584,7 @@ impl Reached<'_> {
                 Err(Unsettled::Fails(anyhow::anyhow!(
                     "{} didn't start it: {}",
                     tab.host,
-                    spyc_jar::clean::shown(&why, spyc_jar::client::SHOWN_AT_MOST)
+                    shown(&why)
                 )))
             }
             // SPYC-TRAP(remote-start-once): the start was sent, so its host
@@ -812,7 +813,8 @@ impl Reached<'_> {
                 far: host.map(str::to_string),
                 ended_away: false,
             };
-            super::connect(client, from, forward, size, place.repaint_hold)?
+            super::connect(client, from, forward, size, place.repaint_hold)
+                .map(Jarred::just_started_far)?
         } else {
             let known = take::KnownOfIt {
                 far: host,
@@ -845,7 +847,7 @@ impl Reached<'_> {
                     "This tab's jar on {host} refused this spyc ({}), so its program was neither \
                      taken back nor started again, and may run on there.\n^a x ends it, if the \
                      jar lets it, and closes this tab.",
-                    spyc_jar::clean::shown(&refusal.why, spyc_jar::client::SHOWN_AT_MOST)
+                    shown(&refusal.why)
                 )));
             }
             let holder = take::holder_far(forward);
@@ -914,27 +916,6 @@ impl Reached<'_> {
     fn done(&self, why: &str) -> Next {
         Next::Done(Box::new(self.start.left(why)))
     }
-
-    /// Where the forward to the jar at `socket` there listens here.
-    fn forward_of(&self, socket: &str) -> anyhow::Result<PathBuf> {
-        forwards::ready(&self.start.place, &self.start.tab.host, socket)
-    }
-
-    /// Have the master forward `local` here to `socket` there; one it
-    /// forwards already stays, unless what it listens on here has been tidied
-    /// away, as macOS does in `$TMPDIR` after three days.
-    fn forward(&self, local: &Path, socket: &str) -> Result<(), String> {
-        let spec = forwards::spec(local, socket)?;
-        let ask = |request| {
-            (self.link.ask_forward(request, ForwardSpec::Local(&spec))).map_err(|e| e.to_string())
-        };
-        ask(ForwardRequest::Forward)?;
-        if local.symlink_metadata().is_err() {
-            ask(ForwardRequest::Cancel)?;
-            ask(ForwardRequest::Forward)?;
-        }
-        Ok(())
-    }
 }
 
 /// Another machine's words, cleaned for a tab's screen.
@@ -944,20 +925,6 @@ fn shown(said: &str) -> String {
 
 /// The far user's own shell, as a login one.
 const LOGIN_SHELL: &str = "exec \"${SHELL:-/bin/sh}\" -l";
-
-/// The variables a program there gets from here, beside what its host gives
-/// it: what its terminal is, and, when spyc's `tools` have a socket there, that
-/// one and the tab's id. No path of this machine's goes, nor its ssh agent.
-// SPYC-TRAP(remote-env-is-the-hosts): a local path on another host names
-// nothing, or something else.
-fn far_env(tools: Option<&str>, tab: &str) -> Vec<(OsString, OsString)> {
-    let tools = tools.map(|there| [("SPYC_MCP_SOCK", there), ("SPYC_PANE_ID", tab)]);
-    [("TERM", "xterm-256color"), ("COLORTERM", "truecolor")]
-        .into_iter()
-        .chain(tools.into_iter().flatten())
-        .map(|(k, v)| (OsString::from(k), OsString::from(v)))
-        .collect()
-}
 
 /// A start's name: 16 hex digits no other start has, `here`, the boot of the
 /// machine it is sent to (`Ready::here`), first, and then what a program there

@@ -101,6 +101,8 @@ pub mod fake;
 #[cfg(test)]
 mod fake_tests;
 #[cfg(test)]
+mod far_log_tests;
+#[cfg(test)]
 mod guard_tests;
 #[cfg(test)]
 mod half_frame_tests;
@@ -116,6 +118,8 @@ mod own_link_tests;
 mod owner_tests;
 #[cfg(test)]
 mod place_end_tests;
+#[cfg(test)]
+mod quiet_tests;
 #[cfg(test)]
 mod record_tests;
 #[cfg(test)]
@@ -935,20 +939,7 @@ fn connect(
             offset: from.replay,
         })?;
     }
-    // The jar names its owner's MCP socket to the pane's proxy and hooks, which
-    // follow it to this spyc after a crash, a handover or an upgrade. The jar
-    // forgets it when this connection goes.
-    if let Some(mcp) = crate::mcp::socket_path().filter(|_| here) {
-        out.send(&Msg::SetInfo {
-            key: OWNER_MCP.into(),
-            value: mcp.display().to_string(),
-        })?;
-    }
-    // #2182: which spyc owns the jar, in its own word; the jar forgets it too.
-    out.send(&Msg::SetInfo {
-        key: take::OWNER_SPYC.into(),
-        value: take::own_spyc().into(),
-    })?;
+    whose::name_owner(&out, here)?;
     let link = Arc::new(Link {
         out,
         pid: if here { from.pid } else { 0 },
@@ -987,6 +978,8 @@ fn connect(
         severed: std::sync::atomic::AtomicBool::new(false),
         lost: std::sync::atomic::AtomicBool::new(false),
         answered: std::sync::atomic::AtomicBool::new(false),
+        copies: snapshots::Copies::default(),
+        acks: link::Acks::default(),
         input: link::Answers::default(),
         undelivered: link::Undelivered::default(),
     });

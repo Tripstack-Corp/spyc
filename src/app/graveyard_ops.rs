@@ -1,4 +1,4 @@
-//! The `R`-delete archive, `:undo` restore, and the graveyard's `dd`, `x` and
+//! The `R`-delete archive, the `:undo`, `p` and `P` restores, and the graveyard's `dd`, `x` and
 //! `Z` purges run their tar+zstd / trash IO OFF the input thread.
 //!
 //! `handle_remove_confirm_key` / `undo_last_remove` /
@@ -62,9 +62,14 @@ pub enum GraveyardOp {
     /// per-path archive failure leaves that file in place (the user expects
     /// undo); per-path failures don't stop the batch.
     Archive { paths: Vec<PathBuf> },
-    /// `:undo`: un-tar `entry` back to `dest`, then drop the entry on success.
-    /// `Entry` is boxed so it isn't the enum's large variant.
-    Restore { entry: Box<Entry>, dest: PathBuf },
+    /// `:undo`, and the graveyard's `p` and `P`: un-tar `entry` back to `dest`,
+    /// then drop the entry on success. `Entry` is boxed so it isn't the enum's
+    /// large variant.
+    Restore {
+        entry: Box<Entry>,
+        dest: PathBuf,
+        by: RestoredBy,
+    },
     /// graveyard `dd` and `x`: `entry` to the system trash.
     Purge { entry: Box<Entry> },
     /// graveyard `Z`: cascade every entry to the system trash.
@@ -79,6 +84,36 @@ pub enum GraveyardOp {
     CascadeToCap { cap: u64 },
 }
 
+/// What the user restored an entry with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RestoredBy {
+    Undo,
+    /// The graveyard's `p`, to the column's directory.
+    ToCwd,
+    /// The graveyard's `P`, to where it was.
+    ToOriginal,
+}
+
+impl RestoredBy {
+    /// What is said of `filename`, back in `dest`, the user being in `cwd` by now.
+    fn done(self, filename: &str, dest: &Path, cwd: &Path) -> String {
+        match self {
+            Self::Undo => format!("undo: restored {filename} → {}", dest.display()),
+            Self::ToCwd if dest != cwd => format!("restored {filename} → {}", dest.display()),
+            Self::ToCwd => format!("restored {filename} (cwd)"),
+            Self::ToOriginal => format!("restored {filename} (original)"),
+        }
+    }
+
+    /// What is said of one that isn't back, and `why`.
+    fn failed(self, why: &str) -> String {
+        match self {
+            Self::Undo => format!("undo: {why} — try `:graveyard` then `p` to restore to cwd"),
+            Self::ToCwd | Self::ToOriginal => format!("restore failed: {why}"),
+        }
+    }
+}
+
 /// The result of a [`GraveyardOp`], applied by [`App::apply_graveyard_outcomes`].
 #[derive(Debug)]
 pub enum GraveyardOutcome {
@@ -91,6 +126,7 @@ pub enum GraveyardOutcome {
     Restored {
         filename: String,
         dest: PathBuf,
+        by: RestoredBy,
         result: Result<(), String>,
     },
     PurgedOne {
@@ -167,17 +203,12 @@ pub fn run_graveyard_op(op: GraveyardOp) -> GraveyardOutcome {
             removal: Removal::count(&paths, &AtomicBool::new(false)),
         },
         GraveyardOp::Archive { paths } => remove_each(&paths, &Seen::new()).0,
-        GraveyardOp::Restore { entry, dest } => {
-            let result = Graveyard::restore(&entry, &dest).map_err(|e| e.to_string());
-            if result.is_ok() {
-                Graveyard::delete_entry(&entry);
-            }
-            GraveyardOutcome::Restored {
-                filename: entry.filename.clone(),
-                dest,
-                result,
-            }
-        }
+        GraveyardOp::Restore { entry, dest, by } => GraveyardOutcome::Restored {
+            result: Graveyard::take_back(&entry, &dest).map_err(|e| format!("{e:#}")),
+            filename: entry.filename,
+            dest,
+            by,
+        },
         GraveyardOp::Purge { entry } => GraveyardOutcome::PurgedOne {
             result: Graveyard::cascade_entry_to_trash(&entry).map_err(|e| format!("{e:#}")),
             filename: entry.filename,
@@ -188,7 +219,7 @@ pub fn run_graveyard_op(op: GraveyardOp) -> GraveyardOutcome {
             for entry in &entries {
                 match Graveyard::cascade_entry_to_trash(entry) {
                     Ok(Purge::Moved) => trashed += 1,
-                    Ok(Purge::Underway) => underway += 1,
+                    Ok(Purge::Underway | Purge::Restoring) => underway += 1,
                     Ok(Purge::Gone) => {}
                     Err(e) => {
                         errors += 1;
@@ -313,7 +344,11 @@ impl App {
         let cooking = what.map_or_else(|| self.start_cooking(), |what| self.start_file_work(what));
         let asked = match &op {
             GraveyardOp::Archive { .. } => "R",
-            GraveyardOp::Restore { .. } => "undo",
+            GraveyardOp::Restore {
+                by: RestoredBy::Undo,
+                ..
+            } => "undo",
+            GraveyardOp::Restore { .. } => "restore",
             _ => "graveyard",
         };
         let (picks, seen, removes) = match &op {
@@ -417,17 +452,20 @@ impl App {
             GraveyardOutcome::Restored {
                 filename,
                 dest,
+                by,
                 result,
             } => match result {
                 Ok(()) => {
-                    self.state
-                        .flash_info(format!("undo: restored {filename} → {}", dest.display()));
+                    let said = by.done(&filename, &dest, &self.state.cur().listing.dir);
+                    self.state.flash_info(said);
                     self.reload_graveyard_rows();
                     self.state.refresh_listing();
                 }
-                Err(e) => self.state.flash_error(format!(
-                    "undo: {e:#} — try `:graveyard` then `p` to restore to cwd"
-                )),
+                Err(e) => {
+                    self.state.flash_error(by.failed(&e));
+                    // Another spyc may have taken the entry.
+                    self.reload_graveyard_rows();
+                }
             },
             GraveyardOutcome::PurgedOne { filename, result } => {
                 match result {
@@ -437,6 +475,9 @@ impl App {
                     Ok(Purge::Underway) => self.state.flash_info(format!(
                         "{filename} is on its way to the system trash already"
                     )),
+                    Ok(Purge::Restoring) => self
+                        .state
+                        .flash_info(format!("{filename} is being restored")),
                     Ok(Purge::Gone) => self
                         .state
                         .flash_info(format!("{filename} has left the graveyard already")),
@@ -522,7 +563,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use super::{App, GraveyardOp, GraveyardOutcome, run_graveyard_op};
+    use super::{App, GraveyardOp, GraveyardOutcome, RestoredBy, run_graveyard_op};
     use crate::state::graveyard::Graveyard;
     use std::io::Write;
     use tempfile::tempdir;
@@ -556,6 +597,7 @@ mod tests {
             let out = run_graveyard_op(GraveyardOp::Restore {
                 entry: Box::new(entry),
                 dest: dest.path().to_path_buf(),
+                by: RestoredBy::Undo,
             });
             let GraveyardOutcome::Restored {
                 result, filename, ..
