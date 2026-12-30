@@ -400,15 +400,16 @@ impl App {
                 self.say_navigated(side);
                 Vec::new()
             }
-            After::Restored(saved) | After::Reopened(saved) => {
+            After::Restored(saved) => {
                 match row {
                     None => self.state.restore_column(side, &saved),
-                    Some(archive) => {
-                        let name = archive.file_name().unwrap_or(archive.as_os_str());
-                        let name = name.to_string_lossy();
-                        self.state
-                            .flash_info(format!("b was inside {name} — reopened beside it"));
-                    }
+                    Some(archive) => self.say_beside(&archive),
+                }
+                Vec::new()
+            }
+            After::Reopened(was) => {
+                if !self.list_reopened(side, &was, row.as_deref(), !typed.is_empty()) {
+                    typed.clear();
                 }
                 Vec::new()
             }

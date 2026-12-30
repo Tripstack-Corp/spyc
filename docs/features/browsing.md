@@ -231,6 +231,8 @@ closed.
 - spyc keeps only what you closed last on the right in each project, a preview or a
   [second list](#a-second-file-list), until you quit or run `:upgrade`. So if you open a second
   list over a preview and then close it, `^s r` opens the list.
+- To show another file in the preview doesn't close it, so `^s r` doesn't bring back the file
+  before.
 
 ### A second file list
 
@@ -258,6 +260,12 @@ that was open in the list doesn't come back.
 - If the directory is gone, spyc says so and opens nothing. Press `^s r` again once it is back.
 - If the list was inside an archive, it opens in the directory that holds the archive, with the
   cursor on it.
+- A pick stays out if its file has gone, or if another file has its name by now. spyc says how
+  many stayed out. Some editors make a new file each time they save, so a file saved in one
+  is no longer picked.
+- You can type for the list while it opens. If a pick or the file under the cursor isn't there
+  any more, or the list opens beside its archive, what you typed is dropped, so that a `dd`
+  is never of another file.
 
 ### Switch to another worktree
 

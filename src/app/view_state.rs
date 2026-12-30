@@ -242,6 +242,7 @@ pub(super) struct ProjectView {
     pub(super) closed_right: Option<super::vsplit::ClosedRight>,
     /// What the right column held, while the `b` opened over it hasn't opened.
     pub(super) before_b: Option<super::navigate::BeforeB>,
+    pub(super) whose_b: super::navigate::WhoseB,
     pub(super) pager_history: PagerHistory,
     /// The open `W l` list's rows, which its pager is numbered by.
     pub(super) worktree_list: Option<super::worktree_picker::WorktreeList>,
@@ -312,6 +313,7 @@ impl ProjectView {
             displaced_preview: None,
             closed_right: None,
             before_b: None,
+            whose_b: super::navigate::WhoseB::default(),
             pager_history: PagerHistory::new(),
             worktree_list: None,
             worktree_times: super::worktree_picker::LastTimes::default(),

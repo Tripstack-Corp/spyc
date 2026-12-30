@@ -50,6 +50,16 @@ pub struct Entry {
 }
 
 impl Entry {
+    /// Whether this is still the file `was` was, written to since or not. Where
+    /// the disk can't tell one file from another, one written to is another.
+    pub fn is_still(&self, was: &Self) -> bool {
+        self.kind == was.kind
+            && match (self.id, was.id) {
+                (Some(now), Some(then)) => now == then,
+                _ => (self.size, self.mtime) == (was.size, was.mtime),
+            }
+    }
+
     pub fn from_dir_entry(dir_entry: &std::fs::DirEntry) -> std::io::Result<Self> {
         let path = dir_entry.path();
         let name = dir_entry.file_name().to_string_lossy().into_owned();
@@ -212,6 +222,40 @@ mod target_is_dir_tests {
         let link = tmp.path().join("link");
         symlink(tmp.path().join("does-not-exist"), &link).unwrap();
         assert!(!target_is_dir(&link));
+    }
+}
+
+#[cfg(test)]
+mod still_tests {
+    use super::*;
+
+    /// By its number where the disk gives one, else by its size and time.
+    #[test]
+    fn a_file_written_to_is_still_that_file_where_the_disk_can_tell() {
+        let made = SystemTime::UNIX_EPOCH;
+        let of = |number: Option<u64>, size| Entry {
+            path: "/f".into(),
+            name: "f".into(),
+            kind: EntryKind::File,
+            size,
+            mtime: made,
+            id: number.map(|number| FileId {
+                disk: 1,
+                number,
+                made,
+            }),
+            disk: Some(1),
+        };
+        assert!(of(Some(1), 9).is_still(&of(Some(1), 5)), "written to");
+        assert!(!of(Some(2), 5).is_still(&of(Some(1), 5)), "another file");
+        assert!(of(None, 5).is_still(&of(None, 5)), "left alone");
+        assert!(!of(None, 9).is_still(&of(None, 5)), "it can't be told");
+        assert!(!of(None, 5).is_still(&of(Some(1), 9)), "nor here");
+        let folder = Entry {
+            kind: EntryKind::Dir,
+            ..of(Some(1), 5)
+        };
+        assert!(!folder.is_still(&of(Some(1), 5)), "a folder by now");
     }
 }
 

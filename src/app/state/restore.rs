@@ -2,12 +2,30 @@
 //! what a column showed in its directory (its cursor, picks and filter).
 
 use crate::app::View;
+use crate::fs::Entry;
 use crate::state::Picks;
 use crate::state::sessions::{SavedColumn, SavedTab};
 use std::hash::{Hash, Hasher};
 
 use super::commander::{Commander, RestoredCursor};
 use super::{AppState, Side};
+
+/// What a list the user closed showed (`^s r`).
+#[derive(Debug, Clone, Default)]
+pub struct ClosedColumn {
+    pub column: SavedColumn,
+    /// The files it had picked and the one under its cursor, as it listed them.
+    /// `None` for a session's, which has only their names.
+    pub files: Option<Vec<Entry>>,
+}
+
+/// What of a [`ClosedColumn`] isn't there any more.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Missing {
+    pub picks: usize,
+    /// The file under the cursor.
+    pub cursor: bool,
+}
 
 impl Commander {
     /// What the column shows in its directory, as a save keeps it: the file
@@ -68,6 +86,36 @@ impl AppState {
             at: col.cursor.index,
         });
         self.rebuild_rows_for(side);
+    }
+
+    /// [`Self::restore_column`] for a list the user closed. A pick is of a file,
+    /// not of a name: one that has gone, or whose name is another file's by now,
+    /// is left out, as the next `dd` would act on it.
+    pub fn reopen_column(&mut self, side: Side, was: &ClosedColumn) -> Missing {
+        use std::collections::HashMap;
+        let by_path = |entries: &[Entry]| -> HashMap<std::path::PathBuf, Entry> {
+            let entries = entries.iter().cloned();
+            entries.map(|entry| (entry.path.clone(), entry)).collect()
+        };
+        let listing = &self.col(side).listing;
+        let listed = by_path(&listing.entries);
+        let known = was.files.as_deref().map(by_path);
+        let is_there = |path: &std::path::Path| {
+            listed.get(path).is_some_and(|now| {
+                known
+                    .as_ref()
+                    .is_none_or(|known| known.get(path).is_some_and(|then| now.is_still(then)))
+            })
+        };
+        let mut column = was.column.clone();
+        column.picks.retain(|pick| is_there(pick));
+        let cursor = column.cursor.as_ref();
+        let missing = Missing {
+            picks: was.column.picks.len() - column.picks.len(),
+            cursor: cursor.is_some_and(|name| !is_there(&listing.dir.join(name))),
+        };
+        self.restore_column(side, &column);
+        missing
     }
 
     /// After a rebuild of column `side`: the cursor back on the file a restore

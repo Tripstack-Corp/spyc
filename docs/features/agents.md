@@ -268,6 +268,8 @@ too, or from the start directory.
   the preview back, read again from the disk. When you open `b` yourself, with `^s n`, a
   preview there closes. `^s x` then closes your list, and `^s r` opens the list again, not the
   preview.
+- If `b` was a list of your own, the agent's list takes its place. `^s x` closes the agent's,
+  and `^s r` then opens yours as it was.
 
 If a worktree is deleted in any other way, a column that shows it goes to `PROJECT_HOME`, or
 to the nearest folder above that is still there. spyc says `directory not found, …`.
