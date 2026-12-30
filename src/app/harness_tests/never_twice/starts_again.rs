@@ -455,6 +455,46 @@ fn a_tab_restored_as_its_jar_ends_starts_once_that_has_gone() {
     });
 }
 
+/// The same, the jar going between the restore's two looks at it: it isn't taken
+/// for another's, whose program nothing would name.
+#[test]
+fn a_tab_restored_as_its_jar_goes_between_two_looks_starts_again() {
+    let dir = short_dir();
+    let at = dir.path().join("files-gone");
+    fifo(&at);
+    let ends_slowly = never_checking(dir.path());
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), ends_slowly, crate::pane::jar::place::HOLD);
+        let (first, _, _) = hup_tab(&mut app, dir.path());
+        let _ends = Ends(vec![first]);
+        let saved = saved_and_crashed(&mut app);
+        let jar = i32::try_from(saved.jar_process.unwrap().pid).unwrap();
+        end_it(first);
+        let holding = reached(&at);
+        crate::app::pane_starts::BETWEEN_LOOKS.set(Some(Box::new(move || {
+            drop(holding);
+            eventually("the jar to have gone", || !alive(jar));
+        })));
+        let slot = TabSlot::Append;
+        assert!(app.spawn_pane_tab(&saved.command, dir.path(), slot, None, Some(&saved), None));
+        assert!(
+            crate::app::pane_starts::BETWEEN_LOOKS.take().is_none(),
+            "premise: it went between the two"
+        );
+        eventually("the tab to have started or not", || {
+            app.apply_pane_starts();
+            !tabs(&mut app).active().starting()
+        });
+        eventually("its program to start, or the tab to say why not", || {
+            app.drain_pane_output();
+            starts(dir.path()).len() > 1 || held_text(&mut app).contains("nothing was started")
+        });
+        let all = starts(dir.path());
+        let _started = Ends(all.clone());
+        assert_eq!(all.len(), 2, "{}", all_shown(&mut app));
+    });
+}
+
 /// #2680: a logout took the jars' folder, and the program ended meanwhile.
 /// `^a R` as the restored tab waits, its jar then putting its files back: the
 /// tab starts once, whatever becomes of that jar.
