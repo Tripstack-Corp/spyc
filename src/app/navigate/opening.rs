@@ -938,7 +938,7 @@ impl App {
         if ahead.is_some_and(|ahead| ahead.after_a_removal && self.is_where_typed(ahead)) {
             return Some(WAIT_FOR_FILES.to_owned());
         }
-        let Some(opening) = self.state.cur().opening.as_ref() else {
+        let Some(opening) = self.opening_with_the_keys() else {
             let beside = self.view.project().beside.as_ref();
             return beside.and_then(Beside::notice);
         };
@@ -951,9 +951,16 @@ impl App {
         })
     }
 
+    /// What the focused column is opening, unless a split on its way has the keys:
+    /// `Esc` gives that up.
+    fn opening_with_the_keys(&self) -> Option<&Opening> {
+        let opening = self.state.cur().opening.as_ref();
+        opening.filter(|_| !self.coming_split_has_the_keys())
+    }
+
     /// What tells whether a notice, the prompt row's or a table's, has changed.
     pub(in crate::app) fn notice_shown(&self) -> [Option<(bool, Option<u64>)>; 2] {
-        let opening = self.state.cur().opening.as_ref();
+        let opening = self.opening_with_the_keys();
         let project = self.view.project();
         let of = |beside: &Beside| (beside.shown, beside.to_download);
         let row = opening
