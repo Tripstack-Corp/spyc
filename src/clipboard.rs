@@ -351,8 +351,8 @@ pub fn copy_image(encoded: &[u8], copying: &mut Copying) -> io::Result<Copied> {
 fn put_image(data: arboard::ImageData<'static>) -> Result<(), String> {
     #[cfg(test)]
     {
-        let put = IMAGE_PUT.read();
-        let put = put
+        let put = IMAGE_PUT
+            .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
         if let Some(put) = put {

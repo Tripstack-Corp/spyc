@@ -88,25 +88,23 @@ fn a_second_p_restores_nothing_and_says_so() {
         let held = graveyard::none_begins();
         assert_eq!(press(app, 'p') + press(app, 'p'), 2);
         drop(held);
-        let look = std::time::Duration::from_millis(2);
-        crate::patience::until("the restores land", look, || {
-            app.runtime.graveyard.results.len() == 2
-        });
-        // Each in turn, in the order they landed, and what was said of it.
-        let landed = app.runtime.graveyard.results.drain();
-        let mut said = Vec::new();
-        for (_, outcome) in landed {
-            app.file_graveyard_outcome(outcome);
-            app.apply_graveyard_outcomes();
-            said.push(app.flash_text().unwrap_or_default().to_owned());
-        }
-        said.sort();
+        until_landed(app, 2);
+        // The flash keeps an error until it is drawn: the event log has each.
+        app.settle_events();
+        let said: Vec<String> = (app.state.events.iter())
+            .map(|e| e.text.clone())
+            .filter(|text| text.contains("restore"))
+            .collect();
+        let count = |words: &[&str]| {
+            let says = |text: &&String| words.iter().any(|w| text.contains(w));
+            said.iter().filter(says).count()
+        };
         let refused = [
             "restore failed: it has left the graveyard already",
             "restore failed: it is being restored already",
         ];
-        assert!(refused.contains(&said[0].as_str()), "{said:?}");
-        assert_eq!(said[1], "restored a.txt (cwd)", "{said:?}");
+        assert_eq!(count(&refused), 1, "{said:?}");
+        assert_eq!(count(&["restored a.txt (cwd)"]), 1, "{said:?}");
         let back = std::fs::read_to_string(root.join("here/a.txt"));
         assert_eq!(back.unwrap(), "alpha");
         assert!(Graveyard::load().entries.is_empty());
