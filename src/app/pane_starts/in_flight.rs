@@ -67,6 +67,9 @@ impl Began {
 
 /// The start of a tab whose project closed meanwhile.
 pub(in crate::app) struct ClosedStart {
+    /// Which start: a project closed again as its tab starts again has another
+    /// under the tab's id, and the earlier one may land first.
+    start: Option<jar::Watch>,
     forget: Forget,
     /// What it began, once it has landed.
     began: Option<Began>,
@@ -131,6 +134,9 @@ impl App {
     /// to end, or that the start ran nothing in the place of a tab that had
     /// nothing before it either. `None` where nothing says.
     fn what_began(&self, start: &PaneStart) -> Option<Began> {
+        if self.a_later_start_has_its_tab(start) {
+            return None;
+        }
         if let Ok(pane) = &start.pane {
             let facts = pane.host.jar_facts();
             return Some(Began {
@@ -162,6 +168,19 @@ impl App {
         })
     }
 
+    /// Whether a later start has the tab of `start`: its open tab stands in for
+    /// that one, or its project was closed on it. That one says what the tab had,
+    /// whichever lands first.
+    fn a_later_start_has_its_tab(&self, start: &PaneStart) -> bool {
+        let is_it = |own: Option<&jar::Watch>| own.is_some_and(|own| own.same_start(&start.start));
+        let mut tabs = self.runtime.every_tab_set().flat_map(|(_, t)| t.tabs());
+        let open = tabs.find(|e| e.info.id == start.tab);
+        let closed = || self.runtime.closed.starts.get(&start.tab);
+        (open.map(|e| is_it(e.pane.watched_by())))
+            .or_else(|| closed().map(|c| is_it(c.start.as_ref())))
+            .is_some_and(|its_own| !its_own)
+    }
+
     /// Note which of project `id`'s tabs still start, as it closes. One on
     /// another host is none: what it sent is kept before it is sent, and only
     /// its host says what became of it (SPYC-TRAP `remote-start-once`), so the
@@ -175,6 +194,7 @@ impl App {
                 (
                     e.info.id.clone(),
                     ClosedStart {
+                        start: e.pane.watched_by().cloned(),
                         forget,
                         began: None,
                     },
@@ -211,10 +231,12 @@ impl App {
     }
 
     /// End what `start`, which no tab waits for, has, and note what it began
-    /// for the project its tab was closed with.
+    /// for the project its tab was closed with, unless a later start has the tab.
     pub(super) fn end_closed_start(&mut self, start: PaneStart) {
+        let later = self.a_later_start_has_its_tab(&start);
         let began = self.what_began(&start);
-        if let Some(closed) = self.runtime.closed.starts.get_mut(&start.tab) {
+        let closed = self.runtime.closed.starts.get_mut(&start.tab);
+        if let Some(closed) = closed.filter(|_| !later) {
             closed.began.clone_from(&began);
             if let Some(began) = began {
                 let projects = self.state.closed_projects.iter_mut();
