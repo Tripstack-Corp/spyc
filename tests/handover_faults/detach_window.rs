@@ -1375,7 +1375,7 @@ pub fn judged_row(d: &Spyc, name: &str) -> (String, u8) {
 }
 
 /// What ends each frame spyc draws (DEC 2026).
-const FRAME_END: &str = "\x1b[?2026l";
+pub const FRAME_END: &str = "\x1b[?2026l";
 
 /// Session `name`'s status and number in `text`, what a `-r` spyc has
 /// sent its terminal, once its jars have answered. Read from the frames

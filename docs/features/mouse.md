@@ -132,7 +132,7 @@ right-click them.
   it. You can restart, suspend, fork, rename or close the tab, zoom, scroll back
   and more.
 - **A pane tab's label:** goes to that tab and opens its menu. On a tab that a
-  restore left unstarted, the menu has `:start-held`. It starts all
+  restore left unstarted or ended, the menu has `:start-held`. It starts all
   such tabs in the project, once you press `y`.
 - **The pane divider,** past the last tab or on the directory: the `pane tabs`
   menu. You can open a new tab, go to the next or previous one, zoom, grow and

@@ -181,7 +181,7 @@ fn labels_left_in_the_record(unsaved: bool) -> Vec<String> {
                 label: name.into(),
                 // Its end was seen, so it starts again.
                 program_state: crate::state::sessions::SavedProgramState::Ended,
-                ..elsewhere::tab("cat", crate_root(), &format!("{name}-pane"), &socket)
+                ..elsewhere::tab("sh", crate_root(), &format!("{name}-pane"), &socket)
             }
         };
         let unjarred = crate::state::sessions::SavedTab {

@@ -168,6 +168,10 @@ pub struct Start {
     /// older spyc reads past it, and takes the jar for any other.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub told: bool,
+    /// The spyc that made the mark, its pid and exact start, as [`left_in`]
+    /// reads them beside this.
+    #[serde(skip)]
+    pub by: Option<(u32, Exact)>,
 }
 
 impl Start {
@@ -530,7 +534,10 @@ pub fn left_in(dir: &Path) -> Vec<Start> {
         .filter(|(path, said)| {
             said.start.began() || (said.start.got_no_further() && said.starter_gone(path))
         })
-        .map(|(_, said)| said.start)
+        .map(|(_, said)| Start {
+            by: Some((said.pid, said.exact)),
+            ..said.start
+        })
         .collect()
 }
 
@@ -1203,6 +1210,10 @@ mod tests {
         assert!(marked.got_no_further() && !marked.began(), "{marked:?}");
         assert_eq!(super::left_in(&place.tokens), [], "its spyc runs");
         super::written().remove(&path);
+        let marked = super::Start {
+            by: Some((std::process::id(), crate::proc_group::own_exact())),
+            ..marked
+        };
         assert_eq!(super::left_in(&place.tokens), [marked], "upgraded since");
         let another = serde_json::json!({"pane_id": "another"});
         let starting = serde_json::json!({"pane_id": "tab", "program_state": "starting"});

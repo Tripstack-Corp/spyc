@@ -20,8 +20,8 @@ pub(super) enum Taking {
         /// (`Record::TakingBack`).
         back_only: bool,
         /// Set when `restoring` is a session's (`Record::Restoring`), whose
-        /// quit may have ended its program: that program, as its save says.
-        after_quit: Option<Earlier>,
+        /// quit may have ended its program: what its save says of that.
+        after_quit: Option<jar::AfterQuit>,
         replacing: Option<PathBuf>,
         /// The process of the jar at `replacing`, when known.
         replacing_process: Option<jar::JarProcess>,

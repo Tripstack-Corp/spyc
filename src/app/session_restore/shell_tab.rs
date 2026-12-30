@@ -22,7 +22,7 @@
 //! its project saved here ([`CopyOf::elsewhere`], [`CopyOf::holds`]).
 
 use crate::pane::earlier::Earlier;
-use crate::state::sessions::{Manifest, SavedTab, Taken};
+use crate::state::sessions::{AgentKind, Manifest, SavedTab, Taken};
 
 /// What a restore is a copy of: where the original may still run, as a
 /// person is told it, and whether that is another process table.
@@ -215,6 +215,16 @@ pub(super) fn is_the_users_shell(command: &str, shell: Option<&str>) -> bool {
     let command = command.trim_matches(' ');
     let bare = shell.rsplit('/').next().unwrap_or(shell);
     !command.is_empty() && (command == shell || command == bare)
+}
+
+/// Whether `tab` runs a command (#2788), which may be one to run once, as a
+/// deploy is: neither an agent, which goes back to its conversation, nor a bare
+/// shell, which does nothing by itself. What spyc can't tell is a command.
+pub(in crate::app) fn runs_a_command(tab: &SavedTab) -> bool {
+    !tab.is_an_agents()
+        && tab.launches() == AgentKind::Other
+        && !crate::shell::is_a_bare_shell(&tab.command)
+        && !is_the_users_shell(&tab.command, login_shell().as_deref())
 }
 
 /// The command a copy starts for `tab`, which it doesn't hold, whose plan

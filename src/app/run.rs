@@ -531,15 +531,20 @@ impl App {
         } else {
             self.runtime.every_tab_set_mut().collect()
         };
+        let mut told = Vec::new();
         for (_, tabs) in ending {
             for entry in tabs.tabs_mut() {
                 if entry.info.far.is_some() && far_left() {
                     continue;
                 }
+                if entry.pane.has_one_to_end() {
+                    told.push(entry.info.id.clone());
+                }
                 end_at_quit(&entry.info.shown_label(), &mut entry.pane.host);
             }
         }
         if ends_jars {
+            self.save_what_a_quit_told(&told);
             // Each task's and capture's program is ended as a tab's is, and one
             // still starting once it lands. Before the queues are sent, which
             // closes each jar's connection: a kill asked for later, by a host's

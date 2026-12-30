@@ -380,6 +380,13 @@ impl Forget {
         let _ = self.0.2.only_back.set(());
     }
 
+    /// Whether the start was only to take the tab's program back, and found it
+    /// ended: that ran, so a save of the tab goes on naming it (#2788).
+    #[must_use]
+    pub fn took_back_in_vain(&self) -> bool {
+        self.0.2.only_back.get().is_some() && self.saw_end()
+    }
+
     /// What the tab had, while its start has begun nothing in its place: what
     /// a save made meanwhile says of the tab.
     #[must_use]
@@ -449,6 +456,14 @@ impl Forget {
     pub fn left_jar_at(&self, socket: Option<&Path>) -> Option<JarProcess> {
         let (left, at) = self.0.2.left.get().filter(|_| self.forgot())?;
         left.jar.filter(|_| socket == Some(at.as_path()))
+    }
+
+    /// The jar it left so, where the program it ran is named, and that jar's
+    /// socket: a tab whose start had no jar to ask first has it nowhere else.
+    #[must_use]
+    pub fn left_jar(&self) -> Option<(&Path, Option<JarProcess>)> {
+        let (left, at) = self.0.2.left.get().filter(|_| self.forgot())?;
+        left.program.map(|_| (at.as_path(), left.jar))
     }
 
     /// The start asks for the jar at `jar`, which the tab keeps once it
@@ -583,15 +598,20 @@ impl super::Pane {
     /// The program a save of this tab names, for a restore to look for: the
     /// one it runs, the one a failed start left told to end, or, while a start
     /// that has begun nothing yet is in flight, the one that start goes by
-    /// (#2585, #2594), or whose end the save it restores saw (#2680).
+    /// (#2585, #2594), or whose end the save it restores saw (#2680). One that
+    /// was only to take that back, and failed, leaves it named.
     pub fn saved_program(&self) -> Option<JarProcess> {
+        let forget = &self.host.forget;
         if !self.starting {
-            let left = || self.host.forget.left_to_end()?.program;
-            return self.host.jar_facts().looks_for().or_else(left);
+            let left = || forget.left_to_end()?.program;
+            let named = self.host.jar_facts().looks_for().or_else(left);
+            if named.is_some() || !forget.took_back_in_vain() {
+                return named;
+            }
         }
-        match self.host.forget.still_goes_by()? {
+        match forget.still_goes_by()? {
             Earlier::Ran { program, .. } => Some(program),
-            Earlier::Ended => self.host.forget.restored(),
+            Earlier::Ended => forget.restored(),
             _ => None,
         }
     }

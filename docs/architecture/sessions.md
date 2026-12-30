@@ -283,7 +283,11 @@ gone, which is judged only in the process table the mark names or an earlier
 boot of that machine; a mark of 3.0 names none, and its tab stays refused. A
 start that comes after replaces such a mark or doesn't go ahead. A restart's mark is
 passed over while the program the save names runs too: a restart ends that one
-first, so the save is the later of the two. One whose jar was asked, the
+first, so the save is the later of the two. Where that program has ended and the
+restart began nothing, the tab is read as one whose start ran nothing, and
+`spyc -r` starts a command too (#2788, `started_since::restart_began_nothing`):
+`^a R` ended the program, to start it again. Only the mark of the spyc that made
+the save says so, since another's may be older than the save. One whose jar was asked, the
 mark's later writes having failed, names no program, and the tab stays refused. A mark is no saved-session field: a spyc that
 knows only the pid and start in it reads those. A spyc before
 3.1 marked a restart outside a jar the same way, by its tab's id, and such a mark is
@@ -374,7 +378,10 @@ A quit saves the session, then ends what it saved. A start still under way then
 is waited for, and what it had begun by its end is saved after it
 (`App::save_what_a_quit_ended`): the program its jar ran, or that it ran
 nothing, so the tab starts again. Without that, such a tab would be
-refused for good (#2594).
+refused for good (#2594). The programs that ran are saved as told to end once the
+quit has told them (`App::save_what_a_quit_told`), since nothing else shows that
+a signal was the quit's (#2788). A spyc killed between the two saves leaves them
+`running`.
 
 A start that lands, or fails, is saved without the autosave's debounce, once no start is
 under way, so a burst of them makes one save, on the autosave's worker. That

@@ -41,6 +41,7 @@ use crate::pane::tabs::StartEnv;
 use crate::state::sessions::SavedTab;
 
 use super::landing::spawn_worker;
+use super::session_restore::shell_tab::runs_a_command;
 use super::state::ProjectId;
 use super::{App, Pane, Wake};
 
@@ -438,7 +439,13 @@ impl App {
         let taking = Taking::Start {
             restoring: record.restoring().cloned().map(Box::new),
             back_only: matches!(record, Record::TakingBack(_)),
-            after_quit: matches!(record, Record::Restoring(_)).then_some(launch.earlier),
+            after_quit: match record {
+                Record::Restoring(tab) => Some(jar::AfterQuit {
+                    saved: launch.earlier,
+                    untold_too: !runs_a_command(tab),
+                }),
+                _ => None,
+            },
             own: replacing.as_deref().and_then(|s| self.own_link_to(s)),
             replacing,
             replacing_process: record.process().filter(|_| ends),
