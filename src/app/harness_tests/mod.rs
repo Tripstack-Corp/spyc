@@ -710,6 +710,8 @@ mod startup_commands;
 pub(super) mod stuck_start;
 mod tab_completion;
 mod tab_cwd;
+pub(super) mod tab_order;
+mod tab_order_model;
 mod taken_back_whole;
 mod task_tab_ids;
 mod thinking_history;

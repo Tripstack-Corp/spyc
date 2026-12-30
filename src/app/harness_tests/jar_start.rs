@@ -134,7 +134,7 @@ fn live_jars(jars: &Path) -> usize {
     })
 }
 
-pub(super) fn tabs(app: &mut App) -> &mut crate::pane::PaneTabs {
+pub(in crate::app) fn tabs(app: &mut App) -> &mut crate::pane::PaneTabs {
     app.runtime.project_mut().pane_tabs.as_mut().unwrap()
 }
 
@@ -152,7 +152,7 @@ pub(super) fn eventually(what: &str, done: impl FnMut() -> bool) {
 
 /// Land the pane's output until its screen shows `needle`, through
 /// [`crate::patience`].
-pub(super) fn shows(app: &mut App, needle: &str) {
+pub(in crate::app) fn shows(app: &mut App, needle: &str) {
     let mut patience = crate::patience::Patience::new(format!("the screen to show {needle:?}"));
     loop {
         app.drain_pane_output();

@@ -10,6 +10,8 @@ use super::pane_starts::Record;
 use super::{App, Effect, Mode, PaneTabs, Prompt, PromptKind, TabEntry, TabInfo, state};
 use crate::pane::tabs::{AsGiven, StartEnv};
 
+pub(super) mod order;
+
 /// Where a freshly-spawned tab lands. `Replace` keeps the restarted tab's
 /// number: appending after a close is what shifted every later tab left (#151).
 #[derive(Clone, Copy)]

@@ -55,6 +55,9 @@ mod scroll;
 mod selection;
 #[cfg(test)]
 mod status_menu_tests;
+mod tab_drag;
+#[cfg(test)]
+mod tab_drag_tests;
 pub(super) mod tab_hit;
 #[cfg(test)]
 mod task_indicator_tests;
@@ -132,18 +135,54 @@ pub enum MouseDragTarget {
     Chrome,
     /// A project's label dragged along the status bar ([`ProjectDrag`]).
     Project,
+    /// A pane tab's label dragged along the divider ([`TabDrag`]).
+    Tab,
     /// The edge between a pager's text and its outline, in this slot.
     OutlineEdge(crate::app::pager_handler::PagerSlot),
 }
 
-/// A project's label held down on the status bar: the project, the place it
-/// was pressed in, and the pointer's last column, whose direction decides
-/// which labels it may pass.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// A project's label held down on the status bar: the project, the open ones as
+/// they were in order when it was pressed, and how the pointer has moved.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectDrag {
     pub id: crate::project_id::ProjectId,
-    pub from: usize,
-    pub col: u16,
+    pub order: Vec<crate::project_id::ProjectId>,
+    pub pull: Pull,
+}
+
+/// A pane tab's label held down on the divider: the tab, the project's tabs as
+/// they were in order when it was pressed, and how the pointer has moved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TabDrag {
+    pub id: String,
+    pub order: Vec<String>,
+    pub pull: Pull,
+}
+
+/// Where a held label is pulled: the last column the pointer was on a label in,
+/// and whether it has gone far enough to be a drag.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Pull {
+    col: u16,
+    drags: bool,
+}
+
+impl Pull {
+    const fn from(col: u16) -> Self {
+        Self { col, drags: false }
+    }
+
+    /// The pointer is in column `col`, on the label at `to`: whether the held
+    /// one, at `at`, takes that place. It does only when the pointer is moving
+    /// towards it, and a hand that slips one cell in a click pulls nothing.
+    const fn takes(&mut self, col: u16, at: usize, to: usize) -> bool {
+        self.drags = self.drags || col.abs_diff(self.col) > 1;
+        if !self.drags {
+            return false;
+        }
+        let was = std::mem::replace(&mut self.col, col);
+        (to < at && col < was) || (to > at && col > was)
+    }
 }
 
 /// A file-list row selection.
@@ -537,7 +576,7 @@ impl super::App {
                 Vec::new()
             }
             MouseSink::NameSession => self.open_command_line_holding(self.session_name_line()),
-            MouseSink::PaneTab(index) => self.switch_to_clicked_tab(index),
+            MouseSink::PaneTab(index) => self.press_tab_label(ev, index),
             MouseSink::PastedImage => self.open_shown_preview(),
             MouseSink::Paste => vec![Effect::PasteFromClipboard],
             MouseSink::ChordRow(index) => self.fire_chord_row(index),

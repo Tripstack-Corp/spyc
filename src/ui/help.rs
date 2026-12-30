@@ -363,6 +363,10 @@ const SECTIONS: &[Section] = &[
             ("^a ^a", "jump to last-active tab"),
             ("^a r", "rename active tab"),
             (
+                ":tab-order [N]",
+                "move active tab to place N; bare: the tabs' order",
+            ),
+            (
                 "^a R",
                 "restart active tab in place, resuming its agent's conversation (confirms if its child is still running, or to send a prompt again)",
             ),

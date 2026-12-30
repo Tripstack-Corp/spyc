@@ -188,6 +188,8 @@ same names, except `set_mark` and `jump_mark`. It can't give a value, so
 | `pane_next_tab` | go to the next pane tab |
 | `pane_prev_tab` | go to the previous pane tab |
 | `pane_last_tab` | go to the pane tab you were in last |
+| `pane_tab_move_left` | move the pane tab one place left |
+| `pane_tab_move_right` | move the pane tab one place right |
 | `pane_rename_tab` | rename the pane tab |
 | `pane_restart_tab` | restart the pane tab's program |
 | `pane_fork_tab` | fork the pane tab's conversation |

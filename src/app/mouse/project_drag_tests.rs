@@ -190,3 +190,55 @@ fn a_drag_off_the_labels_moves_nothing() {
         assert_eq!(app.state.active, ids[2]);
     });
 }
+
+/// With a pager over the bar's project no label is under the pointer, so none
+/// gives up its place.
+#[test]
+fn a_label_held_under_a_pager_moves_nothing() {
+    with_mouse(|base| {
+        let (mut app, _) = projects(base, &["alpha", "bravo", "charlie"], 120);
+        let from = on_bar(&mut app, "alpha");
+        let to = on_bar(&mut app, "charlie").0;
+        press(&mut app, from);
+        app.apply(&crate::keymap::Action::Help).unwrap();
+        assert!(app.view.project().pager.is_some(), "premise");
+        for x in from.0 + 1..=to {
+            drag(&mut app, (x, from.1));
+        }
+        release(&mut app, (to, from.1));
+        assert_eq!(order(&app), ["alpha", "bravo", "charlie"]);
+    });
+}
+
+/// A pointer that leaves the bar and comes back straight up or down onto
+/// another label takes its place, as one that went along the bar does.
+#[test]
+fn a_label_comes_back_to_the_bar_onto_another() {
+    with_mouse(|base| {
+        let (mut app, _) = projects(base, &["alpha", "bravo", "charlie"], 120);
+        let from = on_bar(&mut app, "charlie");
+        let to = on_bar(&mut app, "alpha");
+        press(&mut app, from);
+        for at in [(from.0, 8), (to.0, 8), to] {
+            drag(&mut app, at);
+        }
+        release(&mut app, to);
+        assert_eq!(order(&app), ["charlie", "alpha", "bravo"]);
+    });
+}
+
+/// A project that closes to the left of the held one changes its number, which
+/// isn't a move of it.
+#[test]
+fn a_project_that_closes_beside_the_held_one_is_no_move() {
+    with_mouse(|base| {
+        let (mut app, ids) = projects(base, &["alpha", "bravo", "charlie"], 120);
+        let on = on_bar(&mut app, "charlie");
+        press(&mut app, on);
+        app.remove_test_project(ids[0]);
+        app.state.flash = None;
+        release(&mut app, on);
+        assert_eq!(order(&app), ["bravo", "charlie"], "premise");
+        assert_eq!(app.flash_text(), None, "it says the project moved");
+    });
+}

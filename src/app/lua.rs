@@ -162,7 +162,7 @@ impl App {
         if self.lua_busy_flash() {
             return Vec::new();
         }
-        let snapshot = self.snapshot_context();
+        let snapshot = self.lua_snapshot();
         self.submit_lua_job(
             name.to_string(),
             LuaJob::RunFile {
@@ -187,7 +187,7 @@ impl App {
         if self.lua_busy_flash() {
             return Vec::new();
         }
-        let snapshot = self.snapshot_context();
+        let snapshot = self.lua_snapshot();
         self.submit_lua_job(
             "mapped key".to_string(),
             LuaJob::RunRegistered {
@@ -218,7 +218,7 @@ impl App {
         if self.lua_busy_flash() {
             return Some(Vec::new());
         }
-        let snapshot = self.snapshot_context();
+        let snapshot = self.lua_snapshot();
         self.submit_lua_job(
             format!(":{name}"),
             LuaJob::RunRegistered {
@@ -582,7 +582,7 @@ impl App {
         // `startup` fires once this Load's `spyc.on` registrations drain +
         // install (see `handle_lua_done`).
         self.runtime.lua_events.loads_pending += 1;
-        let snapshot = self.snapshot_context();
+        let snapshot = self.lua_snapshot();
         self.submit_lua_job(
             "init.lua".to_string(),
             LuaJob::Load {
@@ -644,7 +644,7 @@ impl App {
         }
         // Re-fire `startup` when the reload's registrations install.
         self.runtime.lua_events.loads_pending += 1;
-        let snapshot = self.snapshot_context();
+        let snapshot = self.lua_snapshot();
         self.submit_lua_job(
             "init.lua".to_string(),
             LuaJob::Reload {

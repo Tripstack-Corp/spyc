@@ -13,6 +13,7 @@ mod esc;
 mod given;
 mod label;
 mod later;
+mod order;
 mod program_status;
 mod report;
 mod resume;

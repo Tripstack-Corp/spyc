@@ -186,15 +186,18 @@ fn pane_action_from_name(name: &str) -> Option<Action> {
         "pane_start_held" => Action::PaneStartHeld,
         "pane_pipe_content" => Action::PanePipeContent,
         "pane_pipe_inventory" => Action::PanePipeInventory,
-        _ => return held_from_name(name),
+        _ => return unlisted_from_name(name),
     })
 }
 
-/// The held lines' names, for [`action_from_name`], which is at its length pin.
-fn held_from_name(name: &str) -> Option<Action> {
+/// The held lines' and the tab moves' names, for
+/// [`action_from_name`], which is at its length pin.
+fn unlisted_from_name(name: &str) -> Option<Action> {
     match name {
         "pane_send_held" => Some(Action::PaneSendHeld),
         "pane_drop_held" => Some(Action::PaneDropHeld),
+        "pane_tab_move_left" => Some(Action::PaneTabMoveLeft),
+        "pane_tab_move_right" => Some(Action::PaneTabMoveRight),
         _ => None,
     }
 }
@@ -241,6 +244,40 @@ fn goto_from_name(name: &str) -> Action {
 
 /// The arms that go together of the two functions at their length pin.
 impl Action {
+    /// The pane heights' arm of [`Self::describe`], which is at its length pin.
+    pub(super) const fn describe_resize(&self) -> &'static str {
+        match self {
+            Self::PaneGrow => "grow pane",
+            _ => "shrink pane",
+        }
+    }
+
+    /// The pane heights' arm of [`Self::canonical_name`], which is at its
+    /// length pin.
+    pub(super) const fn resize_name(&self) -> &'static str {
+        match self {
+            Self::PaneGrow => "pane_grow",
+            _ => "pane_shrink",
+        }
+    }
+
+    /// The tab moves' arm of [`Self::describe`], which is at its length pin.
+    pub(super) const fn describe_tab_move(&self) -> &'static str {
+        match self {
+            Self::PaneTabMoveLeft => "move pane tab left",
+            _ => "move pane tab right",
+        }
+    }
+
+    /// The tab moves' arm of [`Self::canonical_name`], which is at its length
+    /// pin.
+    pub(super) const fn tab_move_name(&self) -> &'static str {
+        match self {
+            Self::PaneTabMoveLeft => "pane_tab_move_left",
+            _ => "pane_tab_move_right",
+        }
+    }
+
     /// The pipes' arm of [`Self::describe`], which is at its length pin.
     pub(super) const fn describe_pipe(&self) -> &'static str {
         match self {
