@@ -18,6 +18,7 @@ use crate::pane::engine_ghostty::GhosttyEngine;
 use crate::pane::tabs::{PaneTabs, TabEntry, TabInfo};
 use crate::term_out::{TermOut, handed_over};
 
+mod kept;
 mod sent;
 
 /// What Kitty draws a cell of an image over.
@@ -88,9 +89,15 @@ const CHILD: &str = "SPYC_TEST_PREVIEW_TERMINAL";
 /// copy, say `false`: a repaint asks the terminal for its size, and a test
 /// binary may have none.
 fn ran_on_its_own_terminal(test: &str) -> bool {
+    said_on_its_own_terminal(test).is_some()
+}
+
+/// What the terminal of [`ran_on_its_own_terminal`]'s copy was sent; nothing in
+/// that copy.
+fn said_on_its_own_terminal(test: &str) -> Option<String> {
     use std::io::Read as _;
     if std::env::var_os(CHILD).is_some() {
-        return false;
+        return None;
     }
     let pair = crate::fork_lock::openpty_unforked(portable_pty::PtySize::default()).unwrap();
     let mut command = crate::fork_lock::pty_command(std::env::current_exe().unwrap());
@@ -107,7 +114,7 @@ fn ran_on_its_own_terminal(test: &str) -> bool {
     let said = String::from_utf8_lossy(&said).replace('\r', "");
     assert!(ended.success() && said.contains("1 passed"), "{said}");
     println!("{said}");
-    true
+    Some(said)
 }
 
 /// Give this copy's terminal its size.

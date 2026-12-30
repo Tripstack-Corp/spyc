@@ -426,6 +426,11 @@ impl App {
         if cleared {
             held_images::screen_was_cleared();
         }
+        // A full-screen image is never deleted, and a terminal whose store is
+        // full drops the oldest image: enough of them push the preview's out.
+        if self.view.image_view.is_some() {
+            held_images::may_be_lost();
+        }
         let previews = &self.view.paste_previews;
         out.write_all(held_images::delete_unless(|id| previews.wants(id)).as_bytes())?;
         let shown = previews.shown().and_then(|shown| previews.image(shown));
@@ -589,6 +594,26 @@ mod tests {
         let [_, r, g, b] = kept.id.to_be_bytes();
         assert_eq!(built.cells[(0, 0)].fg, ratatui::style::Color::Rgb(r, g, b));
         assert_eq!(KeptImage::between("x", "x"), None);
+    }
+
+    /// tmux gives all its programs' images to the one terminal outside it, and
+    /// most programs count theirs from 1: an id is any of 32 bits.
+    #[test]
+    fn no_two_images_have_an_id_and_none_is_a_small_number() {
+        let mut picker = Picker::halfblocks();
+        picker.set_protocol_type(ProtocolType::Kitty);
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(20, 20)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        let id = |_| {
+            let built = build(png.get_ref(), &picker, Size::new(14, 5)).expect("an image");
+            built.kept.expect("its data apart").id
+        };
+        let ids: BTreeSet<u32> = (0..16).map(id).collect();
+        assert_eq!(ids.len(), 16, "{ids:?}");
+        // Sixteen random ones: all of them this low once in 2^128.
+        assert!(ids.iter().any(|id| *id > 0x00ff_ffff), "{ids:?}");
     }
 
     #[test]

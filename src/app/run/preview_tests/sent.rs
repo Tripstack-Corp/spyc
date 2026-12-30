@@ -6,13 +6,13 @@ use super::*;
 use crate::terminal::{Named, named};
 
 /// The terminal says who it is by its variables, as `spyc attach` writes them.
-fn terminal_is(vars: &str) {
+pub(super) fn terminal_is(vars: &str) {
     named::attached(Some(Named::from_text(vars)));
 }
 
-const KITTY: &str = "TERM=xterm-kitty\n";
+pub(super) const KITTY: &str = "TERM=xterm-kitty\n";
 const GHOSTTY: &str = "TERM=xterm-256color\nTERM_PROGRAM=ghostty\n";
-const OTHER: &str = "TERM=xterm-256color\n";
+pub(super) const OTHER: &str = "TERM=xterm-256color\n";
 const TMUX: &str = "TERM=tmux-256color\nTMUX=/tmp/tmux-1/default,1,0\n";
 
 /// The data of how many images is in `sent`.
@@ -30,22 +30,22 @@ fn ids(sent: &str, before: &str, after: &str) -> Vec<u32> {
     found.captures_iter(sent).map(id).collect()
 }
 
-fn data_of(sent: &str) -> Vec<u32> {
+pub(super) fn data_of(sent: &str) -> Vec<u32> {
     ids(sent, "", ",a=T,")
 }
 
-fn deleted(sent: &str) -> Vec<u32> {
+pub(super) fn deleted(sent: &str) -> Vec<u32> {
     ids(sent, "a=d,d=I,", "")
 }
 
 impl Spyc {
     /// What the terminal was sent since the last time this was asked.
-    fn sent(&mut self) -> String {
+    pub(super) fn sent(&mut self) -> String {
         std::mem::take(&mut self.sent)
     }
 
     /// The keys that go on after `^a`, shown and gone again.
-    fn popup_opens_and_closes(&mut self) {
+    pub(super) fn popup_opens_and_closes(&mut self) {
         self.press(KeyCode::Char('a'), KeyModifiers::CONTROL);
         let due = self.ctx.last_refresh;
         self.app.view.chord_hint_due = Some(due);

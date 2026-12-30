@@ -106,7 +106,9 @@ Graphics gotchas, each of which cost real debugging time:
   placeholder cells (`U=1`), in every release looked at (Kitty 0.28 to 0.42,
   Ghostty 1.0 to 1.3). Any other terminal, and tmux, which may be shown in
   another one without a word to spyc, is sent the data again after each clear;
-  `^L` has it sent again to all of them. `terminal::held_images` lists what the
+  `^L` has it sent again to all of them, and so has a full-screen image, which
+  is never deleted and may push the preview's out of a full store (320 MB in both).
+  `terminal::held_images` lists what the
   terminal has, and whatever gives the terminal away deletes it first.
 - **iTerm2 and Sixel have no such ids.** Their image is in its first cell, and
   goes again whenever that cell does: after a clear, and when the box moves.
