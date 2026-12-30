@@ -6,6 +6,8 @@ use super::jumps::{land_all, open_b, open_in_b, serve};
 use super::*;
 use crate::app::state::{Side, VSplit, VsplitMode};
 
+mod checks;
+
 const CLOSED: &str = "second list closed (^s r opens it again)";
 const PREVIEW_OPEN: &str = "a preview is open already";
 const NOTHING: &str = "nothing to open again";
