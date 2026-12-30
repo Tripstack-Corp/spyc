@@ -21,6 +21,8 @@ use super::{
 use crate::mcp::framing::{read_lsp_message, send_message};
 use crate::mcp::proxy::{Event, Proxy};
 
+mod model;
+
 /// What the agent has read.
 #[derive(Clone, Default)]
 struct Read(Arc<Mutex<Vec<u8>>>);

@@ -21,6 +21,7 @@ use super::*;
 mod attribution;
 mod coexistence;
 mod control;
+mod cut_short;
 mod discovery;
 mod git_below_top;
 mod git_diff_base;
