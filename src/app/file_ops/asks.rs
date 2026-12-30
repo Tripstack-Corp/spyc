@@ -434,7 +434,7 @@ impl App {
 
     /// Whether a key typed now is the list's, but for a chord half typed: one begun in the
     /// pane has the next key come here, and the pane keeps the screen.
-    fn list_has_the_keys(&self) -> bool {
+    pub(in crate::app) fn list_has_the_keys(&self) -> bool {
         let key = KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE);
         let mut route = self.route_snapshot();
         route.resolver_pending = false;
@@ -769,4 +769,45 @@ fn time_and_length(at: PathBuf) -> Option<((i64, i64), u64)> {
     use std::os::unix::fs::MetadataExt as _;
     let there = std::fs::metadata(at).ok()?;
     Some(((there.mtime(), there.mtime_nsec()), there.len()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Another file at the source keeps a move, and a copy that would replace one, from
+    /// beginning. A copy that replaces nothing loses nothing.
+    #[test]
+    fn only_what_would_lose_something_is_refused_for_another_source() {
+        for (is_move, replaces, refused) in [
+            (false, false, false),
+            (false, true, true),
+            (true, false, true),
+            (true, true, true),
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let (from, dest) = (tmp.path().join("y"), tmp.path().join("to"));
+            std::fs::write(&from, "theirs").unwrap();
+            if replaces {
+                std::fs::write(&dest, "old").unwrap();
+            }
+            let paths = vec![from.clone()];
+            let op = if is_move {
+                FileOp::Move { paths, dest }
+            } else {
+                FileOp::Copy { paths, dest }
+            };
+            let seen = Seen::from([(from, AsSeen::NOTHING)]);
+            let done = run(op, &Count::default(), seen);
+            let (FileOutcome::Copied { result, .. } | FileOutcome::Moved { result, .. }) = done
+            else {
+                panic!("a move: {is_move}, replaces: {replaces}: it asked");
+            };
+            assert_eq!(
+                result.is_err(),
+                refused,
+                "{is_move}, {replaces}: {result:?}"
+            );
+        }
+    }
 }

@@ -37,9 +37,15 @@ impl FileId {
 
     /// Whether `now`, at the same path, may be this file. macOS moves the time a file was
     /// made back when it is given an older time, as `touch -t` does. One that takes the
-    /// number of a file that is gone was made later.
-    fn may_be(self, now: Self) -> bool {
-        self.disk == now.disk && self.number == now.number && now.made <= self.made
+    /// number of a file that is gone was made later. Where `numbers_move`, another number
+    /// says nothing, and one made at that very time is taken for it.
+    fn may_be(self, now: Self, numbers_move: impl FnOnce() -> bool) -> bool {
+        self.disk == now.disk
+            && if self.number == now.number {
+                now.made <= self.made
+            } else {
+                now.made == self.made && numbers_move()
+            }
     }
 }
 
@@ -63,6 +69,29 @@ fn made(path: &Path, md: &Metadata) -> Option<SystemTime> {
 #[cfg(not(target_os = "linux"))]
 fn made(_path: &Path, md: &Metadata) -> Option<SystemTime> {
     md.created().ok()
+}
+
+/// Whether the disk `path` is on, FAT or exFAT, has no numbers of its own for its files.
+/// macOS gives a file there one by where its bytes begin, which a save in place moves, and
+/// Linux another each time it has forgotten the last. Blocks.
+fn numbers_move(path: &Path) -> bool {
+    let Ok(disk) = rustix::fs::statfs(path) else {
+        return false;
+    };
+    #[cfg(target_os = "macos")]
+    let is_fat = {
+        let name = disk.f_fstypename.map(|c| c.to_ne_bytes()[0]);
+        [&b"msdos\0"[..], b"exfat\0"]
+            .iter()
+            .any(|kind| name.starts_with(kind))
+    };
+    #[cfg(not(target_os = "macos"))]
+    let is_fat = {
+        const FAT: i128 = 0x4d44;
+        const EXFAT: i128 = 0x2011_bab0;
+        [FAT, EXFAT].contains(&i128::from(disk.f_type))
+    };
+    is_fat
 }
 
 /// What the user saw at a path as they were asked about it: its kind, and which file it is
@@ -112,7 +141,7 @@ impl AsSeen {
     pub fn another_at(&self, path: &Path) -> Option<String> {
         let now = Self::now(path)?;
         let same = self.kind == now.kind
-            && (self.id.zip(now.id)).is_none_or(|(was, is)| was.may_be(is))
+            && (self.id.zip(now.id)).is_none_or(|(was, is)| was.may_be(is, || numbers_move(path)))
             && (self.disk.zip(now.disk)).is_none_or(|(was, is)| was == is);
         let word = |kind| match kind {
             None => "nothing",
@@ -358,5 +387,111 @@ mod file_id_tests {
         assert_eq!(of(Path::new("/dev/null")), None);
         let file = tempfile::NamedTempFile::new().unwrap();
         assert!(of(file.path()).is_some());
+    }
+
+    /// A disk image of a kind that has no numbers of its own for its files, let go when this
+    /// drops.
+    struct Disk {
+        at: PathBuf,
+        _tmp: tempfile::TempDir,
+    }
+
+    impl Disk {
+        fn new(kind: &str) -> Self {
+            let tmp = tempfile::tempdir().unwrap();
+            let (image, at) = (tmp.path().join("i.sparseimage"), tmp.path().join("disk"));
+            std::fs::create_dir(&at).unwrap();
+            let make = ["create", "-quiet", "-size", "40m", "-type", "SPARSE", "-fs"];
+            hdiutil(&[&make[..], &[kind]].concat(), &image);
+            let on = at.to_str().unwrap();
+            hdiutil(
+                &["attach", "-quiet", "-nobrowse", "-mountpoint", on],
+                &image,
+            );
+            Self { at, _tmp: tmp }
+        }
+    }
+
+    impl Drop for Disk {
+        fn drop(&mut self) {
+            hdiutil(&["detach", "-quiet", "-force"], &self.at);
+        }
+    }
+
+    fn hdiutil(args: &[&str], on: &Path) {
+        use crate::fork_lock::Fork as _;
+        let mut hdiutil = std::process::Command::new("hdiutil");
+        let done = hdiutil.args(args).arg(on).fork_status();
+        assert!(done.unwrap().success(), "hdiutil {args:?}");
+    }
+
+    /// macOS numbers a file there by where its bytes begin, so a save in place gives it
+    /// another number, and so does the first byte in an empty one.
+    #[test]
+    fn a_file_saved_in_place_on_a_fat_disk_is_still_the_one_asked_about() {
+        for kind in ["ExFAT", "MS-DOS"] {
+            let disk = Disk::new(kind);
+            for held in ["", "mine"] {
+                let at = disk.at.join(format!("y{}.txt", held.len()));
+                std::fs::write(&at, held).unwrap();
+                let seen = AsSeen::now(&at).unwrap();
+                std::fs::write(&at, "mine, and longer".repeat(5000)).unwrap();
+                assert_eq!(seen.another_at(&at), None, "{kind}, {held:?}");
+                std::fs::remove_file(&at).unwrap();
+                std::fs::create_dir(&at).unwrap();
+                assert!(seen.another_at(&at).is_some(), "{kind}, {held:?}: a folder");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod as_seen_tests {
+    use super::*;
+
+    /// Two files of one checkout may be made at one time: only where the numbers move does
+    /// that make one of them.
+    #[test]
+    fn another_number_is_another_file_but_where_the_numbers_move() {
+        let made = |secs| SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(secs);
+        let of = |number, secs| FileId {
+            disk: 1,
+            number,
+            made: made(secs),
+        };
+        let was = of(9, 100);
+        for (now, fixed, moving) in [
+            (of(9, 100), true, true),
+            (of(9, 90), true, true),
+            (of(9, 110), false, false),
+            (of(13, 100), false, true),
+            (of(13, 90), false, false),
+            (of(13, 110), false, false),
+        ] {
+            assert_eq!(was.may_be(now, || false), fixed, "{now:?}");
+            assert_eq!(was.may_be(now, || true), moving, "{now:?}, where they move");
+        }
+    }
+
+    /// Where the disk doesn't say when a file was made, its kind and its disk still tell.
+    #[test]
+    fn a_disk_that_tells_little_still_tells_a_folder_and_another_disk() {
+        let tmp = tempfile::tempdir().unwrap();
+        let at = tmp.path().join("y");
+        std::fs::write(&at, "mine").unwrap();
+        let seen = AsSeen {
+            id: None,
+            ..AsSeen::now(&at).unwrap()
+        };
+        assert_eq!(seen.another_at(&at), None);
+        let elsewhere = AsSeen {
+            disk: seen.disk.map(|disk| disk + 1),
+            ..seen
+        };
+        assert!(elsewhere.another_at(&at).is_some(), "another disk");
+        std::fs::remove_file(&at).unwrap();
+        assert_eq!(seen.another_at(&at), None, "nothing there says so itself");
+        std::fs::create_dir(&at).unwrap();
+        assert!(seen.another_at(&at).is_some(), "a folder");
     }
 }

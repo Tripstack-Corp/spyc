@@ -123,11 +123,13 @@ fn a_large_pipes_question_waits_to_be_drawn() {
     );
 }
 
-/// `Enter` means yes here, and it is the key that opened the archive.
+/// `Enter` means yes here, and it is the key that opened the archive. It comes up only where
+/// the list has the keys.
 #[test]
 fn an_archives_question_waits_to_be_drawn() {
     only_once_drawn(
         |app| {
+            app.state.set_focus_pane_or_list(false);
             app.file_archive_outcome(crate::app::archive_ops::ArchiveOutcome::NeedsConfirm {
                 path: app.state.cur().listing.dir.join("pkg.zip"),
                 question: "pkg.zip unpacks to 9 GB. Read it?".to_string(),

@@ -272,6 +272,7 @@ impl App {
             .or_else(|| self.folder_notice())
             .or_else(|| self.image_notice())
             .or_else(|| self.replacing_notice())
+            .or_else(|| self.mount_notice())
             .map(PromptRow::Waiting)
     }
 

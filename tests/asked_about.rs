@@ -65,6 +65,12 @@ fn another_file_that_came_to_the_path_is_not_removed() {
     });
     assert_eq!(spyc.file("p/notes.txt"), "another", "{shown}");
     assert!(shown.contains("another file is there now"), "{shown}");
+    // What is there now is on the list by then, and the same keys are for that.
+    spyc.types("dd");
+    spyc.until_shown("remove 1 file(s)?");
+    spyc.types("y");
+    spyc.until_shown("removed 1 item(s)");
+    assert!(!spyc.home.join("p/notes.txt").exists());
 }
 
 /// One written to in place is the file that was asked about.
