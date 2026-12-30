@@ -513,11 +513,13 @@ fn described(
 }
 
 /// Why the relay ends, when a thread said so while no connection was in use.
+/// The loss of a connection that is over is no reason; one that met a critical
+/// kind the client doesn't know is, by the client rule.
 fn left_meanwhile(ended: &mpsc::Receiver<Ended>) -> Option<Cow<'static, str>> {
-    match ended.try_recv() {
-        Ok(Ended::Leave(why)) => Some(why.into()),
-        _ => None,
-    }
+    ended.try_iter().find_map(|end| match end {
+        Ended::Leave(why) => Some(why.into()),
+        Ended::Lost(_, met) => met.map(|met| met.to_string().into()),
+    })
 }
 
 /// How often keys held for a test look for the file that lets them go.
