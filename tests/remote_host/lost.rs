@@ -1,6 +1,7 @@
 //! What a connect says when its connection goes half way: why, in the words of
 //! the `ssh` that held it. The one that ran the step through it has none.
 
+use super::fork_lock::Fork as _;
 use super::quit::{end_by_pid, masters_under};
 use super::ssh_host::SshHost;
 use super::{Far, connect_through};
