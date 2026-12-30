@@ -325,10 +325,10 @@ impl App {
             _ => (None, Vec::new()),
         };
         let at_a_stop = picks.clone();
-        let work = move || {
+        let work = crate::state::on_this_root(move || {
             let _cooking = cooking;
             (origin, run_for(op, picks))
-        };
+        });
         spawn_worker(results, work, move |why| {
             let picks = at_a_stop.and_then(|picks| picks.left_by_removal(&removes));
             let failed = GraveyardOutcome::Failed(format!("{asked}: {why}"));

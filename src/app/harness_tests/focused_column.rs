@@ -637,8 +637,15 @@ fn an_entry_taken_in_a_leaves_bs_graveyard_rows() {
             app.state.open_graveyard_view();
             for c in k.chars() {
                 for effect in app.handle_key(key(c)).unwrap() {
-                    let Effect::Graveyard(GraveyardOp::Purge { entry }) = effect else {
-                        panic!("{effect:?}");
+                    let entry = match effect {
+                        Effect::Graveyard(GraveyardOp::Purge { entry }) => entry,
+                        // A restore, as its worker does.
+                        Effect::Graveyard(op @ GraveyardOp::Restore { .. }) => {
+                            let outcome = crate::app::graveyard_ops::run_graveyard_op(op);
+                            app.file_graveyard_outcome(outcome);
+                            continue;
+                        }
+                        effect => panic!("{effect:?}"),
                     };
                     // As its worker does, but for the trash, which is the user's.
                     Graveyard::delete_entry(&entry);
