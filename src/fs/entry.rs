@@ -37,10 +37,39 @@ impl FileId {
 
     /// Whether `now`, at the same path, may be this file. macOS moves the time a file was
     /// made back when it is given an older time, as `touch -t` does. One that takes the
-    /// number of a file that is gone was made later.
-    fn may_be(self, now: Self) -> bool {
-        self.disk == now.disk && self.number == now.number && now.made <= self.made
+    /// number of a file that is gone was made later. Where `numbers_move`, another number
+    /// says nothing, and one made at that very time is taken for it.
+    fn may_be(self, now: Self, numbers_move: impl FnOnce() -> bool) -> bool {
+        self.disk == now.disk
+            && if self.number == now.number {
+                now.made <= self.made
+            } else {
+                now.made == self.made && numbers_move()
+            }
     }
+}
+
+/// Whether the disk `path` is on, FAT or exFAT, has no numbers of its own for its files.
+/// macOS gives a file there one by where its bytes begin, which a save in place moves, and
+/// Linux another each time it has forgotten the last. Blocks.
+fn numbers_move(path: &Path) -> bool {
+    let Ok(disk) = rustix::fs::statfs(path) else {
+        return false;
+    };
+    #[cfg(target_os = "macos")]
+    let is_fat = {
+        let name = disk.f_fstypename.map(|c| c.to_ne_bytes()[0]);
+        [&b"msdos\0"[..], b"exfat\0"]
+            .iter()
+            .any(|kind| name.starts_with(kind))
+    };
+    #[cfg(not(target_os = "macos"))]
+    let is_fat = {
+        const FAT: i128 = 0x4d44;
+        const EXFAT: i128 = 0x2011_bab0;
+        [FAT, EXFAT].contains(&i128::from(disk.f_type))
+    };
+    is_fat
 }
 
 /// What the user saw at a path as they were asked about it: its kind, and which file it is
@@ -90,7 +119,7 @@ impl AsSeen {
     pub fn another_at(&self, path: &Path) -> Option<String> {
         let now = Self::now(path)?;
         let same = self.kind == now.kind
-            && (self.id.zip(now.id)).is_none_or(|(was, is)| was.may_be(is))
+            && (self.id.zip(now.id)).is_none_or(|(was, is)| was.may_be(is, || numbers_move(path)))
             && (self.disk.zip(now.disk)).is_none_or(|(was, is)| was == is);
         let word = |kind| match kind {
             None => "nothing",

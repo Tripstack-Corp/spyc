@@ -486,7 +486,8 @@ them since, spyc copies or moves nothing: `nothing moved: src/a.txt: another fil
 than the one you were asked about`. `M` looks at this from when its prompt opened, also where it
 would replace nothing. Press the key again to take what is there now.
 
-In the inventory and the graveyard spyc doesn't look which file is at the path.
+In the inventory and the graveyard spyc doesn't look which file is at the path. On a FAT or
+exFAT disk it knows a file only by when it was made.
 
 A new folder that `c` makes has the mode of the one you copied, less your umask, as `cp -R`
 gives it: the copy of a folder that only you can list is yours alone, from the start. One out
