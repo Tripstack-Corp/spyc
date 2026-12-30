@@ -3,8 +3,8 @@
 //! Once the folder can be written, the same keys end the program and start one
 //! copy.
 
-use super::saved::saved_now;
-use super::survivors::{end_it, starts_one_copy};
+use super::saved::{restored, saved_now};
+use super::survivors::{end_it, restart_shows, saved_and_crashed, starts_one_copy};
 use super::*;
 use crate::state::sessions::SavedProgramState;
 use std::fs::{Permissions, set_permissions};
@@ -170,6 +170,47 @@ fn a_restart_goes_on_where_its_start_would_mend_the_folder() {
     }
 }
 
+/// A folder that shuts as the program ends, past the last look: the tab says
+/// why nothing started, a save says that the program ended, and `^a R`, or a
+/// restore after a crash, starts one copy.
+#[test]
+fn a_folder_that_shuts_as_the_program_ends_leaves_a_tab_that_starts_again() {
+    if writes_anywhere() {
+        return;
+    }
+    for restore in [false, true] {
+        let dir = short_dir();
+        crate::state::with_state_root(dir.path(), || {
+            let jar = pausing_at(dir.path(), "socket-gone");
+            let mut app = jar_app(dir.path(), jar, crate::pane::jar::place::HOLD);
+            let (first, _, _) = hup_tab(&mut app, dir.path());
+            let _ends = Ends(vec![first]);
+            restart_by_keys(&mut app);
+            let holding = reached(&dir.path().join("socket-gone"));
+            mode(&dir.path().join("tokens"), 0o500);
+            drop(holding);
+            lands(&mut app);
+            eventually("the tab to say why", || {
+                let shown: String = held_text(&mut app).split_whitespace().collect();
+                shown.contains("Permissiondenied")
+            });
+            mode(&dir.path().join("tokens"), 0o700);
+            assert!(!runs(first), "premise: the program ended");
+            assert_eq!(starts(dir.path()), vec![first], "premise: nothing started");
+            let state = saved_now(&mut app).program_state;
+            assert_eq!(state, SavedProgramState::Ended, "what a save says");
+            if restore {
+                let saved = saved_and_crashed(&mut app);
+                let shown = restored(&mut app, dir.path(), &saved, 1);
+                let _started = Ends(starts(dir.path()));
+                assert_eq!(starts(dir.path()).len(), 2, "{shown}");
+            } else {
+                starts_one_copy(&mut app, dir.path(), first);
+            }
+        });
+    }
+}
+
 /// A tab whose program was told to end, its end unseen: refused, but nothing
 /// says that the program runs on (#1792).
 #[test]
@@ -213,6 +254,42 @@ fn a_refused_restart_never_says_a_program_told_to_end_runs_on() {
         assert!(!said.contains("runs on"), "{said}");
         assert_eq!(starts(dir.path()), vec![scene.first], "{said}");
         end_it(scene.first);
+    });
+}
+
+/// `[exited]` has nothing to end: `^a R` says in the tab why it can't start,
+/// and starts it once it can.
+#[test]
+fn an_exited_tab_says_why_it_cant_start_and_then_starts() {
+    if writes_anywhere() {
+        return;
+    }
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        assert!(app.open_pane_tab_in(&claude_in(dir.path()), dir.path()));
+        land(&mut app);
+        eventually("its program started", || !starts(dir.path()).is_empty());
+        let first = starts(dir.path())[0];
+        tabs(&mut app).active_mut().send_bytes(b"\x04").unwrap();
+        eventually("the tab to see its program exit", || {
+            app.drain_pane_output();
+            tabs(&mut app).mark_exited();
+            tabs(&mut app).active().exit_status().is_some()
+        });
+        mode(&dir.path().join("tokens"), 0o500);
+        app.restart_active_tab();
+        assert!(!restart_asked(&app), "asked about a program that ended");
+        lands(&mut app);
+        eventually("the tab to say why", || {
+            let shown: String = held_text(&mut app).split_whitespace().collect();
+            shown.contains("Permissiondenied")
+        });
+        mode(&dir.path().join("tokens"), 0o700);
+        let shown = restart_shows(&mut app, dir.path(), 1);
+        let all = starts(dir.path());
+        let _started = Ends(all.clone());
+        assert_eq!((all.len(), all[0]), (2, first), "{shown}");
     });
 }
 
@@ -279,5 +356,50 @@ fn a_hooks_restart_ends_nothing_where_no_token_can_be_kept() {
         });
         let _started = Ends(starts(dir.path()));
         assert!(!runs(first), "two copies run");
+    });
+}
+
+/// `:hooks on!` in three tabs, the folder shut for the second: only that one
+/// is left as it was, and it starts again once the folder is mended.
+#[test]
+fn a_hooks_restart_refused_in_one_tab_leaves_the_others_theirs() {
+    if writes_anywhere() {
+        return;
+    }
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let tab = |n: usize| dir.path().join(format!("t{n}"));
+        let mut opened = Vec::new();
+        for n in 0..3 {
+            std::fs::create_dir(tab(n)).unwrap();
+            assert!(app.open_pane_tab_in(&claude_in(&tab(n)), &tab(n)));
+            land(&mut app);
+            eventually("its program started", || !starts(&tab(n)).is_empty());
+            let id = tabs(&mut app).active_info().id.clone();
+            opened.push((id, starts(&tab(n))[0]));
+        }
+        let _ends = Ends(opened.iter().map(|(_, first)| *first).collect());
+        let restarted = |app: &mut App, n: usize| {
+            app.restart_claude_tab(&opened[n].0);
+            eventually("the tab to start again", || {
+                app.apply_pane_starts();
+                starts(&tab(n)).len() > 1
+            });
+            assert!(!runs(opened[n].1), "two copies of tab {n} run");
+        };
+        restarted(&mut app, 0);
+        mode(&dir.path().join("tokens"), 0o500);
+        app.restart_claude_tab(&opened[1].0);
+        let said = app.flash_text().unwrap_or_default().to_owned();
+        assert!(said.contains("the program runs on"), "{said}");
+        mode(&dir.path().join("tokens"), 0o700);
+        restarted(&mut app, 2);
+        assert_eq!(starts(&tab(1)), vec![opened[1].1], "{said}");
+        assert!(runs(opened[1].1), "its program ended: {said}");
+        restarted(&mut app, 1);
+        let all: Vec<i32> = (0..3).flat_map(|n| starts(&tab(n))).collect();
+        let _started = Ends(all.clone());
+        assert_eq!(all.len(), 6, "{all:?}");
     });
 }
