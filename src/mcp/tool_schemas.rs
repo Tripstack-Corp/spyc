@@ -74,6 +74,21 @@ macro_rules! downloads_it {
     };
 }
 
+/// And those of the tools that ask Git what changed, which it may have to read
+/// a file to tell.
+#[cfg(any(test, target_os = "macos"))]
+macro_rules! may_download {
+    () => {
+        " This can download a file that isn't on this Mac yet, as one in iCloud may be, to tell whether it changed."
+    };
+}
+#[cfg(not(any(test, target_os = "macos")))]
+macro_rules! may_download {
+    () => {
+        ""
+    };
+}
+
 /// What `wait_for_scope_clear`'s description says of its connection, which is
 /// read on as the call waits (#817).
 macro_rules! read_on {
@@ -425,7 +440,7 @@ pub fn tools() -> Value {
             },
             {
                 "name": "git_status",
-                "description": concat!("Working-tree status of the focused column's worktree, gitignore-aware and in-process (don't shell out to `git status`). Returns a JSON array, one object per changed path: {path, staged, unstaged, untracked} — `staged`/`unstaged` are the change kind ('modified'|'added'|'deleted'|'renamed'|'conflicted') or null. Empty array when the tree is clean; a `root` in no git repository is an error. Every `path` is by the repository's top. Pass `root` to inspect a different worktree you're working in; a folder below a worktree's top answers for all of it.", others_text!()),
+                "description": concat!("Working-tree status of the focused column's worktree, gitignore-aware and in-process (don't shell out to `git status`). Returns a JSON array, one object per changed path: {path, staged, unstaged, untracked} — `staged`/`unstaged` are the change kind ('modified'|'added'|'deleted'|'renamed'|'conflicted') or null. Empty array when the tree is clean; a `root` in no git repository is an error. Every `path` is by the repository's top. Pass `root` to inspect a different worktree you're working in; a folder below a worktree's top answers for all of it.", may_download!(), others_text!()),
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -452,7 +467,7 @@ pub fn tools() -> Value {
             },
             {
                 "name": "git_diff",
-                "description": concat!("Unified diff of the focused column's worktree, in-process (don't shell out to `git diff` — and the production guard forbids it). Four scopes: default = the working tree (staged + unstaged + untracked) vs HEAD; `cached:true` = staged vs HEAD (what would commit); `unstaged:true` = the index vs the working tree (plain `git diff` — only what changed SINCE you staged), the read you want when someone stages a checkpoint and then keeps editing; `base:\"main\"` = what this branch has changed since it left `main` (its commits plus its uncommitted and untracked work, without what landed on `main` after it forked), the answer to \"what has this branch changed?\". Returns `git diff`-style unified text (empty when it has no change to show, which says nothing of an ignored file, a new link to a folder, what is behind a link, what a submodule hasn't committed or another worktree inside this one; a call that can't be answered is an error that says why). Pass `root` for a different worktree: a folder below its top answers for all of it, and `paths` then go by that folder. Pass `paths` to restrict to specific files/subtrees. The headers' names are by the repository's top, whatever `root` is.", patch_bytes!()),
+                "description": concat!("Unified diff of the focused column's worktree, in-process (don't shell out to `git diff` — and the production guard forbids it). Four scopes: default = the working tree (staged + unstaged + untracked) vs HEAD; `cached:true` = staged vs HEAD (what would commit); `unstaged:true` = the index vs the working tree (plain `git diff` — only what changed SINCE you staged), the read you want when someone stages a checkpoint and then keeps editing; `base:\"main\"` = what this branch has changed since it left `main` (its commits plus its uncommitted and untracked work, without what landed on `main` after it forked), the answer to \"what has this branch changed?\". Returns `git diff`-style unified text (empty when it has no change to show, which says nothing of an ignored file, a new link to a folder, what is behind a link, what a submodule hasn't committed or another worktree inside this one; a call that can't be answered is an error that says why). Pass `root` for a different worktree: a folder below its top answers for all of it, and `paths` then go by that folder. Pass `paths` to restrict to specific files/subtrees. The headers' names are by the repository's top, whatever `root` is.", may_download!(), patch_bytes!()),
                 "inputSchema": {
                     "type": "object",
                     "properties": {

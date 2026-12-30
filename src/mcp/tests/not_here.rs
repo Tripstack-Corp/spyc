@@ -87,4 +87,7 @@ fn the_tools_say_what_they_do_with_what_isnt_here() {
         assert!(named(tool).contains(passes), "{tool}");
     }
     assert!(named("get_file_content").contains("is downloaded first"));
+    for tool in ["git_status", "git_diff"] {
+        assert!(named(tool).contains("can download a file"), "{tool}");
+    }
 }

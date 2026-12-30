@@ -797,6 +797,9 @@ can be like that too. The mark never moves the list.
   was passed over, the search says so: `3 files not on this Mac weren't searched`.
 - **The [tree that `L` shows](#see-sizes-and-details)** does go into such a directory. That
   fetches the names in it, but no file.
+- **Git may download it.** The list shows no Git marker for such a file, so as not to
+  download it. `gd`, and an agent's `git_status` or `git_diff`, read a file that may have
+  changed, and so can download it.
 
 A link to such a file has no mark. On Linux there are none.
 
@@ -817,6 +820,8 @@ size, or `reading` for a file on a slow disk, and the file opens once it is all 
 - **`m`** in a table keeps the table until its text is there. A second `m` gives up.
 
 This goes for `Enter`, `D`, `gF`, `^s |`, `m` in a table and the way back from your editor.
+An archive says `reading` and leaves the list its keys, but `Esc` doesn't give it up: you go
+into it once it is there.
 
 ### On a disk that stops answering
 
