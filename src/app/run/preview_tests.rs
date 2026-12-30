@@ -32,6 +32,8 @@ struct Spyc {
     /// What the user sees.
     seen: GhosttyEngine,
     size: (u16, u16),
+    /// An image was asked for full-screen since the last frame.
+    opening: bool,
 }
 
 fn png(width: u32, height: u32) -> Vec<u8> {
@@ -151,6 +153,7 @@ impl Spyc {
             ctx: RunCtx::for_test(),
             seen: GhosttyEngine::new(size.1, size.0, 0),
             size,
+            opening: false,
         };
         spyc.open_tab(cwd, "claude");
         spyc.app.state.active_project_mut().focus = state::Focus::Pane;
@@ -248,7 +251,10 @@ impl Spyc {
         for effect in effects {
             match effect {
                 Effect::CaptureClipboardImage(op) => capture = Some(op),
-                other => rest.push(other),
+                other => {
+                    self.opening |= matches!(other, Effect::ShowImageBytes(_));
+                    rest.push(other);
+                }
             }
         }
         self.app
@@ -305,15 +311,18 @@ impl Spyc {
     fn frame(&mut self) -> String {
         let mut patience = crate::patience::Patience::new("the workers to be done");
         loop {
-            let working = self.app.runtime.cooking.any();
             self.app
                 .drain_landed_work(&mut self.ctx, &mut self.terminal, &self.foreground);
-            if !working && !self.app.runtime.cooking.any() {
+            // A worker no longer cooks a moment before what it made lands.
+            let owed = self.app.view.paste_previews.is_building()
+                || self.opening && self.app.view.image_view.is_none();
+            if !owed && !self.app.runtime.cooking.any() {
                 break;
             }
             patience.tick(String::new);
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
+        self.opening = false;
         self.ctx.draw.mark(2);
         self.draw()
     }

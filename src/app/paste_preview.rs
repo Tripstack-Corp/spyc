@@ -103,6 +103,12 @@ impl PastePreviews {
         self.shown.as_ref()
     }
 
+    /// Whether a worker has yet to bring one.
+    #[cfg(test)]
+    pub const fn is_building(&self) -> bool {
+        self.building
+    }
+
     /// The image's cells for what is shown.
     pub fn cells(&self, shown: &ShownPreview) -> Option<&Buffer> {
         self.built
