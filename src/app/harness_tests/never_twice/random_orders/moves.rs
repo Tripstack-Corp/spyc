@@ -23,8 +23,10 @@ pub(super) enum Move {
     Restart,
     /// `^a R`, and `n`.
     RestartNo,
-    /// `^a R` and `y`, and the start fails.
+    /// `^a R` and `y`, and the start fails once the program it replaces has ended.
     RestartFails,
+    /// `^a R` and `y` where no jar can have a socket: a program that runs goes on.
+    RestartRefused,
     /// `^a R` and `y`, and the start fails once its program runs, which spyc then
     /// tells to end.
     RestartStops,
@@ -89,7 +91,7 @@ pub(super) enum Move {
 use Move::*;
 
 /// Each move and how often it is drawn beside the others.
-pub(super) const ALL: [(Move, u64); 39] = [
+pub(super) const ALL: [(Move, u64); 40] = [
     (Open, 6),
     (OpenStubborn, 5),
     (OpenClaude, 4),
@@ -101,6 +103,7 @@ pub(super) const ALL: [(Move, u64); 39] = [
     (Restart, 6),
     (RestartNo, 1),
     (RestartFails, 2),
+    (RestartRefused, 2),
     (RestartStops, 3),
     (RestartJarDies, 3),
     (ResumeTyped, 3),

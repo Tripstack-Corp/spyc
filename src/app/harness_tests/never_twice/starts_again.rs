@@ -13,7 +13,7 @@ use crate::state::sessions::{SavedProgramState, SavedTab};
 /// `^a R` on a live tab, the folder for the jars' sockets neither there nor to
 /// be made: the program runs on, as a save says, and the next `^a R` starts it.
 #[test]
-fn a_restart_that_ended_its_program_and_then_failed_starts_again() {
+fn a_restart_with_nowhere_for_its_sockets_leaves_its_program_running() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
