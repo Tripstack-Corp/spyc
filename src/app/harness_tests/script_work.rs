@@ -245,7 +245,7 @@ fn a_stopped_scripts_command_is_asked_about() {
     let job = crate::lua::LuaJob::RunFile {
         name: "slow".into(),
         lua_dir: dir.clone(),
-        snapshot: app.snapshot_context(),
+        snapshot: app.lua_snapshot(),
     };
     worker.submit(job).unwrap();
     let look = std::time::Duration::from_millis(1);
