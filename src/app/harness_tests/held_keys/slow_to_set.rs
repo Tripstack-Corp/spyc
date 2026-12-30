@@ -286,6 +286,43 @@ fn what_went_of_a_line_counts_for_the_rest_of_it() {
     });
 }
 
+/// More early input than spyc's own queue takes at once waits in the tab for room
+/// there, and all of it goes in order. The jar's slowness is a `SIGSTOP`.
+#[test]
+fn what_the_queue_has_no_room_for_waits_in_the_tab() {
+    use rustix::process::{Pid, Signal, kill_process};
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = gated(dir.path());
+        go(dir.path(), "a");
+        let program = reader(dir.path(), "a", "\\033[?2004h");
+        assert!(app.open_pane_tab_in(&program, dir.path()));
+        // Each Enter stands alone in the queue, which takes 131,072 pieces.
+        let letters = (b'a'..=b'z').cycle().map(char::from);
+        let mut typed: String = letters.take(150_000).flat_map(|c| [c, '\r']).collect();
+        typed.push('.');
+        keys(&mut app, &typed);
+        open_gate(dir.path());
+        eventually("the tab to land", || {
+            app.apply_pane_starts();
+            !tabs(&mut app).active().starting()
+        });
+        is_raw(dir.path(), "a");
+        let jar = (tabs(&mut app).active().host.jar_facts().process.unwrap()).pid;
+        let jar = Pid::from_raw(i32::try_from(jar).unwrap()).unwrap();
+        kill_process(jar, Signal::STOP).unwrap();
+        let pane = tabs(&mut app).active_mut();
+        pane.landed_earlier(Duration::from_secs(3600));
+        pass(&mut app);
+        let waits = tabs(&mut app).active().held_bytes();
+        kill_process(jar, Signal::CONT).unwrap();
+        let read = read_to(&mut app, dir.path(), "a", b".");
+        end(&mut app);
+        assert!(waits > 0 && waits < typed.len(), "premise: {waits} wait");
+        assert!(read == typed, "{} of {} read", read.len(), typed.len());
+    });
+}
+
 struct Rng(u64);
 
 impl Rng {
