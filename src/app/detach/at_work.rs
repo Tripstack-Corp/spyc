@@ -175,6 +175,11 @@ impl App {
         self.runtime.handover_state.at_work.says = Some(said);
     }
 
+    /// A handover asked for since: that spyc stayed before is said no more.
+    pub(super) fn says_no_more(&mut self) {
+        self.runtime.handover_state.at_work.says = None;
+    }
+
     /// Say why spyc stayed, once nothing typed waits and no prompt is open.
     /// Whether it did.
     pub(super) fn say_why_it_stayed(&mut self) -> bool {

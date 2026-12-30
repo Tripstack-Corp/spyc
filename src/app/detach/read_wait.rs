@@ -85,9 +85,10 @@ impl App {
     }
 
     /// A handover is asked for anew, by a `^d` or by anything else: what an
-    /// earlier one waited for is no part of it.
+    /// earlier one waited for, or said as it stayed, is no part of it.
     pub(super) fn asks_anew(&mut self, by_key: bool) {
         let _ = self.ends_read_wait();
+        self.says_no_more();
         *self.read_wait() = ReadWait {
             by_key,
             ..ReadWait::default()
