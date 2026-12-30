@@ -286,16 +286,21 @@ fn a_stopped_wait_leaves_the_session_this_spycs() {
 /// after spyc has stayed are still that one's.
 #[test]
 fn a_held_ctrl_c_that_stops_the_jars_start_goes_no_further() {
-    with_an_unread_paste(|app, _, _| {
+    with_an_unread_paste(|app, dir, _| {
         focus_pane(app, true);
         let start = now();
         detaches(app, start);
         look(app, start + READ_WAIT * 30);
         assert!(asked(app), "premise: the limit");
-        app.runtime.handover_state.asked = false;
-        app.runtime.handover_state.starting = true;
+        let failing = super::super::jar_start::script(dir, "failing-jar", "exit 1\n");
+        app.runtime.jar_place.as_mut().unwrap().binary = failing;
+        assert!(app.settle_asked_handover());
         assert!(app.keeps_input(&Event::Key(ctrl('c'))), "premise: it stops");
-        app.runtime.handover_state.starting = false;
+        crate::patience::until("the jar's start to land", Duration::from_millis(5), || {
+            app.runtime.handover_starts.wait(Duration::from_millis(50))
+        });
+        app.apply_handover_starts();
+        assert!(!begun(app), "premise: spyc stays: {:?}", flash(app));
         let mut repeat = ctrl('c');
         repeat.kind = KeyEventKind::Repeat;
         assert!(
