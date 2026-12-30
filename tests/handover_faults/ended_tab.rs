@@ -122,10 +122,17 @@ fn jars_saved_by(world: &World, pid: i32) -> Vec<i32> {
         .collect()
 }
 
+/// Whether `path` is a session whose save has ended: one under way is a
+/// `.tmp` beside it, which a crash of its spyc would leave unread.
+pub fn is_a_saved_session(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| ext == "json")
+}
+
 /// The tabs spyc `pid` has saved, in every project.
 fn tabs_saved_by(world: &World, pid: i32) -> Vec<serde_json::Value> {
     let sessions = std::fs::read_dir(world.state().join("spyc/sessions"));
     (sessions.into_iter().flatten().flatten())
+        .filter(|e| is_a_saved_session(&e.path()))
         .filter_map(|e| std::fs::read_to_string(e.path()).ok())
         .filter_map(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
         .filter(|v| v["pid"].as_i64() == Some(i64::from(pid)))
