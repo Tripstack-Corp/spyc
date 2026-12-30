@@ -69,7 +69,7 @@ impl AppState {
 
     /// What the user sees at each of `paths` in the column they work in, or saw there as the
     /// prompt being answered was opened. The inventory and the graveyard show files that
-    /// were, so nothing is seen there.
+    /// were, so nothing is seen there. A pick stays when its file has gone from the list.
     pub(in crate::app) fn seen_at<'a>(&self, paths: impl Iterator<Item = &'a Path>) -> Seen {
         if let Some(on) = &self.folders.answering {
             return paths
@@ -80,15 +80,23 @@ impl AppState {
         if self.cur().view != View::Dir {
             return Seen::new();
         }
-        let paths: HashSet<&Path> = paths.collect();
-        let gone = (self.cur().rows.iter())
-            .filter(|row| row.deleted && paths.contains(row.path.as_path()))
-            .map(|row| (row.path.clone(), AsSeen::NOTHING));
-        (self.cur().listing.entries.iter())
-            .filter(|entry| paths.contains(entry.path.as_path()))
+        let mut paths: HashSet<&Path> = paths.collect();
+        let listing = &self.cur().listing;
+        let mut seen: Seen = (listing.entries.iter())
+            .filter(|entry| paths.remove(entry.path.as_path()))
             .map(|entry| (entry.path.clone(), entry.into()))
-            .chain(gone)
-            .collect()
+            .collect();
+        // A list that isn't read yet or was cut short, and that of an archive's members, don't
+        // say what isn't there. A struck-through row does.
+        let col = self.cur();
+        let whole = !col.unread && !listing.truncated;
+        let whole = whole && self.mounts.resolve(&listing.dir).is_none();
+        let gone = paths.into_iter().filter(|path| {
+            let is_deleted = || col.rows.iter().any(|row| row.deleted && row.path == **path);
+            path.parent() == Some(&listing.dir) && (whole || is_deleted())
+        });
+        seen.extend(gone.map(|path| (path.to_path_buf(), AsSeen::NOTHING)));
+        seen
     }
 
     /// Have a `dd` remove what was there at its first `d`, as `outcome` of the
