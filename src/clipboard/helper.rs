@@ -139,14 +139,16 @@ impl Copies {
 
     /// spyc ends: give a helper that reads the time to get all of its text, and
     /// end one that hasn't been sent it all, lest it takes the part it has for
-    /// the whole. Then give a command of the user's the time to end. Whether a
-    /// helper hasn't read its text.
+    /// the whole. Then give a command of the user's the time to end. Whether the
+    /// newest copy may be lost: an older one is given up, however long it takes.
     pub fn end(&self) -> bool {
         let wait = |waits: fn(&mut State) -> bool| {
             let waited = (self.changed).wait_timeout_while(self.lock(), AT_THE_END, waits);
             waited.unwrap_or_else(PoisonError::into_inner).0
         };
-        let lost = wait(|state| state.unread > 0).unread > 0;
+        let newest_waits =
+            |state: &mut State| state.unread > 0 && state.on_the_clipboard < state.newest;
+        let lost = newest_waits(&mut wait(newest_waits));
         self.note(|state| state.ending = true);
         // One stopped for a copy that is lost goes on first.
         drop(wait(|state| !state.under_way.is_empty()));
