@@ -85,6 +85,8 @@ fn an_acknowledgement_never_goes_back_nor_past_the_newest_byte() {
     let (mut owner, from) = bare_owner(&place, &socket);
     let end = from + WINDOW;
     owner.send(&Msg::Replay { from }).unwrap();
+    // The one before may have gone with its last bytes unacknowledged.
+    owner.send(&Msg::Ack { offset: from }).unwrap();
     asks(&owner, WINDOW);
     reads_to(&mut owner, end);
     owner.send(&Msg::Ack { offset: end }).unwrap();
@@ -125,6 +127,8 @@ fn a_tab_whose_screen_ends_at_the_newest_byte_prints_on_past_an_upgrade() {
 
     let (mut owner, from) = bare_owner(&place, &socket);
     owner.send(&Msg::Replay { from }).unwrap();
+    // The one before may have gone with its last bytes unacknowledged.
+    owner.send(&Msg::Ack { offset: from }).unwrap();
     asks(&owner, WINDOW);
     let end = from + WINDOW;
     reads_to(&mut owner, end);
