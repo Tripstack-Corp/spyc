@@ -207,6 +207,61 @@ fn a_tab_that_closes_while_held_moves_no_other() {
     });
 }
 
+/// A pointer that leaves the divider and comes back straight up onto another
+/// label takes its place, as one that went along the divider does.
+#[test]
+fn a_label_comes_back_to_the_divider_onto_another() {
+    with_tabs(&["aa", "bb", "cc"], 120, |app| {
+        let from = on_divider(app, "cc");
+        let to = on_divider(app, "aa");
+        press(app, from);
+        for at in [(from.0, from.1 + 2), (to.0, to.1 + 2), to] {
+            drag(app, at);
+        }
+        release(app, to);
+        assert_eq!(order(app), ["cc", "aa", "bb"]);
+    });
+}
+
+/// With something open over the divider no label is under the pointer, so none
+/// gives up its place.
+#[test]
+fn a_label_held_under_a_pager_moves_nothing() {
+    with_tabs(&["aa", "bb", "cc"], 120, |app| {
+        let from = on_divider(app, "aa");
+        let to = on_divider(app, "cc").0;
+        press(app, from);
+        app.apply(&crate::keymap::Action::Help).unwrap();
+        assert!(app.view.project().pager.is_some(), "premise");
+        for x in from.0 + 1..=to {
+            drag(app, (x, from.1));
+        }
+        release(app, (to, from.1));
+        app.view.project_mut().pager = None;
+        assert_eq!(order(app), ["aa", "bb", "cc"]);
+    });
+}
+
+/// A tab that closes to the left of the held one changes its number, which
+/// isn't a move of it.
+#[test]
+fn a_tab_that_closes_beside_the_held_one_is_no_move() {
+    let _lock = crate::mouse_test_lock();
+    let tmp = TestDir::new("js");
+    crate::state::with_state_root(tmp.path(), || {
+        crate::set_mouse_capture_for_test(true);
+        let mut app = named_tabs(&tmp, &["aa", "bb", "cc"], 120);
+        let on = on_divider(&mut app, "cc");
+        press(&mut app, on);
+        let tabs = app.runtime.project_mut().pane_tabs.as_mut().unwrap();
+        tabs.remove_at(0, &crate::pane::Closes::default());
+        app.state.flash = None;
+        release(&mut app, on);
+        assert_eq!(app.flash_text(), None, "it says the tab moved");
+        crate::set_mouse_capture_for_test(false);
+    });
+}
+
 /// Text on the divider is selected by a drag that starts beside the labels, and
 /// a double click there takes the whole line, the tabs' names with it.
 #[test]
