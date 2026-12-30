@@ -10,7 +10,7 @@
 use crossterm::event::MouseEvent;
 
 use super::super::Effect;
-use super::{Gesture, MouseDragTarget, MouseSink, TabDrag, region_at, route_mouse};
+use super::{Gesture, MouseDragTarget, MouseSink, Pull, TabDrag, region_at, route_mouse};
 
 impl super::super::App {
     /// A press on a tab's label: the click, then the drag it may start.
@@ -30,7 +30,7 @@ impl super::super::App {
         self.view.tab_drag = Some(TabDrag {
             id: tabs.active_info().id.clone(),
             order: self.tab_ids().map(str::to_owned).collect(),
-            col: ev.column,
+            pull: Pull::from(ev.column),
         });
         self.view.mouse_selection = Some(MouseDragTarget::Tab);
     }
@@ -57,16 +57,13 @@ impl super::super::App {
         let MouseSink::PaneTab(to) = self.press_there(ev) else {
             return Vec::new();
         };
-        let Some(drag) = self.view.tab_drag.as_mut() else {
+        let id = self.view.tab_drag.as_ref().map(|drag| drag.id.as_str());
+        let Some(at) = id.and_then(|id| self.held_tab_at(id)) else {
             return Vec::new();
         };
-        let was = std::mem::replace(&mut drag.col, ev.column);
-        let id = drag.id.clone();
-        if let Some(at) = self.held_tab_at(&id) {
-            let towards = (to < at && ev.column < was) || (to > at && ev.column > was);
-            if towards {
-                self.move_tab(at, to);
-            }
+        let drag = self.view.tab_drag.as_mut();
+        if drag.is_some_and(|drag| drag.pull.takes(ev.column, at, to)) {
+            self.move_tab(at, to);
         }
         Vec::new()
     }

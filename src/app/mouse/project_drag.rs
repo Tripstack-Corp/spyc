@@ -10,7 +10,7 @@ use crossterm::event::MouseEvent;
 
 use super::super::Effect;
 use super::tab_drag::in_one_order;
-use super::{MouseDragTarget, MouseSink, ProjectDrag};
+use super::{MouseDragTarget, MouseSink, ProjectDrag, Pull};
 use crate::keymap::ProjectAction;
 use crate::ui::status_segments::StatusSegment;
 
@@ -42,7 +42,7 @@ impl super::super::App {
         self.view.project_drag = Some(ProjectDrag {
             id,
             order: self.state.open_projects().map(|p| p.id).collect(),
-            col: ev.column,
+            pull: Pull::from(ev.column),
         });
         self.view.mouse_selection = Some(MouseDragTarget::Project);
     }
@@ -65,16 +65,14 @@ impl super::super::App {
         let Some(to) = self.project_label_under(ev) else {
             return Vec::new();
         };
-        let Some(drag) = self.view.project_drag.as_mut() else {
+        let Some(id) = self.view.project_drag.as_ref().map(|drag| drag.id) else {
             return Vec::new();
         };
-        let was = std::mem::replace(&mut drag.col, ev.column);
-        let id = drag.id;
         let Some(at) = self.state.open_projects().position(|p| p.id == id) else {
             return Vec::new();
         };
-        let towards = (to < at && ev.column < was) || (to > at && ev.column > was);
-        if towards {
+        let drag = self.view.project_drag.as_mut();
+        if drag.is_some_and(|drag| drag.pull.takes(ev.column, at, to)) {
             self.state.move_project(id, to);
         }
         Vec::new()

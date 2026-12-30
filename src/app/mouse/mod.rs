@@ -142,23 +142,47 @@ pub enum MouseDragTarget {
 }
 
 /// A project's label held down on the status bar: the project, the open ones as
-/// they were in order when it was pressed, and the last column the pointer was
-/// on a label in, whose direction decides which labels it may pass.
+/// they were in order when it was pressed, and how the pointer has moved.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectDrag {
     pub id: crate::project_id::ProjectId,
     pub order: Vec<crate::project_id::ProjectId>,
-    pub col: u16,
+    pub pull: Pull,
 }
 
 /// A pane tab's label held down on the divider: the tab, the project's tabs as
-/// they were in order when it was pressed, and the last column the pointer was
-/// on a label in, whose direction decides which labels it may pass.
+/// they were in order when it was pressed, and how the pointer has moved.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TabDrag {
     pub id: String,
     pub order: Vec<String>,
-    pub col: u16,
+    pub pull: Pull,
+}
+
+/// Where a held label is pulled: the last column the pointer was on a label in,
+/// and whether it has gone far enough to be a drag.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Pull {
+    col: u16,
+    drags: bool,
+}
+
+impl Pull {
+    const fn from(col: u16) -> Self {
+        Self { col, drags: false }
+    }
+
+    /// The pointer is in column `col`, on the label at `to`: whether the held
+    /// one, at `at`, takes that place. It does only when the pointer is moving
+    /// towards it, and a hand that slips one cell in a click pulls nothing.
+    const fn takes(&mut self, col: u16, at: usize, to: usize) -> bool {
+        self.drags = self.drags || col.abs_diff(self.col) > 1;
+        if !self.drags {
+            return false;
+        }
+        let was = std::mem::replace(&mut self.col, col);
+        (to < at && col < was) || (to > at && col > was)
+    }
 }
 
 /// A file-list row selection.
