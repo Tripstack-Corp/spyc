@@ -3,6 +3,8 @@
 //! keeps spyc too, and the clock given to the step ends it as the wait at the
 //! end always did. `:detach` and `:upgrade` have that one alone.
 
+mod ends;
+
 use super::detach_waits::{ESC, asked, ctrl, end_all, flash, focus_pane, notice};
 use super::jar_start::{built_jar, eventually, jar_app, land, short_dir, shows, tabs, type_into};
 use super::*;
