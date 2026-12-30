@@ -742,6 +742,72 @@ mod tests {
         });
     }
 
+    /// A tab brought back by `spyc -r` has its home by its save, so nothing would wire
+    /// that home again: the end of spyc waits for its files.
+    #[test]
+    fn a_quit_waits_for_a_codex_homes_files() {
+        with_app(|app, root| {
+            wiring_consent::set(AgentKind::Codex, Some(true));
+            let other = root.join("work-codex");
+            let (holds, is_held) = std::sync::mpsc::channel();
+            let slow = std::thread::spawn(move || {
+                let _held = none_wired();
+                let _ = holds.send(());
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            });
+            is_held.recv().unwrap();
+            app.wire_codex_home(&other);
+            app.see_closes_out("quit");
+            let hooks = other.join("hooks.json");
+            let there = hooks.exists();
+            slow.join().unwrap();
+            let look = std::time::Duration::from_millis(2);
+            crate::patience::until("its files", look, || hooks.exists());
+            assert!(there, "it left before the files were there");
+        });
+    }
+
+    /// `:hooks off` as the home waits for its turn: nothing is written there.
+    #[test]
+    fn a_codex_home_that_waits_as_hooks_go_off_isnt_wired() {
+        with_app(|app, root| {
+            wiring_consent::set(AgentKind::Codex, Some(true));
+            let other = root.join("work-codex");
+            let held = none_wired();
+            app.wire_codex_home(&other);
+            // Its worker is at the lock, or not there yet: both come to the same.
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            app.hooks_command("off codex");
+            app.apply_wiring_outcomes();
+            drop(held);
+            app.runtime.wiring.homes.wait_for_one();
+            assert!(!app.apply_wiring_outcomes());
+            assert!(!other.join("hooks.json").exists());
+        });
+    }
+
+    #[test]
+    fn two_codex_homes_at_once_are_both_wired_and_told_of() {
+        with_app(|app, root| {
+            wiring_consent::set(AgentKind::Codex, Some(true));
+            let homes = [root.join("codex-a"), root.join("codex-b")];
+            for home in &homes {
+                app.wire_codex_home(home);
+            }
+            let look = std::time::Duration::from_millis(2);
+            crate::patience::until("both to land", look, || app.runtime.wiring.homes.len() == 2);
+            assert!(app.apply_wiring_outcomes());
+            app.settle_events();
+            for home in &homes {
+                let hooks = home.join("hooks.json");
+                assert!(hooks.exists());
+                let at = crate::paths::display_tilde(&hooks);
+                let told = app.state.events.iter().any(|e| e.text.contains(&at));
+                assert!(told, "{at} goes unsaid");
+            }
+        });
+    }
+
     /// What a restart says when it reaches a shell tab running claude: it
     /// reports instead of respawning, since a respawn would restart the shell.
     /// So a test sees which tab a restart reached without starting claude.
