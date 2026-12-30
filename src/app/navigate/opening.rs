@@ -33,7 +33,6 @@ use crate::app::state::{Focus, Side};
 use crate::app::{ActivateIntent, App, Effect, ForegroundExec, RunCtx};
 use crate::mcp_cmd::McpResponse;
 use crate::pane::pathref::PathRef;
-use crate::state::sessions::SavedColumn;
 
 /// How long a folder may take before the prompt row says it is opening
 /// (DESIGN.md → "No spinners on the hot path").
@@ -427,14 +426,8 @@ impl App {
                 self.say_navigated(side);
                 Vec::new()
             }
-            After::Restored(saved) => {
-                self.b_restored(side, &saved, row.as_deref());
-                Vec::new()
-            }
-            After::Reopened(was) => {
-                if !self.list_reopened(side, &was, row.as_deref(), !typed.is_empty()) {
-                    typed.clear();
-                }
+            after @ (After::Restored(_) | After::Reopened(_)) => {
+                self.b_is_back(side, after, row.as_deref(), &mut typed);
                 Vec::new()
             }
             After::SentHome => {
@@ -467,11 +460,24 @@ impl App {
         then
     }
 
-    /// A session's `b` is open, beside the `archive` it was in if that is so.
-    fn b_restored(&mut self, side: Side, saved: &SavedColumn, archive: Option<&Path>) {
-        match archive {
-            None => self.state.restore_column(side, saved),
-            Some(archive) => self.say_beside(archive),
+    /// A session's `b`, or one that was closed, is open again, beside the
+    /// `archive` it was in if that is so.
+    fn b_is_back(
+        &mut self,
+        side: Side,
+        after: After,
+        archive: Option<&Path>,
+        typed: &mut Vec<Event>,
+    ) {
+        match (after, archive) {
+            (After::Reopened(was), archive) => {
+                if !self.list_reopened(side, &was, archive, !typed.is_empty()) {
+                    typed.clear();
+                }
+            }
+            (After::Restored(saved), None) => self.state.restore_column(side, &saved),
+            (_, Some(archive)) => self.say_beside(archive),
+            _ => {}
         }
     }
 

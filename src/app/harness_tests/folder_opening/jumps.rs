@@ -29,6 +29,13 @@ fn leaves_the_loop_free(ask: impl FnOnce(&mut Loop, &Path)) {
 }
 
 pub(super) fn land_all(on: &mut Loop) {
+    while on.app.state.a_folder_is_opening() {
+        on.land();
+    }
+}
+
+/// [`land_all`], with the split's file.
+pub(super) fn land_all_and_split(on: &mut Loop) {
     while on.app.state.a_folder_is_opening() || on.app.view.project().beside.is_some() {
         on.land();
     }
