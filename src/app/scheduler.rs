@@ -124,6 +124,9 @@ pub enum Deadline {
     /// tab that is starting (`app/detach/start_wait.rs`). Armed only while one
     /// waits. PRE-recv.
     StartWait,
+    /// When a `^d` that waits for a program to read its input looks again
+    /// (`app/detach/read_wait.rs`). Armed only while one waits. PRE-recv.
+    ReadWait,
     /// When to say in the prompt row that a folder is still opening
     /// (`app/navigate/opening.rs`). Armed only while one is and it isn't said.
     /// PRE-recv.

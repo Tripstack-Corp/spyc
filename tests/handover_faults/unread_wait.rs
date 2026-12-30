@@ -43,19 +43,14 @@ impl Pasted {
 fn detach_asks() -> Pasted {
     let world = World::new();
     CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
-    let at = |name: &str| world.root.join(name).display().to_string();
-    let script = world.root.join("reader");
-    write_program(
-        &script,
-        format!(
-            "#!/bin/sh\nstty raw -echo\necho $$ $(pwd -P) >> {}\nprintf reads-later\n\
-             while [ ! -e {} ]; do sleep 0.1; done\nhead -c {PASTE} > {}\nexec sleep 600\n",
-            world.starts_file().display(),
-            at("go"),
-            at("got")
-        ),
-    )
-    .unwrap();
+    let at = |name: &str| world.root.join(name);
+    let script = at("reader");
+    let program = test_programs::notes_its_start_and_reads_once_let(
+        &world.starts_file(),
+        &at("go"),
+        &at("got"),
+    );
+    write_program(&script, format!("#!/bin/sh\n{program}\n")).unwrap();
     let home = world.home("ha", 0);
     std::fs::write(
         home.join(".spycrc.toml"),

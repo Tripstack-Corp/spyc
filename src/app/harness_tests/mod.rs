@@ -592,6 +592,7 @@ mod ctrl_w;
 mod cwd_file;
 mod default_strip;
 mod detach_at_work;
+mod detach_reads;
 mod detach_waits;
 mod diff_outline;
 mod disk_tree;

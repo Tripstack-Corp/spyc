@@ -1,0 +1,208 @@
+//! `^d` met while a program still has input to read, a long paste mostly: the
+//! wait for it, in the loop, where the user can stop it. The wait
+//! `release_jars` makes (`unread`) comes once the session is saved as let go,
+//! its own jar runs and the terminal is given back, so nothing can stop that
+//! one. This one comes before `prepare_handover`, with nothing saved, started,
+//! told or let go: ending it drops only what it keeps itself, and the paste
+//! goes on to its program, which spyc and the tab's jar write as they always do.
+//!
+//! `Esc` and `^c` stop it, from the list and from the pane, and `^d` in the
+//! list changes nothing. Any other key, a paste or a click says that the user is
+//! back at work (`at_work`): spyc stays and says so, and what they typed goes
+//! where it always goes. Otherwise it ends as the wait at the end does, by the
+//! same looks and limits ([`Reads`]), and the `^d` goes on by itself. What a
+//! program given up on had not read is then said as the jars are let go, with no
+//! second wait for it ([`ReadWait::given_up`]). Input a link to another host lost
+//! meanwhile is asked about, as a `^d` just typed would.
+//!
+//! Neither a jar nor a terminal tells spyc that a program has read, so the
+//! loop looks: a deadline ([`Deadline::ReadWait`]) is armed while the wait is on
+//! and at no other time. Only a `^d` waits here. `:detach`, `:upgrade` and
+//! `spyc attach -d` have the wait at the end alone.
+
+use std::time::{Duration, Instant};
+
+use super::super::run::RunCtx;
+use super::super::scheduler::Deadline;
+use super::super::{App, Mode};
+use super::Leaving;
+use super::unread::{Reading, Reads, SAID_AFTER};
+use crate::pane::unread::LOOK_EVERY;
+
+/// How often to look at a program that has input waiting in its terminal. One
+/// whose terminal is empty is looked at every [`LOOK_EVERY`], so that the wait
+/// ends soon after the last of the input is read.
+const UNREAD_LOOK_EVERY: Duration = Duration::from_millis(50);
+
+/// Which `^d` waits for programs to read, and what came of it.
+#[derive(Default)]
+pub(in crate::app) struct ReadWait {
+    /// The handover asked for last came of a `^d`, and hasn't waited here.
+    by_key: bool,
+    on: Option<On>,
+    /// The wait at its limit, for the one at the end to go on from.
+    pub(in crate::app) given_up: Option<Reads>,
+}
+
+/// A wait under way.
+struct On {
+    /// Its looks and their limits, from the first look on.
+    reads: Option<(Instant, Reads)>,
+    /// How it ended, held back by a question on the screen or an input not yet
+    /// taken.
+    over: Option<Over>,
+    /// The program waited for, by name: the first of them.
+    first: String,
+    /// Whether the prompt row says so: not for a program that has most likely
+    /// read it all already.
+    shows: bool,
+    /// [`App::never_went_yet`] as it began.
+    never_went: usize,
+}
+
+/// How a wait ended by itself.
+enum Over {
+    Read,
+    GivenUp(Vec<String>),
+}
+
+impl App {
+    const fn read_wait(&mut self) -> &mut ReadWait {
+        &mut self.runtime.handover_state.read_wait
+    }
+
+    /// A handover is asked for anew, by a `^d` or by anything else: what an
+    /// earlier one waited for is no part of it.
+    pub(super) fn asks_anew(&mut self, by_key: bool) {
+        let _ = self.ends_read_wait();
+        *self.read_wait() = ReadWait {
+            by_key,
+            ..ReadWait::default()
+        };
+    }
+
+    /// Whether a `^d` waits for a program to read its input.
+    pub(in crate::app) const fn awaits_reads(&self) -> bool {
+        self.runtime.handover_state.read_wait.on.is_some()
+    }
+
+    /// Whether the `^d` about to hand over waits first for a program to read
+    /// what was sent it, which it then does until it goes on by itself.
+    pub(super) fn waits_for_reads(&mut self) -> bool {
+        if !std::mem::take(&mut self.read_wait().by_key) {
+            return false;
+        }
+        let unread = self
+            .jar_hosts()
+            .find(|(_, host)| host.input_writing() || host.input_outran_terminal());
+        let Some((first, _)) = unread else {
+            return false;
+        };
+        // What a wait for a start had begun is this wait's now.
+        self.forget_what_ended();
+        // What was said before it isn't the wait's.
+        self.state.flash = None;
+        self.state
+            .note_event(&format!("detach: waiting for {first} to read its input"));
+        let never_went = self.never_went_yet();
+        self.read_wait().on = Some(On {
+            reads: None,
+            over: None,
+            first,
+            shows: false,
+            never_went,
+        });
+        true
+    }
+
+    /// How much typed into the tabs waits here for a jar, or was lost with the
+    /// link to one.
+    fn never_went_yet(&self) -> usize {
+        let tabs = self.runtime.every_tab_set().flat_map(|(_, t)| t.tabs());
+        tabs.map(|e| e.undelivered_input() + usize::from(e.pane.holds_input()))
+            .sum()
+    }
+
+    /// Look once whether the programs a `^d` waits for have read their input,
+    /// and go on with it once they have or at the wait's limit; arms the next
+    /// look while it waits. Whether there is anything to draw.
+    pub(in crate::app) fn settle_read_wait(&mut self, now: Instant, ctx: &mut RunCtx) -> bool {
+        ctx.scheduler.disarm(Deadline::ReadWait);
+        let Some(mut on) = self.read_wait().on.take() else {
+            return false;
+        };
+        let over = if let Some(over) = on.over.take() {
+            over
+        } else {
+            let (start, reads) = on.reads.get_or_insert_with(|| (now, Reads::new(now)));
+            match reads.look(self.jar_hosts(), now) {
+                Reading::All => Over::Read,
+                Reading::GivenUp(left) => Over::GivenUp(left),
+                Reading::Some { first, holds } => {
+                    let shows = on.shows || holds || now >= *start + SAID_AFTER;
+                    let drawn = shows && (!on.shows || first != on.first);
+                    (on.shows, on.first) = (shows, first);
+                    self.read_wait().on = Some(on);
+                    let next = if holds { UNREAD_LOOK_EVERY } else { LOOK_EVERY };
+                    ctx.scheduler.arm(Deadline::ReadWait, now + next);
+                    return drawn;
+                }
+            }
+        };
+        // A question is answered first, and an input read and not yet taken may
+        // say that the user is at work: either wakes the loop.
+        if self.input_waits() || !matches!(self.state.mode, Mode::Normal) {
+            on.over = Some(over);
+            self.read_wait().on = Some(on);
+            return false;
+        }
+        self.reads_are_over(on, over);
+        true
+    }
+
+    /// The wait is over by itself: the `^d` goes on, or asks about what a link
+    /// lost meanwhile.
+    fn reads_are_over(&mut self, on: On, over: Over) {
+        if self.never_went_yet() > on.never_went {
+            self.withdraw_agreement();
+            self.read_wait().by_key = true;
+            self.detach_unless_held_up();
+            if self.runtime.handover_state.asked {
+                self.begun_by_the_wait(Leaving::Detach, format!("{} has gone", on.first));
+            } else if let Mode::Prompting(question) = &mut self.state.mode {
+                // It came by itself: a key typed ahead isn't its answer.
+                question.hold_until_drawn();
+            }
+            return;
+        }
+        let over = match over {
+            Over::Read => format!("{} has read its input", on.first),
+            Over::GivenUp(left) => {
+                self.read_wait().given_up = on.reads.map(|(_, reads)| reads);
+                self.state.note_event(&format!(
+                    "detach: went on with input unread: {}",
+                    left.join(", ")
+                ));
+                format!("{} hasn't read all its input", on.first)
+            }
+        };
+        self.runtime.handover_state.asked = true;
+        self.begun_by_the_wait(Leaving::Detach, over);
+    }
+
+    /// End the wait, spyc staying: what it waited for, when one was on.
+    pub(super) fn ends_read_wait(&mut self) -> Option<String> {
+        let on = self.read_wait().on.take()?;
+        self.withdraw_agreement();
+        Some(format!("{} hasn't read all its input", on.first))
+    }
+
+    /// The prompt row's line while a `^d` waits for a program to read. How to
+    /// stop comes first, where a long name can't push it off.
+    pub(super) fn read_wait_notice(&self) -> Option<String> {
+        let on = self.runtime.handover_state.read_wait.on.as_ref()?;
+        let first = &on.first;
+        on.shows
+            .then(|| format!("detach (^c stops): waiting for {first} to read its input"))
+    }
+}

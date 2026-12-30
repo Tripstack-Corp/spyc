@@ -86,7 +86,7 @@ impl Look {
     }
 
     /// Whether the program's terminal holds input, or may.
-    pub(super) const fn may_hold(self) -> bool {
+    pub const fn may_hold(self) -> bool {
         !matches!(self, Self::Over | Self::At { left: Some(0), .. })
     }
 }

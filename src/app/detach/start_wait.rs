@@ -195,7 +195,10 @@ impl App {
     /// when a key here calls it off, whoever asked having been told yes.
     pub(super) fn leaves_already(&self) -> Option<String> {
         let waits = &self.runtime.handover_state.start_wait.asked;
-        let leaving = waits.as_ref().map(|a| a.leaving).or_else(|| self.began())?;
+        let reads = self.awaits_reads().then_some(Leaving::Detach);
+        let leaving = (waits.as_ref().map(|a| a.leaving))
+            .or(reads)
+            .or_else(|| self.began())?;
         Some(format!("its user's own {} is under way", leaving.key()))
     }
 
@@ -387,7 +390,8 @@ impl App {
     /// doesn't reach the program. A prompt, a pager, a menu and a chord begun
     /// keep theirs.
     pub(in crate::app) fn gives_up_start_wait(&mut self, key: &KeyEvent) -> bool {
-        let begun = self.a_wait_began_it() && !self.runtime.handover_state.held();
+        let begun =
+            self.a_wait_began_it() && !self.runtime.handover_state.held() || self.awaits_reads();
         let wait = self.start_wait();
         let asked = wait.asked.is_some() || begun;
         if !stops(key)
@@ -402,6 +406,7 @@ impl App {
             _ => return false,
         }
         let waited = (self.start_wait().asked.take().map(|asked| asked.leaving))
+            .or_else(|| self.ends_read_wait().map(|_| Leaving::Detach))
             .or_else(|| self.call_off().map(|(leaving, _)| leaving));
         let said = if let Some(leaving) = waited {
             format!("{}: stopped waiting; spyc stays", leaving.verb())
@@ -420,6 +425,9 @@ impl App {
     /// The prompt row's line while something waits for a start. How to stop
     /// comes first, where a long name can't push it off.
     pub(in crate::app) fn start_wait_notice(&self) -> Option<String> {
+        if let Some(reads) = self.read_wait_notice() {
+            return Some(reads);
+        }
         let wait = &self.runtime.handover_state.start_wait;
         if let Some(asked) = &wait.asked {
             let (verb, what) = (asked.leaving.verb(), asked.what.said());

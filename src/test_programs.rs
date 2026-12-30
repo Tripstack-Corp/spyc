@@ -276,6 +276,16 @@ pub fn waits_then_prints_and_copies_to(go: &Path, n: u64, out: &Path) -> String 
     ))
 }
 
+/// Notes its pid and directory in `starts` (a line each start), prints
+/// `reads-later`, reads nothing until `go` exists, and copies what it is sent
+/// to `out`, the terminal raw and silent.
+pub fn notes_its_start_and_reads_once_let(starts: &Path, go: &Path, out: &Path) -> String {
+    let (held, starts, out) = (held_until(go), starts.display(), out.display());
+    capped(&format!(
+        "stty raw -echo; echo $$ $(pwd -P) >> '{starts}' || exit 1; printf reads-later || exit 1; {held}; exec cat > '{out}'"
+    ))
+}
+
 /// Makes `out.raw` once raw, prints `asks` once `go` exists, copies its input to `out`.
 pub fn asks_once_let_and_copies_to(go: &Path, asks: &str, out: &Path) -> String {
     let (held, out) = (held_until(go), out.display());
@@ -854,7 +864,9 @@ fn waiting_for_go(dir: &Path) -> Vec<Program> {
     let go = dir.join("go");
     let copies = waits_then_prints_and_copies_to(&go, 1000, &dir.join("file"));
     let asks = asks_once_let_and_copies_to(&go, "asks", &dir.join("file"));
+    let reads = notes_its_start_and_reads_once_let(&dir.join("starts"), &go, &dir.join("file"));
     vec![
+        term("notes_its_start_and_reads_once_let", reads),
         term("marks_then_waits_for", marks_then_waits_for(&go)),
         term("runs_once_written", runs_once_written(&go)),
         term("waits_then_prints_and_copies_to", copies),

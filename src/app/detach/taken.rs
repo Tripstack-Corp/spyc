@@ -31,6 +31,7 @@ impl App {
             self.state.flash_error(said);
             return McpResponse::Error { message: why };
         }
+        self.asks_anew(false);
         self.state
             .note_event(&format!("{} takes this session", ask.by));
         let state = &mut self.runtime.handover_state;

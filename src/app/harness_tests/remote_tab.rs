@@ -37,6 +37,7 @@ mod no_record;
 mod pastes;
 mod pressed;
 mod prompts;
+mod read_wait;
 mod refused;
 mod reopened;
 mod stall;

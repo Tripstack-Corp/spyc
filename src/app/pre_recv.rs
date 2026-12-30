@@ -331,8 +331,9 @@ impl App {
 
         // A `^d`, `:upgrade` or another spyc's request that waited for a tab to
         // start goes on, after the questions above, which are answered first
-        // (`app/detach/start_wait.rs`).
-        if self.settle_start_wait(now_pre, ctx) {
+        // (`app/detach/start_wait.rs`), and so does a `^d` that waited for a
+        // program to read its input (`app/detach/read_wait.rs`).
+        if self.settle_start_wait(now_pre, ctx) | self.settle_read_wait(now_pre, ctx) {
             ctx.draw.mark(3);
         }
 

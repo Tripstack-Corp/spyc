@@ -116,7 +116,8 @@ impl App {
             return false;
         }
         self.runtime.handover_state.at_work.typed += 1;
-        if let Some((leaving, what)) = self.call_off() {
+        let unread = self.ends_read_wait().map(|what| (Leaving::Detach, what));
+        if let Some((leaving, what)) = self.call_off().or(unread) {
             self.stays_at_work(leaving, &what);
         }
         false
