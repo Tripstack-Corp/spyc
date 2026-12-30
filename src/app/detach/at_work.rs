@@ -43,6 +43,9 @@ pub(in crate::app) struct AtWork {
     runs: Option<JarRuns>,
     /// Why spyc stayed, said once what was typed has been taken.
     says: Option<String>,
+    /// The key that stopped a wait last, until another is pressed: held down,
+    /// it repeats.
+    stopped_by: Option<KeyCode>,
 }
 
 /// A session's own jar that runs, for a `^d` a wait began: the handover to it,
@@ -109,7 +112,13 @@ impl App {
         if key.is_some_and(|k| k.kind == KeyEventKind::Release) {
             return false;
         }
-        if key.is_some_and(|key| self.gives_up_start_wait(key)) {
+        let stopped_by = &mut self.runtime.handover_state.at_work.stopped_by;
+        if key.is_some_and(|k| k.kind == KeyEventKind::Repeat && *stopped_by == Some(k.code)) {
+            return true;
+        }
+        *stopped_by = None;
+        if let Some(key) = key.filter(|key| self.gives_up_start_wait(key)) {
+            self.runtime.handover_state.at_work.stopped_by = Some(key.code);
             return true;
         }
         if key.is_some_and(is_ctrl_d) && matches!(self.keys_go_to(), InputSink::Resolver) {
@@ -214,6 +223,7 @@ impl App {
                 return true;
             }
             if stops(key) || (slow && is_ctrl_d(key)) {
+                self.runtime.handover_state.at_work.stopped_by = Some(key.code);
                 self.stop_the_start();
                 return true;
             }
