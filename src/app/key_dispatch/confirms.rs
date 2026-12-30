@@ -181,6 +181,8 @@ impl App {
         // They are gone from the user's intent; the listing still shows the files
         // until the worker unlinks them and the refresh lands. What stays is picked again.
         self.state.will_remove(side, &paths);
+        let seen = std::mem::take(&mut self.state.folders.asked_to_remove);
+        self.state.folders.work.was_seen(seen);
         // Optimistically ghost the removed rows so they don't momentarily
         // vanish before the off-thread `git status` re-adds a tracked file as a
         // struck-through ghost (the post-`R` list "bounce"). Only with a git

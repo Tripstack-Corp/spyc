@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use super::moved::in_another_form;
 use super::{AppState, ProjectId, Side};
-use crate::fs::entry::FileId;
+use crate::fs::entry::{FileId, Seen};
 
 #[derive(Debug, Clone)]
 pub struct WorkedOn {
@@ -61,19 +61,35 @@ impl WorkedOn {
 /// The copies, moves and removals asked for and not yet begun, each by the files it
 /// reads or removes: those out of an archive read other copies than were picked.
 #[derive(Debug, Default)]
-pub struct Work(Vec<(Vec<PathBuf>, WorkedOn)>);
+pub struct Work {
+    begins: Vec<(Vec<PathBuf>, WorkedOn)>,
+    /// What the user was asked about at each path that the last move or removal takes.
+    seen: Seen,
+}
 
 impl Work {
     pub fn expect(&mut self, reads: &[&Path], on: WorkedOn) {
         let reads = reads.iter().map(|path| path.to_path_buf()).collect();
-        self.0.push((reads, on));
+        self.begins.push((reads, on));
     }
 
     /// What the one that reads `reads` works on.
     pub fn take(&mut self, reads: &[&Path]) -> Option<WorkedOn> {
         let is_it = |(of, _): &(Vec<PathBuf>, WorkedOn)| of == reads;
-        let n = self.0.iter().position(is_it)?;
-        Some(self.0.remove(n).1)
+        let n = self.begins.iter().position(is_it)?;
+        Some(self.begins.remove(n).1)
+    }
+
+    /// The next move or removal is of what was `seen`.
+    pub fn was_seen(&mut self, seen: Seen) {
+        self.seen = seen;
+    }
+
+    /// What was seen at `paths`, for the move or the removal that takes them.
+    pub fn take_seen<'a>(&mut self, paths: impl IntoIterator<Item = &'a Path>) -> Seen {
+        (paths.into_iter())
+            .filter_map(|path| self.seen.remove_entry(path))
+            .collect()
     }
 }
 

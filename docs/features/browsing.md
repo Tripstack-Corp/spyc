@@ -34,6 +34,8 @@ symlinks and files each have a colour. `hjkl` or the arrows move the cursor.
   removes the entry under the cursor and the two below it, picks or no picks. What you
   remove goes to the [graveyard](#graveyard--soft-delete-recovery). Another key after the
   first `d` cancels. If the files to remove change after the first `d`, nothing is removed.
+  Your `y` is for the files you saw. If another file or a folder has come to the path of one
+  since, spyc leaves it there and says so. A file that was only written to is removed.
 
 The cursor stays on its file when the list changes around it: an agent writes a file
 above it, one is deleted, or you `:sort`. If its own file goes, it stays on its row.
