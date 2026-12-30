@@ -9,6 +9,7 @@
 use std::fmt::Write as _;
 use std::path::Path;
 use std::sync::PoisonError;
+use std::time::{Duration, Instant};
 
 use super::landing::{Landing, spawn_worker};
 use super::message::Wake;
@@ -45,6 +46,11 @@ pub(super) struct WiringOutcome {
     /// What there is now, or why nothing was done.
     after: Result<Status, String>,
 }
+
+/// How long spyc, leaving, waits for the codex homes being wired before it
+/// says so, and in all: a few small files, each synced.
+const HOMES_SAID_AFTER: Duration = Duration::from_secs(1);
+const HOMES_WAIT: Duration = Duration::from_secs(10);
 
 /// Held while a codex home is wired, so that two tabs' workers don't write one
 /// home's files at once.
@@ -490,8 +496,7 @@ impl App {
     /// read its hooks already: its restart is asked for from the outcome, which
     /// lands once the files are there.
     pub(super) fn wire_codex_home(&self, home: &Path) {
-        let results =
-            (self.runtime.wiring.homes).sender(self.runtime.pane_wake_tx.clone(), Wake::Wiring);
+        let results = (self.runtime.wiring.homes).sender_awaited(self.loop_waker(Wake::Wiring));
         let home = home.to_path_buf();
         let work = move || codex_home_wired(&home);
         let work = crate::state::on_this_root(wiring::on_this_env(work));
@@ -503,6 +508,32 @@ impl App {
                 after: Err(why),
             })
         });
+    }
+
+    /// spyc leaves (`leaving`, as the event log names it): wait for the codex
+    /// homes being wired. A tab that `spyc -r` brings back has its home by its
+    /// save, so nothing would wire that home again. A disk that doesn't answer
+    /// in [`HOMES_WAIT`] is left to it, and the user told.
+    pub(super) fn finish_codex_homes(&mut self, leaving: &str) {
+        let start = Instant::now();
+        let mut said = false;
+        while self.runtime.wiring.homes.awaited() > 0 {
+            let until = if said { HOMES_WAIT } else { HOMES_SAID_AFTER };
+            let left = until.saturating_sub(start.elapsed());
+            if self.runtime.wiring.homes.wait(left) {
+                for outcome in self.runtime.wiring.homes.drain().into_iter().flatten() {
+                    self.apply_wiring_outcome(outcome);
+                }
+            } else if said {
+                let why = "codex's hooks weren't written in time: a new codex tab has them written";
+                crate::stderr_capture::say(format_args!("spyc: {why}"));
+                self.state.note_event(&format!("{leaving}: {why}"));
+                return;
+            } else {
+                said = true;
+                self.say_it_waits(leaving, "codex's hooks to be written");
+            }
+        }
     }
 }
 
