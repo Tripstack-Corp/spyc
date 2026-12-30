@@ -847,7 +847,8 @@ impl Reached<'_> {
                 gate: super::ReplayGate::open(),
                 far: host.map(str::to_string),
             };
-            super::connect(client, from, forward, size, place.repaint_hold)?
+            super::connect(client, from, forward, size, place.repaint_hold)
+                .map(Jarred::just_started_far)?
         } else {
             take::take(client, welcome, place, forward, size, None, host)?
         };

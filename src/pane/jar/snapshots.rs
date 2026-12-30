@@ -7,8 +7,12 @@
 //! long. Each is stored in both forms, at the jar offset of the last byte it
 //! reflects. The binary form carries the build and pin that made it, since
 //! only those can decode it.
+//!
+//! A jar on another host is sent its snapshots over the link, ahead of what
+//! the user types, so there one waits, too, until about as much was printed
+//! as it would replace ([`Copies::wants`], #2834).
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -17,6 +21,7 @@ use spyc_jar::proto::{Msg, SNAPSHOT_BINARY, SNAPSHOT_VT, Snapshot};
 use super::link::Link;
 use crate::pane::engine::{Engine, TerminalScreen};
 use crate::pane::{LOOK_AGAIN, PaneEngine};
+use crate::remote::far_jar;
 
 const QUIET: Duration = Duration::from_secs(1);
 const WHILE_FLOWING: Duration = Duration::from_secs(5);
@@ -25,6 +30,89 @@ const AT_ONCE: usize = 2;
 const BACKLOG: usize = 4 << 20;
 /// The scrollback a portable form is built with: a pane's own.
 const SCROLLBACK_ROWS: usize = 10_000;
+/// The most a program on another host prints after its last snapshot before
+/// the next is due, whatever that one held.
+const FAR_BEHIND: u64 = 2 << 20;
+
+/// The snapshot a jar holds.
+#[derive(Clone, Copy, Default)]
+struct Copied {
+    offset: u64,
+    /// The bytes of its forms, as they crossed; 0 for no snapshot.
+    bytes: u64,
+    /// The size the pane had, and has had since; `None` once it changed.
+    size: Option<(u16, u16)>,
+}
+
+/// What decides when a jar on another host is sent its next snapshot.
+#[derive(Default)]
+pub(super) struct Copies {
+    pub ring: Ring,
+    last: Mutex<Copied>,
+}
+
+/// How much the jar's log keeps, by the start this spyc sent for it or by its
+/// description; 0 until either is known.
+#[derive(Clone, Default)]
+pub(super) struct Ring(Arc<AtomicU64>);
+
+impl Ring {
+    /// The jar described itself.
+    pub(super) fn described(&self, fields: &[(String, String)]) {
+        let kept = fields
+            .iter()
+            .find(|(k, _)| k == "log")
+            .and_then(|(_, log)| log.split(' ').nth(2)?.parse().ok());
+        self.0.store(kept.unwrap_or(0), Ordering::Release);
+    }
+}
+
+impl Copies {
+    /// The tab was taken back from `chosen`, one of the jar's snapshots.
+    pub(super) fn taken_back(&self, chosen: Option<&Snapshot>, fetched: &[Snapshot]) {
+        if let Some(s) = chosen {
+            let bytes = fetched.iter().map(|s| s.blob.len() as u64).sum();
+            self.sent(s.offset, bytes, (s.rows, s.cols));
+        }
+    }
+
+    fn sent(&self, offset: u64, bytes: u64, size: (u16, u16)) {
+        *self.last.lock().unwrap_or_else(PoisonError::into_inner) = Copied {
+            offset,
+            bytes,
+            size: Some(size),
+        };
+    }
+
+    /// The pane changes size.
+    pub(super) fn resized(&self) {
+        (self.last.lock().unwrap_or_else(PoisonError::into_inner)).size = None;
+    }
+
+    /// Whether a snapshot at `offset`, a gap's bytes counted, is worth its
+    /// way over the link: the jar keeps what was printed since the last one,
+    /// which a take-back replays. One is, all the same, when the pane changed
+    /// size since, even to the same `size` again, as a replay parses
+    /// everything at one, and for a jar whose log is too short to hold
+    /// [`FAR_BEHIND`] more.
+    fn wants(&self, offset: u64, size: (u16, u16)) -> bool {
+        let last = *self.last.lock().unwrap_or_else(PoisonError::into_inner);
+        self.ring.0.load(Ordering::Acquire) < far_jar::RING
+            || last.size != Some(size)
+            || offset.saturating_sub(last.offset) >= last.bytes.min(FAR_BEHIND)
+    }
+}
+
+impl super::Jarred {
+    /// This spyc just started the jar on another host, whose log keeps what
+    /// that start asked for ([`far_jar::RING`]).
+    pub(super) fn just_started_far(self) -> Self {
+        if let Some(sink) = &self.snapshots {
+            (sink.0.copies.ring.0).store(far_jar::RING, Ordering::Release);
+        }
+        self
+    }
+}
 
 /// Where a jarred pane's snapshots go.
 #[derive(Clone)]
@@ -52,6 +140,8 @@ impl SnapshotSink {
             (SNAPSHOT_BINARY, Some(stamp(binary))),
             (SNAPSHOT_VT, portable),
         ];
+        let bytes = forms.iter().flat_map(|(_, b)| b).map(|b| b.len() as u64);
+        self.0.copies.sent(offset, bytes.sum(), (rows, cols));
         for (format, blob) in forms {
             if let Some(blob) = blob {
                 let _ = self.0.out.send(&Msg::StoreSnapshot(Snapshot {
@@ -118,6 +208,12 @@ impl SnapshotSink {
         self.0.replay_note.clone()
     }
 
+    /// How much the jar's log keeps, as far as this knows; 0 for not at all.
+    #[cfg(test)]
+    pub fn log_keeps(&self) -> u64 {
+        self.0.copies.ring.0.load(Ordering::Acquire)
+    }
+
     /// Whether the pane has parsed up to the jar's head at take-back.
     pub fn replay_ended(&self) -> bool {
         self.0.gate.has_ended()
@@ -127,6 +223,18 @@ impl SnapshotSink {
     /// the kitty keyboard flags off there.
     pub fn replay_ended_with_flags_off(&self) -> bool {
         self.0.gate.ended_with_flags_off()
+    }
+
+    /// Whether the first `parsed` bytes are due a snapshot, once their time
+    /// has come: always in a jar here.
+    pub(super) fn wants(&self, parsed: u64) -> bool {
+        let link = &self.0;
+        link.far.is_none() || {
+            let mut offsets = link.offsets.lock().unwrap_or_else(PoisonError::into_inner);
+            let offset = offsets.at(parsed);
+            drop(offsets);
+            link.copies.wants(offset, link.rows_cols())
+        }
     }
 
     /// Whether the jar is behind on what was sent: a snapshot waits.
@@ -206,13 +314,14 @@ impl Snapshotter {
 
     /// When this has something to do that no byte brings, looked at after a
     /// [`Self::tick`]: the replay's end unnoted, or a snapshot. `None` while
-    /// all that was parsed is stored, or the program holds an update open.
+    /// all that was parsed is stored, or too little to send a far jar, or the
+    /// program holds an update open.
     pub fn next_due(&self, settled: bool) -> Option<Instant> {
         let again = Instant::now() + LOOK_AGAIN;
         if !self.replay_noted {
             return Some(again);
         }
-        if self.parsed == self.taken || !settled {
+        if self.parsed == self.taken || !settled || !self.sink.wants(self.parsed) {
             return None;
         }
         let quiet = self.last_bytes.max(self.last_taken) + QUIET;
@@ -227,6 +336,9 @@ impl Snapshotter {
         let since = self.last_taken.elapsed();
         let due = (self.last_bytes.elapsed() >= QUIET && since >= QUIET) || since >= WHILE_FLOWING;
         if self.parsed == self.taken || !settled || !due || self.sink.backlogged() {
+            return;
+        }
+        if !self.sink.wants(self.parsed) {
             return;
         }
         let Some(_turn) = Turn::take() else {
@@ -337,6 +449,10 @@ pub(super) fn unstamp(stamped: &[u8]) -> Option<&[u8]> {
     let (build, blob) = rest.split_at_checked(usize::from(u16::from_be_bytes(*len)))?;
     (build == self::build().as_bytes()).then_some(blob)
 }
+
+#[cfg(test)]
+#[path = "far_copies_tests.rs"]
+mod far_copies_tests;
 
 #[cfg(test)]
 mod tests {

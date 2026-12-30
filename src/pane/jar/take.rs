@@ -842,6 +842,9 @@ pub(super) fn take(
         far: far.map(str::to_owned),
     };
     let jarred = connect(client, resume, socket, (rows, cols), place.repaint_hold)?;
+    if let Some(sink) = &jarred.snapshots {
+        sink.0.copies.taken_back(snapshot.as_ref(), &fetched);
+    }
     if (had_rows, had_cols) != (rows, cols) {
         jarred.master.resize(PtySize {
             rows,
@@ -855,6 +858,7 @@ pub(super) fn take(
     let (kitty_owner, suspended, kitty_wake) = ask_jar(
         socket,
         (child_pid != 0 && far.is_none()).then_some(child_pid),
+        (jarred.snapshots.as_ref()).map(|s| s.0.copies.ring.clone()),
     );
     Ok(Jarred {
         adoption: Some(Adoption {
@@ -869,15 +873,17 @@ pub(super) fn take(
 }
 
 /// Ask the jar at `socket` which process group turned the kitty keyboard
-/// flags on, and whether its program, `program` when it runs here, is stopped,
-/// on a thread of its own: a jar busy for seconds (parked in an upgrade) holds
-/// nothing up, and its answer lands in the pane when it comes,
-/// the pane woken for it once it has one (the [`super::KittyWake`]). A jar
-/// that doesn't describe itself within its own bound, or a thread that can't
-/// start, leaves the answer closed with nothing sent: no answer.
+/// flags on, whether its program, `program` when it runs here, is stopped, and
+/// how much its log keeps, for `ring`, on a thread of its own: a jar busy for
+/// seconds (parked in an upgrade) holds nothing up, and its answer lands in the
+/// pane when it comes, the pane woken for it once it has one (the
+/// [`super::KittyWake`]). A jar that doesn't describe itself within its own
+/// bound, or a thread that can't start, leaves the answer closed with nothing
+/// sent: no answer.
 fn ask_jar(
     socket: &Path,
     program: Option<u32>,
+    ring: Option<snapshots::Ring>,
 ) -> (
     super::KittyOwnerAnswer,
     super::SuspendedAnswer,
@@ -891,6 +897,9 @@ fn ask_jar(
         .name("jar-kitty-owner".into())
         .spawn(move || {
             if let Ok(fields) = super::place::describe(&socket) {
+                if let Some(ring) = ring {
+                    ring.described(&fields);
+                }
                 let _ = tx.send(super::kitty_owner::kitty_owner_of(&fields));
                 let _ = stopped_tx.send(super::kitty_owner::stopped(&fields, program));
             }

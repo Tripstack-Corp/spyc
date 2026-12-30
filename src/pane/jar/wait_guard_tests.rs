@@ -127,6 +127,11 @@ mod checks {
             "a take-back's ask who owns its jar: running out is no answer, and the jar is asked again",
         ),
         (
+            "src/pane/jar/link/acks.rs",
+            "EVERY",
+            "the least time between two answers to small pieces of output, not a wait",
+        ),
+        (
             "src/pane/jar/link/silence.rs",
             "ASK_AFTER",
             "how long a jar is silent before its reader pings it, not a wait",
