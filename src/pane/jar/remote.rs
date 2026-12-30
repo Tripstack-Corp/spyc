@@ -26,7 +26,7 @@ use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use spyc_jar::client::{Client, Refusal};
 use spyc_jar::proto::{Msg, reason};
@@ -935,7 +935,7 @@ impl Reached<'_> {
             return Ok(Next::Ask);
         }
         let mut host = PtyHost::around_jar(*jarred, self.start.size)?;
-        host.end_unless_restarted(END_GRACE);
+        host.end_unless_restarted(end::END_GRACE);
         host.close_jar_and_wait(Instant::now() + WRITE_STALL);
         Ok(Next::Ask)
     }
@@ -970,9 +970,6 @@ impl Reached<'_> {
 fn shown(said: &str) -> String {
     spyc_jar::clean::shown(said, spyc_jar::client::SHOWN_AT_MOST)
 }
-
-/// How long a program asked to end there has before it is killed.
-const END_GRACE: Duration = Duration::from_millis(250);
 
 /// The far user's own shell, as a login one.
 const LOGIN_SHELL: &str = "exec \"${SHELL:-/bin/sh}\" -l";

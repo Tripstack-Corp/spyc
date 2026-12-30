@@ -7,7 +7,7 @@ use std::io::{self, Write as _};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use rustix::fs::{AtFlags, Mode, OFlags};
+use rustix::fs::OFlags;
 
 /// What is written: more than the few small files a start keeps.
 const SIZE: usize = 16 << 10;
@@ -22,13 +22,7 @@ pub fn takes_a_file(dir: &Path) -> io::Result<()> {
         std::process::id(),
         NEXT.fetch_add(1, Ordering::Relaxed)
     ));
-    let (dir, name) = super::split(&at, true)?;
-    let fd = rustix::fs::openat(
-        &dir,
-        name,
-        OFlags::CREATE | OFlags::EXCL | OFlags::WRONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-        Mode::RUSR | Mode::WUSR,
-    )?;
-    rustix::fs::unlinkat(&dir, name, AtFlags::empty())?;
-    std::fs::File::from(fd).write_all(&[0; SIZE])
+    let mut file = super::open_file(&at, OFlags::EXCL)?;
+    super::remove(&at)?;
+    file.write_all(&[0; SIZE])
 }
