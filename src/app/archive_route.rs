@@ -1593,4 +1593,34 @@ mod tests {
             None
         );
     }
+
+    /// `p` in an archive has no folder on the disk to restore to. `P` goes to the disk
+    /// from there too.
+    #[test]
+    fn a_restore_into_an_archive_is_refused_and_one_out_of_it_isnt() {
+        use crate::app::graveyard_ops::{GraveyardOp, RestoredBy};
+        let mounts = mounts_with(&["a.txt"]);
+        let to = |dest: &str, by| {
+            let entry = Box::new(crate::state::graveyard::Entry {
+                id: "id".into(),
+                orig_path: PathBuf::from("/real/x.txt"),
+                filename: "x.txt".into(),
+                kind: crate::state::graveyard::EntryKind::File,
+                file_count: 1,
+                uncompressed_size: 1,
+                compressed_size: 1,
+                timestamp: 1,
+            });
+            let dest = PathBuf::from(dest);
+            let effect = Effect::Graveyard(GraveyardOp::Restore { entry, dest, by });
+            route_archive_effect(effect, &mounts, &nothing_staged, &no_names, &no_dirs)
+        };
+        let into = to("/src/pkg.zip", RestoredBy::ToCwd);
+        assert!(
+            matches!(&into, ArchiveSink::Refuse(why) if why.contains("outside the archive")),
+            "{into:?}"
+        );
+        let out = to("/real", RestoredBy::ToOriginal);
+        assert!(matches!(out, ArchiveSink::PassThrough(_)), "{out:?}");
+    }
 }
