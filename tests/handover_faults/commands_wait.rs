@@ -7,12 +7,12 @@ use super::super::saved_since::tabs_saved_by;
 use super::super::two_restores::start_held;
 use super::*;
 
-/// A program that notes its pid in `root/NAME`, or in `root/NAME.beside` where the
-/// one before it still runs, then does `then`.
+/// A script that notes its pid in `root/NAME.ran`, and in `root/NAME.beside` where
+/// the one before it still runs, then does `then`.
 fn noting(world: &World, name: &str, then: &str) -> String {
     let at = world.root.join(name).display().to_string();
     format!(
-        "#!/bin/sh\nlast=$(tail -n 1 {at}.ran 2>/dev/null)\n\
+        "last=$(tail -n 1 {at}.ran 2>/dev/null)\n\
          [ -n \"$last\" ] && kill -0 $last 2>/dev/null && echo $$ >> {at}.beside\n\
          echo $$ >> {at}.ran\necho $$ $(pwd -P) >> {}\n{then}\n",
         world.starts_file().display()
@@ -46,6 +46,16 @@ fn end_every(world: &World, names: &[&str]) {
     }
 }
 
+fn end_every_jar(world: &World) {
+    let pids = world.jars();
+    (pids.iter().filter_map(|jar| pid_of(jar, "pid"))).for_each(kill_now);
+}
+
+/// What `s` shows now.
+fn drawn(s: &Spyc) -> String {
+    screen::shown(&s.text(), (30, 120))
+}
+
 /// The user has said no to every agent's wiring, so nothing asks.
 fn wires_nothing(world: &World) {
     let state = world.state().join("spyc");
@@ -58,10 +68,7 @@ fn wires_nothing(world: &World) {
 fn home_with(world: &World, tabs: &[String]) -> PathBuf {
     let home = world.root.join("hs");
     std::fs::create_dir(&home).unwrap();
-    let tabs: String = tabs
-        .iter()
-        .map(|t| format!("[[pane.tab]]\n{t}\n"))
-        .collect();
+    let tabs = format!("[[pane.tab]]\n{}", tabs.join("\n[[pane.tab]]\n"));
     std::fs::write(home.join(".spycrc.toml"), tabs).unwrap();
     home
 }
@@ -71,11 +78,17 @@ fn stand_in(world: &World, noted: &str, name: &str) -> String {
     let dir = world.root.join(format!("bin-{noted}"));
     std::fs::create_dir(&dir).unwrap();
     let program = dir.join(name);
-    write_program(&program, noting(world, noted, "exec cat")).unwrap();
+    write_program(
+        &program,
+        format!("#!/bin/sh\n{}", noting(world, noted, "exec cat")),
+    )
+    .unwrap();
     program.display().to_string()
 }
 
 fn all_saved(world: &World, a: &Spyc, n: usize) {
+    let sessions = world.state().join("spyc/sessions");
+    eventually("a session is saved", || sessions.is_dir(), || a.tail());
     eventually(
         "a save names every program",
         || {
@@ -108,7 +121,7 @@ fn after_the_machine_went_down_only_the_command_waits() {
         command(&stand_in(&world, "shell", "bash")),
         command(&stand_in(&world, "agent", "claude")),
         format!("{}agent = \"claude\"\n", command(&hinted)),
-        command(&format!("cd / && {behind}")),
+        command(&format!("sh -c 'cd / && {behind}'")),
     ];
     let home = home_with(&world, &tabs);
     let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
@@ -116,12 +129,9 @@ fn after_the_machine_went_down_only_the_command_waits() {
     a.wait_drawn("alpha-files.txt");
     all_saved(&world, &a, KINDS.len());
     let name = session_name(&world);
-    let jars: Vec<i32> = (world.jars().iter())
-        .filter_map(|s| pid_of(s, "pid"))
-        .collect();
-    assert_eq!(jars.len(), KINDS.len(), "premise: each in a jar");
+    assert_eq!(world.jars().len(), KINDS.len(), "premise: each in a jar");
     crash(&mut a);
-    jars.into_iter().for_each(kill_now);
+    end_every_jar(&world);
     end_every(&world, &KINDS);
     for socket in std::fs::read_dir(world.runtime().join("spyc/jars"))
         .unwrap()
@@ -150,9 +160,10 @@ fn after_the_machine_went_down_only_the_command_waits() {
     none_beside(&world, &KINDS, "after the restore");
 
     // What its user reads: the tab in front.
-    let screen = squeezed(&r.text());
-    for says in ["[exit unknown]", "^a R runs it again", ":start-held"] {
-        assert!(screen.contains(&squeezed(says)), "{says:?}: {}", r.tail());
+    println!("{}", drawn(&r));
+    let screen = squeezed(&drawn(&r));
+    for says in ["it wasn't run again", "^a R runs it again", ":start-held"] {
+        assert!(screen.contains(&squeezed(says)), "{says:?}: {}", drawn(&r));
     }
     start_held(&world, &r, 1);
     eventually("the command runs", || count("dev") == 2, || r.tail());
@@ -162,17 +173,31 @@ fn after_the_machine_went_down_only_the_command_waits() {
     end_every(&world, &KINDS);
 }
 
-/// A program that takes a while to end once told to.
-const SLOW_TO_END: &str = "trap 'sleep 0.2; exit 0' TERM HUP\nwhile :; do sleep 0.02; done";
+/// A program that takes a while to end once told to, by itself.
+const SLOW_TO_END: &str = "trap 'kill $!; sleep 0.2; exit 0' TERM HUP\nsleep 600 &\nwait";
+/// One that only a kill ends, as an interactive shell does.
+const IGNORES_ITS_END: &str = "trap '' TERM\nexec cat";
 const TWO: [&str; 2] = ["dev", "shell"];
 
-/// spyc with a dev server and a shell, both slow to end, saved as they run.
+/// spyc with a dev server and a shell, both a while to end, saved as they run. The
+/// dev server's tab is the first, in front.
 fn slow_pair(world: &World) -> Spyc {
+    slow(world, [SERVE, BASH])
+}
+
+const SERVE: (&str, &str, &str) = ("dev", "serve", SLOW_TO_END);
+const BASH: (&str, &str, &str) = ("shell", "bash", IGNORES_ITS_END);
+
+fn slow(world: &World, pair: [(&str, &str, &str); 2]) -> Spyc {
     wires_nothing(world);
     let mut tabs = Vec::new();
-    for (noted, name) in [("dev", "serve"), ("shell", "bash")] {
+    for (noted, name, then) in pair {
         let program = world.root.join(name);
-        write_program(&program, noting(world, noted, SLOW_TO_END)).unwrap();
+        write_program(
+            &program,
+            format!("#!/bin/sh\n{}", noting(world, noted, then)),
+        )
+        .unwrap();
         tabs.push(format!("command = \"{}\"\n", program.display()));
     }
     let home = home_with(world, &tabs);
@@ -237,7 +262,7 @@ fn comes_back_right(world: &World, name: &str, when: &str) {
     end_every(world, &TWO);
 }
 
-/// spyc is killed so many ms into a quit, while its programs are still ending.
+/// spyc is killed so many ms after the `y` of a quit, its programs still ending.
 #[test]
 fn a_quit_killed_at_any_moment_starts_nothing_twice() {
     let _turn = Turn::take();
@@ -246,6 +271,9 @@ fn a_quit_killed_at_any_moment_starts_nothing_twice() {
         let mut a = slow_pair(&world);
         let name = session_name(&world);
         a.type_keys(b"\x01k:q\r");
+        let asks = || squeezed(&a.text()).contains("quitanyway?[y/N]");
+        eventually("spyc asks to quit", asks, || a.tail());
+        a.type_keys(b"y");
         std::thread::sleep(Duration::from_millis(ms));
         kill_wherever_it_is(&mut a);
         // What the quit told ends by itself; what it hadn't runs on.
@@ -271,6 +299,47 @@ fn a_restart_killed_at_any_moment_starts_nothing_twice() {
     }
 }
 
+/// spyc is killed so many ms after the `y` of a `^a R` on the shell's tab, and
+/// every jar and program by a signal after it, the new ones too. A save made as the
+/// restart was on its way names the old program or the new: neither runs, so the
+/// shell starts, once. Or it names a jar that went before it said what it ran:
+/// nothing can tell, so the tab starts nothing and says so.
+#[test]
+fn a_shells_restart_killed_with_its_new_jar_starts_it_once_or_says_why_not() {
+    let _turn = Turn::take();
+    let mut started = 0;
+    for ms in [0, 20, 60, 120, 200, 300, 450, 700, 1500, 2500] {
+        let world = World::new();
+        let mut a = slow(&world, [BASH, SERVE]);
+        let name = session_name(&world);
+        restart(&a);
+        std::thread::sleep(Duration::from_millis(ms));
+        kill_wherever_it_is(&mut a);
+        end_every_jar(&world);
+        std::thread::sleep(Duration::from_millis(400));
+        end_every_jar(&world);
+        end_every(&world, &TWO);
+        let before = runs(&world, "shell").len();
+        let (r, _, number) = spyc_r_row_in(&world, &name, "hr");
+        r.type_keys(&[number]);
+        let refused = squeezed("nothing was started; this tab's save names no program");
+        eventually(
+            &format!("{ms} ms into the shell's ^a R: it runs, or says why not"),
+            || running_of(&world, "shell") == 1 || squeezed(&drawn(&r)).contains(&refused),
+            || format!("{:?}\n{}", tabs_saved_by(&world, &r), drawn(&r)),
+        );
+        std::thread::sleep(Duration::from_secs(1));
+        let (on, all) = (running_of(&world, "shell"), runs(&world, "shell").len());
+        println!("{ms} ms into the shell's ^a R: {before} -> {all} runs, {on} on");
+        assert_eq!(all, before + on, "{ms} ms: {}", drawn(&r));
+        assert_eq!(runs(&world, "dev").len(), 1, "{ms} ms: the command waits");
+        none_beside(&world, &TWO, "after the shell's ^a R");
+        started += on;
+        end_every(&world, &TWO);
+    }
+    assert!(started >= 5, "the shell came back {started} times of 10");
+}
+
 /// The spyc that restores is killed so many ms after the pick, both programs and
 /// their jars having gone with the first. The next one starts nothing twice.
 #[test]
@@ -279,11 +348,8 @@ fn a_restore_killed_at_any_moment_starts_nothing_twice() {
     for ms in [0, 20, 60, 120, 200, 400, 900, 2500] {
         let world = World::new();
         let mut a = slow_pair(&world);
-        let jars: Vec<i32> = (world.jars().iter())
-            .filter_map(|s| pid_of(s, "pid"))
-            .collect();
         crash(&mut a);
-        jars.into_iter().for_each(kill_now);
+        end_every_jar(&world);
         end_every(&world, &TWO);
         let name = session_name(&world);
         let (mut r, _, number) = detach_window::spyc_r_row_in(&world, &name, "hq");
@@ -299,4 +365,159 @@ fn a_restore_killed_at_any_moment_starts_nothing_twice() {
             "{ms} ms: only :start-held ran it again"
         );
     }
+}
+
+/// A shell and an agent, each killed while something that it started runs on in
+/// its group. `spyc -r` starts neither beside that and says why, its jar gone too
+/// or not; `^a R`, once it has ended, starts the tab.
+fn what_it_left_holds_the_tab(name: &str, jar_too: bool) {
+    let _turn = Turn::take();
+    let world = World::new();
+    wires_nothing(&world);
+    let program = world.root.join(name);
+    let at = world.root.join("left.ran");
+    let left = format!(
+        "trap '' HUP TERM; echo $$ >> {}; exec sleep 600",
+        at.display()
+    );
+    let text = noting(
+        &world,
+        "it",
+        &format!("sh -c \"{}\" &\nexec cat", left.replace('$', "\\$")),
+    );
+    write_program(&program, format!("#!/bin/sh\n{text}")).unwrap();
+    let home = home_with(&world, &[format!("command = \"{}\"\n", program.display())]);
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    let mut a = Spyc::start(&world, spyc, (&home, &world.project("alpha")), &[], None);
+    a.wait_drawn("alpha-files.txt");
+    all_saved(&world, &a, 1);
+    eventually(
+        "what it leaves runs",
+        || running_of(&world, "left") == 1,
+        || a.tail(),
+    );
+    let session = session_name(&world);
+    let jar = pid_of(&world.jars()[0], "pid").expect("premise: its jar answers");
+    crash(&mut a);
+    if jar_too {
+        kill_now(jar);
+    }
+    kill_now(runs(&world, "it")[0]);
+    let r = restored_as(&world, &session);
+    std::thread::sleep(Duration::from_secs(5));
+    println!("{name}, jar gone {jar_too}:\n{}", drawn(&r));
+    assert_eq!(running_of(&world, "left"), 1, "premise: it runs on");
+    assert_eq!(
+        runs(&world, "it").len(),
+        1,
+        "started beside it: {}",
+        r.tail()
+    );
+    let said = squeezed(&drawn(&r)).to_lowercase();
+    for says in ["nothingwasstarted", "somethingrunsunderthistab"] {
+        assert!(said.contains(says), "{says:?} unsaid: {}", drawn(&r));
+    }
+    end_every(&world, &["left"]);
+    start_ended(&r);
+    eventually(
+        "^a R starts it",
+        || runs(&world, "it").len() == 2,
+        || r.tail(),
+    );
+    none_beside(&world, &["it"], name);
+    end_every(&world, &["it", "left"]);
+}
+
+#[test]
+fn a_shell_isnt_started_beside_what_it_left() {
+    what_it_left_holds_the_tab("bash", true);
+    what_it_left_holds_the_tab("bash", false);
+}
+
+#[test]
+fn an_agent_isnt_started_beside_what_it_left() {
+    what_it_left_holds_the_tab("claude", true);
+    what_it_left_holds_the_tab("claude", false);
+}
+
+/// Two `spyc -r` pick a session at the same time, its shell and its command
+/// killed: one shell starts, and no command.
+#[test]
+fn two_restores_at_once_start_one_shell_and_no_command() {
+    let _turn = Turn::take();
+    for ms in [0, 5, 20, 60, 150, 400] {
+        for jars_too in [true, false] {
+            let world = World::new();
+            let mut a = slow_pair(&world);
+            let name = session_name(&world);
+            crash(&mut a);
+            if jars_too {
+                end_every_jar(&world);
+            }
+            end_every(&world, &TWO);
+            let (x, _, first) = spyc_r_row_in(&world, &name, "hx");
+            let (y, _, second) = spyc_r_row_in(&world, &name, "hy");
+            x.type_keys(&[first]);
+            std::thread::sleep(Duration::from_millis(ms));
+            y.type_keys(&[second]);
+            let when = format!("{ms} ms apart, jars gone {jars_too}");
+            let tails = || format!("{when}: {}\n---\n{}", x.tail(), y.tail());
+            eventually("a shell runs", || runs(&world, "shell").len() > 1, tails);
+            std::thread::sleep(Duration::from_secs(2));
+            assert_eq!(runs(&world, "shell").len(), 2, "{}", tails());
+            assert_eq!(runs(&world, "dev").len(), 1, "{}", tails());
+            none_beside(&world, &TWO, &when);
+            end_every(&world, &TWO);
+        }
+    }
+}
+
+/// Of two tabs left ended, the one that `^a R` started isn't started again by
+/// `:start-held`, nor is either by the next one.
+#[test]
+fn start_held_leaves_what_was_started_by_hand() {
+    let _turn = Turn::take();
+    let world = World::new();
+    wires_nothing(&world);
+    let mut tabs = Vec::new();
+    for noted in ["dev", "web"] {
+        tabs.push(format!(
+            "command = \"{}\"\n",
+            stand_in(&world, noted, "serve")
+        ));
+    }
+    let home = home_with(&world, &tabs);
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    let mut a = Spyc::start(&world, spyc, (&home, &world.project("alpha")), &[], None);
+    a.wait_drawn("alpha-files.txt");
+    all_saved(&world, &a, 2);
+    let name = session_name(&world);
+    crash(&mut a);
+    end_every_jar(&world);
+    end_every(&world, &["dev", "web"]);
+    let r = restored_as(&world, &name);
+    left_ended_of(&world, &r, 2);
+    start_ended(&r);
+    let all = || runs(&world, "dev").len() + runs(&world, "web").len();
+    eventually("^a R starts one", || all() == 3, || r.tail());
+    start_held(&world, &r, 1);
+    eventually("the other starts", || all() == 4, || r.tail());
+    r.type_keys(b":start-held\r");
+    std::thread::sleep(Duration::from_secs(2));
+    r.type_keys(b"y");
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!(all(), 4, "{}", r.tail());
+    none_beside(&world, &["dev", "web"], "after both");
+    end_every(&world, &["dev", "web"]);
+}
+
+fn left_ended_of(world: &World, r: &Spyc, n: usize) {
+    eventually(
+        "the tabs come back ended",
+        || {
+            let tabs = tabs_saved_by(world, r);
+            tabs.len() == n && tabs.iter().all(|t| t["program_state"] == "ended")
+        },
+        || r.tail(),
+    );
 }
