@@ -118,11 +118,19 @@ impl App {
         }
     }
 
+    /// Whether the split that is to open has the keys already (`^a l`).
+    pub(in crate::app) fn coming_split_has_the_keys(&self) -> bool {
+        let beside = self.view.project().beside.as_ref();
+        beside.is_some_and(|beside| {
+            matches!(beside.place, Place::Split { opens: Some(split), .. }
+                if split.focus == Side::Right)
+        }) && !self.split_is_taken()
+    }
+
     /// Hold what is typed at a split that has the keys (`^a l`) but not its file
     /// yet. Whether it does.
     pub(in crate::app) fn held_for_split(&mut self, event: &Event) -> bool {
-        let has_the_keys = |split: &mut VSplit| split.focus == Side::Right;
-        if !self.coming_split().is_some_and(has_the_keys) {
+        if !self.coming_split_has_the_keys() {
             return false;
         }
         if let Some(beside) = self.view.project_mut().beside.as_mut() {

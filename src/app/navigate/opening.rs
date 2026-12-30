@@ -265,9 +265,12 @@ impl App {
         Ok(true)
     }
 
-    /// Whether the user is still at `side`, where a folder has landed.
+    /// Whether the user is still at `side`, where a folder has landed. One who
+    /// went on to a split that is still to open has left the list.
     pub(super) fn is_at(&self, side: Side) -> bool {
-        !self.state.in_background && self.state.focused_side() == side
+        !self.state.in_background
+            && self.state.focused_side() == side
+            && !(side == Side::Left && self.coming_split_has_the_keys())
     }
 
     pub(super) fn folder_failed(&mut self, side: Side, opening: Opening, why: &str) -> Vec<Effect> {
@@ -691,7 +694,7 @@ impl App {
     pub(in crate::app) fn held_for_folder(&mut self, event: &Event) -> bool {
         let col = self.state.cur();
         let ahead = self.state.folders.typed_ahead.is_some();
-        if col.opening.is_none() && !ahead {
+        if self.coming_split_has_the_keys() || (col.opening.is_none() && !ahead) {
             return self.is_the_splits(event);
         }
         let agents = col.opening.as_ref().is_some_and(|o| o.want.agents);
