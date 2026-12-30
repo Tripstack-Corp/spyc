@@ -50,9 +50,8 @@ pub(super) struct Needs {
 
 impl Needs {
     pub(super) fn of(held: &Held) -> Self {
-        let lines = |text: &str| text.contains(['\n', '\r']);
         Self {
-            marks: matches!(held, Held::Paste(text, _) | Held::Lines(text, _) if lines(text)),
+            marks: matches!(held, Held::Paste(text, _) | Held::Lines(text, _) if text.ends_a_line()),
             kitty: matches!(held, Held::Key(key) if only_kitty_tells(*key)),
             near: matches!(held, Held::Key(key) if near_its_plain_form(*key)),
             raw: false,

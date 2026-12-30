@@ -1166,9 +1166,9 @@ fn a_long_line_on_another_host_waits_for_the_shell_it_was_pasted_at() {
     let mut tab = Tab::far("bash");
     tab.prints(&format!("{ON}bash$ "));
     let long = "x".repeat(5000);
-    let for_the_shell = Held::Paste(long.clone(), tab.pane.pasted_at());
+    let for_the_shell = Held::Paste(long.clone().into(), tab.pane.pasted_at());
     tab.runs(JOB, "reading");
-    let for_the_job = Held::Paste(long, tab.pane.pasted_at());
+    let for_the_job = Held::Paste(long.into(), tab.pane.pasted_at());
     for (front, waits) in [(JOB, true), (SHELL, false)] {
         tab.fronts(front);
         tab.pane.look_at_the_line(Some(&for_the_shell));

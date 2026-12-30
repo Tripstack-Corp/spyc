@@ -30,7 +30,7 @@
 
 use super::early::{Early, Landed, Needs, try_again_in};
 use super::held_paste::{Job, Knew};
-use super::held_queue::HeldQueue;
+use super::held_queue::{HeldQueue, Text};
 use super::{Pane, input, preview_bytes};
 use std::time::Instant;
 
@@ -45,10 +45,10 @@ pub(super) enum Held {
     Bytes(Vec<u8>),
     /// A paste's text, marked by the program's mode as it goes, and who it was
     /// pasted at, if known.
-    Paste(String, Option<Job>),
+    Paste(Text, Option<Job>),
     /// The same of a text that would run by itself: it goes once the marks are
     /// on.
-    Lines(String, Option<Job>),
+    Lines(Text, Option<Job>),
     /// A confirmed file-pipe's payload.
     Pipe(Vec<u8>),
 }
@@ -71,7 +71,7 @@ pub struct HeldInput {
 
 impl Held {
     /// How much was typed, a key as one byte.
-    const fn len(&self) -> usize {
+    pub(super) fn len(&self) -> usize {
         match self {
             Self::Key(_) => 1,
             Self::Bytes(bytes) | Self::Pipe(bytes) => bytes.len(),
@@ -82,8 +82,8 @@ impl Held {
 
 impl HeldInput {
     /// How much was typed, a key as one byte.
-    pub(crate) fn bytes(&self) -> usize {
-        self.held.iter().map(Held::len).sum()
+    pub(crate) const fn bytes(&self) -> usize {
+        self.held.bytes()
     }
 }
 
@@ -194,9 +194,9 @@ impl Pane {
         let replayed = self.host.replay_ended();
         let at = self.pasted_at();
         if replayed && self.would_run(text) {
-            return self.hold(Held::Lines(text.to_owned(), at));
+            return self.hold(Held::Lines(text.into(), at));
         }
-        let held = Held::Paste(text.to_owned(), at);
+        let held = Held::Paste(text.into(), at);
         if self.holding(&held) || !replayed {
             return self.hold(held);
         }
@@ -404,7 +404,7 @@ impl Pane {
     }
 
     /// How much this pane holds.
-    pub(crate) fn held_bytes(&self) -> usize {
+    pub(crate) const fn held_bytes(&self) -> usize {
         self.held_input.bytes()
     }
 
@@ -576,6 +576,7 @@ impl Pane {
                     if self.early.is_some() {
                         self.pastes.sent_lines_ahead(prompts_for(&next), earlier);
                     }
+                    self.look_at_the_next_line();
                 }
             }
         }
