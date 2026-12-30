@@ -176,3 +176,44 @@ fn a_session_attached_from_a_terminal_with_no_size_is_drawn_and_works() {
     term.type_keys(b"\x01k");
     term.quit_spyc();
 }
+
+/// #2638: the size of a terminal that attaches is told to a tab out of view
+/// too. The pane is hidden, so no frame lays its tab out, and the window's
+/// change comes while the input reader is parked, which hears none: only the
+/// look at the size after the attach tells it.
+#[test]
+fn a_hidden_tab_is_told_the_size_of_the_terminal_that_attaches() {
+    use typed_early::{LOOKS, PARKS, hold_the_reader, session_that_stops};
+    let dirs = Dirs::new();
+    for n in 10..34 {
+        std::fs::write(dirs.project.join(format!("{n}-{}", "x".repeat(60))), "").unwrap();
+    }
+    let (jar, pause) = session_that_stops(&dirs);
+    keep_token(&dirs, NAME);
+    let mut first = Attached::start(&dirs, &["attach", NAME]);
+    first.wait_drawn(NAME);
+    let (_tab, log) = noting_tab(&dirs, &first);
+    // F10, which hides the pane from the list and from the pane alike.
+    first.type_keys(b"\x1b[21~");
+    first.wait_for("the last file, where the pane was", "33-xxx");
+    first.type_keys(&[0x1c]);
+    assert!(first.exit().success());
+    let looks = hold_the_reader(&jar, &pause);
+    own_jar::fifo(&pause, PARKS);
+    let size = (44, 130);
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    let mut second = Attached::start_sized(&dirs, spyc, &["attach", NAME], &[], KITTY, size);
+    let parks = held_at(pause.join(PARKS));
+    eventually("the jar to have the terminal's size", || {
+        jar.described("size").as_deref() == Some("44x130")
+    });
+    drop(looks);
+    drop(parks);
+    patience::until_seen(
+        "the hidden tab to be told the terminal's size",
+        Duration::from_millis(50),
+        || last_told(&log).is_some_and(|(_, cols)| (120..=130).contains(&cols)),
+        || format!("it was last told {:?}", last_told(&log)),
+    );
+    second.quit_spyc();
+}

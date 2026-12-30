@@ -26,6 +26,8 @@ mod patience;
 mod running;
 #[path = "../src/test_jars.rs"]
 mod test_jars;
+#[path = "../src/test_programs.rs"]
+mod test_programs;
 
 #[path = "../src/fork_lock.rs"]
 mod fork_lock;
@@ -47,6 +49,8 @@ struct Shell {
     child: Box<dyn portable_pty::Child + Send + Sync>,
     seen: Arc<Mutex<Vec<u8>>>,
     keys: Arc<Mutex<Box<dyn Write + Send>>>,
+    /// Its PTY's controlling end, to resize its terminal.
+    master: Arc<Mutex<Box<dyn portable_pty::MasterPty + Send>>>,
 }
 
 impl Shell {
@@ -82,10 +86,12 @@ impl Shell {
             Arc::new(Mutex::new(pair.master.take_writer().unwrap()));
         let seen = Arc::new(Mutex::new(Vec::new()));
         let mut reader = pair.master.try_clone_reader().unwrap();
+        let master = Arc::new(Mutex::new(pair.master));
         {
             let (seen, keys) = (Arc::clone(&seen), Arc::clone(&keys));
+            let held = Arc::clone(&master);
             std::thread::spawn(move || {
-                let _master = pair.master;
+                let _master = held;
                 let mut buf = [0u8; 8192];
                 while let Ok(n) = reader.read(&mut buf) {
                     if n == 0 {
@@ -102,7 +108,23 @@ impl Shell {
                 }
             });
         }
-        Self { child, seen, keys }
+        Self {
+            child,
+            seen,
+            keys,
+            master,
+        }
+    }
+
+    /// Resize its terminal, as a window resized.
+    fn resize(&self, rows: u16, cols: u16) {
+        let size = PtySize {
+            rows,
+            cols,
+            pixel_width: 0,
+            pixel_height: 0,
+        };
+        self.master.lock().unwrap().resize(size).unwrap();
     }
 
     fn printed(&self) -> usize {
@@ -312,6 +334,83 @@ fn debug_log(state: &Path) -> String {
         .filter(|e| e.file_name().to_string_lossy().starts_with("spyc-debug-"))
         .map(|e| std::fs::read_to_string(e.path()).unwrap_or_default())
         .collect()
+}
+
+/// #2638: a window resized while spyc was stopped, its shell alone told, is
+/// told to a tab out of view as spyc is handed back, not only to those a frame
+/// draws. The pane is hidden, so no frame lays its tab out.
+#[test]
+fn a_hidden_tab_is_told_of_a_window_resized_while_spyc_was_stopped() {
+    const LAST: &str = "33-xxx";
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    let _ = std::process::Command::new(spyc)
+        .arg("--version")
+        .fork_output();
+    let home = tempfile::tempdir().unwrap();
+    let home = std::fs::canonicalize(home.path()).unwrap();
+    let project = home.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    // More than the rows the list has over a pane, fewer than it has alone.
+    for n in 10..34 {
+        std::fs::write(project.join(format!("{n}-{}", "x".repeat(60))), "").unwrap();
+    }
+    let sizes = home.join("sizes");
+    let script = home.join("notes.sh");
+    std::fs::write(&script, test_programs::notes_each_size_in(&sizes)).unwrap();
+    std::fs::write(
+        home.join(".spycrc.toml"),
+        format!("[pane]\ntabs = [\"sh {}\"]\n", script.display()),
+    )
+    .unwrap();
+    let runtime = tempfile::Builder::new()
+        .prefix("sc")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let mut jars = Jars(Vec::new());
+    let shell = Shell::start(&home, &project, runtime.path());
+    shell.eventually("the shell's prompt", 0, |s| s.contains("PROMPT> "));
+    let at = shell.printed();
+    shell.type_keys(format!("'{}'\n", spyc.display()).as_bytes());
+    shell.eventually("the tab's program is ready", at, |s| s.contains("ready"));
+    let job = job_of(&shell);
+    patience::until(
+        "spyc saves its tab's jar",
+        Duration::from_millis(50),
+        || {
+            jars.0 = saved_jar_sockets(&home.join("state"));
+            jars.0.len() == 1
+        },
+    );
+    assert!(!shell.since(at).contains(LAST), "premise: a pane in view");
+    let at = shell.printed();
+    // F10, which hides the pane from the list and from the pane alike.
+    shell.type_keys(b"\x1b[21~");
+    shell.eventually("the pane is hidden", at, |s| s.contains(LAST));
+    let told = || std::fs::read_to_string(&sizes).unwrap_or_default();
+
+    let at = shell.printed();
+    signal(&job, "-STOP");
+    shell.eventually("the shell takes the terminal back", at, |s| {
+        s.contains("PROMPT> ")
+    });
+    let before = told();
+    shell.resize(40, 140);
+    let at = shell.printed();
+    shell.type_keys(b"fg\n");
+    shell.eventually("spyc redraws", at, |s| s.contains(LAST));
+    patience::until_seen(
+        "the hidden tab to be told the window's new size",
+        Duration::from_millis(50),
+        || {
+            let told = told();
+            let cols = told.lines().last().and_then(|l| l.split_once(' '));
+            told != before
+                && cols
+                    .is_some_and(|(_, c)| c.parse::<u16>().is_ok_and(|c| (130..=140).contains(&c)))
+        },
+        || format!("told {:?}, and before the stop {before:?}", told()),
+    );
+    signal(&job, "-KILL");
 }
 
 /// A jarred tab's link outlasts a short stop and continue of spyc, though on

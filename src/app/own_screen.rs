@@ -147,6 +147,24 @@ mod tests {
         )));
     }
 
+    /// A client's line is shown once however often it attaches, and a new one
+    /// it left meanwhile is shown too (#2602).
+    #[test]
+    fn a_clients_line_is_shown_once_and_its_next_one_too() {
+        let mut attach = Attach::default();
+        let left = |client, line: &str| Some((client, line.to_string()));
+        for (left, shown) in [
+            (left(7, "SAGE is open"), Some("SAGE is open")),
+            (left(7, "SAGE is open"), None),
+            (left(7, "attached again"), Some("attached again")),
+            (None, None),
+            (left(7, "attached again"), None),
+            (left(8, "attached again"), Some("attached again")),
+        ] {
+            assert_eq!(attach.line(left).as_deref(), shown);
+        }
+    }
+
     /// Each terminal gets a mark of its own: a tab that shows an earlier
     /// one's screen, in a recording or a replay, lets no later one go.
     #[test]

@@ -6,14 +6,14 @@ use super::*;
 
 /// The input reader about to look for a key, and spyc having asked it to leave
 /// the terminal be.
-const LOOKS: &str = "input.looks";
-const PARKS: &str = "input.parks";
+pub const LOOKS: &str = "input.looks";
+pub const PARKS: &str = "input.parks";
 /// A program about to take the terminal, the input reader not yet asked.
 const TAKES: &str = "foreground.parks";
 
 /// A session whose spyc stops at each point named above once the test has made
 /// its FIFO, in the directory given back, and traces its keys.
-fn session_that_stops(dirs: &Dirs) -> (Jar, PathBuf) {
+pub fn session_that_stops(dirs: &Dirs) -> (Jar, PathBuf) {
     let pause = dirs.root.path().join("pause");
     std::fs::create_dir(&pause).unwrap();
     let points = [LOOKS, PARKS, TAKES].join(",");
@@ -31,7 +31,7 @@ fn session_that_stops(dirs: &Dirs) -> (Jar, PathBuf) {
 }
 
 /// The input reader held before its next look, which a window's change brings.
-fn hold_the_reader(jar: &Jar, pause: &Path) -> spyc_jar::pause::Gate {
+pub fn hold_the_reader(jar: &Jar, pause: &Path) -> spyc_jar::pause::Gate {
     own_jar::fifo(pause, LOOKS);
     send_signal(spyc_of(jar), rustix::process::Signal::WINCH);
     held_at(pause.join(LOOKS))

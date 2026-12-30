@@ -498,8 +498,8 @@ fn described(
         if crate::lock::state(socket) != crate::lock::LockState::Held {
             return Ok(None);
         }
-        if let Ok(Ended::Leave(why)) = ended.try_recv() {
-            return Err(why.into());
+        if let Some(why) = left_meanwhile(ended) {
+            return Err(why);
         }
         if say_at.is_some_and(|at| Instant::now() >= at) {
             say_at = None;
@@ -509,6 +509,14 @@ fn described(
             ));
         }
         std::thread::sleep(RECONNECT_RETRY);
+    }
+}
+
+/// Why the relay ends, when a thread said so while no connection was in use.
+fn left_meanwhile(ended: &mpsc::Receiver<Ended>) -> Option<Cow<'static, str>> {
+    match ended.try_recv() {
+        Ok(Ended::Leave(why)) => Some(why.into()),
+        _ => None,
     }
 }
 
@@ -655,8 +663,8 @@ fn reconnect(
     // hold this client's for a moment.
     let until = Instant::now() + ATTACH_WAIT;
     loop {
-        if let Ok(Ended::Leave(why)) = ended.try_recv() {
-            return Err(why.into());
+        if let Some(why) = left_meanwhile(ended) {
+            return Err(why);
         }
         let refused = match Client::connect(socket, Role::Owner, ATTACH_WAIT, token) {
             Ok((client, Msg::Welcome { .. })) => return Ok(client),
@@ -678,8 +686,30 @@ fn reconnect(
 
 #[cfg(test)]
 mod tests {
-    use super::{Unsent, detaches, said_unsent};
+    use super::{Ended, UnknownKind, Unsent, detaches, left_meanwhile, said_unsent};
     use crate::proto::{Msg, encode};
+
+    /// #2624: what ends the relay is heard in whatever order the threads said
+    /// it, behind the loss of the connection that is being made again or not.
+    #[test]
+    fn an_end_told_between_connections_is_never_passed_over() {
+        let met = UnknownKind { kind: 250 };
+        for (told, why) in [
+            (vec![], None),
+            (vec![Ended::Lost(0, None)], None),
+            (
+                vec![Ended::Lost(0, None), Ended::Leave("detached")],
+                Some("detached".to_string()),
+            ),
+            (vec![Ended::Lost(1, Some(met))], Some(met.to_string())),
+        ] {
+            let (tell, ended) = std::sync::mpsc::channel();
+            for end in told {
+                tell.send(end).unwrap();
+            }
+            assert_eq!(left_meanwhile(&ended).map(String::from), why);
+        }
+    }
 
     /// Output shown but not acknowledged as the session went, and a ping it
     /// never took, lose nothing: a detach says nothing of them. Typed input

@@ -534,6 +534,8 @@ mod checks {
             ("src/pane/jar/mod.rs", "WRITE_STALL"),
             ("src/app/jar_upgrades.rs", "BUSY_RETRY"),
             ("crates/spyc-jar/src/client.rs", "DESCRIBE_WAIT"),
+            ("crates/spyc-jar/src/attach.rs", "ATTACH_WAIT"),
+            ("crates/spyc-jar/src/attach/typed.rs", "INPUT_RETRY"),
         ] {
             assert!(
                 found.contains(&(file.into(), name.into())),

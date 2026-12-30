@@ -1382,9 +1382,14 @@ fn numbered(len: usize) -> Vec<u8> {
 /// A client that relays keys to a program that reads none until `go` exists,
 /// prints `n` bytes then, and copies what it reads to the file returned.
 fn typing_at_a_program_that_waits(go: &std::path::Path, n: u64) -> (Jar, Attached, PathBuf) {
+    typing_in_a_jar_with(&[], go, n)
+}
+
+/// [`typing_at_a_program_that_waits`], in a jar with `flags`.
+fn typing_in_a_jar_with(flags: &[&str], go: &std::path::Path, n: u64) -> (Jar, Attached, PathBuf) {
     let out = go.with_file_name("read");
     let jar = Jar::start_running(
-        &[],
+        flags,
         &test_programs::waits_then_prints_and_copies_to(go, n, &out),
     );
     let term = Attached::owning(&jar, &[]);
@@ -1455,6 +1460,140 @@ fn a_detach_with_a_paste_waiting_says_it_may_not_have_been_read() {
         "the client didn't say what it left: {:?}",
         term.shown()
     );
+}
+
+/// How the client ends its line on what was typed and may not have been read.
+const UNREAD: &str = " bytes typed may not have been read]";
+
+/// How many bytes `term`'s client says, behind `before`, may not have been
+/// read. It says so once.
+fn said_unread(term: &Attached, before: &str) -> usize {
+    term.wait_shown(UNREAD);
+    let shown = term.shown();
+    assert_eq!(shown.matches(UNREAD).count(), 1, "said again: {shown:?}");
+    let said = shown.split(UNREAD).next().unwrap();
+    let (_, count) = said
+        .rsplit_once(before)
+        .unwrap_or_else(|| panic!("not said behind {before:?}: {shown:?}"));
+    count.parse().unwrap()
+}
+
+/// Send `signal` to the process `pid`, a child of the test's.
+fn signal(pid: u32, signal: rustix::process::Signal) {
+    let pid = rustix::process::Pid::from_raw(i32::try_from(pid).unwrap()).unwrap();
+    rustix::process::kill_process(pid, signal).unwrap();
+}
+
+/// Wait for the jar to have dropped its stopped client.
+fn wait_dropped_for_silence(jar: &Jar) {
+    patience::until(
+        "the jar to drop its stopped client",
+        Duration::from_millis(50),
+        || jar.described("owner_left").as_deref() == Some("silent"),
+    );
+}
+
+/// #2602, #2617: what waits in the client as its connection ends goes with
+/// that connection, and the client, attached again, says once how much of it
+/// may not have been read. The program reads the start of the paste, then what
+/// is typed after: never a paste with a hole in it, never a byte twice.
+#[test]
+fn a_paste_waiting_as_the_client_attaches_again_is_said_to_be_left() {
+    use rustix::process::Signal;
+    let dir = tempfile::tempdir().unwrap();
+    let go = dir.path().join("go");
+    let (jar, mut term, out) = typing_in_a_jar_with(&["--deadline-ms", "3000"], &go, 0);
+    let typed = paste_past_the_inbox(&jar, &mut term);
+    signal(term.pid(), Signal::STOP);
+    wait_dropped_for_silence(&jar);
+    signal(term.pid(), Signal::CONT);
+    term.wait_attached(&jar);
+    let left = said_unread(&term, "[attached again; ");
+    assert!(left > 0, "a count of none is no news");
+    // Sizes go once keys do, so what is typed from here on is the new
+    // connection's.
+    term.resize(32, 92);
+    term.wait_size_heard(&jar, (32, 92));
+    term.type_keys(b"after\n");
+    std::fs::write(&go, "").unwrap();
+    let read = || std::fs::read(&out).unwrap_or_default();
+    patience::until_seen(
+        "the program to read what was typed after",
+        Duration::from_millis(50),
+        || read().ends_with(b"after\n"),
+        || format!("{} bytes read", read().len()),
+    );
+    let read = read();
+    let before = &read[..read.len() - b"after\n".len()];
+    assert!(typed.starts_with(before), "{} bytes read", before.len());
+    assert!(
+        before.len() + left <= typed.len(),
+        "{left} said unread of {} typed, {} read",
+        typed.len(),
+        before.len()
+    );
+    assert_eq!(said_unread(&term, "[attached again; "), left, "said again");
+}
+
+/// The same where there is no jar to attach to again: the client's last line
+/// says it, as a detach's does.
+#[test]
+fn a_paste_waiting_as_the_jar_goes_is_said_to_be_left() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut jar, mut term, _) = typing_at_a_program_that_waits(&dir.path().join("go"), 0);
+    paste_past_the_inbox(&jar, &mut term);
+    jar.process.kill().unwrap();
+    assert!(said_unread(&term, "[the connection closed; ") > 0);
+}
+
+/// What was typed into the connection itself and never written to it, its jar
+/// having stopped reading (#2087), is counted too, and said once: not a second
+/// time as input the jar never took.
+#[test]
+fn a_paste_a_stopped_jar_never_took_is_said_to_be_left() {
+    use rustix::process::Signal;
+    let dir = tempfile::tempdir().unwrap();
+    let (jar, mut term, _) = typing_at_a_program_that_waits(&dir.path().join("go"), 0);
+    signal(jar.process.id(), Signal::STOP);
+    // Little enough that none of it is held back for the jar's answers.
+    term.type_keys(&numbered(spyc_jar::limits::INBOX_CAP / 2 - 4096));
+    term.wait_shown("waiting for it");
+    signal(jar.process.id(), Signal::CONT);
+    term.wait_shown(UNREAD);
+    let shown = term.shown();
+    assert_eq!(shown.matches(UNREAD).count(), 1, "{shown:?}");
+    assert!(!shown.contains("never took typed input"), "{shown:?}");
+}
+
+/// The first read of a client's input alone may end in the detach key behind
+/// other keys (#2617). A client that attached again reads on as it did: no
+/// second reader of the terminal, whose first read would leave.
+#[test]
+fn a_client_attached_again_has_no_new_first_read() {
+    use rustix::process::Signal;
+    let dir = tempfile::tempdir().unwrap();
+    let go = dir.path().join("go");
+    std::fs::write(&go, "").unwrap();
+    let (jar, mut term, out) = typing_in_a_jar_with(&["--deadline-ms", "3000"], &go, 0);
+    let read = || std::fs::read(&out).map_or(0, |read| read.len());
+    signal(term.pid(), Signal::STOP);
+    wait_dropped_for_silence(&jar);
+    signal(term.pid(), Signal::CONT);
+    term.wait_attached(&jar);
+    term.resize(32, 92);
+    term.wait_size_heard(&jar, (32, 92));
+    // A second reader may lose the race for a read, not for all of them.
+    for _ in 0..60 {
+        let had = read();
+        term.type_keys(b"k\x1c");
+        let mut patience = patience::Patience::new("the program to read both keys");
+        while read() < had + 2 {
+            assert!(term.running(), "the client left: {}", term.shown());
+            patience.tick(|| format!("{} of {} read", read(), had + 2));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+    assert!(term.running(), "the client left: {}", term.shown());
 }
 
 /// Keys go to the program at once though the terminal has stopped reading what
