@@ -77,6 +77,17 @@ fn press(app: &mut App, code: KeyCode) {
     jar_signals::run(app, fx);
 }
 
+/// `y` to what `app` asks, once it is drawn.
+pub(super) fn answer(app: &mut App) {
+    if matches!(app.state.mode, Mode::Prompting(_)) {
+        let read = app.runtime.inputs_read.load(Ordering::SeqCst);
+        app.note_frame_drawn(read);
+        app.runtime.inputs_read.fetch_add(1, Ordering::SeqCst);
+        app.runtime.inputs_handled = read + 1;
+        press(app, KeyCode::Char('y'));
+    }
+}
+
 impl Model<'_> {
     fn open(&self) -> bool {
         self.app.state.active != self.x
@@ -110,16 +121,6 @@ impl Model<'_> {
         app.settle_stopped_programs();
         if self.open() {
             tabs(self.app).mark_exited();
-        }
-    }
-
-    fn answer(&mut self) {
-        if matches!(self.app.state.mode, Mode::Prompting(_)) {
-            let read = (self.app.runtime.inputs_read).load(std::sync::atomic::Ordering::SeqCst);
-            self.app.note_frame_drawn(read);
-            (self.app.runtime.inputs_read).fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            self.app.runtime.inputs_handled = read + 1;
-            press(self.app, KeyCode::Char('y'));
         }
     }
 
@@ -177,7 +178,7 @@ impl Model<'_> {
                     self.start = Some(super::checker::hold_next_start(&its));
                 }
                 self.app.restart_active_tab();
-                self.answer();
+                answer(self.app);
                 self.may += 1;
                 self.to_end = true;
             }
@@ -191,7 +192,7 @@ impl Model<'_> {
                 self.app.clear_pager();
                 self.app.set_pane_focus(false);
                 self.app.close_project();
-                self.answer();
+                answer(self.app);
                 self.to_end = true;
                 assert!(!self.open(), "it didn't close: {:?}", self.app.flash_text());
             }
@@ -443,7 +444,7 @@ enum Order {
     AtOnce(std::vec::IntoIter<Step>),
 }
 
-fn dice(at: &mut u64, n: usize) -> usize {
+pub(super) fn dice(at: &mut u64, n: usize) -> usize {
     *at ^= *at << 13;
     *at ^= *at >> 7;
     *at ^= *at << 17;

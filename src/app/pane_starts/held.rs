@@ -499,15 +499,55 @@ pub(super) fn left_detached(
     pane
 }
 
+/// The jar `look` finds holding `record`'s tab, and whether it is the one its
+/// save names ([`held_by_its_saves_jar`]). Two looks at a jar that ends as they
+/// are taken: one the save names that ran before the first and has gone by the
+/// second is the one the first found, never a stranger's, so it looks again.
+pub(super) fn looked<'a>(
+    record: Record,
+    own: &Path,
+    look: impl Fn() -> Option<&'a Path>,
+) -> (Option<&'a Path>, bool) {
+    let its_saves = || held_by_its_saves_jar(record, own);
+    let ran = its_saves();
+    let held = look();
+    #[cfg(test)]
+    if let Some(run) = BETWEEN_LOOKS.take() {
+        run();
+    }
+    let still = its_saves();
+    if ran && !still {
+        return (look(), its_saves());
+    }
+    (held, still)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// What a test runs once between the two looks of [`looked`].
+    pub(in crate::app) static BETWEEN_LOOKS: std::cell::RefCell<Option<super::super::pane_tabs::Between>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 /// Whether the jar found holding `record`'s tab, to restore, is the very
 /// process its save names, and no start of the tab's own jar, at `own`, came
 /// after that save: a jar runs one program in its life, so what the save names
 /// is all it ran (#2553).
-pub(super) fn held_by_its_saves_jar(record: Record, own: &Path) -> bool {
+fn held_by_its_saves_jar(record: Record, own: &Path) -> bool {
     record.restoring().is_some_and(|saved| {
         let since = saved.jar_socket.as_deref() != Some(own) && jar::caught_starting(saved, own);
-        !since && saved.jar_process.is_some_and(jar::runs)
+        let its_own = |jar| jar::runs(jar) || ending_at(record.socket(), jar);
+        !since && saved.jar_process.is_some_and(its_own)
     })
+}
+
+/// Whether `jar` is ending and hasn't let go of its lock at `socket` yet: macOS
+/// finds no such process for about a millisecond before its lock is free.
+fn ending_at(socket: Option<&Path>, jar: jar::JarProcess) -> bool {
+    use crate::proc_group::{Start, start_of};
+    use spyc_jar::lock::{Holder, holder};
+    start_of(jar.pid) == Start::Gone
+        && socket.is_some_and(|socket| holder(socket) == Holder::Held(jar.pid))
 }
 
 /// What a restart says of the program a tab's jar may still hold: once a
