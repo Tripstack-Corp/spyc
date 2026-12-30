@@ -251,6 +251,8 @@ const fn works(action: &Action) -> bool {
         | A::PanePrevTab
         | A::PaneLastTab
         | A::PaneRenameTab
+        | A::PaneTabMoveLeft
+        | A::PaneTabMoveRight
         // In the tab's own folder, not the column's.
         | A::PaneRestartTab
         | A::PaneForkTab
@@ -333,7 +335,7 @@ const COMMANDS_REFUSED: [(&str, &str); 13] = [
 
 /// The `:` commands that work there. `:project` and `:startdir` refuse a folder
 /// there themselves (`AppState::resolve_dir_arg`), as they take one here too.
-const COMMANDS_THAT_WORK: [&str; 50] = [
+const COMMANDS_THAT_WORK: [&str; 51] = [
     "about",
     "activity",
     "agent",
@@ -375,6 +377,7 @@ const COMMANDS_THAT_WORK: [&str; 50] = [
     "startup-tabs",
     "stderr",
     "tab",
+    "tab-order",
     "task",
     "task-drop",
     "task-to-pane",
