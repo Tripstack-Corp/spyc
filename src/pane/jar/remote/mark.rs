@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use anyhow::Context as _;
 use serde::{Deserialize, Serialize};
 
-use super::FarTab;
+use super::{FarTab, forwards};
 use crate::pane::jar::{Place, not_started, place};
 use crate::state::sessions::SavedRemote;
 
@@ -75,11 +75,18 @@ pub(super) fn keep(place: &Place, mark: &Mark) -> anyhow::Result<()> {
 }
 
 /// Refused, naming the folder, where nothing could be kept of a start on
-/// another host, its token, who keeps that or its mark, or where the folders its
-/// forwards listen in are missing and can't be made. Asked before a restart
-/// ends the program there, in `place`, or this user's when `None`.
+/// another host, its token, who keeps that or its mark, or where its forwards
+/// can't listen. Asked in the tab's `place`, or this user's when `None`, before
+/// a restart takes the tab's connection, which ends the program there: unlike a
+/// tab's on this machine, its worker may look again only after that.
 pub fn takes_a_far_start(place: Option<&Place>) -> anyhow::Result<()> {
-    not_started::takes_a_start(place)?;
+    let forwards = match place {
+        Some(place) => forwards::made(&place.dirs)?,
+        None => forwards::made(&place::this_users_dirs())?,
+    };
+    not_started::bindable_in(&forwards, "")?;
+    not_started::writable(&forwards)?;
+    not_started::takes_a_token(place)?;
     let tokens = place::tokens_of(place).context("no state directory for a remote tab's start")?;
     let dir = tokens.with_file_name(DIR);
     crate::state::private::takes_a_file(&dir)

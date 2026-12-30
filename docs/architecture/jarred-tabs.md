@@ -137,7 +137,9 @@ decides what a build does by its version (`src/version_guard.rs`).
   tab stays as it was, and again on the start's worker. `access` would say yes for a
   full disk or a link in the folder's place, and no for a folder that a start sets
   right. A runtime directory that is there and won't do is refused on the worker
-  alone (`jar::takes_a_socket`), and the tab says so.
+  alone (`jar::takes_a_socket`), and the tab says so. For a tab on another host the
+  loop looks at that too: the start takes the tab's connection, which ends the
+  program there before the worker could look.
   `^a R` starts the tab once that is mended: a store that found no usable `spyc-jar` looks again
   for the next start (`store::start`). No unit test starts a jar in the user's
   own runtime directory (`pane_starts::this_users`).

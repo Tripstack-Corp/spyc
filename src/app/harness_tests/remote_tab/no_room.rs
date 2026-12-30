@@ -45,30 +45,56 @@ fn a_restart_ends_nothing_on_its_host_where_its_start_cant_be_kept() {
     });
 }
 
-/// The folder this machine keeps its forwards' sockets in is missing and can't
-/// be made: no restart could reach the host.
+/// No forward could listen in the tab's own place here: its folders have gone
+/// and can't be made, or one is there and won't do. The tab's connection goes as
+/// the start takes it, and the program with it, so nothing is begun.
 #[test]
 fn a_restart_ends_nothing_on_its_host_with_nowhere_for_its_sockets_here() {
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
     let Some(scene) = Scene::new("rt-no-sockets") else {
         return;
     };
     scene.run(|scene| {
         let mut app = scene.app();
         let first = scene.tab(&mut app);
-        let missing = scene.dir.path().join("missing").join("spyc");
-        let place = app.runtime.jar_place.as_mut().unwrap();
-        let dirs = std::mem::replace(&mut place.dirs, vec![missing.clone(), missing.join("jars")]);
-        assert!(restart(&mut app), "premise: it asks");
-        let said = app.flash_text().unwrap_or_default().to_owned();
-        eventually("what was begun to land", || {
-            app.apply_pane_starts();
-            !tabs(&mut app).active().starting()
-        });
-        app.runtime.jar_place.as_mut().unwrap().dirs = dirs;
-        let shown = shown(&mut app);
-        assert!(alive(first), "it was ended: {said} {shown}");
-        assert!(tabs(&mut app).active().jarred(), "the tab changed: {shown}");
-        assert!(said.contains(&missing.display().to_string()), "{said}");
+        let root = scene.dir.path();
+        let (sockets, away) = (root.join("spyc"), root.join("away"));
+        let forwards = sockets.join("remote");
+        let mode = |dir: &Path, mode| {
+            set_permissions(dir, Permissions::from_mode(mode)).unwrap();
+        };
+        for (way, named) in [
+            ("gone", &sockets),
+            ("open to others", &sockets),
+            ("not to be written", &forwards),
+        ] {
+            match way {
+                "gone" => {
+                    std::fs::rename(&sockets, &away).unwrap();
+                    mode(root, 0o500);
+                }
+                "open to others" => mode(&sockets, 0o755),
+                _ => mode(&forwards, 0o500),
+            }
+            assert!(restart(&mut app), "premise: it asks");
+            let said = app.flash_text().unwrap_or_default().to_owned();
+            eventually("what was begun to land", || {
+                app.apply_pane_starts();
+                !tabs(&mut app).active().starting()
+            });
+            if way == "gone" {
+                mode(root, 0o700);
+                std::fs::rename(&away, &sockets).unwrap();
+            } else {
+                mode(named, 0o700);
+            }
+            let shown = shown(&mut app);
+            assert!(alive(first), "{way}: it was ended: {said} {shown}");
+            assert!(tabs(&mut app).active().jarred(), "{way}: {shown}");
+            assert!(said.contains(&named.display().to_string()), "{way}: {said}");
+        }
         restart(&mut app);
         lands_jarred(&mut app);
         scene.start(2);

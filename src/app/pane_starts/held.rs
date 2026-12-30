@@ -316,25 +316,26 @@ impl App {
     /// Whether a restart of the tab at `idx` is refused, saying why, as spyc
     /// can't keep what the start in its place needs: the program that its jar
     /// holds, here or on its host, would end for nothing. The start's worker asks
-    /// again before it ends it, but a tab handed to a start is no longer as it
-    /// was.
+    /// again before it ends one here, but a tab handed to a start is no longer
+    /// as it was.
     pub(in crate::app) fn has_no_room_to_restart(&mut self, idx: usize) -> bool {
         let tabs = self.runtime.project().pane_tabs.as_ref();
         let Some(entry) = tabs.and_then(|tabs| tabs.tabs().get(idx)) else {
             return false;
         };
-        let (pane, place) = (&entry.pane, self.runtime.jar_place.as_ref());
+        let pane = &entry.pane;
         let (runs, room) = if let Some(far) = &entry.info.far {
             if pane.host.saw_program_end() || !far.jar().may_run() {
                 return false;
             }
-            (pane.jarred(), jar::remote::mark::takes_a_far_start(place))
+            let room = jar::remote::mark::takes_a_far_start(far.place.as_ref());
+            (pane.jarred(), room)
         } else {
             if self.held_jar_of(idx).is_none() {
                 return false;
             }
             let told = pane.host.jar_facts().told_to_end;
-            (!told, jar::takes_a_start(place))
+            (!told, jar::takes_a_start(self.runtime.jar_place.as_ref()))
         };
         let Err(e) = room else {
             return false;

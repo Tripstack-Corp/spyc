@@ -27,10 +27,14 @@ impl std::error::Error for NoUsableJar {}
 /// alone or can't be written, so no jar could start: asked before a restart
 /// ends the program it replaces. Whatever else is wrong the start itself says.
 pub fn takes_a_socket(place: &Place) -> anyhow::Result<()> {
+    place.prepare()?;
+    writable(place.sockets())
+}
+
+/// Refused where no socket can be made in `dir`.
+pub(super) fn writable(dir: &Path) -> anyhow::Result<()> {
     use rustix::fs::{Access, access};
     use rustix::io::Errno;
-    place.prepare()?;
-    let dir = place.sockets();
     match access(dir, Access::WRITE_OK | Access::EXEC_OK) {
         Err(e @ (Errno::ACCESS | Errno::PERM | Errno::ROFS)) => anyhow::bail!(
             "no jar can start in {}: {}. {INSTEAD}",
