@@ -120,3 +120,127 @@ fn a_second_replay_from_earlier_is_served_from_there() {
         "the times the output was sent from its start, and to its end"
     );
 }
+
+/// What a capture's owner acknowledged, inside an event of the log and inside a
+/// character: its program printed [`EVENT`] bytes first.
+const ACKED: u64 = EVENT - 1;
+/// One event of the log: 4095 two-byte characters.
+const EVENT: u64 = 8190;
+/// A ring that reads of any one power of two fill to where that event, whole,
+/// no longer fits beside them.
+const RING: u64 = 62_976;
+
+/// A capture's jar, a snapshot of its first 4000 bytes kept, whose owner went
+/// having acknowledged [`ACKED`], and whose program then filled the ring and
+/// waits, a million `b`s and `END` to print in all.
+fn filled_past_an_acknowledgement_inside_an_event() -> (Jar, tempfile::TempDir) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (event, go) = (dir.path().join("event"), dir.path().join("go"));
+    std::fs::write(&event, "é".repeat(4095)).expect("what it prints first");
+    let mut jar = Jar::keeping_its_exit(
+        &["--ring", &RING.to_string(), "--window", "32768"],
+        &sh(&format!(
+            "cat '{}'; {}; {MILLION_BS}; echo; echo END",
+            event.display(),
+            test_programs::held_until(&go)
+        )),
+    );
+    let mut first = jar.connect(Role::Owner);
+    first.send(&Msg::Replay { from: 0 }).expect("replay");
+    let seen = read_while_it_comes(&mut first, false, |s| s.next_offset == Some(EVENT));
+    assert_eq!(seen.text, "é".repeat(4095).as_bytes());
+    first
+        .send(&Msg::StoreSnapshot(Snapshot {
+            format: SNAPSHOT_VT,
+            offset: 4000,
+            rows: 24,
+            cols: 80,
+            blob: b"screen".to_vec(),
+        }))
+        .expect("store");
+    first.send(&Msg::Ack { offset: ACKED }).expect("ack");
+    // The jar answers in order, so the acknowledgement is in.
+    assert!(answers_ping(&mut first, 7), "the jar took the ack");
+    first.drop_connection();
+    eventually("the first owner's lease to end", || {
+        described(&jar, "owner") != "connected"
+    });
+    std::fs::write(&go, "").expect("let the program print");
+    // It stops once one more read (8 KiB) might not fit beside the unread.
+    while_it_grows(
+        "the jar to fill its ring",
+        || printed_in(&described(&jar, "log")),
+        |n| n > ACKED + RING - 8_192,
+    );
+    (jar, dir)
+}
+
+/// Output joins the event before it, so the byte an owner acknowledged can be
+/// inside an event. With nobody there the program fills the ring and waits: the
+/// next owner still gets every byte from there on.
+#[test]
+fn a_captures_jar_keeps_every_byte_after_an_acknowledgement_inside_an_event() {
+    let (mut jar, _dir) = filled_past_an_acknowledgement_inside_an_event();
+    let (mut owner, welcome) = jar.welcome(Role::Owner);
+    let Msg::Welcome { base, .. } = welcome else {
+        unreachable!()
+    };
+    assert!(
+        base <= ACKED,
+        "the jar dropped {} unread bytes",
+        base - ACKED
+    );
+    owner.send(&Msg::Replay { from: ACKED }).expect("replay");
+    let rest = read_while_it_comes(&mut owner, true, |s| s.contains("END"));
+    assert!(
+        !rest.frames.iter().any(|f| matches!(f, Msg::Gap { .. })),
+        "{:?}",
+        rest.frames
+    );
+    assert_eq!(rest.first_offset, Some(ACKED));
+    assert_eq!(
+        rest.text[0],
+        "é".as_bytes()[1],
+        "the character's other half"
+    );
+    let text = String::from_utf8_lossy(&rest.text);
+    assert_eq!(text.matches('b').count(), 1_000_000);
+}
+
+/// Whoever asks from before a log that starts inside an event, a reader from the
+/// first byte or an owner from an older snapshot, is told what is gone, up to
+/// that byte, and gets all from there on, across an upgrade too.
+#[test]
+fn a_log_that_starts_inside_an_event_is_replayed_from_there_to_everyone() {
+    let gaps = |seen: &Seen| -> Vec<Msg> {
+        (seen.frames.iter())
+            .filter(|f| matches!(f, Msg::Gap { .. }))
+            .cloned()
+            .collect()
+    };
+    let (mut jar, _dir) = filled_past_an_acknowledgement_inside_an_event();
+    let mut reader = jar.connect(Role::Reader);
+    reader.send(&Msg::Replay { from: 0 }).expect("replay");
+    let seen = read_while_it_comes(&mut reader, false, |s| s.text.len() > 50_000);
+    assert_eq!(gaps(&seen), [Msg::Gap { from: 0, to: ACKED }]);
+    assert_eq!(seen.first_offset, Some(ACKED));
+
+    let mut owner = jar.connect(Role::Owner);
+    upgrade(&jar, &mut owner).expect("the jar upgrades");
+    owner.send(&Msg::FetchSnapshot).expect("fetch");
+    let kept = recv_matching(&mut owner, |m| matches!(m, Msg::Snapshot(_)));
+    assert!(
+        matches!(&kept, Msg::Snapshot(Some(s)) if s.offset == 4000),
+        "{kept:?}"
+    );
+    owner.send(&Msg::Replay { from: 4000 }).expect("replay");
+    let rest = read_while_it_comes(&mut owner, true, |s| s.contains("END"));
+    let gap = Msg::Gap {
+        from: 4000,
+        to: ACKED,
+    };
+    assert_eq!(gaps(&rest), [gap]);
+    assert_eq!(rest.first_offset, Some(ACKED));
+    let text = String::from_utf8_lossy(&rest.text);
+    assert_eq!(text.matches('b').count(), 1_000_000);
+}
