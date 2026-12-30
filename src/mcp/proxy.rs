@@ -61,6 +61,12 @@ struct Pending {
     /// The spyc's answer that it didn't run it, as its pane moved
     /// (`mcp::moved`): it goes on to the spyc the proxy follows to.
     not_run: Option<String>,
+    /// Which of the messages sent to the spyc there it is
+    /// ([`Upstream::send`]); 0 when a follow sent it as its bind.
+    nth: u64,
+    /// The spyc went before all of it was written, so it never ran it: it goes
+    /// on as one answered "not run" does.
+    unsent: bool,
 }
 
 impl Pending {
@@ -252,7 +258,7 @@ enum Reached {
 }
 
 /// The proxy's state between events.
-struct Proxy<'a, W: Write> {
+pub(super) struct Proxy<'a, W: Write> {
     out: W,
     upstream: Option<Upstream>,
     /// Until a spyc has the agent's pane, when it started with none.
@@ -281,7 +287,7 @@ impl<W: Write> Proxy<'_, W> {
     /// which MCP lets no client cancel and which binds the session. An
     /// `initialize` given up here is still the session's bind
     /// ([`Binding::let_go`]).
-    fn on_agent(&mut self, msg: &str) -> io::Result<()> {
+    pub(super) fn on_agent(&mut self, msg: &str) -> io::Result<()> {
         if log_bodies() {
             mcp_log(&format!(
                 "proxy: stdin → socket ({} bytes): {msg}",
@@ -361,13 +367,18 @@ impl<W: Write> Proxy<'_, W> {
             followed,
             cancelled: false,
             not_run: None,
+            nth: 0,
+            unsent: false,
         });
         self.start_clock();
         if let Some(answer) = answered {
             // The follow sent it as its bind: the spyc's answer is the agent's.
             return self.on_spyc(&answer);
         }
-        to_spyc(self.upstream.as_mut(), msg);
+        let nth = to_spyc(self.upstream.as_mut(), msg);
+        if let Some(p) = self.pending.back_mut() {
+            p.nth = nth;
+        }
         Ok(())
     }
 
@@ -452,27 +463,30 @@ impl<W: Write> Proxy<'_, W> {
         to_agent(&mut self.out, msg)
     }
 
-    /// The spyc went. A request sent to it is never sent again, to it or to
-    /// another (#1989): that spyc may have read it and run it, and a call
-    /// sent twice runs twice. The agent hears at once, before any follow, that
-    /// its outcome is unknown (#2063). Two kinds go on, and for those alone
-    /// the proxy follows the pane's jar here to the spyc that owns it now;
-    /// with neither, the agent's next message has it follow. An `initialize`
-    /// goes on, as a follow replays it to every spyc it reaches, but not one
-    /// sent after a follow, or with no jar to follow; one no spyc has answered
-    /// is the follow's bind, so a spyc that refuses it is passed by within its
-    /// wait. A request the spyc answered "not run", by its id, before it went,
-    /// as its pane had moved, goes on once to the spyc followed to (#2107);
-    /// with none to go to, that answer is the agent's. One the agent cancelled
-    /// is let go, and so is one it cancels as the proxy follows, never sent on
-    /// nor answered. An `initialize` given up any of these ways is still the
-    /// session's bind ([`Binding::let_go`]).
+    /// The spyc went. A request that it may have read is never sent again, to
+    /// it or to another (#1989): it may have run it, and a call sent twice runs
+    /// twice. The agent hears at once, before any follow, that its outcome is
+    /// unknown (#2063). Three kinds go on, and for those alone the proxy
+    /// follows the pane's jar here to the spyc that owns it now; with none, the
+    /// agent's next message has it follow. An `initialize` goes on, as a follow
+    /// replays it to every spyc it reaches, but not one sent after a follow, or
+    /// with no jar to follow; one no spyc has answered is the follow's bind, so
+    /// a spyc that refuses it is passed by within its wait. A request the spyc
+    /// answered "not run", by its id, before it went, as its pane had moved,
+    /// goes on once to the spyc followed to (#2107); with none to go to, that
+    /// answer is the agent's. So does a request never written whole, as when
+    /// the agent sent it just after the spyc went: that spyc can't have run it
+    /// ([`Upstream::end`]). One the agent cancelled is let go, and so is one it
+    /// cancels as the proxy follows, never sent on nor answered. An
+    /// `initialize` given up any of these ways is still the session's bind
+    /// ([`Binding::let_go`]).
     fn gone(&mut self, error: &io::Error) -> io::Result<()> {
         mcp_log(&format!("proxy: the spyc went: {error}"));
-        self.upstream = None;
+        let whole = self.upstream.take().map_or(u64::MAX, Upstream::end);
         let mut chased = VecDeque::new();
-        for p in std::mem::take(&mut self.pending) {
-            let goes_on = p.not_run.is_some() || (p.is_initialize() && !p.followed);
+        for mut p in std::mem::take(&mut self.pending) {
+            p.unsent = p.nth > whole;
+            let goes_on = p.not_run.is_some() || ((p.is_initialize() || p.unsent) && !p.followed);
             if goes_on && !p.cancelled && self.jar.is_some() {
                 chased.push_back(p);
                 continue;
@@ -483,10 +497,7 @@ impl<W: Write> Proxy<'_, W> {
             if p.cancelled {
                 continue;
             }
-            match p.not_run {
-                Some(answer) => to_agent(&mut self.out, &answer)?,
-                None => self.unanswered(&p.id, &outcome_unknown(ENDED))?,
-            }
+            self.give_up(&p, ENDED)?;
         }
         let mut answered = None;
         while let Some(first) = chased.front() {
@@ -507,10 +518,7 @@ impl<W: Write> Proxy<'_, W> {
                 if self.cancelled_in_follow(&p.id) {
                     continue;
                 }
-                match p.not_run {
-                    Some(answer) => to_agent(&mut self.out, &answer)?,
-                    None => self.unanswered(&p.id, &outcome_unknown(NO_SPYC))?,
-                }
+                self.give_up(&p, NO_SPYC)?;
             }
         }
         // The follow sent the first, the agent's `initialize`, as its bind:
@@ -527,18 +535,30 @@ impl<W: Write> Proxy<'_, W> {
             if self.cancelled_in_follow(&p.id) {
                 continue;
             }
-            if p.not_run.take().is_some() {
+            if p.not_run.take().is_some() || p.unsent {
                 mcp_log("proxy: a request the spyc that went didn't run goes on, once");
             }
             p.followed = true;
+            p.unsent = false;
             p.until = None;
             self.pending.push_back(p);
         }
         self.start_clock();
-        for p in &self.pending {
-            to_spyc(self.upstream.as_mut(), &p.text);
+        for p in &mut self.pending {
+            p.nth = to_spyc(self.upstream.as_mut(), &p.text);
         }
         Ok(())
+    }
+
+    /// Answer `p`, whose spyc went and which goes to no other: with that spyc's
+    /// "not run", that it didn't run when none had all of it, or that its
+    /// outcome is unknown, `lost` saying what happened to it.
+    fn give_up(&mut self, p: &Pending, lost: &str) -> io::Result<()> {
+        match &p.not_run {
+            Some(answer) => to_agent(&mut self.out, answer),
+            None if p.unsent => self.unanswered(&p.id, UNSENT),
+            None => self.unanswered(&p.id, &outcome_unknown(lost)),
+        }
     }
 
     /// Whether the agent cancelled its request `id` in a line the loop hasn't
@@ -690,6 +710,44 @@ impl<W: Write> Proxy<'_, W> {
     }
 }
 
+#[cfg(test)]
+impl<'a, W: Write> Proxy<'a, W> {
+    /// A proxy at the spyc at `stream`, following `jar`, for a test that
+    /// takes what wakes it from the other end of `tx` ([`Self::takes`]).
+    pub(super) fn at(
+        out: W,
+        stream: UnixStream,
+        jar: &'a Path,
+        tx: Sender<Event>,
+        io_timeout: Duration,
+    ) -> Self {
+        let mut upstream = Upstream::new(stream, io_timeout).unwrap();
+        upstream.listen(0, tx.clone());
+        Self {
+            out,
+            upstream: Some(upstream),
+            alone: None,
+            conn: 0,
+            tx,
+            binding: Binding::default(),
+            jar: Some(PaneJar::new(jar)),
+            io_timeout,
+            pending: VecDeque::new(),
+            cancels: Cancels::default(),
+            held_back: Vec::new(),
+        }
+    }
+
+    /// Act on `event`, a spyc's, as the loop does.
+    pub(super) fn takes(&mut self, event: Event) -> io::Result<()> {
+        match event {
+            Event::Spyc { conn, msg } if conn == self.conn => self.on_spyc(&msg),
+            Event::SpycGone { conn, error } if conn == self.conn => self.gone(&error),
+            _ => Ok(()),
+        }
+    }
+}
+
 /// What the agent hears for a request the proxy won't send again or wait on
 /// any longer: `lost`, what happened to it, and that its outcome is unknown.
 fn outcome_unknown(lost: &str) -> String {
@@ -701,6 +759,9 @@ fn outcome_unknown(lost: &str) -> String {
 
 /// The request was sent to the spyc that went.
 const ENDED: &str = "spyc's connection ended during this call";
+/// No spyc had all of the request, so none ran it.
+const UNSENT: &str =
+    "spyc's connection ended before this call reached it, so the call didn't run: try it again";
 /// No spyc took the pane back within the wait of an `initialize`.
 const NO_SPYC: &str =
     "spyc's connection ended during this call and no spyc took this pane back in time";
@@ -728,15 +789,10 @@ pub(super) fn cancelled_id(msg: &Value) -> Option<&Value> {
         .flatten()
 }
 
-/// Send `text` to the spyc `upstream` reaches, if any. A send that fails
-/// means its writer's thread has ended on a broken connection, whose reader
-/// says so with an [`Event::SpycGone`].
-fn to_spyc(upstream: Option<&mut Upstream>, text: &str) {
-    if let Some(up) = upstream
-        && let Err(e) = up.send(text)
-    {
-        mcp_log(&format!("proxy: the spyc's writer has ended: {e}"));
-    }
+/// Send `text` to the spyc `upstream` reaches, if any: which of the messages
+/// sent to it that is ([`Upstream::send`]).
+fn to_spyc(upstream: Option<&mut Upstream>, text: &str) -> u64 {
+    upstream.map_or(0, |up| up.send(text))
 }
 
 /// Write `msg`, from the spyc, to the agent, newline-delimited as Claude Code
