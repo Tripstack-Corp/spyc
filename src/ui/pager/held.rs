@@ -179,6 +179,19 @@ impl PagerView {
         }
     }
 
+    /// Be as `old`, the same file, says the view was that it is the row of, if
+    /// its text wasn't all in again.
+    pub fn take_what_was_kept(&mut self, old: &mut Self) {
+        let Some(kept) = old.kept.take() else {
+            return;
+        };
+        if let Some(row) = old.let_go {
+            self.open_at_place(row.place);
+        }
+        self.kept = Some(kept);
+        self.take_up_what_was_kept();
+    }
+
     /// Show `why`, for display only, and nothing else.
     pub fn show_only(&mut self, why: String) {
         self.lines.clear();
