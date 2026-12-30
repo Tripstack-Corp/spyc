@@ -5,11 +5,11 @@
 //!
 //! A thread ends with its process, so a quit and a handover wait for every one
 //! (`App::see_closes_out`): else the kill is never sent, and the program runs
-//! on with no tab (#2468, #2492). That wait has no clock of its own, but for a
-//! quit's bound on a program on another host, whose link may stand still for
-//! as long as ssh takes to give up on it (#2805). Each
-//! thread's waits have theirs, a tab's at a quit: the grace, the wait for a
-//! killed program's exit, and for the jar to take what was queued for it.
+//! on with no tab (#2468, #2492). That wait has no clock of its own, but for the
+//! bound at spyc's end, after a quit or a crash, on a program on another host,
+//! whose link may stand still for as long as ssh takes to give up on it (#2805).
+//! Each thread's waits have theirs, a tab's at a quit: the grace, the wait for
+//! a killed program's exit, and for the jar to take what was queued for it.
 
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, mpsc};
 use std::time::{Duration, Instant};
