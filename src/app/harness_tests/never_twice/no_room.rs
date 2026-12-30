@@ -4,8 +4,9 @@
 //! copy.
 
 use super::saved::saved_now;
-use super::survivors::starts_one_copy;
+use super::survivors::{end_it, starts_one_copy};
 use super::*;
+use crate::state::sessions::SavedProgramState;
 use std::fs::{Permissions, set_permissions};
 use std::os::unix::fs::PermissionsExt as _;
 
@@ -167,6 +168,52 @@ fn a_restart_goes_on_where_its_start_would_mend_the_folder() {
             assert!(!runs(first), "two copies run");
         });
     }
+}
+
+/// A tab whose program was told to end, its end unseen: refused, but nothing
+/// says that the program runs on (#1792).
+#[test]
+fn a_refused_restart_never_says_a_program_told_to_end_runs_on() {
+    if writes_anywhere() {
+        return;
+    }
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let checking = checking_every(dir.path(), 50);
+        let mut app = jar_app(dir.path(), checking, crate::pane::jar::place::HOLD);
+        let scene = relogin(&mut app, dir.path(), true);
+        let mut saved = saved_session();
+        for tab in saved.projects.iter_mut().flat_map(|p| &mut p.tabs) {
+            tab.program_state = SavedProgramState::ToldToEnd;
+            (tab.jar_process, tab.jar_program) = (None, None);
+        }
+        crate::state::sessions::save_session(&saved).unwrap();
+        app.restore_session(&saved);
+        eventually("the restored tab to be refused", || {
+            app.apply_pane_starts();
+            app.drain_pane_output();
+            tabs(&mut app).mark_exited();
+            !tabs(&mut app).active().starting() && has_its_text(&mut app)
+        });
+        let told = tabs(&mut app).active().host.jar_facts().told_to_end;
+        assert!(told, "premise: it was told to end: {}", held_text(&mut app));
+        rustix::process::kill_process(scene.jar_pid(), rustix::process::Signal::CONT).unwrap();
+        eventually("the jar to put its files back", || {
+            jar_says(&scene.socket, "pid") == Some(scene.jar.to_string())
+        });
+        mode(&dir.path().join("tokens"), 0o500);
+        app.state.flash = None;
+        app.restart_active_tab();
+        assert!(restart_asked(&app), "premise: {:?}", app.flash_text());
+        app.handle_key(key('y')).unwrap();
+        let said = app.flash_text().unwrap_or_default().to_owned();
+        mode(&dir.path().join("tokens"), 0o700);
+        assert!(!tabs(&mut app).active().starting(), "handed over: {said}");
+        assert!(said.contains("can't be written"), "{said}");
+        assert!(!said.contains("runs on"), "{said}");
+        assert_eq!(starts(dir.path()), vec![scene.first], "{said}");
+        end_it(scene.first);
+    });
 }
 
 /// A folder that stops taking files once the start has the tab: its worker

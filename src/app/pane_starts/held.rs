@@ -324,8 +324,15 @@ impl App {
         let Err(e) = jar::takes_a_token(self.runtime.jar_place.as_ref()) else {
             return false;
         };
-        self.state
-            .flash_error(format!("restart: the program runs on: {e:#}"));
+        let tabs = self.runtime.project().pane_tabs.as_ref();
+        let told = (tabs.and_then(|tabs| tabs.tabs().get(idx)))
+            .is_some_and(|e| e.pane.host.jar_facts().told_to_end);
+        let what = if told {
+            "nothing was ended or started"
+        } else {
+            "the program runs on"
+        };
+        self.state.flash_error(format!("restart: {what}: {e:#}"));
         true
     }
 
