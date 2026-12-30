@@ -6,6 +6,7 @@
 mod at_a_shell;
 mod checker;
 mod checker_probes;
+mod slow_to_set;
 
 use super::jar_paste::paste;
 use super::jar_start::{built_jar, end, eventually, gated_jar, jar_app, script, short_dir, tabs};
