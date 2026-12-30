@@ -47,7 +47,8 @@ struct Copied {
 /// What decides when a jar on another host is sent its next snapshot.
 #[derive(Default)]
 pub(super) struct Copies {
-    /// How much the jar's log keeps, by its description; 0 until that comes.
+    /// How much the jar's log keeps, by the start this spyc sent for it or by
+    /// its description; 0 until either is known.
     ring: AtomicU64,
     last: Mutex<Copied>,
 }
@@ -94,6 +95,17 @@ impl Copies {
         self.ring.load(Ordering::Acquire) < far_jar::RING
             || last.size != Some(size)
             || offset.saturating_sub(last.offset) >= last.bytes.min(FAR_BEHIND)
+    }
+}
+
+impl super::Jarred {
+    /// This spyc just started the jar on another host, whose log keeps what
+    /// that start asked for ([`far_jar::RING`]).
+    pub(super) fn just_started_far(self) -> Self {
+        if let Some(sink) = &self.snapshots {
+            sink.0.copies.ring.store(far_jar::RING, Ordering::Release);
+        }
+        self
     }
 }
 
