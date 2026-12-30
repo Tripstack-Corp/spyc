@@ -495,3 +495,147 @@ fn a_closed_list_is_not_saved() {
         assert!(!text.contains("d.txt"), "{text}");
     });
 }
+
+/// An agent's list over a preview, and a `^s n` over both that hasn't opened:
+/// closed from `a`, it is the agent's list that closes, so the preview is back.
+#[test]
+fn a_displaced_preview_comes_back_from_under_a_list_that_never_opened() {
+    with_list(|on, list| {
+        let file = open_preview(on);
+        let _answer = serve(on, open_in_b(list), None);
+        land_all(on);
+        assert!(has_b(on), "premise: {}", on.said());
+        let other = on.other();
+        let slow = ReadWatch::holding(&other);
+        open_b(on, &other);
+        slow.until_held();
+        press(on, "^a a ^s x");
+        assert!(!has_b(on));
+        assert_eq!(preview(on), Some(file), "{}", on.said());
+        assert_eq!(on.said(), "second commander closed — preview restored");
+    });
+}
+
+/// The keyboard was in `a` as it closed, though `b` had it as the `^s n` over it
+/// was pressed.
+#[test]
+fn a_covered_list_closed_from_a_leaves_the_keyboard_there() {
+    with_list(|on, list| {
+        make_it_ones_own(on, list);
+        let before = look(on);
+        let other = on.other();
+        let slow = ReadWatch::holding(&other);
+        open_b(on, &other);
+        slow.until_held();
+        press(on, "^a a ^s x");
+        press_and_land(on, "^s r");
+        assert!(has_b(on), "{}", on.said());
+        let focus = Side::Left;
+        let split = before.split.map(|split| VSplit { focus, ..split });
+        let keys_in_it = false;
+        let before = Look {
+            split,
+            keys_in_it,
+            ..before
+        };
+        assert_eq!(look(on), before);
+    });
+}
+
+/// A session's list closed before it opened, with a `^s n` over it or not, has
+/// the shape it was saved with.
+#[test]
+fn a_sessions_list_closed_before_it_opened_is_as_it_was_saved() {
+    for replaced in [false, true] {
+        with_list(|on, list| {
+            make_it_ones_own(on, list);
+            let before = look(on);
+            let saved = on.app.build_manifest().projects[0].vsplit.clone().unwrap();
+            press(on, "^s x");
+            let (slow, other) = (ReadWatch::holding(list), on.other());
+            let slow_too = ReadWatch::holding(&other);
+            on.app.restore_vsplit(&saved, false);
+            slow.until_held();
+            press(on, "^a a");
+            if replaced {
+                open_b(on, &other);
+                slow_too.until_held();
+            }
+            press(on, "^a a ^s x");
+            assert_eq!(on.said(), CLOSED);
+            slow.let_go();
+            press_and_land(on, "^s r");
+            assert!(has_b(on), "{}", on.said());
+            let now = look(on);
+            let (split, was) = (now.split.unwrap(), before.split.unwrap());
+            assert_eq!(split.width_pct, was.width_pct, "replaced: {replaced}");
+            assert_eq!(split.mode, was.mode, "replaced: {replaced}");
+            assert_eq!(split.focus, Side::Left, "replaced: {replaced}");
+            assert_eq!((now.dir, now.picks), (before.dir, before.picks));
+        });
+    }
+}
+
+/// Asked for again and again while its disk doesn't answer, it has the few reads
+/// that any folder has, and leaves the rest to the others.
+#[test]
+fn a_dead_disk_does_not_use_up_the_reads() {
+    with_list(|on, list| {
+        open_b(on, list);
+        land_all(on);
+        press(on, "^s x");
+        let slow = ReadWatch::holding(list);
+        for _ in 0..8 {
+            press(on, "^s r");
+            assert!(has_b(on), "{}", on.said());
+            on.press(KeyCode::Esc);
+        }
+        assert_eq!(on.app.runtime.listing_refresh.out.len(), 4);
+        press(on, "^s r");
+        slow.let_go();
+        land_all(on);
+        assert_eq!(look(on).dir, list, "it takes what one of them finds");
+    });
+}
+
+/// What each mask hides is the configuration's, as it is by then. Whether each
+/// is on is the list's own.
+#[test]
+fn masks_configured_meanwhile_hold() {
+    with_list(|on, list| {
+        open_b(on, list);
+        land_all(on);
+        press(on, "a ^s x");
+        let config = &mut on.app.state.active_project_mut().config;
+        config.ignore_masks = vec![crate::config::IgnoreMask {
+            group: 2,
+            patterns: vec!["c.*".into()],
+            enabled: true,
+        }];
+        press_and_land(on, "^s r");
+        let rows = look(on).rows;
+        assert!(rows.contains(&"g.o".into()), "no longer hidden: {rows:?}");
+        assert!(!rows.contains(&"c.md".into()), "hidden now: {rows:?}");
+        assert!(rows.contains(&".f.txt".into()), "`a` is off: {rows:?}");
+    });
+}
+
+/// A try that fails in a narrow window forgets nothing.
+#[test]
+fn a_failed_try_in_a_narrow_window_keeps_the_side_with_the_keyboard() {
+    with_list(|on, list| {
+        make_it_ones_own(on, list);
+        let before = look(on);
+        press(on, "^s x");
+        let aside = list.with_file_name("aside");
+        std::fs::rename(list, &aside).unwrap();
+        on.app.handle_resize(38, 24);
+        press_and_land(on, "^s r");
+        assert!(is_closed(on));
+        std::fs::rename(&aside, list).unwrap();
+        on.app.handle_resize(140, 40);
+        press_and_land(on, "^s r");
+        assert!(has_b(on), "{}", on.said());
+        assert_eq!(look(on), before);
+    });
+}
