@@ -270,6 +270,36 @@ fn a_closed_tabs_start_is_noted_though_another_tab_has_its_id() {
     });
 }
 
+/// A start that has landed, its tab closed before spyc took it and another tab
+/// having its id: the program it began ends all the same.
+#[test]
+fn a_gone_tabs_program_ends_though_another_tab_has_its_id() {
+    let dir = short_dir();
+    let other = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        assert!(app.open_pane_tab_in(&marking(other.path()), other.path()));
+        land(&mut app);
+        assert!(app.open_pane_tab_in(&hup_ignoring(dir.path()), dir.path()));
+        let id = tabs(&mut app).active_info().id.clone();
+        let mut landed = Vec::new();
+        eventually("its start to land", || {
+            landed.extend(app.runtime.pane_starts.drain());
+            !landed.is_empty()
+        });
+        eventually("its program", || starts(dir.path()).len() == 1);
+        app.close_active_tab_now();
+        tabs(&mut app).active_info_mut().id = id;
+        app.runtime.pane_starts.put_back(landed);
+        app.apply_pane_starts();
+        app.closes().wait();
+        let run = running(dir.path());
+        let _ends = Ends(run.clone());
+        end(&mut app);
+        assert!(run.is_empty(), "{run:?} runs, and no tab names it");
+    });
+}
+
 /// A tab whose lease ended, another spyc owning its jar before this one saw
 /// it: closed here, or its project closed, that spyc's program runs on.
 #[test]
