@@ -40,24 +40,21 @@ impl super::super::App {
         self.tab_ids().position(|tab| tab == id)
     }
 
-    /// The tab whose label a press where the pointer is would go to: none under
-    /// a pager, a menu or a prompt.
-    fn tab_label_under(&self, ev: MouseEvent) -> Option<usize> {
+    /// What a press where the pointer is would do. Under a pager, a menu or a
+    /// prompt it finds no label.
+    pub(super) fn press_there(&self, ev: MouseEvent) -> MouseSink {
         let (cols, rows) = self.view.term_size;
         let frame = ratatui::layout::Rect::new(0, 0, cols, rows);
         let layout = self.frame_layout(frame);
         let region = region_at(&layout, ev.column, ev.row);
         let snap = self.mouse_snapshot(ev, Gesture::Left, &layout, frame, region);
-        match route_mouse(snap, Gesture::Left) {
-            MouseSink::PaneTab(index) => Some(index),
-            _ => None,
-        }
+        route_mouse(snap, Gesture::Left)
     }
 
     /// Move the held tab to the place of the label under the pointer, when the
     /// pointer is moving towards it, from the last label it was on.
     pub(super) fn extend_tab_drag(&mut self, ev: MouseEvent) -> Vec<Effect> {
-        let Some(to) = self.tab_label_under(ev) else {
+        let MouseSink::PaneTab(to) = self.press_there(ev) else {
             return Vec::new();
         };
         let Some(drag) = self.view.tab_drag.as_mut() else {

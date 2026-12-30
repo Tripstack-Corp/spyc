@@ -141,13 +141,13 @@ pub enum MouseDragTarget {
     OutlineEdge(crate::app::pager_handler::PagerSlot),
 }
 
-/// A project's label held down on the status bar: the project, the place it
-/// was pressed in, and the pointer's last column, whose direction decides
-/// which labels it may pass.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// A project's label held down on the status bar: the project, the open ones as
+/// they were in order when it was pressed, and the last column the pointer was
+/// on a label in, whose direction decides which labels it may pass.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectDrag {
     pub id: crate::project_id::ProjectId,
-    pub from: usize,
+    pub order: Vec<crate::project_id::ProjectId>,
     pub col: u16,
 }
 

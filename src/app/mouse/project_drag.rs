@@ -9,7 +9,8 @@
 use crossterm::event::MouseEvent;
 
 use super::super::Effect;
-use super::{MouseDragTarget, ProjectDrag};
+use super::tab_drag::in_one_order;
+use super::{MouseDragTarget, MouseSink, ProjectDrag};
 use crate::keymap::ProjectAction;
 use crate::ui::status_segments::StatusSegment;
 
@@ -40,23 +41,35 @@ impl super::super::App {
         }
         self.view.project_drag = Some(ProjectDrag {
             id,
-            from,
+            order: self.state.open_projects().map(|p| p.id).collect(),
             col: ev.column,
         });
         self.view.mouse_selection = Some(MouseDragTarget::Project);
     }
 
+    /// The place of the project whose label a press where the pointer is would
+    /// go to: none under a pager, a menu or a prompt.
+    fn project_label_under(&self, ev: MouseEvent) -> Option<usize> {
+        let MouseSink::Project(_) = self.press_there(ev) else {
+            return None;
+        };
+        match self.status_segment_under(ev)? {
+            StatusSegment::ProjectLabel(place) => Some(place),
+            _ => None,
+        }
+    }
+
     /// Move the held project to the place of the label under the pointer,
-    /// when the pointer is moving towards it.
+    /// when the pointer is moving towards it, from the last label it was on.
     pub(super) fn extend_project_drag(&mut self, ev: MouseEvent) -> Vec<Effect> {
+        let Some(to) = self.project_label_under(ev) else {
+            return Vec::new();
+        };
         let Some(drag) = self.view.project_drag.as_mut() else {
             return Vec::new();
         };
         let was = std::mem::replace(&mut drag.col, ev.column);
         let id = drag.id;
-        let Some(StatusSegment::ProjectLabel(to)) = self.status_segment_under(ev) else {
-            return Vec::new();
-        };
         let Some(at) = self.state.open_projects().position(|p| p.id == id) else {
             return Vec::new();
         };
@@ -68,22 +81,19 @@ impl super::super::App {
     }
 
     /// Let go: the project stays where the bar shows it, and the message says
-    /// where that is, as `:order` does, when it moved.
+    /// where that is, as `:order` does, when it moved. Another that closed or
+    /// opened beside it is no move.
     pub(super) fn finish_project_drag(&mut self) -> Vec<Effect> {
         self.view.mouse_selection = None;
         let Some(drag) = self.view.project_drag.take() else {
             return Vec::new();
         };
-        let Some((at, project)) = self
-            .state
-            .open_projects()
-            .enumerate()
-            .find(|(_, p)| p.id == drag.id)
-        else {
+        let now: Vec<_> = self.state.open_projects().map(|p| p.id).collect();
+        if in_one_order(&drag.order, &now) {
             return Vec::new();
-        };
-        if at != drag.from {
-            let label = project.label();
+        }
+        if let Some(at) = now.iter().position(|id| *id == drag.id) {
+            let label = self.state.label_of(drag.id).unwrap_or_default();
             self.state
                 .flash_info(format!("order: {label} is project {}", at + 1));
         }
