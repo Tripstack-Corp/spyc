@@ -280,12 +280,12 @@ fn an_upgrade_waits_for_each_claude_started_again() {
             info.live_session_id = Some(SID.into());
             let id = info.id.clone();
             if way == "after a failed start" {
-                let nowhere = vec![root.join("missing").join("spyc")];
+                let missing = root.join("no-such-jar");
                 let place = app.runtime.jar_place.as_mut().unwrap();
-                let dirs = std::mem::replace(&mut place.dirs, nowhere);
+                let binary = std::mem::replace(&mut place.binary, missing);
                 app.restart_tab_now(0);
                 land(&mut app);
-                app.runtime.jar_place.as_mut().unwrap().dirs = dirs;
+                app.runtime.jar_place.as_mut().unwrap().binary = binary;
                 app.state.mode = Mode::Normal;
             }
             std::fs::remove_file(&go).unwrap();

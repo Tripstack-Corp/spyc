@@ -60,6 +60,21 @@ pub(super) fn starts_one_copy(app: &mut App, dir: &Path, first: i32) {
     assert_eq!(all[0], first);
 }
 
+/// Have `app`'s place for its jars need a folder made in the one given here,
+/// in `dir`: once that has gone, a start that was let begin finds no place.
+pub(super) fn place_that_can_go(app: &mut App, dir: &Path) -> PathBuf {
+    let gate = dir.join("gate");
+    std::fs::create_dir(&gate).unwrap();
+    let place = app.runtime.jar_place.as_mut().unwrap();
+    place.dirs.insert(0, gate.join("spyc"));
+    gate
+}
+
+/// `app`'s place as it was before [`place_that_can_go`].
+pub(super) fn place_is_back(app: &mut App) {
+    app.runtime.jar_place.as_mut().unwrap().dirs.remove(0);
+}
+
 /// `^a R` on the active tab starts nothing while `first` runs.
 pub(super) fn refuses_beside(app: &mut App, dir: &Path, first: i32) -> String {
     let shown = restart_shows(app, dir, 1);
