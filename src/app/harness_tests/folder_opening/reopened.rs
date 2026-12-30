@@ -2,7 +2,7 @@
 //! folder on a worker like any other. A list and a preview share one slot: the
 //! later one closed.
 
-use super::jumps::{land_all, open_b, open_in_b, serve};
+use super::jumps::{land_all_and_split as land_all, open_b, open_in_b, serve};
 use super::*;
 use crate::app::state::{Side, VSplit, VsplitMode};
 
