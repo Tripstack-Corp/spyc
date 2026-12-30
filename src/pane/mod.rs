@@ -443,6 +443,9 @@ impl Pane {
         // because only the pane calls it.
         parser.screen_mut().set_size(rows, cols);
         drop(parser);
+        // A far tab's snapshot can be due for its new size alone, and the
+        // worker of a quiet tab waits for output alone (#2834).
+        self.worker.bell.ring();
         Ok(())
     }
 
