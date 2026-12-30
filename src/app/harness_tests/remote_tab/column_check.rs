@@ -543,7 +543,8 @@ fn the_screen_says_which_of_two_columns_is_there() {
                     println!("{}", row(y).trim_end());
                 }
                 let top = row(0);
-                let named = top.contains("buildbox:/");
+                // The path gives way before the host, as with a long TMPDIR.
+                let named = top.contains("buildbox:");
                 assert!(named || !(there || width == 200), "{top}");
                 assert_eq!(top.contains("read only"), there, "{top}");
             }
