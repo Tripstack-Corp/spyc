@@ -135,7 +135,7 @@ mod tests {
             ),
             (&terminal, "pub fn detach_reset(", "terminal_restore_seq()"),
             (&terminal, "pub fn suspend_tui(", "Clear(ClearType::All)"),
-            (&taken, "pub fn leave(", "terminal_restore_seq()"),
+            (&taken, "pub fn leave(", "put(last"),
         ] {
             let body = from.split_once(f).unwrap_or_else(|| panic!("{f} exists")).1;
             let body = body.split_once("\n\u{7d}\n").expect("its body ends").0;
