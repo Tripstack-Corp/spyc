@@ -221,6 +221,7 @@ const fn works(action: &Action) -> bool {
         | A::QuickSelectOpen
         | A::OpenSecondCommander
         | A::CloseSecondCommander
+        | A::VsplitReopen
         // About spyc, its panes and what they printed.
         | A::CommandPrompt
         | A::YankPrompt
@@ -434,13 +435,12 @@ mod tests {
     #[test]
     fn each_key_is_decided() {
         use strum::IntoEnumIterator as _;
-        for action in Action::iter() {
-            let worded = words(&action) != UNDECIDED;
-            // `Space`'s have a list of their own, with no wildcard.
-            if !matches!(action, Action::Project(_)) {
-                assert_ne!(works(&action), worded, "{action:?} is in both or in none");
-            }
-        }
+        // `Space`'s have a list of their own, with no wildcard.
+        let unclear: Vec<_> = Action::iter()
+            .filter(|action| !matches!(action, Action::Project(_)))
+            .filter(|action| works(action) == (words(action) != UNDECIDED))
+            .collect();
+        assert!(unclear.is_empty(), "in both or in none: {unclear:?}");
         let home = Action::Project(ProjectAction::SetHomeHere);
         assert!(refused(&home).is_some());
     }
