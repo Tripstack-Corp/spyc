@@ -2,14 +2,14 @@
 //! wherever it stops, and where a tab taken back reads from.
 
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use spyc_jar::client::Client;
 use spyc_jar::proto::{self, Msg};
 
 use super::fake::{FakeJar, Heard, WAIT, host_in_fake_jar};
 use super::tests::{END, built_jar, new_spec, place_in, short_dir, spawn_spec};
-use super::{PING_EVERY, Place, Spec, UPGRADE_WAIT, UpgradeAnswer, place, tokens};
+use super::{Place, Spec, UPGRADE_WAIT, UpgradeAnswer, place, tokens};
 use crate::pane::pty_host::{PtyEvent, PtyHost};
 use crate::patience::Patience;
 
@@ -158,17 +158,13 @@ fn unanswered_window(place: &Place, socket: &Path, window: usize) -> u64 {
 }
 
 /// Read what the jar sends `owner`, acknowledging none of it, up to the byte
-/// `all`, where it ends. It pings as a spyc does, whatever it waits for: a
-/// jar lets go an owner that says nothing for its deadline.
+/// `all`, where it ends. It pings at each look, as a spyc's connection does
+/// by itself: a jar lets go an owner that says nothing for its deadline.
 pub(super) fn reads_to(owner: &mut Client, all: u64) {
     let mut patience = Patience::new(format!("output to {all}"));
     let mut end = 0;
-    let mut pinged = Instant::now();
     while end < all {
-        if pinged.elapsed() >= PING_EVERY {
-            owner.send(&Msg::Ping { n: end }).unwrap();
-            pinged = Instant::now();
-        }
+        owner.send(&Msg::Ping { n: end }).unwrap();
         match owner.recv(POLL).unwrap() {
             Some(Msg::Output { offset, bytes }) => end = offset + bytes.len() as u64,
             Some(_) => {}
