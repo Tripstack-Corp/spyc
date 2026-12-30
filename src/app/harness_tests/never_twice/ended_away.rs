@@ -154,11 +154,16 @@ fn a_quit_as_an_ended_command_is_taken_back_doesnt_say_it_ended_it() {
 
 /// A signal ends a command with no spyc there, and its tab shows it. Where the save
 /// says that a quit told it to end, the signal is the quit's, and it starts again.
-/// A shell starts again after either.
+/// A shell starts again after either. So it is for a save made as the jar started.
 #[test]
 fn a_commands_signal_is_a_quits_only_where_the_save_says_so() {
     for command in ["sh", "cat"] {
-        for told in [false, true] {
+        for state in [
+            SavedProgramState::Running,
+            SavedProgramState::Starting,
+            SavedProgramState::ToldToEnd,
+        ] {
+            let told = state == SavedProgramState::ToldToEnd;
             let dir = short_dir();
             crate::state::with_state_root(dir.path(), || {
                 let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
@@ -167,9 +172,7 @@ fn a_commands_signal_is_a_quits_only_where_the_save_says_so() {
                 let first = tabs(&mut app).active().process_id().unwrap();
                 let socket = tabs(&mut app).active().jar_socket().unwrap().to_path_buf();
                 let mut saved = saved_running(&mut app);
-                if told {
-                    saved.projects[0].tabs[0].program_state = SavedProgramState::ToldToEnd;
-                }
+                saved.projects[0].tabs[0].program_state = state;
                 crash_away(&mut app, &socket);
                 end_it(i32::try_from(first).unwrap());
                 has_the_end(&socket, "signal 9");
@@ -177,7 +180,7 @@ fn a_commands_signal_is_a_quits_only_where_the_save_says_so() {
                 let (label, now) = (label(&mut app), tabs(&mut app).active().process_id());
                 let ended = tabs(&mut app).active().is_closed();
                 let again = told || command == "sh";
-                assert_eq!(ended, !again, "{command}, told {told}: {label}");
+                assert_eq!(ended, !again, "{command}, {state:?}: {label}");
                 if again {
                     assert_ne!(now, Some(first), "{command}: not started again");
                     end(&mut app);
