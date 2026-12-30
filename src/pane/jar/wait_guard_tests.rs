@@ -47,7 +47,12 @@ mod checks {
     ];
 
     /// The rest, by file and name, with what running out costs.
-    const SHORTER: [(&str, &str, &str); 72] = [
+    const SHORTER: [(&str, &str, &str); 73] = [
+        (
+            "src/pane/jar/end_held.rs",
+            "HUNG_UP_WAIT",
+            "a shell's time to end once a restart hung up on it, then it is killed, and its jar's to say first that it is in front: unsaid, it is killed as any program is",
+        ),
         (
             "src/pane/jar/kitty_owner.rs",
             "STOP_SHOWS",

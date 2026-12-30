@@ -457,7 +457,7 @@ fn no_number_is_signalled_outside_the_listed_sites() {
         ),
         (
             "src/pane/pty_host.rs",
-            "kill_group_checked(pid, local_signal(signal))",
+            "_ => kill_group_checked(pid, local_signal(signal)),",
             OWN_CHILD,
         ),
         (
@@ -467,7 +467,7 @@ fn no_number_is_signalled_outside_the_listed_sites() {
         ),
         (
             "src/pane/pty_host.rs",
-            "rustix::process::kill_process_group(pgrp, sig)?;",
+            "let send = |group| kill_group_checked(group, local_signal(signal));",
             OWN_CHILD,
         ),
         (

@@ -1012,6 +1012,9 @@ fn every_timer_in_the_jar_is_classified_by_what_running_out_costs() {
         /// How long a jar keeps something for an owner that isn't there:
         /// running out drops it.
         Keep,
+        /// How long the second of two signals waits for the first to be
+        /// acted on: running out sends it anyway.
+        Order,
         /// A debug build's stretch of a deadline, for a test that tells "at
         /// once" from "at the deadline"; a release build has none.
         DebugStretch,
@@ -1020,10 +1023,10 @@ fn every_timer_in_the_jar_is_classified_by_what_running_out_costs() {
         TestWait,
     }
     use Kind::{
-        Command, DebugStretch, Ending, Floor, Keep, Limit, Parked, Peer, Poll, Served, Start,
-        TestWait, Unbounded,
+        Command, DebugStretch, Ending, Floor, Keep, Limit, Order, Parked, Peer, Poll, Served,
+        Start, TestWait, Unbounded,
     };
-    const TIMERS: [(&str, Kind); 58] = [
+    const TIMERS: [(&str, Kind); 60] = [
         ("ATTACH_WAIT", Command),
         ("ATTACH_PING", Poll),
         ("SIZE_POLL", Poll),
@@ -1074,6 +1077,8 @@ fn every_timer_in_the_jar_is_classified_by_what_running_out_costs() {
         ("SOCKET_RETRY", Poll),
         ("GAP_POLL", Poll),
         ("STOPPED_POLL", Poll),
+        ("STOP_POLL", Poll),
+        ("STOP_SEEN", Order),
         ("LOOK", Poll),
         ("PARKED_AT_MOST", Limit),
         ("UPGRADE_AT_MOST", Limit),

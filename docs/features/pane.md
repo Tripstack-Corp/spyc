@@ -194,7 +194,8 @@ in marked.
 ## Suspend a program
 
 **`^z`** in the pane suspends the tab's program, and `^z` again wakes it. This works for
-an agent and for any other command, such as `htop`, `vim` or a long build. The divider
+an agent and for any other command, such as `htop`, `vim` or a long build. A line that joins
+several commands stops [as a paused task does](shell.md#pause-a-task). The divider
 shows 💤 meanwhile.
 
 - In a **shell** tab (`zsh`, `bash` or `sh`), `^z` goes to the shell instead. So job
@@ -672,7 +673,8 @@ tab stays as it was.
 
 **`^a x`** closes the tab and ends its program. If the program still runs, spyc asks
 first. `y` closes it, and any other key keeps it. A tab whose program has ended closes
-at once.
+at once. A shell saves its history first and ends its background jobs
+([When a shell's tab ends](shell.md#when-a-shells-tab-ends)).
 
 A tab marked `[exited ?]` needs more care. Its program closed its terminal but may still
 run:
