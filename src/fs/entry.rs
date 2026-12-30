@@ -310,4 +310,86 @@ mod file_id_tests {
         let file = tempfile::NamedTempFile::new().unwrap();
         assert!(of(file.path()).is_some());
     }
+
+    /// A disk image of a kind that has no numbers of its own for its files, let go when this
+    /// drops.
+    struct Disk {
+        at: PathBuf,
+        _tmp: tempfile::TempDir,
+    }
+
+    impl Disk {
+        fn new(kind: &str) -> Self {
+            let tmp = tempfile::tempdir().unwrap();
+            let (image, at) = (tmp.path().join("i.sparseimage"), tmp.path().join("disk"));
+            std::fs::create_dir(&at).unwrap();
+            let make = ["create", "-quiet", "-size", "40m", "-type", "SPARSE", "-fs"];
+            hdiutil(&[&make[..], &[kind]].concat(), &image);
+            let on = at.to_str().unwrap();
+            hdiutil(
+                &["attach", "-quiet", "-nobrowse", "-mountpoint", on],
+                &image,
+            );
+            Self { at, _tmp: tmp }
+        }
+    }
+
+    impl Drop for Disk {
+        fn drop(&mut self) {
+            hdiutil(&["detach", "-quiet", "-force"], &self.at);
+        }
+    }
+
+    fn hdiutil(args: &[&str], on: &Path) {
+        use crate::fork_lock::Fork as _;
+        let mut hdiutil = std::process::Command::new("hdiutil");
+        let done = hdiutil.args(args).arg(on).fork_status();
+        assert!(done.unwrap().success(), "hdiutil {args:?}");
+    }
+
+    /// macOS numbers a file there by where its bytes begin, so a save in place gives it
+    /// another number, and so does the first byte in an empty one.
+    #[test]
+    fn a_file_saved_in_place_on_a_fat_disk_is_still_the_one_asked_about() {
+        for kind in ["ExFAT", "MS-DOS"] {
+            let disk = Disk::new(kind);
+            for held in ["", "mine"] {
+                let at = disk.at.join(format!("y{}.txt", held.len()));
+                std::fs::write(&at, held).unwrap();
+                let seen = AsSeen::now(&at).unwrap();
+                std::fs::write(&at, "mine, and longer".repeat(5000)).unwrap();
+                assert_eq!(seen.another_at(&at), None, "{kind}, {held:?}");
+                std::fs::remove_file(&at).unwrap();
+                std::fs::create_dir(&at).unwrap();
+                assert!(seen.another_at(&at).is_some(), "{kind}, {held:?}: a folder");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod as_seen_tests {
+    use super::*;
+
+    /// Where the disk doesn't say when a file was made, its kind and its disk still tell.
+    #[test]
+    fn a_disk_that_tells_little_still_tells_a_folder_and_another_disk() {
+        let tmp = tempfile::tempdir().unwrap();
+        let at = tmp.path().join("y");
+        std::fs::write(&at, "mine").unwrap();
+        let seen = AsSeen {
+            id: None,
+            ..AsSeen::now(&at).unwrap()
+        };
+        assert_eq!(seen.another_at(&at), None);
+        let elsewhere = AsSeen {
+            disk: seen.disk.map(|disk| disk + 1),
+            ..seen
+        };
+        assert!(elsewhere.another_at(&at).is_some(), "another disk");
+        std::fs::remove_file(&at).unwrap();
+        assert_eq!(seen.another_at(&at), None, "nothing there says so itself");
+        std::fs::create_dir(&at).unwrap();
+        assert!(seen.another_at(&at).is_some(), "a folder");
+    }
 }

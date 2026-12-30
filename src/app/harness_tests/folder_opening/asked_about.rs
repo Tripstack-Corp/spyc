@@ -170,6 +170,136 @@ fn a_file_given_an_older_time_is_still_the_one_asked_about() {
     });
 }
 
+/// Its prompt is of what the list showed as it opened, though the list was read again since.
+#[test]
+fn a_move_is_not_of_what_the_list_shows_by_its_answer() {
+    for since in SINCE {
+        with_loop(|on| {
+            let y = on_y(on);
+            on.keys("M");
+            since.comes_to(&y);
+            on.app.state.refresh_listing();
+            on.keys("../other\n");
+            let said = said(on);
+            assert!(since.is_whole(&y), "{since:?}: it went: {said:?}");
+            assert!(said.contains("asked about"), "{since:?}: {said:?}");
+        });
+    }
+}
+
+/// A refusal reads the list again, so the same keys are then for what is there now.
+#[test]
+fn a_second_try_takes_what_is_there_now() {
+    for since in SINCE {
+        with_loop(|on| {
+            let y = on_y(on);
+            on.keys("M");
+            since.comes_to(&y);
+            on.keys("../other\n");
+            assert!(said(on).contains("nothing moved"), "{since:?}: premise");
+            on.app.state.flash = None;
+            on.on(&y);
+            on.keys("M../other\n");
+            let said = said(on);
+            assert!(!y.exists(), "{since:?}: {said:?}");
+            assert!(since.is_whole(&on.other().join("y.txt")), "{since:?}");
+        });
+    }
+}
+
+/// What leaves a file or a folder the one it was, whatever else it does to it.
+#[test]
+fn one_that_only_changed_is_still_the_one_asked_about() {
+    use std::os::unix::fs::{PermissionsExt as _, symlink};
+    type Change = fn(&Path);
+    let changes: [(&str, Change); 5] = [
+        ("chmod", |at| {
+            std::fs::set_permissions(at, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }),
+        ("a second name", |at| {
+            std::fs::hard_link(at, at.with_extension("too")).unwrap();
+        }),
+        ("away and back", |at| {
+            let away = at.with_extension("away");
+            std::fs::rename(at, &away).unwrap();
+            std::fs::rename(away, at).unwrap();
+        }),
+        ("a folder's files", |at| {
+            std::fs::remove_file(at.with_file_name("d/one")).unwrap();
+            write(&at.with_file_name("d/two"), "2");
+        }),
+        ("where a link leads", |at| {
+            let to = at.with_file_name("to");
+            std::fs::remove_file(&to).unwrap();
+            std::fs::create_dir(to).unwrap();
+        }),
+    ];
+    for (what, change) in changes {
+        with_loop(|on| {
+            let y = on_y(on);
+            write(&on.here.join("d/one"), "1");
+            write(&on.here.join("to"), "to");
+            symlink("to", on.here.join("link")).unwrap();
+            on.app.state.refresh_listing();
+            let of = match what {
+                "a folder's files" => on.here.join("d"),
+                "where a link leads" => on.here.join("link"),
+                _ => y.clone(),
+            };
+            on.on(&of);
+            on.keys("M");
+            change(&y);
+            on.keys("../other\n");
+            let said = said(on);
+            assert!(std::fs::symlink_metadata(&of).is_err(), "{what}: {said:?}");
+            let there = on.other().join(of.file_name().unwrap());
+            assert!(std::fs::symlink_metadata(there).is_ok(), "{what}: {said:?}");
+        });
+    }
+}
+
+/// Several, each to a name of its own: one that isn't what it was keeps all where they are.
+#[test]
+fn a_move_of_several_to_new_names_is_of_what_was_asked_about() {
+    for since in SINCE {
+        with_loop(|on| {
+            let y = on_y(on);
+            let z = on.here.join("z.txt");
+            for pick in [&y, &z] {
+                on.app.state.cur_mut().picks.insert(pick);
+            }
+            on.keys("M");
+            since.comes_to(&y);
+            on.keys("../other/%.bak\n");
+            let said = said(on);
+            assert!(since.is_whole(&y) && z.exists(), "{since:?}: {said:?}");
+            assert!(said.contains("nothing moved"), "{since:?}: {said:?}");
+        });
+    }
+}
+
+/// A pick stays when its file goes from the list. Nothing was there as the prompt opened.
+#[test]
+fn a_pick_whose_file_was_gone_takes_nothing_that_comes() {
+    for since in SINCE {
+        with_loop(|on| {
+            let y = on_y(on);
+            on.app.state.cur_mut().picks.insert(&y);
+            let kept = y.with_extension("kept");
+            std::fs::rename(&y, &kept).unwrap();
+            on.app.state.refresh_listing();
+            assert!(on.app.state.cur().picks.contains(&y), "premise");
+            on.keys("M");
+            std::fs::rename(&kept, &y).unwrap();
+            since.comes_to(&y);
+            on.keys("../other\n");
+            let said = said(on);
+            assert!(since.is_whole(&y), "{since:?}: it went: {said:?}");
+            assert!(said.contains("nothing was as you were asked"), "{said:?}");
+        });
+    }
+}
+
 fn an_archive_asks(on: &mut Loop, name: &str) {
     on.app.file_archive_outcome(ArchiveOutcome::NeedsConfirm {
         path: on.here.join(name),
@@ -241,6 +371,48 @@ fn an_archives_question_that_waits_is_asked_in_its_own_project() {
         on.app.switch_project(first);
         on.pass();
         assert!(question(on).is_some_and(|asks| asks.starts_with("one.zip")));
+    });
+}
+
+/// `Enter` is a yes here, and what is typed in the pane may hold one. It waits, says so, and
+/// comes once the list has the keys.
+#[test]
+fn an_archives_question_waits_for_the_keys_to_leave_the_pane() {
+    use crate::app::state::Focus;
+    with_loop(|on| {
+        let here = on.here.clone();
+        assert!(on.app.open_pane_tab_in("cat", &here), "premise: a tab");
+        on.app.state.active_project_mut().focus = Focus::Pane;
+        on.app.snapshot_pane_routing();
+        an_archive_asks(on, "one.zip");
+        assert_eq!(question(on), None, "it asked over the pane");
+        assert!(
+            on.said().starts_with("one.zip waits to ask"),
+            "{:?}",
+            on.said()
+        );
+        on.app.state.flash = None;
+        on.app.state.active_project_mut().focus = Focus::FileList;
+        on.pass();
+        assert!(question(on).is_some_and(|asks| asks.starts_with("one.zip")));
+    });
+}
+
+/// Two may wait, and what each says of its size doesn't tell which it is.
+#[test]
+fn an_archives_question_names_the_archive() {
+    with_loop(|on| {
+        on.app.file_archive_outcome(ArchiveOutcome::NeedsConfirm {
+            path: on.here.join("one.zip"),
+            question: "extracting 3.1 GB \u{2014} mount anyway?".to_owned(),
+            then: None,
+        });
+        on.pass();
+        let asks = question(on).unwrap_or_default();
+        assert_eq!(
+            asks,
+            "one.zip: extracting 3.1 GB \u{2014} mount anyway? [Y/n] "
+        );
     });
 }
 
