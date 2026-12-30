@@ -98,7 +98,13 @@ fn tabs_in_the_save(world: &World) -> Vec<serde_json::Value> {
         .collect()
 }
 
+/// Until every program has noted that it runs, and a save names each.
 fn all_saved(world: &World, a: &Spyc, n: usize) {
+    eventually(
+        "every program notes its run",
+        || world.starts().len() >= n,
+        || a.tail(),
+    );
     eventually(
         "a save names every program",
         || {
