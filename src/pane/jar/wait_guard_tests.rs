@@ -45,7 +45,7 @@ mod checks {
     ];
 
     /// The rest, by file and name, with what running out costs.
-    const SHORTER: [(&str, &str, &str); 64] = [
+    const SHORTER: [(&str, &str, &str); 65] = [
         (
             "src/pane/jar/kitty_owner.rs",
             "STOP_SHOWS",
