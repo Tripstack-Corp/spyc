@@ -48,6 +48,10 @@ pub(in crate::app) struct ReadWait {
 struct On {
     /// Its looks and their limits, from the first look on.
     reads: Option<(Instant, Reads)>,
+    /// When it looks again. A pass of the loop that comes sooner, for output or
+    /// an agent's call, is no look: so many at once would give a jar no time to
+    /// be seen writing on.
+    looks_at: Option<Instant>,
     /// How it ended, held back by a question on the screen or an input not yet
     /// taken.
     over: Option<Over>,
@@ -121,6 +125,7 @@ impl App {
         let never_went = self.never_went_yet();
         self.read_wait().on = Some(On {
             reads: None,
+            looks_at: None,
             over: None,
             first,
             shows: false,
@@ -149,6 +154,14 @@ impl App {
             over
         } else {
             let (start, reads) = on.reads.get_or_insert_with(|| (now, Reads::new(now)));
+            if let Some(at) = on
+                .looks_at
+                .filter(|at| now < *at && now < reads.given_up_at())
+            {
+                ctx.scheduler.arm(Deadline::ReadWait, at);
+                self.read_wait().on = Some(on);
+                return false;
+            }
             match reads.look(self.jar_hosts(), now) {
                 Reading::All => Over::Read,
                 Reading::GivenUp(left) => Over::GivenUp(left),
@@ -156,9 +169,10 @@ impl App {
                     let shows = on.shows || holds || now >= *start + SAID_AFTER;
                     let drawn = shows && (!on.shows || first != on.first);
                     (on.shows, on.first) = (shows, first);
+                    let next = now + if holds { UNREAD_LOOK_EVERY } else { LOOK_EVERY };
+                    on.looks_at = Some(next);
                     self.read_wait().on = Some(on);
-                    let next = if holds { UNREAD_LOOK_EVERY } else { LOOK_EVERY };
-                    ctx.scheduler.arm(Deadline::ReadWait, now + next);
+                    ctx.scheduler.arm(Deadline::ReadWait, next);
                     return drawn;
                 }
             }

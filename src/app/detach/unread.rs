@@ -101,6 +101,11 @@ impl Reads {
         }
     }
 
+    /// When it is given up, unless a look finds something read or sent first.
+    pub(super) const fn given_up_at(&self) -> Instant {
+        self.read_by
+    }
+
     /// Look once at `hosts`, [`LOOK_EVERY`] or more after the last look.
     pub(super) fn look<'a>(
         &mut self,
