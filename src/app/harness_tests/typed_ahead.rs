@@ -215,6 +215,31 @@ fn a_paste_at_a_one_key_question_is_said_to_be_dropped() {
     });
 }
 
+/// A key still held from before the question answers it no more than a paste does; the
+/// key pressed again does.
+#[test]
+fn a_held_keys_repeat_answers_no_one_key_question() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = App::test_app_in_jars(dir.path().to_path_buf(), &dir);
+        assert!(app.open_landed_tab_in("cat", dir.path()));
+        app.set_pane_focus(true);
+        key(&mut app, KeyCode::Char('a'), KeyModifiers::CONTROL);
+        key(&mut app, KeyCode::Char('x'), KeyModifiers::NONE);
+        drawn(&mut app);
+        let asks = |app: &App| matches!(&app.state.mode, Mode::Prompting(p) if matches!(p.kind, PromptKind::ClosePane));
+        assert!(asks(&app), "premise: it asks");
+        let n = |kind| KeyEvent::new_with_kind(KeyCode::Char('n'), KeyModifiers::NONE, kind);
+        app.handle_key(n(crossterm::event::KeyEventKind::Repeat))
+            .unwrap();
+        assert!(asks(&app), "a held key answered");
+        app.handle_key(n(crossterm::event::KeyEventKind::Press))
+            .unwrap();
+        assert!(!asks(&app), "premise: a press answers");
+        end(&mut app);
+    });
+}
+
 /// A letter typed right behind the chord that moved to the pane is the
 /// program's, though it is the chord's own (#2796).
 #[test]

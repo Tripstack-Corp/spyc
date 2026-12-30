@@ -681,7 +681,8 @@ fn lines_pasted_at_nobody_known_are_held_as_for_a_shell() {
 }
 
 /// What is typed as a tab starts, at a shell landed `ago`: `keys`, each a key
-/// or an Enter, or by its byte `^c` or `^j`, then two lines.
+/// or an Enter, or by its byte `^c` or `^j`, or for a tab a `Ctrl+Tab`, which waits
+/// 10 s for the kitty flags; then two lines.
 fn typed_ahead(tab: &mut Tab, keys: &str, ago: Duration) {
     use super::early::{Early, Landed};
     let mut held = super::send::HeldInput::default();
@@ -690,6 +691,7 @@ fn typed_ahead(tab: &mut Tab, keys: &str, ago: Duration) {
             '\r' => KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
             '\n' => KeyEvent::new(KeyCode::Char('j'), KeyModifiers::CONTROL),
             '\x03' => KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
+            '\t' => KeyEvent::new(KeyCode::Tab, KeyModifiers::CONTROL),
             c => KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE),
         };
         held.held.push_back(super::send::Held::Key(key));
@@ -755,6 +757,68 @@ fn early_lines_behind_two_commands_wait_for_the_prompt_after_the_last() {
         tab.prints(&format!("{ON}zsh% "));
         assert_eq!(tab.sent(), format!("{keys}{MARKED}z"));
     }
+}
+
+/// The wait of what was typed early is over, and the loop has looked.
+fn early_wait_over(tab: &mut Tab) {
+    let (landed, early) = tab.pane.early.unwrap();
+    tab.pane.early = Some((landed.checked_sub(Duration::from_hours(1)).unwrap(), early));
+    tab.pane.drain_output();
+}
+
+/// Nor before a command that went before the shell had asked for anything is read:
+/// the prompt that asks first is that one's.
+#[test]
+fn early_lines_wait_behind_commands_sent_before_and_after_the_first_prompt() {
+    let mut tab = Tab::new("zsh");
+    typed_ahead(&mut tab, "true\r\tcat\r", Duration::from_secs(2));
+    tab.printed(&format!("{ON}zsh% "));
+    early_wait_over(&mut tab);
+    assert!(tab.pane.lines_held().is_some(), "at the first command's");
+    tab.prints(OFF);
+    tab.runs(JOB, "true");
+    tab.runs(SHELL, &format!("{ON}zsh% "));
+    assert!(tab.pane.lines_held().is_some(), "at the second's");
+    tab.prints(OFF);
+    tab.runs(JOB, "reading");
+    tab.runs(SHELL, &format!("{ON}zsh% "));
+    let sent = tab.sent();
+    assert!(sent.starts_with("true\r"), "{sent:?}");
+    assert!(sent.ends_with(&format!("cat\r{MARKED}z")), "{sent:?}");
+}
+
+/// Lines pasted at a prompt with its marks on, behind a command that still waits, are
+/// for the prompt after it as well.
+#[test]
+fn lines_pasted_at_a_prompt_wait_behind_a_command_still_held() {
+    use super::early::{Early, Landed};
+    use super::send::{Held, HeldInput};
+    let mut tab = Tab::new("zsh");
+    tab.prints(&format!("{ON}zsh% "));
+    let mut held = HeldInput::default();
+    for (code, mods) in [
+        (KeyCode::Tab, KeyModifiers::CONTROL),
+        (KeyCode::Char('w'), KeyModifiers::NONE),
+        (KeyCode::Enter, KeyModifiers::NONE),
+    ] {
+        held.held.push_back(Held::Key(KeyEvent::new(code, mods)));
+    }
+    let of = Landed {
+        agent: false,
+        resuming: false,
+    };
+    tab.pane.take_early(held, of);
+    let (landed, _) = tab.pane.early.unwrap();
+    tab.pane.early = Some((landed, Early::new(of, false)));
+    tab.pane.send_paste(LINES).unwrap();
+    early_wait_over(&mut tab);
+    assert!(tab.pane.lines_held().is_some(), "sent with the command");
+    tab.prints(OFF);
+    tab.runs(JOB, "reading");
+    assert!(tab.pane.lines_held().is_some(), "sent to the command");
+    tab.runs(SHELL, &format!("{ON}zsh% "));
+    let sent = tab.sent();
+    assert!(sent.ends_with(&format!("w\r{MARKED}z")), "{sent:?}");
 }
 
 /// A `^j` runs what stands on the line as an Enter does, and a shell asks once
