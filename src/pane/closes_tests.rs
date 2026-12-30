@@ -133,13 +133,17 @@ fn the_bound_on_a_slow_host_begins_once_only_far_programs_are_left() {
     let ends = std::thread::spawn(move || {
         std::thread::sleep(bound * 2);
         drop(quick);
-        let now = std::time::Instant::now();
         drop(here);
-        now
     });
-    let left = closes.wait_within(|| false, Some(bound));
-    let waited = ends.join().unwrap().elapsed();
-    assert!(waited >= bound, "the slow host had {waited:?}");
+    // Asked at each look, once only other hosts' are left.
+    let looks = std::cell::Cell::new(0);
+    let look = || {
+        looks.set(looks.get() + 1);
+        false
+    };
+    let left = closes.wait_within(look, Some(bound));
+    ends.join().unwrap();
+    assert!(looks.get() > 1, "the first look at the slow host left it");
     assert_eq!(
         left,
         [Unseen {
