@@ -110,6 +110,7 @@ pub fn action_from_name(name: &str) -> Option<Action> {
         // Vertical split. `vsplit_cycle` was the pre-toggle name for the same
         // key; kept so an existing `map KEY vsplit_cycle` still binds.
         "vsplit_toggle" | "vsplit_cycle" => Action::VsplitToggle,
+        "vsplit_reopen" => Action::VsplitReopen,
         "vsplit_toggle_height" => Action::VsplitToggleHeight,
         "vsplit_focus_left" => Action::VsplitFocusLeft,
         "vsplit_focus_right" => Action::VsplitFocusRight,

@@ -202,6 +202,7 @@ same names, except `set_mark` and `jump_mark`. It can't give a value, so
 | `pane_send_held` | send the lines that spyc holds for a shell (your own files only) |
 | `pane_drop_held` | drop the lines that spyc holds for a shell |
 | `vsplit_toggle` | open or close the vertical split |
+| `vsplit_reopen` | open what you closed last on the right again, a preview or a second file list |
 | `vsplit_toggle_height` | make the vertical split full height, or only above the pane |
 | `vsplit_focus_left` | go to the left column (`a`) |
 | `vsplit_focus_right` | go to the right column (`b`) |

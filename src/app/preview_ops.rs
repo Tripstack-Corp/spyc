@@ -18,6 +18,7 @@
 
 use std::path::PathBuf;
 
+use crate::fs::file_parts::Stamp;
 use crate::ui::pager::PagerView;
 
 use super::{App, Wake, pager_handler};
@@ -34,6 +35,8 @@ pub struct PreviewReloadReq {
     pub other_side: bool,
     pub wrap_width: u16,
     pub outline: crate::ui::pager::panel::Look,
+    /// The file as the view has it, when one still like that needn't be read.
+    pub known: Option<Stamp>,
 }
 
 /// Worker result, applied by [`App::apply_preview_reloads`]. Carries the source
@@ -42,6 +45,8 @@ pub struct PreviewReloadReq {
 pub enum PreviewOutcome {
     /// Rebuilt view (boxed — `PagerView` is large) for `path`.
     Reloaded { path: PathBuf, view: Box<PagerView> },
+    /// The file is as the view has it.
+    Unchanged,
     /// Re-read/render of `path` failed (e.g. the file was deleted); short reason.
     Failed { path: PathBuf, error: String },
 }
@@ -55,7 +60,18 @@ pub fn reload(req: PreviewReloadReq) -> PreviewOutcome {
         other_side,
         wrap_width,
         outline,
+        known,
     } = req;
+    if known.is_some() {
+        match pager_handler::look_again(&path) {
+            Ok(now) if now == known => return PreviewOutcome::Unchanged,
+            Ok(_) => {}
+            Err(why) => {
+                let error = format!("the file can't be read again: {why}");
+                return PreviewOutcome::Failed { path, error };
+            }
+        }
+    }
     // Reading it would bring it back, and nobody asked for that: only the file's
     // place on this Mac was given up.
     let md = std::fs::metadata(&path);
@@ -86,6 +102,17 @@ impl App {
     /// return — the in-flight worker's drain re-kicks, so a burst of saves
     /// collapses to at most one trailing re-render instead of a thread each.
     pub(crate) fn kick_preview_reload(&mut self) {
+        self.reload_preview_unless(None);
+    }
+
+    /// Reload a preview that is open again if its file has changed since its
+    /// text was read.
+    pub(super) fn reload_preview_if_changed(&mut self) {
+        let preview = self.view.project().right_pager.as_ref();
+        self.reload_preview_unless(preview.and_then(|view| view.file));
+    }
+
+    fn reload_preview_unless(&mut self, known: Option<Stamp>) {
         let rendered = self.state.active_project().config.markdown.open_as_rendered;
         let preview = self.view.project().right_pager.as_ref();
         let Some((path, other_side)) = preview.and_then(|view| {
@@ -107,6 +134,7 @@ impl App {
             other_side,
             wrap_width: self.right_preview_body_width(),
             outline: self.outline_look(),
+            known,
         };
         let results = self
             .runtime
@@ -126,11 +154,12 @@ impl App {
 
     /// Pre-recv drain: install a landed off-thread reload result, preserving the
     /// current scroll position (clamped to the new length, so a shrunk file
-    /// doesn't blank the viewport). A late result for a since-swapped/closed
-    /// preview is discarded; a failed reload (deleted file, etc.) flashes in the
-    /// preview's footer and KEEPS the last-good render rather than blanking it.
-    /// Re-kicks once if `preview_dirty` was set while the worker ran. Returns
-    /// whether a redraw is needed.
+    /// doesn't blank the viewport), the folds, the search and the look. A late
+    /// result for a since-swapped/closed preview is discarded; a failed reload
+    /// (deleted file, etc.) flashes in the preview's footer and KEEPS the
+    /// last-good render rather than blanking it. Re-kicks once if
+    /// `preview_dirty` was set while the worker ran. Returns whether a redraw is
+    /// needed.
     pub(crate) fn apply_preview_reloads(&mut self) -> bool {
         let Some(outcome) = self.runtime.preview.landed.latest() else {
             return false;
@@ -156,6 +185,7 @@ impl App {
                     redraw = true;
                 }
             }
+            PreviewOutcome::Unchanged => {}
             PreviewOutcome::Failed { path, error } => {
                 if current.as_deref() == Some(path.as_path())
                     && let Some(v) = self.view.project_mut().right_pager.as_mut()

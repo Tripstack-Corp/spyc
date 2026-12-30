@@ -238,6 +238,12 @@ pub(super) struct ProjectView {
     /// split shape it had and comes back when `b` closes. `None` when the user
     /// opened `b` themselves (`^s n` IS the ask) or after a restore.
     pub(super) displaced_preview: Option<(super::state::VSplit, PagerView)>,
+    /// What the **user** closed last on the right: a second list, or a preview,
+    /// whichever way it closed, or whose place they gave to a `b` of their own.
+    /// `^s r` opens it again. It waits for the key, where a
+    /// [`Self::displaced_preview`] comes back by itself, and a preview's text may
+    /// have been let go of (`App::keep_closed_preview`).
+    pub(super) closed_right: Option<super::vsplit::ClosedRight>,
     /// What the right column held, while the `b` opened over it hasn't opened.
     pub(super) before_b: Option<super::navigate::BeforeB>,
     pub(super) pager_history: PagerHistory,
@@ -310,6 +316,7 @@ impl ProjectView {
             beside: None,
             turning: None,
             displaced_preview: None,
+            closed_right: None,
             before_b: None,
             pager_history: PagerHistory::new(),
             worktree_list: None,
@@ -348,6 +355,11 @@ impl ProjectView {
             .into_iter()
             .flatten()
             .chain(self.displaced_preview.as_mut().map(|(_, view)| view))
+            .chain(
+                self.closed_right
+                    .as_mut()
+                    .and_then(super::vsplit::ClosedRight::preview_mut),
+            )
             .chain(
                 self.before_b
                     .as_mut()
@@ -408,6 +420,9 @@ pub struct ViewState {
     pub(super) active: super::state::ProjectId,
     /// How many views were ever closed, which tells the older of two.
     pub(super) next_closed: u64,
+    /// The texts closed previews let go of, which the next pass drops off the
+    /// loop (`App::settle_closed_views`).
+    pub(super) texts_let_go: Vec<PagerView>,
     /// Whether to fade the inactive split column / list (the focus dim). On by
     /// default; toggled by `^a d` for users who prefer both columns bright.
     pub(super) dim_inactive: bool,
@@ -806,6 +821,7 @@ impl ViewState {
             projects,
             active,
             next_closed: 0,
+            texts_let_go: Vec::new(),
             dim_inactive: true,
             preview_dirty: false,
             claimed_files: super::claimed_files::ClaimedFiles::default(),

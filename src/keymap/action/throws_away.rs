@@ -52,7 +52,7 @@ impl Action {
             Self::PaneToTask | Self::PaneInfo | Self::PaneStartHeld => false,
             Self::PanePipeContent | Self::PanePipeInventory | Self::PaneSendHeld => false,
             Self::VsplitToggle | Self::VsplitToggleHeight | Self::VsplitFocusLeft => false,
-            Self::VsplitFocusRight | Self::ToggleDim => false,
+            Self::VsplitReopen | Self::VsplitFocusRight | Self::ToggleDim => false,
             Self::OpenSecondCommander | Self::QuickSelectOpen => false,
             Self::OpenImageGallery | Self::OpenThinkingHistory => false,
             Self::HarpoonJump(_) | Self::HarpoonAppend | Self::HarpoonOpenMenu => false,

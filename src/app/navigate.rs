@@ -30,7 +30,7 @@ pub(super) use answers::{Asked, FolderAnswer};
 pub(super) use far::{FarFile, FarPlace, FarSeek, FarWant, Sought};
 pub(super) use reads::ReadOut;
 pub(super) use relist::{Relist, Reread};
-pub(super) use second::{BeforeB, DraftSplit, OpenB, SavedB, USERS_B, draft_split};
+pub(super) use second::{BeforeB, ClosedList, DraftSplit, OpenB, SavedB, USERS_B, draft_split};
 pub(super) use visits::VisitWrites;
 
 /// The directories a path printed in the pane resolves against, best first:

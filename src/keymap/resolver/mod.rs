@@ -361,7 +361,7 @@ impl Resolver {
         }
 
         // Mid-sequence: `^s` (vertical-split) prefix waiting for a sub-command —
-        // the whole split family: `|` open/close the preview, `f` flip its
+        // the whole split family: `|` open/close the preview, `r` open it again, `f` flip its
         // height, `n`/`x` the second commander. Matches on the key *code*
         // regardless of Ctrl (so `^s ^n` fires the same as `^s n`), mirroring the
         // `W` block above. Runs before the generic Ctrl block, which would
@@ -369,6 +369,7 @@ impl Resolver {
         if self.pending == PendingSeq::CtrlS {
             let out = match ev.code {
                 KeyCode::Char('|') => ResolverOutcome::Action(Action::VsplitToggle),
+                KeyCode::Char('r' | 'R') => ResolverOutcome::Action(Action::VsplitReopen),
                 KeyCode::Char('f' | 'F') => ResolverOutcome::Action(Action::VsplitToggleHeight),
                 KeyCode::Char('n' | 'N') => ResolverOutcome::Action(Action::OpenSecondCommander),
                 KeyCode::Char('x' | 'X') => ResolverOutcome::Action(Action::CloseSecondCommander),

@@ -412,6 +412,10 @@ const SECTIONS: &[Section] = &[
                 "vertical split: open / close (cursor-file preview)",
             ),
             (
+                "^s r",
+                "vertical split: open the preview or second list closed last again, as it was",
+            ),
+            (
                 "^s f  ^a f",
                 "vertical split: flip height — full-height / top-only ([layout] vsplit_mode)",
             ),

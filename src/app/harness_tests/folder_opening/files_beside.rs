@@ -280,3 +280,40 @@ fn keys_typed_as_an_image_comes_are_not_the_lists() {
         assert!(on.app.state.folders.typed_ahead.is_none());
     });
 }
+
+/// `^s r` while a preview is on its way leaves the one closed before it kept:
+/// the one that comes would open over it.
+#[test]
+fn a_preview_on_its_way_keeps_the_closed_one_for_later() {
+    let shown = |on: &Loop| {
+        let view = on.app.view.project().right_pager.as_ref();
+        view.map(|view| view.title.clone())
+    };
+    with_loop(|on| {
+        split(on);
+        land_file(on);
+        assert_eq!(shown(on).as_deref(), Some("z.txt"), "premise: a preview");
+        split(on);
+        assert_eq!(shown(on), None, "premise: closed");
+
+        let other = on.here.join("other.txt");
+        std::fs::write(&other, "the other\n").unwrap();
+        on.app.state.refresh_listing();
+        let slow = ReadWatch::holding(&other);
+        on.on(&other);
+        on.ctrl('s');
+        on.keys("|");
+        slow.until_held();
+        on.ctrl('s');
+        on.keys("r");
+        assert_eq!(on.app.flash_text(), Some("a preview is on its way already"));
+        assert_eq!(shown(on), None);
+        on.press(KeyCode::Esc);
+        slow.let_go();
+        on.land();
+
+        on.ctrl('s');
+        on.keys("r");
+        assert_eq!(shown(on).as_deref(), Some("z.txt"));
+    });
+}
