@@ -320,3 +320,277 @@ fn a_wheel_gesture_goes_on_over_a_moved_tab() {
         app.runtime.pane_scroll_settle = None;
     });
 }
+
+/// A tab restarted beside the held one, in its place, isn't a move of the held
+/// one: it has a new id there.
+#[test]
+fn a_tab_restarted_beside_the_held_one_is_no_move() {
+    let _lock = crate::mouse_test_lock();
+    let tmp = TestDir::new("js");
+    crate::state::with_state_root(tmp.path(), || {
+        crate::set_mouse_capture_for_test(true);
+        let mut app = named_tabs(&tmp, &["aa", "bb", "cc"], 120);
+        let on = on_divider(&mut app, "cc");
+        press(&mut app, on);
+        app.restart_tab_now(0);
+        app.land_starting_tabs();
+        assert_eq!(order(&mut app), ["aa", "bb", "cc"], "premise");
+        app.state.flash = None;
+        release(&mut app, on);
+        assert_eq!(app.flash_text(), None, "it says the tab moved");
+        crate::set_mouse_capture_for_test(false);
+    });
+}
+
+/// A hand that slips one cell in a click moves nothing, though that cell is
+/// another label's. A second cell is a drag.
+#[test]
+fn a_click_that_slips_a_cell_onto_the_next_label_moves_nothing() {
+    with_tabs(&["aa", "bb", "cc"], 120, |app| {
+        let next = on_divider(app, "[2]");
+        // The separator before the number is the next label's first cell.
+        let last = (next.0 - 2, next.1);
+        press(app, last);
+        assert_eq!(in_view(app), "aa", "premise: the first label's last cell");
+        drag(app, (last.0 + 1, last.1));
+        app.state.flash = None;
+        release(app, (last.0 + 1, last.1));
+        assert_eq!(order(app), ["aa", "bb", "cc"]);
+        assert_eq!(app.flash_text(), None);
+
+        press(app, last);
+        for x in 1..3 {
+            drag(app, (last.0 + x, last.1));
+        }
+        release(app, (last.0 + 2, last.1));
+        assert_eq!(order(app), ["bb", "aa", "cc"]);
+    });
+}
+
+/// Two clicks on a label, however quick, go to its tab and copy nothing.
+#[test]
+fn a_double_click_on_a_label_only_goes_there() {
+    with_tabs(&["aa", "bb", "cc"], 120, |app| {
+        let on = on_divider(app, "bb");
+        let now = app.view.started_at;
+        for kind in [
+            MouseEventKind::Down(MouseButton::Left),
+            MouseEventKind::Up(MouseButton::Left),
+        ]
+        .repeat(2)
+        {
+            assert!(app.handle_mouse_at(at(kind, on.0, on.1), now).is_empty());
+        }
+        assert_eq!(in_view(app), "bb");
+        assert_eq!(order(app), ["aa", "bb", "cc"]);
+        assert!(app.view.mouse_selection.is_none() && app.view.tab_drag.is_none());
+    });
+}
+
+/// A drag let go over the list, the pane or the status bar leaves the tab where
+/// it was last, and the next press is one of its own: rows are selected as
+/// before.
+#[test]
+fn a_drag_let_go_elsewhere_ends_there() {
+    with_tabs(&["aa", "bb", "cc"], 120, |app| {
+        let layout = app.frame_layout(Rect::new(0, 0, 120, 24));
+        let (list, pane) = (layout.list, layout.pane.expect("a pane"));
+        let points = [
+            (list.x + 3, list.y + 1),
+            (pane.x + 3, pane.y + 1),
+            (layout.status.x + 2, layout.status.y),
+        ];
+        for to in points {
+            app.dispatch_command("tab-order 3");
+            let from = on_divider(app, "cc");
+            press(app, from);
+            let first = on_divider(app, "[1]");
+            drag(app, first);
+            let held = order(app);
+            assert!(drag(app, to).is_empty() && release(app, to).is_empty());
+            assert_eq!(order(app), held, "{to:?}");
+            assert!(app.view.mouse_selection.is_none(), "{to:?}: still held");
+        }
+        press(app, points[0]);
+        assert!(
+            matches!(
+                app.view.mouse_selection,
+                None | Some(super::MouseDragTarget::List(_))
+            ),
+            "{:?}",
+            app.view.mouse_selection
+        );
+        release(app, points[0]);
+    });
+}
+
+/// Twelve tabs at 80 columns: each has a place on the divider, and a drag goes
+/// from the first to the last and back.
+#[test]
+fn twelve_tabs_at_80_columns_can_each_be_reached() {
+    let names: Vec<String> = (0..12).map(|i| format!("tab-{i}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    with_tabs(&names, 80, |app| {
+        let ids = |app: &App| {
+            let tabs = app.runtime.project().pane_tabs.as_ref().unwrap().tabs();
+            tabs.iter().map(|t| t.info.id.clone()).collect::<Vec<_>>()
+        };
+        let before = ids(app);
+        let [first, last] = ["[1]", "[12]"].map(|n| on_divider(app, n));
+        drag_along(app, first, last.0);
+        release(app, last);
+        let mut there = before.clone();
+        there.rotate_left(1);
+        assert_eq!(ids(app), there, "{}", divider(app));
+        let last = on_divider(app, "[12]");
+        drag_along(app, last, first.0);
+        release(app, first);
+        assert_eq!(ids(app), before, "{}", divider(app));
+    });
+}
+
+/// A tab that opens, lands or restarts while a label is held, and the project
+/// left and gone back to: the held tab alone moves.
+#[test]
+fn the_held_tab_alone_moves_as_others_open_and_restart() {
+    let _lock = crate::mouse_test_lock();
+    let tmp = TestDir::new("js");
+    crate::state::with_state_root(tmp.path(), || {
+        crate::set_mouse_capture_for_test(true);
+        let mut app = named_tabs(&tmp, &["aa", "bb", "cc"], 120);
+        let from = on_divider(&mut app, "aa");
+        press(&mut app, from);
+        assert!(app.open_pane_tab_in("cat", &tmp.join("work")));
+        crate::app::harness_tests::jar_start::tabs(&mut app)
+            .active_info_mut()
+            .label = crate::pane::tabs::TabLabel::new("dd".to_owned());
+        let to = on_divider(&mut app, "cc");
+        drag(&mut app, to);
+        assert_eq!(order(&mut app), ["bb", "cc", "aa", "dd"]);
+        assert_eq!(in_view(&mut app), "dd", "the tab that opened is in view");
+        app.land_starting_tabs();
+        app.restart_tab_now(0);
+        let to = on_divider(&mut app, "[1]");
+        drag(&mut app, to);
+        assert_eq!(order(&mut app), ["aa", "bb", "cc", "dd"]);
+        app.land_starting_tabs();
+
+        let (here, home) = (app.state.active, tmp.join("other"));
+        std::fs::create_dir_all(&home).unwrap();
+        let other = app.add_test_project(&home);
+        app.switch_project(other);
+        for _ in 0..2 {
+            assert!(app.open_landed_tab_in("cat", &home));
+        }
+        let ids = |app: &App| {
+            let tabs = app.runtime.project().pane_tabs.as_ref().unwrap().tabs();
+            tabs.iter().map(|t| t.info.id.clone()).collect::<Vec<_>>()
+        };
+        let before = ids(&app);
+        let to = on_divider(&mut app, "[2]");
+        drag(&mut app, to);
+        assert_eq!(ids(&app), before, "a tab of the other project moved");
+        app.switch_project(here);
+        let to = on_divider(&mut app, "[2]");
+        drag(&mut app, to);
+        release(&mut app, to);
+        assert_eq!(in_view(&mut app), "dd");
+        assert_eq!(order(&mut app)[3], "dd");
+        crate::set_mouse_capture_for_test(false);
+    });
+}
+
+/// Under a prompt or a menu nothing moves. Zoomed onto the pane, beside a split
+/// or over a program that takes the mouse and the whole screen, a label moves
+/// and the program hears none of it.
+#[test]
+fn a_label_is_dragged_wherever_a_press_would_find_one() {
+    use crate::keymap::Action;
+    // What is up, whether it comes up before the press, and whether the label
+    // then moves.
+    let cases: [(&str, fn(&mut App), bool, bool); 6] = [
+        (
+            "a prompt",
+            |app| {
+                app.apply(&Action::PaneRenameTab).unwrap();
+            },
+            false,
+            false,
+        ),
+        (
+            "the tab's menu",
+            |app| {
+                app.apply(&Action::PaneContextMenu).unwrap();
+            },
+            false,
+            false,
+        ),
+        (
+            "a zoomed pane",
+            |app| {
+                app.apply(&Action::TogglePaneZoom).unwrap();
+            },
+            true,
+            true,
+        ),
+        (
+            "a split",
+            |app| {
+                app.apply(&Action::VsplitToggle).unwrap();
+            },
+            true,
+            true,
+        ),
+        (
+            "a split as tall as the window",
+            |app| {
+                app.apply(&Action::VsplitToggle).unwrap();
+                app.apply(&Action::VsplitToggleHeight).unwrap();
+            },
+            true,
+            true,
+        ),
+        (
+            "a full-screen program with the mouse",
+            |app| {
+                let tabs = crate::app::harness_tests::jar_start::tabs(app);
+                let pane = tabs.active_mut();
+                // `cat` echoes them, and the terminal reads them back.
+                pane.send_bytes(b"\x1b[?1049h\x1b[?1003h\x1b[?1006hfull\r")
+                    .unwrap();
+                crate::app::harness_tests::jar_start::shows(app, "full");
+            },
+            true,
+            true,
+        ),
+    ];
+    for (what, up, before, moves) in cases {
+        with_tabs(&["aa", "bb", "cc"], 160, |app| {
+            app.set_pane_focus(true);
+            if before {
+                up(app);
+            }
+            let from = on_divider(app, "cc");
+            let to = on_divider(app, "aa");
+            press(app, from);
+            if !before {
+                up(app);
+            }
+            assert!(drag(app, to).is_empty(), "{what}");
+            assert!(release(app, to).is_empty(), "{what}");
+            app.state.mode = crate::app::Mode::Normal;
+            app.clear_chord_hint();
+            app.state.resolver.cancel();
+            let names: Vec<String> = {
+                let tabs = app.runtime.project().pane_tabs.as_ref().unwrap().tabs();
+                tabs.iter().map(|t| t.info.shown_label()).collect()
+            };
+            let expected = if moves {
+                ["cc", "aa", "bb"]
+            } else {
+                ["aa", "bb", "cc"]
+            };
+            assert_eq!(names, expected, "{what}");
+        });
+    }
+}

@@ -402,6 +402,167 @@ fn the_question_about_held_tabs_follows() {
     });
 }
 
+/// A question about closing or restarting the tab in view is still about it
+/// once a script has moved it: `y` does that to it, in its new place, and to no
+/// other.
+#[test]
+fn an_open_question_is_answered_for_the_moved_tab() {
+    let labels = |app: &mut App| {
+        let tabs = tabs(app).tabs().iter();
+        tabs.map(|t| t.info.shown_label()).collect::<Vec<_>>()
+    };
+    for closes in [true, false] {
+        let tmp = short_dir();
+        crate::state::with_state_root(tmp.path(), || {
+            let mut app = named_tabs(&tmp, &["aa", "bb", "cc"], 80);
+            let before = programs(&mut app);
+            let asked = tabs(&mut app).active_info().id.clone();
+            if closes {
+                app.close_active_tab();
+            } else {
+                app.restart_active_tab();
+            }
+            assert!(matches!(app.state.mode, Mode::Prompting(_)), "premise");
+            app.dispatch_command("tab-order 1");
+            app.handle_key(key('y')).unwrap();
+            app.land_starting_tabs();
+            let expected: &[&str] = if closes {
+                &["aa", "bb"]
+            } else {
+                &["cc", "aa", "bb"]
+            };
+            assert_eq!(labels(&mut app), expected, "{:?}", app.flash_text());
+            let now = programs(&mut app);
+            let mut others = before.iter().filter(|(id, _)| *id != asked);
+            assert!(others.all(|other| now.contains(other)), "{now:?}");
+            assert!(now.iter().all(|(id, _)| *id != asked), "it went on");
+            ran_on(&mut app, &now);
+        });
+    }
+}
+
+/// Lines held for a shell stay its own: its line says so wherever it is, and
+/// `^a >` sends them to it.
+#[test]
+fn held_lines_go_with_their_tab() {
+    use super::held_lines::tab_line;
+    use super::jar_paste::{Slow, paste};
+    let slow = Slow::new();
+    crate::state::with_state_root(slow.dir.path(), || {
+        let mut app = slow.open("sh", "ready");
+        assert!(app.open_landed_tab_in("cat", slow.dir.path()));
+        ctrl_a(&mut app, key('1'));
+        paste(&mut app, "one\ntwo\n");
+        assert!(tabs(&mut app).active().lines_held().is_some(), "premise");
+        app.dispatch_command("tab-order 2");
+        let line = tab_line(&mut app, 160);
+        assert!(line.contains("2 lines") && line.contains("held"), "{line}");
+        ctrl_a(&mut app, key('1'));
+        let said = flash(&app);
+        assert!(said.contains("2 lines") && said.contains("tab 2"), "{said}");
+        let line = tab_line(&mut app, 160);
+        assert!(!line.contains("^a >"), "the other tab holds none: {line}");
+        ctrl_a(&mut app, key('2'));
+        slow.goes_on();
+        shows(&mut app, "ready");
+        super::held_lines::ctrl_a(&mut app, KeyCode::Char('>'));
+        let got = slow.got_up_to(&mut app, '\n');
+        end_all(&mut app);
+        assert_eq!(got, "one\ntwo\n");
+    });
+}
+
+/// End every tab's program, which outlives this test otherwise.
+fn end_all(app: &mut App) {
+    for tab in tabs(app).tabs_mut() {
+        let end = std::time::Duration::from_millis(500);
+        tab.pane.shutdown_reporting(end, || {});
+    }
+}
+
+/// The agent strip is that of the agent in view, which a move leaves in view:
+/// its rows stay, and it reads that tab's session.
+#[test]
+fn the_agent_strip_stays_its_tabs() {
+    const SESSIONS: [&str; 2] = [
+        "11111111-1111-4111-8111-111111111111",
+        "22222222-2222-4222-8222-222222222222",
+    ];
+    with_projects(&["aproj"], 0, |t| {
+        let home = t.home(0);
+        t.app.view.term_size = (120, 40);
+        for session in SESSIONS {
+            let tab = t.agent(0);
+            t.edit(0, tab, |info| {
+                info.live_session_id = Some(session.to_owned());
+                info.claude_home = Some(home.clone());
+            });
+        }
+        let app = &mut t.app;
+        app.state.active_project_mut().pane.agent_hud.choice =
+            Some(crate::config::AgentHudMode::Full);
+        assert!(app.open_landed_tab_in("cat", &home), "a tab with no strip");
+        ctrl_a(app, key('2'));
+        let read = |app: &App| app.agent_hud_target().map(|to| (to.pane_id, to.session_id));
+        let strip = |app: &App| app.frame_layout(Rect::new(0, 0, 120, 40)).agent_hud;
+        let (was, rows) = (read(app), strip(app));
+        assert_eq!(was.as_ref().expect("premise").1, SESSIONS[1]);
+        assert!(rows.is_some(), "premise");
+        for n in [1, 3, 2] {
+            app.dispatch_command(&format!("tab-order {n}"));
+            app.settle_agent_hud(app.view.started_at, &mut RunCtx::for_test());
+            assert_eq!(read(app), was, "at {n}");
+            assert_eq!(strip(app), rows, "at {n}");
+            let binding = app.state.active_project().pane.agent_hud.binding.as_ref();
+            let to = app.agent_hud_target().expect("premise");
+            assert!(
+                binding.is_some_and(|b| to.matches(b)),
+                "at {n}: {binding:?}"
+            );
+        }
+    });
+}
+
+/// A tab moved while its jar is being taken back is the one that comes back,
+/// with what was typed to it meanwhile.
+#[test]
+fn a_tab_being_taken_back_comes_back_where_it_is_now() {
+    use super::jar_start::{built_jar, jar_app, lapse, type_into};
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        for name in ["aa", "bb", "cc"] {
+            assert!(app.open_landed_tab_in("cat", dir.path()));
+            tabs(&mut app).active_info_mut().label = TabLabel::new(name.to_owned());
+        }
+        let before = programs(&mut app);
+        lapse(&mut app);
+        assert!(app.retake_lapsed_tabs(), "the tab is taken back");
+        assert!(tabs(&mut app).active().starting(), "premise");
+        app.dispatch_command("tab-order 1");
+        type_into(&mut app, b"meanwhile\r");
+        app.land_starting_tabs();
+        assert_eq!(in_view(&mut app), "cc");
+        shows(&mut app, "meanwhile");
+        ran_on(&mut app, &before);
+        assert_eq!(order(&mut app), ["cc", "aa", "bb"]);
+        end_all(&mut app);
+    });
+}
+
+/// `:tab-order +1` isn't a place: it moves nothing, where a user may mean one
+/// place on.
+#[test]
+fn a_signed_number_is_no_place() {
+    three(|app, _| {
+        for arg in ["+1", "+2"] {
+            command(app, &format!("tab-order {arg}"));
+            assert!(flash(app).contains("1–3"), "{arg}: {:?}", flash(app));
+            assert_eq!(order(app), ["aa", "bb", "cc"], "{arg}");
+        }
+    });
+}
+
 // ── The actions, by a key and by a script ──
 
 /// `pane_tab_move_left` and `pane_tab_move_right`, bound with `map`, move the
