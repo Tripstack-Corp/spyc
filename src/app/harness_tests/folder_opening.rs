@@ -806,6 +806,7 @@ mod empty;
 mod ends;
 mod files;
 mod files_beside;
+mod files_model;
 mod gap;
 mod gone;
 mod joined;
