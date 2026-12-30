@@ -97,7 +97,7 @@ fn the_walk_finds_what_the_plain_one_did() {
         std::fs::create_dir(&root).unwrap();
         let dirs = tree(&root, 600, &mut seed);
         let shut = &dirs[1 + next(&mut seed, dirs.len() as u64 - 1) as usize];
-        std::fs::set_permissions(shut, std::fs::Permissions::from_mode(0)).unwrap();
+        std::fs::set_permissions(shut, std::fs::Permissions::from_mode(0o0)).unwrap();
         let is = walked(&root, &Tally::default());
         let was = files_of(&plain(&root));
         // A root that is a link is gone into, and one that is a file is a hit.

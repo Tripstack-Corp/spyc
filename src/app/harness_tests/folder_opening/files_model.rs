@@ -316,7 +316,7 @@ fn left_by(keys: &str, ahead: bool) -> String {
         slow.let_go();
         settle(on);
         let view = pager(on);
-        let hit = view.and_then(|view| view.current_hit_line());
+        let hit = view.and_then(crate::ui::pager::PagerView::current_hit_line);
         let col = on.app.state.cur();
         let prompt = match &on.app.state.mode {
             crate::app::Mode::Prompting(p) => Some(format!("{}{}", p.prefix, p.buffer)),
