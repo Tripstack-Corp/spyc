@@ -805,6 +805,7 @@ mod dead;
 mod empty;
 mod ends;
 mod files;
+mod files_and_removals;
 mod files_beside;
 mod files_model;
 mod gap;

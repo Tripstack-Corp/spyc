@@ -1,9 +1,14 @@
 //! Keys in any order as files are slow to come (#2837), against a simple model of
 //! who each key is for: the list, a file still on its way, its view, the split's
-//! file or its view. A file that lands late opens over nothing.
+//! file or its view. A file that lands late opens over nothing. Behind a removal
+//! the list's keys wait for its end.
 
 use super::files::pager;
+use super::held_by_removal::{Removal, ends};
 use super::*;
+use crate::app::Wake;
+use crate::app::route::InputSink;
+use crate::app::state::folder::TypedAhead;
 use crate::app::state::{ProjectId, Side};
 
 /// A seed's numbers (SplitMix64).
@@ -42,6 +47,8 @@ struct Model {
     /// On its way to the split, and in it.
     coming: Js,
     split: Js,
+    /// How many `j`s wait in the list for a removal.
+    waits: Option<usize>,
 }
 
 fn seen(on: &Loop, x: ProjectId, was: &Model) -> Model {
@@ -74,7 +81,24 @@ fn seen(on: &Loop, x: ProjectId, was: &Model) -> Model {
         pager: view(&views.pager),
         coming: same(views.beside.is_some(), was.coming),
         split: view(&views.right_pager),
+        waits: (on.app.state.folders.typed_ahead.as_ref()).map(|ahead| ahead.events.len()),
     }
+}
+
+/// A removal the list's next keys wait for, as behind a `ddy` typed ahead.
+fn removal(on: &mut Loop) -> Removal {
+    let state = &mut on.app.state;
+    state.folders.typed_ahead = Some(TypedAhead {
+        project: state.active,
+        side: state.focused_side(),
+        dir: state.cur().listing.dir.clone(),
+        events: Vec::new(),
+        to: InputSink::Resolver,
+        after_a_chord: false,
+        after_a_removal: true,
+    });
+    let results = &on.app.runtime.graveyard.results;
+    results.sender_awaited(on.app.loop_waker(Wake::Graveyard))
 }
 
 /// One order of keys and landings.
@@ -106,13 +130,15 @@ fn run(seed: u64, steps: usize) {
             pager: None,
             coming: None,
             split: None,
+            waits: None,
         };
+        let mut removes = None;
         // Which were shown, so that a kept place isn't in the way.
         let (mut shown, mut let_go) = ([false; 40], [false; 40]);
         let mut log = Vec::new();
         for _ in 0..steps {
             on.app.snapshot_pane_routing();
-            let step = rng.below(14);
+            let step = rng.below(17);
             let fresh = |rng: &mut Rng, shown: &[bool; 40]| {
                 let left: Vec<usize> = (0..40).filter(|n| !shown[*n]).collect();
                 (!left.is_empty()).then(|| left[rng.below(left.len().min(3))])
@@ -138,10 +164,11 @@ fn run(seed: u64, steps: usize) {
                         Model {
                             opening: Some(_), ..
                         } => bump(&mut m.opening),
+                        Model { waits: Some(n), .. } => m.waits = Some(n + 1),
                         _ => m.cursor += 1,
                     }
                 }
-                4 | 5 if list_has_keys && m.opening.is_none() => {
+                4 | 5 if list_has_keys && m.opening.is_none() && m.waits.is_none() => {
                     let Some(n) = fresh(&mut rng, &shown) else {
                         return;
                     };
@@ -157,7 +184,7 @@ fn run(seed: u64, steps: usize) {
                         land(on, &mut m, n, &mut shown);
                     }
                 }
-                6 | 7 if list_has_keys && m.opening.is_none() => {
+                6 | 7 if list_has_keys && m.opening.is_none() && m.waits.is_none() => {
                     let Some(n) = fresh(&mut rng, &shown) else {
                         return;
                     };
@@ -182,6 +209,8 @@ fn run(seed: u64, steps: usize) {
                         m.pager = None;
                     } else if m.right && m.split.is_some() {
                         (m.split, m.coming, m.right) = (None, None, false);
+                    } else if m.waits.is_some() {
+                        m.waits = None;
                     } else if !m.right && m.opening.is_some() {
                         m.opening = None;
                     } else if m.coming.is_some() {
@@ -204,6 +233,7 @@ fn run(seed: u64, steps: usize) {
                     on.ctrl('a');
                     on.keys(if to_pane { "j" } else { "k" });
                     m.at = if to_pane { At::Pane } else { At::Column };
+                    m.waits = None;
                 }
                 12 => {
                     let away = m.at != At::OtherProject;
@@ -214,6 +244,7 @@ fn run(seed: u64, steps: usize) {
                     on.app.make_active(if away { y } else { x });
                     on.settle();
                     m.at = if away { At::OtherProject } else { At::Column };
+                    m.waits = None;
                 }
                 13 if m.at == At::Column
                     && m.pager.is_none()
@@ -223,6 +254,20 @@ fn run(seed: u64, steps: usize) {
                     on.ctrl('a');
                     on.keys(if m.right { "h" } else { "l" });
                     m.right = !m.right;
+                    m.waits = None;
+                }
+                14 if list_has_keys && m.opening.is_none() && removes.is_none() => {
+                    log.push("a removal".to_owned());
+                    removes = Some(removal(on));
+                    m.waits = Some(0);
+                }
+                15 | 16 => {
+                    let Some(removal) = removes.take() else {
+                        continue;
+                    };
+                    log.push("the removal ends".to_owned());
+                    ends(on, &removal);
+                    m.cursor += m.waits.take().unwrap_or(0);
                 }
                 _ => continue,
             }
