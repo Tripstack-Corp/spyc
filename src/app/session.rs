@@ -402,6 +402,7 @@ impl App {
         project.home.hash(h);
         project.label().hash(h);
         project.start_dir.hash(h);
+        project.remote_hosts.hash(h);
         project.pane.pane_height_pct.hash(h);
         self.state.pane_focused().hash(h);
         if let Some(v) = project.vsplit {
@@ -423,8 +424,8 @@ impl App {
     }
 
     /// Whether a restore would bring anything back: any project's tabs (open
-    /// or kept unopened) or split, scope claims, or a capture or task in a
-    /// jar. A cwd alone doesn't count.
+    /// or kept unopened), split or list of hosts, scope claims, or a capture or
+    /// task in a jar. A cwd alone doesn't count.
     fn has_restorable_state(&mut self) -> bool {
         !self.saved_claims().is_empty()
             || !self.saved_tasks().is_empty()
@@ -443,6 +444,7 @@ impl App {
             || !self.state.active_project().deferred_tabs.is_empty()
             || self.state.active_project().vsplit.is_some()
             || self.state.active_project().env.has_saved()
+            || !self.state.active_project().remote_hosts.is_empty()
     }
 
     pub fn show_session_picker(&mut self) {

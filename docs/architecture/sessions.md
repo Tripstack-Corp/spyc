@@ -725,8 +725,9 @@ first one's mark was there, opened a tab it could only close (#2743). So a tab
 with no jar goes by its id. One with no id
 stays in the record, and a later restore starts it again beside the first. Where the record can't be written, or was saved
 again meanwhile, it may still name what this restore took, so the claim stays:
-while this spyc runs, a restore of that session is a copy, which starts no tab's
-program. A save made since the record was read is told from it by its closed
+while this spyc runs, a restore of that session is a copy. That starts only what
+does nothing twice: a shell, and an agent afresh whose command gives it no prompt
+and names no session (`CopyOf::holds`). A save made since the record was read is told from it by its closed
 projects too: two saves in one second carry the same time, and the first one's
 closed project was written over the second one's (#2744).
 

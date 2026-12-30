@@ -81,11 +81,11 @@ impl Hosts {
     }
 
     /// End the connection of host `name`, unless the user has asked for it again
-    /// since [`Self::cut_off`]. It may wait for `ssh` to end.
-    pub fn end_cut_off(&self, name: &str) {
+    /// since [`Self::cut_off`]: whether not. It may wait for `ssh` to end.
+    pub fn end_cut_off(&self, name: &str) -> bool {
         let masters = self.masters.lock().unwrap_or_else(PoisonError::into_inner);
         if !self.is_cut_off(name) {
-            return;
+            return false;
         }
         let master = masters.get(name).cloned();
         if let Some(master) = &master {
@@ -97,6 +97,7 @@ impl Hosts {
         if let Some(master) = master {
             self.forget_master(name, &master);
         }
+        true
     }
 
     /// How many times the user has disconnected host `name`.
@@ -313,5 +314,23 @@ mod tests {
             assert_eq!(went, Err(Failure::CantConnect("refused".into())));
         });
         assert_eq!(masters(dir.path()).len(), 2);
+    }
+
+    /// The same with the first connect made just before the disconnect ended it:
+    /// what it says of the host is of a connection that has gone.
+    #[test]
+    fn a_connect_ended_as_it_was_made_is_made_again() {
+        let hosts = Hosts::default();
+        let mut made = 0;
+        let went = super::super::bootstrap::until_uncut(&hosts, "a", || {
+            made += 1;
+            if made == 1 {
+                hosts.cut_off("a");
+                hosts.ask_for("a");
+            }
+            Ok(ready())
+        });
+        assert!(went.is_ok());
+        assert_eq!(made, 2);
     }
 }

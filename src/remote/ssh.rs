@@ -1167,7 +1167,9 @@ mod tests {
             );
         }
         let control = ssh.control_path("buildbox");
-        let taken = read(&args_of(&ssh.master_command("buildbox", &control, ALL)));
+        // An older one ends at an option it doesn't know.
+        let knows = MayKnow::of(&ssh);
+        let taken = read(&args_of(&ssh.master_command("buildbox", &control, knows)));
         for keyword in keywords {
             assert!(
                 taken.lines().any(|l| l == format!("{keyword} no")),
@@ -1180,11 +1182,8 @@ mod tests {
     /// turned off for the host, it says nothing of it.
     #[test]
     fn the_master_asks_for_compression_unless_it_is_turned_off() {
-        let program = crate::fork_lock::tool("ssh");
-        if !program.is_file() {
-            eprintln!("skipped: no ssh on PATH");
-            return;
-        }
+        // One that knows every option.
+        let program = crate::fork_lock::tool("true");
         for (compression, asked) in [(true, vec!["Compression=yes"]), (false, vec![])] {
             let ssh = Ssh {
                 program: program.clone(),

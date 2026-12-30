@@ -10,16 +10,13 @@ use super::{PtyEvent, WorkerOpts};
 pub(super) const LOOK_AGAIN: Duration = Duration::from_millis(50);
 
 impl WorkerOpts {
-    /// The process group in front as `bytes`, parsed next, were read, for output
-    /// that may set a mode: from the jar, or asked of a PTY of spyc's own now.
+    /// The process group in front as `bytes`, parsed next, were read: from the
+    /// jar, or, for output that may set a mode, asked of a PTY of spyc's own now.
     pub(super) fn in_front_of(&self, bytes: &[u8]) -> Option<u32> {
-        if !bytes.contains(&0x1b) {
-            return None;
-        }
         match (&self.snapshots, &self.front) {
             (Some(jar), _) => jar.in_front(),
-            (None, Some(front)) => front.group(),
-            (None, None) => None,
+            (None, Some(front)) if bytes.contains(&0x1b) => front.group(),
+            (None, _) => None,
         }
     }
 

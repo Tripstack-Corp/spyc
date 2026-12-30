@@ -223,6 +223,27 @@ fn a_repositorys_file_names_no_host() {
     });
 }
 
+/// `D` and then `c` before the connection is ended leaves it: only a disconnect
+/// that ended it is said.
+#[test]
+fn a_disconnect_taken_back_is_not_said() {
+    with_hosts(&["taken-back"], |t| {
+        for taken_back in [true, false] {
+            let hosts = crate::remote::ssh::hosts();
+            hosts.cut_off("taken-back");
+            if taken_back {
+                hosts.ask_for("taken-back");
+            }
+            t.app.state.flash = None;
+            t.app.spawn_remote_disconnect("taken-back".into());
+            let a_while = std::time::Duration::from_millis(5);
+            crate::patience::until("the disconnect", a_while, || t.app.apply_remote_ends());
+            let said = t.app.flash_text().unwrap_or_default();
+            assert_eq!(said.contains("disconnected"), !taken_back, "{said:?}");
+        }
+    });
+}
+
 /// Each project's list is saved with the session, and a restore brings it back.
 #[test]
 fn a_projects_list_is_saved_with_the_session() {

@@ -3,6 +3,9 @@
 use super::meanwhile::{lists, opens, read_now, refresh_until};
 use super::*;
 use crate::app::Mode;
+use crate::app::Wake;
+use crate::app::graveyard_ops::GraveyardOutcome;
+use crate::app::inventory_ops::{InventoryOp, YankSource, run_inventory_op};
 use crate::app::state::{Side, ZoomTarget};
 
 /// Everything a run of keys can change, with the test's own root taken out.
@@ -67,6 +70,26 @@ fn date_by_name(dir: &Path) {
     }
 }
 
+/// Until all that the keys started has landed: folders, and what goes into the
+/// inventory, out of it or to the graveyard.
+fn land_what_was_started(on: &mut Loop) {
+    loop {
+        let runtime = &mut on.app.runtime;
+        if on.app.state.a_folder_is_opening() {
+            on.land();
+        } else if runtime.inventory_results.awaited() > 0 {
+            runtime.inventory_results.wait_for_one();
+            on.pass();
+        } else if runtime.graveyard.results.awaited() > 0 {
+            runtime.graveyard.results.wait_for_one();
+            on.pass();
+        } else {
+            break;
+        }
+    }
+    drawn(&mut on.app);
+}
+
 fn state_after(set_up: fn(&mut Loop), keys: &str, ahead: bool) -> State {
     let mut found = None;
     with_loop(|on| {
@@ -82,12 +105,6 @@ fn state_after(set_up: fn(&mut Loop), keys: &str, ahead: bool) -> State {
         set_up(on);
         on.app.snapshot_pane_routing();
         drawn(&mut on.app);
-        let settle = |on: &mut Loop| {
-            while on.app.state.a_folder_is_opening() {
-                on.land();
-            }
-            drawn(&mut on.app);
-        };
         if ahead {
             // Every key is in before the first folder lands.
             let sub = on.sub.clone();
@@ -97,21 +114,16 @@ fn state_after(set_up: fn(&mut Loop), keys: &str, ahead: bool) -> State {
                 drawn(&mut on.app);
             });
             slow.let_go();
-            settle(on);
+            land_what_was_started(on);
         } else {
             on.keys("\n");
-            settle(on);
-            type_keys(on, keys, settle);
+            land_what_was_started(on);
+            type_keys(on, keys, land_what_was_started);
         }
         if keys.contains('M') {
             on.land();
         }
-        if keys.contains(['y', 'p', '+']) {
-            for _ in 0..20 {
-                std::thread::sleep(Duration::from_millis(20));
-                on.pass();
-            }
-        }
+        land_what_was_started(on);
         drawn(&mut on.app);
         let root = on.here.parent().unwrap().display().to_string();
         let sub = std::fs::read_dir(&on.sub).unwrap();
@@ -216,7 +228,7 @@ fn sweep_one_column() {
     sweep(|_| ());
 }
 
-fn split(on: &mut Loop, side: Side, pct: u16) {
+pub(super) fn split(on: &mut Loop, side: Side, pct: u16) {
     let (here, sub) = (on.here.clone(), on.sub.clone());
     on.app.open_second_commander_at(&here);
     let vsplit = on.app.state.active_project_mut().vsplit.as_mut().unwrap();
@@ -242,6 +254,71 @@ fn sweep_over_a_pane() {
         assert!(on.app.open_landed_tab_in("cat", &here), "premise: a tab");
         on.app.set_pane_focus(false);
         on.app.state.active_project_mut().pane.zoom = ZoomTarget::None;
+    });
+}
+
+/// The file is still listed as the removal runs, so `j` and `dd` wait for its end,
+/// however it ends, and `Esc` drops them.
+#[test]
+fn keys_after_a_removal_wait_for_its_end() {
+    for gives_up in [false, true] {
+        with_loop(|on| {
+            for name in ["a.txt", "b.txt", "c.txt"] {
+                std::fs::write(on.sub.join(name), "").unwrap();
+            }
+            // One more removal, which ends when the test says so.
+            let results = &on.app.runtime.graveyard.results;
+            let other = results.sender_awaited(on.app.loop_waker(Wake::Graveyard));
+            on.keys("\n");
+            on.keys("ddyjdd");
+            on.land();
+            on.app.runtime.graveyard.results.wait_for_one();
+            on.pass();
+            on.pass();
+            assert_eq!(on.asked_to_delete(), None, "{:?}", on.said());
+            if gives_up {
+                on.press(KeyCode::Esc);
+            }
+            let failed = GraveyardOutcome::Failed("R: no".to_owned());
+            assert!(other.send((on.app.state.active, failed)).is_ok());
+            land_what_was_started(on);
+            assert_eq!(on.asked_to_delete().is_some(), !gives_up, "{:?}", on.said());
+            if gives_up {
+                on.keys("dd");
+                assert!(on.asked_to_delete().is_some(), "the list takes keys again");
+            }
+        });
+    }
+}
+
+/// `p` pressed while a yank still copies puts what it brings, where `p` was
+/// pressed.
+#[test]
+fn a_put_pressed_before_the_yank_has_landed_puts_what_it_yanks() {
+    with_loop(|on| {
+        let results = &on.app.runtime.inventory_results;
+        let yank = results.sender_awaited(on.app.loop_waker(Wake::Inventory));
+        on.keys("p");
+        let said = on.said().to_owned();
+        assert!(!said.contains("empty"), "{said:?}");
+
+        on.on(&on.sub.clone());
+        on.keys("\n");
+        on.land();
+        assert_eq!(on.dir(), on.sub, "premise: the user went on");
+        let done = run_inventory_op(InventoryOp::Yank {
+            sources: vec![YankSource::plain(on.other().join("o.txt"))],
+        });
+        assert!(yank.send((on.app.state.active, done)).is_ok());
+        on.pass();
+        land_what_was_started(on);
+        assert!(on.here.join("o.txt").is_file(), "{:?}", on.said());
+        assert!(!on.sub.join("o.txt").exists());
+        assert_eq!(on.app.state.inventory.items().count(), 0);
+
+        // With nothing on its way, it says so at once.
+        on.keys("p");
+        assert_eq!(on.said(), "inventory is empty");
     });
 }
 
