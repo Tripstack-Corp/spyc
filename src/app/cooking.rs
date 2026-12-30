@@ -137,7 +137,8 @@ fn runs_on(commands: &[String]) -> Option<String> {
         0 => String::new(),
         more => format!(" and {more} more"),
     };
-    let first = spyc_jar::clean::shown(first, COMMAND_AT_MOST);
+    let first = crate::shell::assignments::without_values(first);
+    let first = spyc_jar::clean::shown(&first, COMMAND_AT_MOST);
     Some(format!("what it started may run on: `{first}`{more}"))
 }
 
