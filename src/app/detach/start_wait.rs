@@ -132,6 +132,7 @@ impl App {
         let (verb, waits) = (leaving.verb(), what.said());
         self.state
             .note_event(&format!("{verb}: waiting for {waits}"));
+        self.waits_anew();
         self.start_wait().asked = Some(Asked {
             leaving,
             until: Instant::now() + STORE_NOTICE_AFTER,

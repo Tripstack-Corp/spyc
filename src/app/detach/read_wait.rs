@@ -37,8 +37,10 @@ const UNREAD_LOOK_EVERY: Duration = Duration::from_millis(50);
 /// Which `^d` waits for programs to read, and what came of it.
 #[derive(Default)]
 pub(in crate::app) struct ReadWait {
-    /// The handover asked for last came of a `^d`, and hasn't waited here.
+    /// The handover asked for last came of a `^d`.
     by_key: bool,
+    /// It has waited here, for all that its question named.
+    waited: bool,
     on: Option<On>,
     /// The wait at its limit, for the one at the end to go on from.
     pub(in crate::app) given_up: Option<Reads>,
@@ -107,7 +109,8 @@ impl App {
     /// Whether the `^d` about to hand over waits first for a program to read
     /// what was sent it, which it then does until it goes on by itself.
     pub(super) fn waits_for_reads(&mut self) -> bool {
-        if !std::mem::take(&mut self.read_wait().by_key) {
+        let wait = self.read_wait();
+        if !wait.by_key || std::mem::replace(&mut wait.waited, true) {
             return false;
         }
         let unread = self
@@ -123,6 +126,7 @@ impl App {
         self.state
             .note_event(&format!("detach: waiting for {first} to read its input"));
         let never_went = self.never_went_yet();
+        self.read_wait().given_up = None;
         self.read_wait().on = Some(On {
             reads: None,
             looks_at: None,
@@ -132,6 +136,12 @@ impl App {
             never_went,
         });
         true
+    }
+
+    /// The `^d` asks again, once a tab has started or for what a link lost: a
+    /// yes to that waits here again, where it can be stopped.
+    pub(super) const fn waits_anew(&mut self) {
+        self.read_wait().waited = false;
     }
 
     /// How much typed into the tabs waits here for a jar, or was lost with the
@@ -193,7 +203,7 @@ impl App {
     fn reads_are_over(&mut self, on: On, over: Over) {
         if self.never_went_yet() > on.never_went {
             self.withdraw_agreement();
-            self.read_wait().by_key = true;
+            self.waits_anew();
             self.detach_unless_held_up();
             if self.runtime.handover_state.asked {
                 self.begun_by_the_wait(Leaving::Detach, format!("{} has gone", on.first));
