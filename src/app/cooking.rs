@@ -28,6 +28,9 @@ pub const COOKING_GRACE: Duration = Duration::from_millis(250);
 /// One frame of the simmer, the agent dots' 100 ms.
 pub const COOKING_FRAME: Duration = Duration::from_millis(100);
 
+/// How much of a script's command a question shows.
+const COMMAND_AT_MOST: usize = 60;
+
 /// How many workers are cooking, shared with each one's guard.
 #[derive(Default)]
 pub struct Cooking {
@@ -127,6 +130,17 @@ fn next_frame_at(since: Instant, frame: Option<u64>) -> Instant {
     })
 }
 
+/// What is said of the `commands` a script started, the first by name.
+fn runs_on(commands: &[String]) -> Option<String> {
+    let (first, rest) = commands.split_first()?;
+    let more = match rest.len() {
+        0 => String::new(),
+        more => format!(" and {more} more"),
+    };
+    let first = spyc_jar::clean::shown(first, COMMAND_AT_MOST);
+    Some(format!("what it started may run on: `{first}`{more}"))
+}
+
 impl App {
     /// A guard counting one worker as cooking; move it into the worker.
     pub(super) fn start_cooking(&self) -> CookingGuard {
@@ -154,20 +168,26 @@ impl App {
     }
 
     /// A Lua script that would end half done with spyc's process, in the words of
-    /// [`Self::files_cut_short`]: `init.lua` and a script an event started too. One
-    /// the user has stopped is on its way out.
+    /// [`Self::files_cut_short`]: `init.lua` and a script an event started too, and the
+    /// commands it started, which run on without it. One the user has stopped is on its
+    /// way out, and is said only if it waits for a command.
     fn script_cut_short(&self) -> Option<String> {
+        let lua = self.runtime.lua.as_ref().filter(|lua| lua.is_busy());
+        let commands = lua.map(crate::lua::LuaWorker::commands).unwrap_or_default();
+        let runs_on = runs_on(&commands);
         let script = if let Some(inflight) = &self.runtime.lua_inflight {
             let name = spyc_jar::clean::shown_name(&inflight.name);
             format!("the Lua script {name}")
-        } else if (self.runtime.lua.as_ref()).is_some_and(|lua| lua.is_busy() && !lua.is_aborting())
-        {
+        } else if lua.is_some_and(|lua| !lua.is_aborting()) {
             // The next of several that one event started.
             "a Lua script".to_string()
         } else {
-            return None;
+            return runs_on.map(|runs_on| format!("a Lua script that was stopped: {runs_on}"));
         };
-        Some(format!("{script} is still running and would be cut short"))
+        let runs_on = runs_on.map_or_else(String::new, |runs_on| format!(", but {runs_on}"));
+        Some(format!(
+            "{script} is still running and would be cut short{runs_on}"
+        ))
     }
 
     /// All that would end half done if spyc's process went now, for a question or a
