@@ -7,6 +7,9 @@
 //! changed since is skipped. A copy into an archive writes no file of the user's, and
 //! what it replaces is known on the loop, so that one is asked about before it starts.
 //!
+//! A yes, and a move's prompt, are for the sources as they were then. When another file or a
+//! folder has come to the path of one, nothing is moved or replaced (#2702).
+//!
 //! A move of an open archive closes it, which a no mustn't have done. So its look always
 //! comes back to the loop, and only the move that follows passes the archive screen as one
 //! that closes it.
@@ -35,6 +38,7 @@ use crate::app::state::ProjectId;
 use crate::app::state::worked_on::WorkedOn;
 use crate::app::unseen_ends::AnsweredBy;
 use crate::app::{App, Effect, Mode, Prompt, PromptKind, View};
+use crate::fs::entry::{AsSeen, Seen};
 use crate::fs::ops::{Copies, Look, May, Stopped, is_new_form};
 use crate::keymap::Resolver;
 
@@ -201,14 +205,26 @@ pub(in crate::app) fn with_yes(effect: Effect, may: Option<May>) -> Effect {
 }
 
 /// Run `op`, a copy or a move, up to the question if it would replace files the user
-/// hasn't said yes to. Not begun once `count` was stopped.
-pub(super) fn run(op: FileOp, count: &Count) -> FileOutcome {
+/// hasn't said yes to. Not begun once `count` was stopped. Where it loses something, a move
+/// or one that replaces a file, each source has to be what the user was asked about: what
+/// was `seen` as a move's prompt was opened, and what was there as the question was asked.
+pub(super) fn run(op: FileOp, count: &Count, seen: Seen) -> FileOutcome {
     let (op, may) = match op {
-        FileOp::Allowed(yes) => (yes.op, yes.may),
+        FileOp::Allowed(yes) => {
+            if let Some(refused) = refused_for_another(&yes.op, &yes.may) {
+                return refused;
+            }
+            (yes.op, yes.may)
+        }
         op => {
+            let sources = sources_of(&op, seen);
             let Ok(may) = replaced_by(&op, count) else {
                 return FileOutcome::NotBegun;
             };
+            let may = may.with_sources(sources);
+            if let Some(refused) = refused_for_another(&op, &may) {
+                return refused;
+            }
             // One that is refused says why, and has nothing to ask. To know it takes
             // another look, which ends as the first does.
             let asks = (count.comes_back || !may.is_empty()) && begins(&op);
@@ -237,6 +253,59 @@ pub(super) fn run(op: FileOp, count: &Count) -> FileOutcome {
         op => return run_file_op(op),
     }
     .with_skips_said()
+}
+
+/// The sources of `op` as they were `seen`, and one that wasn't as it is now.
+fn sources_of(op: &FileOp, mut seen: Seen) -> Seen {
+    for path in op.reads().unwrap_or_default() {
+        if !seen.contains_key(path)
+            && let Some(now) = AsSeen::now(path)
+        {
+            seen.insert(path.to_path_buf(), now);
+        }
+    }
+    seen
+}
+
+/// `op` refused, all of it: it would lose something, by a move or by replacing a file, and
+/// one of its sources isn't what `may` was asked of.
+fn refused_for_another(op: &FileOp, may: &May) -> Option<FileOutcome> {
+    if op.brings() == Some(false) && may.is_empty() {
+        return None;
+    }
+    let (at, why) = may.another_source()?;
+    let at = spyc_jar::clean::shown_path(&at.to_string_lossy(), 40);
+    let refused = |done: &str| Err(format!("nothing {done}: {at}: {why}"));
+    let (arrived, moved, skips) = (Vec::new(), Vec::new(), super::Skips::default());
+    let op = match op {
+        FileOp::CopyOut(copy) => copy.op(),
+        op => op,
+    };
+    match op {
+        FileOp::Copy { paths, dest } => Some(FileOutcome::Copied {
+            count: paths.len(),
+            dest: dest.clone(),
+            arrived,
+            skips,
+            result: refused("copied"),
+        }),
+        FileOp::Move { paths, dest } => Some(FileOutcome::Moved {
+            count: paths.len(),
+            dest: dest.clone(),
+            moved,
+            skips,
+            result: refused("moved"),
+        }),
+        FileOp::RenameEach { pairs, is_move } => Some(FileOutcome::RenamedEach {
+            count: pairs.len(),
+            is_move: *is_move,
+            arrived,
+            moved,
+            skips,
+            result: refused(if *is_move { "moved" } else { "copied" }),
+        }),
+        _ => None,
+    }
 }
 
 /// The files `op` would replace.
@@ -365,7 +434,7 @@ impl App {
 
     /// Whether a key typed now is the list's, but for a chord half typed: one begun in the
     /// pane has the next key come here, and the pane keeps the screen.
-    fn list_has_the_keys(&self) -> bool {
+    pub(in crate::app) fn list_has_the_keys(&self) -> bool {
         let key = KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE);
         let mut route = self.route_snapshot();
         route.resolver_pending = false;
@@ -700,4 +769,45 @@ fn time_and_length(at: PathBuf) -> Option<((i64, i64), u64)> {
     use std::os::unix::fs::MetadataExt as _;
     let there = std::fs::metadata(at).ok()?;
     Some(((there.mtime(), there.mtime_nsec()), there.len()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Another file at the source keeps a move, and a copy that would replace one, from
+    /// beginning. A copy that replaces nothing loses nothing.
+    #[test]
+    fn only_what_would_lose_something_is_refused_for_another_source() {
+        for (is_move, replaces, refused) in [
+            (false, false, false),
+            (false, true, true),
+            (true, false, true),
+            (true, true, true),
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let (from, dest) = (tmp.path().join("y"), tmp.path().join("to"));
+            std::fs::write(&from, "theirs").unwrap();
+            if replaces {
+                std::fs::write(&dest, "old").unwrap();
+            }
+            let paths = vec![from.clone()];
+            let op = if is_move {
+                FileOp::Move { paths, dest }
+            } else {
+                FileOp::Copy { paths, dest }
+            };
+            let seen = Seen::from([(from, AsSeen::NOTHING)]);
+            let done = run(op, &Count::default(), seen);
+            let (FileOutcome::Copied { result, .. } | FileOutcome::Moved { result, .. }) = done
+            else {
+                panic!("a move: {is_move}, replaces: {replaces}: it asked");
+            };
+            assert_eq!(
+                result.is_err(),
+                refused,
+                "{is_move}, {replaces}: {result:?}"
+            );
+        }
+    }
 }

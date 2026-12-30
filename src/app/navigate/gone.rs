@@ -56,7 +56,7 @@ impl App {
         let there = self
             .state
             .get_col(side)
-            .is_some_and(|col| col.listing.dir == dir && col.opening.is_none());
+            .is_some_and(|col| col.listing.dir == dir && !col.is_leaving());
         if !there {
             return;
         }

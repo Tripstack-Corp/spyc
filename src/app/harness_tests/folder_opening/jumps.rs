@@ -141,6 +141,7 @@ fn the_find_picker() {
             limit: 200,
             walk_rx: None,
             walk_complete: true,
+            passed: crate::fs::Tally::default(),
             top: crate::fs::finder::TopK::default(),
         });
         on.keys("\n");
@@ -414,6 +415,7 @@ fn a_column_b_that_never_opens_puts_back_what_was_there() {
             on.on(&z);
             on.ctrl('s');
             on.keys("|");
+            on.land();
             assert!(on.app.view.project().right_pager.is_some(), "premise");
             let shape = on.app.state.active_project().vsplit;
             try_b(on);
@@ -452,7 +454,8 @@ fn a_preview_that_loads_under_a_column_b_is_whole_when_it_is_put_back() {
         file.let_go();
         crate::patience::until("the file to be in", Duration::from_millis(1), || {
             on.pass();
-            on.app.runtime.project().file_loads.is_empty()
+            let its_view = on.app.view.project().beside.is_none();
+            its_view && on.app.runtime.project().file_loads.is_empty()
         });
         on.press(KeyCode::Esc);
         land_all(on);

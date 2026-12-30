@@ -224,6 +224,7 @@ fn slash_search_targets_the_focused_column() {
                 display: "alpha".to_string(),
                 kind: EntryKind::File,
                 deleted: false,
+                away: false,
                 entry_id: None,
             },
             RowData {
@@ -231,6 +232,7 @@ fn slash_search_targets_the_focused_column() {
                 display: "zebra".to_string(),
                 kind: EntryKind::File,
                 deleted: false,
+                away: false,
                 entry_id: None,
             },
         ];
@@ -630,6 +632,7 @@ fn harpoon_is_per_column_pinned_to_each_worktree() {
             display: "fa.txt".into(),
             kind: EntryKind::File,
             deleted: false,
+            away: false,
             entry_id: None,
         }];
         app.state.active_project_mut().left.cursor.index = 0;
@@ -650,6 +653,7 @@ fn harpoon_is_per_column_pinned_to_each_worktree() {
             display: "fb.txt".into(),
             kind: EntryKind::File,
             deleted: false,
+            away: false,
             entry_id: None,
         }];
         app.state

@@ -233,7 +233,17 @@ pub fn make_status_platform(
 ///   column.
 #[must_use]
 pub fn repo_status(repo_root: &Path) -> Option<Vec<StatusEntry>> {
-    Some(walk(&Opened::own(repo_root).ok()?, None).ok()?.entries)
+    let repo = Opened::own(repo_root).ok()?;
+    marked(&repo, None)
+}
+
+/// What [`repo_status`] is of, going by `index` rather than `repo`'s own.
+pub(super) fn marked(repo: &Opened, index: Option<gix::index::File>) -> Option<Vec<StatusEntry>> {
+    let mut platform = platform_by(repo, None).ok()?;
+    if let Some(index) = index {
+        platform = platform.index(index.into());
+    }
+    Some(walk(repo, platform).ok()?.entries)
 }
 
 /// [`repo_status`], whole or with the cause of the failure.
@@ -267,7 +277,7 @@ pub fn status_and_unlisted(
     // The walk doesn't name what of `HEAD` it can't read.
     super::discovery::head_tree(repo)?;
     super::walk::whole(repo, || {
-        let walked = walk(repo, index)?;
+        let walked = walk(repo, platform_by(repo, index)?)?;
         match walked.cut_short {
             None => Ok((walked.entries, walked.unlisted)),
             Some(cut_short) => Err(cut_short).context(WALKING),
@@ -304,6 +314,10 @@ fn platform_by<'repo>(
     repo: &'repo Opened,
     index: Option<&gix::index::File>,
 ) -> anyhow::Result<gix::status::Platform<'repo, gix::progress::Discard>> {
+    // `-unormal`: collapse a fully-untracked dir to one `dir/` entry, but list
+    // an untracked file inside a tracked dir individually. See the doc comment
+    // of `repo_status` for why this is `Collapsed`, not `Files`. Rename-detection
+    // config is shared with `collect_worktree_plan` via `make_status_platform`.
     let platform = make_status_platform(repo, gix::status::UntrackedFiles::Collapsed)?;
     let Some(index) = index else {
         return Ok(platform);
@@ -314,19 +328,16 @@ fn platform_by<'repo>(
         .index_worktree_options_mut(|options| options.dirwalk_options = Some(all)))
 }
 
-/// The walk of [`status_of`].
-fn walk(repo: &Opened, index: Option<&gix::index::File>) -> anyhow::Result<Walked> {
+/// The walk of [`status_of`], by `platform`.
+fn walk(
+    repo: &Opened,
+    platform: gix::status::Platform<'_, gix::progress::Discard>,
+) -> anyhow::Result<Walked> {
     use gix::bstr::ByteSlice;
     use gix::diff::index::ChangeRef;
     use gix::status::Item;
     use gix::status::index_worktree::Item as IwItem;
     use gix::status::plumbing::index_as_worktree::{Change, EntryStatus};
-
-    // `-unormal`: collapse a fully-untracked dir to one `dir/` entry, but list
-    // an untracked file inside a tracked dir individually. See the doc comment
-    // above for why this is `Collapsed`, not `Files`. Rename-detection config
-    // is shared with `collect_worktree_plan` via `make_status_platform`.
-    let platform = platform_by(repo, index)?;
 
     // Accumulate per repo-relative path: the staged column (TreeIndex) and the
     // unstaged/untracked column (IndexWorktree) for the same path merge into
@@ -453,12 +464,14 @@ fn walk(repo: &Opened, index: Option<&gix::index::File>) -> anyhow::Result<Walke
 
 /// [`repo_status`] for the markers of a list, which has the names of the disk: where that
 /// takes `Notes` and `notes` for one, git goes on by the name its index has. What git
-/// itself is asked or told goes by [`repo_status`].
+/// itself is asked or told goes by [`repo_status`]. A tracked file that isn't on this Mac
+/// has no marker, rather than be downloaded for one ([`super::away`]).
 ///
 /// One look at the disk for each changed file, on such a disk only.
 #[must_use]
 pub fn repo_status_as_listed(repo_root: &Path) -> Option<Vec<StatusEntry>> {
-    let mut entries = repo_status(repo_root)?;
+    let repo = Opened::own(repo_root).ok()?;
+    let mut entries = marked(&repo, super::away::index_without_them(&repo))?;
     let gone = Some(GitChange::Deleted);
     let may_differ =
         |entry: &StatusEntry| !entry.untracked && entry.staged != gone && entry.unstaged != gone;

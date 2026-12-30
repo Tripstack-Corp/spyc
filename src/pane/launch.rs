@@ -223,6 +223,11 @@ impl Pane {
         self.starting && self.start.as_ref().is_some_and(|own| own.same_start(start))
     }
 
+    /// What the worker of the start this stands in for watches it by.
+    pub const fn watched_by(&self) -> Option<&jar::Watch> {
+        self.start.as_ref()
+    }
+
     /// The jar whose program this stand-in's restart has told to end, its
     /// end not yet seen.
     pub fn restart_told_to_end(&self) -> Option<std::path::PathBuf> {

@@ -325,7 +325,7 @@ impl App {
             return;
         };
         let path = row.path.clone();
-        if path.is_dir() {
+        if row.kind == crate::fs::EntryKind::Dir {
             self.state.flash_error("git blame: cursor is a directory");
             return;
         }
@@ -419,6 +419,7 @@ mod tests {
             display: "gone.txt".into(),
             kind: EntryKind::File,
             deleted: true,
+            away: false,
             entry_id: None,
         }];
         app.state.active_project_mut().left.cursor.index = 0;
@@ -584,6 +585,7 @@ mod tests {
             display: "real.txt".into(),
             kind: EntryKind::File,
             deleted: false,
+            away: false,
             entry_id: None,
         }];
         app.state.active_project_mut().left.cursor.index = 0;

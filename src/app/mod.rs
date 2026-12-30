@@ -383,6 +383,8 @@ pub struct RowData {
     /// `path` is the would-be location; opening it is guarded, and a future
     /// restore (`gr`) brings it back. `false` for every real on-disk row.
     pub deleted: bool,
+    /// It is here in name only ([`crate::fs::not_here`]).
+    pub away: bool,
     /// The graveyard entry or inventory item the row shows, by its id, since
     /// several can have one path. `None` in a directory.
     pub entry_id: Option<String>,
@@ -498,6 +500,7 @@ pub fn row_from_entry(e: &Entry) -> RowData {
         display: e.display_name(),
         kind: e.kind,
         deleted: false,
+        away: e.away,
         entry_id: None,
     }
 }

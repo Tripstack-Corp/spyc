@@ -91,7 +91,7 @@ pub struct Commander {
     pub heard: bool,
     /// How many listings it has been given.
     pub installs: u64,
-    /// The folder this column is on its way to (#60).
+    /// The folder this column is on its way to (#60), or the file (#2837).
     pub(in crate::app) opening: Option<super::folder::Opening>,
 }
 
@@ -105,6 +105,12 @@ pub struct RestoredCursor {
 }
 
 impl Commander {
+    /// Whether the column is on its way to another folder. A file that opens
+    /// leaves it in this one.
+    pub(in crate::app) fn is_leaving(&self) -> bool {
+        (self.opening.as_ref()).is_some_and(|opening| !opening.is_file())
+    }
+
     /// The file-ignore toggles a column starts with under `config`.
     pub fn masks_for(config: &Config) -> IgnoreMasks {
         let mut masks = IgnoreMasks::default();

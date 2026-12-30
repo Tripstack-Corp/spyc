@@ -103,6 +103,8 @@ pub struct FindPicker {
     /// True once the walker thread has finished. Drives the title
     /// suffix ("scanning..." vs final count).
     pub walk_complete: bool,
+    /// The folders that aren't on this Mac, and so weren't gone into.
+    pub passed: crate::fs::Tally,
     /// The ranking `filtered` is made from, kept so that a batch costs its own
     /// candidates and not every one before it.
     pub top: crate::fs::finder::TopK,
@@ -138,8 +140,10 @@ impl FindPicker {
         } else {
             " — scanning…"
         };
+        let passed = self.passed.so_far().words();
+        let passed = passed.map_or_default(|words| format!(" — {words}"));
         format!(
-            "find — \"{}\" — {pos}/{shown} of {total}{scan_suffix}",
+            "find — \"{}\" — {pos}/{shown} of {total}{scan_suffix}{passed}",
             self.query
         )
     }
@@ -203,11 +207,14 @@ impl App {
         // (title → final count).
         let wake = self.make_find_wake();
         let final_wake = std::sync::Arc::clone(&wake);
+        let passed = crate::fs::Tally::default();
+        let passed_by = passed.clone();
         let tx = crate::fs::WakingSender::new(tx, wake);
         let cooking = self.start_cooking();
         let thread = crate::threads::refusable(std::thread::Builder::new());
         let started = thread.spawn(move || {
-            crate::fs::finder::walk_streaming(&walk_root, tx, crate::fs::GitFolders::Searched);
+            let git = crate::fs::GitFolders::Searched;
+            crate::fs::finder::walk_streaming(&walk_root, tx, git, &passed_by);
             drop(cooking);
             final_wake();
         });
@@ -225,6 +232,7 @@ impl App {
             limit: 200,
             walk_rx: Some(rx),
             walk_complete: false,
+            passed,
             top: crate::fs::finder::TopK::default(),
         };
         picker.refilter();
@@ -383,6 +391,7 @@ mod tests {
             limit: 200,
             walk_rx: None,
             walk_complete: false,
+            passed: crate::fs::Tally::default(),
             top: crate::fs::finder::TopK::default(),
         }
     }

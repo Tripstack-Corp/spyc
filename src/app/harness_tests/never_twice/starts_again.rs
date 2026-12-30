@@ -452,6 +452,119 @@ fn a_tab_restored_as_its_jar_ends_starts_once_that_has_gone() {
     });
 }
 
+/// The same, the jar going between the restore's two looks at it: it isn't taken
+/// for another's, whose program nothing would name.
+#[test]
+fn a_tab_restored_as_its_jar_goes_between_two_looks_starts_again() {
+    let dir = short_dir();
+    let at = dir.path().join("files-gone");
+    fifo(&at);
+    let ends_slowly = never_checking(dir.path());
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), ends_slowly, crate::pane::jar::place::HOLD);
+        let (first, _, _) = hup_tab(&mut app, dir.path());
+        let _ends = Ends(vec![first]);
+        let saved = saved_and_crashed(&mut app);
+        let jar = i32::try_from(saved.jar_process.unwrap().pid).unwrap();
+        end_it(first);
+        let holding = reached(&at);
+        crate::app::pane_starts::BETWEEN_LOOKS.set(Some(Box::new(move || {
+            drop(holding);
+            eventually("the jar to have gone", || !alive(jar));
+        })));
+        let slot = TabSlot::Append;
+        assert!(app.spawn_pane_tab(&saved.command, dir.path(), slot, None, Some(&saved), None));
+        assert!(
+            crate::app::pane_starts::BETWEEN_LOOKS.take().is_none(),
+            "premise: it went between the two"
+        );
+        eventually("the tab to have started or not", || {
+            app.apply_pane_starts();
+            !tabs(&mut app).active().starting()
+        });
+        eventually("its program to start, or the tab to say why not", || {
+            app.drain_pane_output();
+            starts(dir.path()).len() > 1 || held_text(&mut app).contains("nothing was started")
+        });
+        let all = starts(dir.path());
+        let _started = Ends(all.clone());
+        assert_eq!(all.len(), 2, "{}", all_shown(&mut app));
+    });
+}
+
+/// The jar killed between the two looks, its program running on: nothing starts
+/// beside that, and the tab starts again once it has gone. On macOS a killed
+/// jar's lock outlasts its process by a moment, so nothing waits here.
+#[test]
+fn a_tab_restored_as_its_jar_is_killed_between_two_looks_starts_again_once_its_program_ends() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let (first, _, jar) = hup_tab(&mut app, dir.path());
+        let _ends = Ends(vec![first]);
+        let saved = saved_and_crashed(&mut app);
+        crate::app::pane_starts::BETWEEN_LOOKS.set(Some(Box::new(move || {
+            rustix::process::kill_process(jar, rustix::process::Signal::KILL).unwrap();
+            crate::patience::until("the jar to have gone", Duration::ZERO, || {
+                !runs(jar.as_raw_nonzero().get())
+            });
+        })));
+        restored(&mut app, dir.path(), &saved, 1);
+        assert!(
+            crate::app::pane_starts::BETWEEN_LOOKS.take().is_none(),
+            "premise: it went between the two"
+        );
+        refuses_beside(&mut app, dir.path(), first);
+        end_it(first);
+        starts_one_copy(&mut app, dir.path(), first);
+    });
+}
+
+/// Between the two looks the save's jar ends, and another spyc's start of the
+/// tab begins its program again in a jar at the same socket, which has gone too
+/// by the time this start looks, that program outliving it. The save doesn't
+/// name it, so nothing starts beside it.
+#[test]
+fn a_tab_whose_jar_another_replaces_between_two_looks_starts_nothing() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let (first, socket, jar) = hup_tab(&mut app, dir.path());
+        let _ends = Ends(vec![first]);
+        let saved = saved_and_crashed(&mut app);
+        let (at, tab) = (dir.path().to_path_buf(), saved.clone());
+        crate::app::pane_starts::BETWEEN_LOOKS.set(Some(Box::new(move || {
+            end_it(first);
+            eventually("the jar to have gone", || {
+                !runs(jar.as_raw_nonzero().get())
+                    && crate::pane::jar::held(Some(&socket), None).is_none()
+            });
+            let mut other = jar_app(&at, built_jar(), crate::pane::jar::place::HOLD);
+            restored(&mut other, &at, &tab, 1);
+            eventually("the other spyc's program started", || {
+                starts(&at).len() == 2
+            });
+            let newer: i32 = jar_says(&socket, "pid").unwrap().parse().unwrap();
+            crash_away(&mut other, &socket);
+            let goes = Box::new(move || {
+                panics_away(&socket, rustix::process::Pid::from_raw(newer).unwrap());
+                eventually("the newer jar to have gone", || {
+                    !runs(newer) && crate::pane::jar::held(Some(&socket), None).is_none()
+                });
+            });
+            let before = &crate::app::pane_starts::BEFORE_LAUNCH;
+            before.lock().unwrap().push((tab.pane_id, goes));
+        })));
+        let shown = restored(&mut app, dir.path(), &saved, 2);
+        let all = starts(dir.path());
+        let _started = Ends(all.clone());
+        assert_eq!(all.len(), 2, "started beside the newer program: {shown}");
+        assert!(runs(all[1]), "premise: the newer program runs on");
+        let shown = restart_shows(&mut app, dir.path(), 2);
+        assert_eq!(starts(dir.path()), all, "{shown}");
+    });
+}
+
 /// #2680: a logout took the jars' folder, and the program ended meanwhile.
 /// `^a R` as the restored tab waits, its jar then putting its files back: the
 /// tab starts once, whatever becomes of that jar.

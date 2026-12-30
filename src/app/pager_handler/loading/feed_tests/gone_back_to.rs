@@ -34,7 +34,7 @@ fn with_one_let_go(test: impl FnOnce(&mut App, &Path)) {
             let mut app = App::test_app(tmp.path().to_path_buf());
             app.handle_resize(100, 30);
             let dest = crate::app::file_ops::PagerDest::Overlay { scroll: None };
-            assert!(app.plan_pager_open(&path, None, dest).is_none());
+            app.open_file_now(&path, None, dest);
             draw(&mut app);
             wait_for(&mut app);
             keys(&mut app, ":15000\nq");
@@ -289,7 +289,7 @@ fn a_key_in_a_table_waits_for_no_more_than_its_rows() {
             let mut app = App::test_app(tmp.path().to_path_buf());
             app.handle_resize(100, 30);
             let dest = crate::app::file_ops::PagerDest::Overlay { scroll: None };
-            assert!(app.plan_pager_open(&path, None, dest).is_none());
+            app.open_file_now(&path, None, dest);
             draw(&mut app);
             wait_for(&mut app);
             keys(&mut app, ":15000\n");
@@ -396,7 +396,7 @@ fn a_file_is_closed_without_a_look_at_the_disk() {
                 app.handle_resize(100, 30);
                 let open = |app: &mut App, path: &Path| {
                     let dest = crate::app::file_ops::PagerDest::Overlay { scroll: None };
-                    assert!(app.plan_pager_open(path, None, dest).is_none());
+                    app.open_file_now(path, None, dest);
                     draw(app);
                     wait_for(app);
                 };

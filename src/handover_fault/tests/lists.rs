@@ -131,6 +131,12 @@ pub(super) const NAMES_NOT_WRITES: &[(&str, &str, &str, &str)] = &[
         "the `ignore` crate's parallel walker: `WalkParallel::run`",
     ),
     (
+        "src/fs/mod.rs",
+        "walk",
+        "run",
+        "`run` is the `ignore` crate's, on a walk of the tree",
+    ),
+    (
         "src/git/excludes.rs",
         "with_checker",
         "update",
@@ -512,6 +518,12 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
         "walks the tree to find paths: it reads, and writes nothing",
     ),
     (
+        "src/fs/mod.rs",
+        "walk",
+        false,
+        "walks the tree for a search: it reads, and writes nothing",
+    ),
+    (
         "src/fs/grep.rs",
         "search_to_vec_in",
         false,
@@ -792,6 +804,13 @@ pub(super) const HANDED_WORK: &[(&str, &str, &str, &str)] = &[
         "drain_pipe",
         "pipe",
         "a clipboard helper's stdout or stderr pipe: read to its end",
+    ),
+    (
+        "src/fs/mod.rs",
+        "walk",
+        "each",
+        "takes one path of the walk: puts it among those found, or searches the file, \
+         and sends what it found over a channel",
     ),
     (
         "src/fs/disk_tree.rs",

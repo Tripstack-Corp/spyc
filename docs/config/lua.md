@@ -78,7 +78,9 @@ script is running. Cursor moves and a pane's output have no event.
   context has the fields in the first example, and `filter`.
 - **Read files and git:** `spyc.worktrees()`, `spyc.git_status()`,
   `spyc.git_log{ limit = N }`, `spyc.read(path)`, `spyc.search_paths(query)` and
-  `spyc.search_content(regex)`, which gives rows of `{ file, line, text }`.
+  `spyc.search_content(regex)`, which gives rows of `{ file, line, text }`. On a
+  Mac, a search passes over what is in iCloud only, and the table's
+  `not_on_this_mac` is then `{ files, folders }`, how many.
 - **Change the view:** `spyc.navigate(path)`, `spyc.pick(...)`,
   `spyc.clear_picks()`, `spyc.filter(...)`, `spyc.report_status(state)`.
 - **Do what a key does:** `spyc.action("<snake_case_name>")`, or with a count,

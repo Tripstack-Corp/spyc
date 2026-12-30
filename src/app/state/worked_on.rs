@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use super::moved::in_another_form;
 use super::{AppState, ProjectId, Side};
-use crate::fs::entry::FileId;
+use crate::fs::entry::{FileId, Seen};
 
 #[derive(Debug, Clone)]
 pub struct WorkedOn {
@@ -61,19 +61,37 @@ impl WorkedOn {
 /// The copies, moves and removals asked for and not yet begun, each by the files it
 /// reads or removes: those out of an archive read other copies than were picked.
 #[derive(Debug, Default)]
-pub struct Work(Vec<(Vec<PathBuf>, WorkedOn)>);
+pub struct Work {
+    begins: Vec<(Vec<PathBuf>, WorkedOn)>,
+    /// What the user was asked about at each path that a move or a removal takes.
+    seen: Seen,
+}
 
 impl Work {
     pub fn expect(&mut self, reads: &[&Path], on: WorkedOn) {
         let reads = reads.iter().map(|path| path.to_path_buf()).collect();
-        self.0.push((reads, on));
+        self.begins.push((reads, on));
     }
 
     /// What the one that reads `reads` works on.
     pub fn take(&mut self, reads: &[&Path]) -> Option<WorkedOn> {
         let is_it = |(of, _): &(Vec<PathBuf>, WorkedOn)| of == reads;
-        let n = self.0.iter().position(is_it)?;
-        Some(self.0.remove(n).1)
+        let n = self.begins.iter().position(is_it)?;
+        Some(self.begins.remove(n).1)
+    }
+
+    /// The move or removal of `paths` is of what was `seen` there. Those asked for before it
+    /// may not have begun: a Lua script can ask for several at once.
+    pub fn was_seen<'a>(&mut self, paths: impl IntoIterator<Item = &'a Path>, seen: Seen) {
+        self.take_seen(paths);
+        self.seen.extend(seen);
+    }
+
+    /// What was seen at `paths`, for the move or the removal that takes them.
+    pub fn take_seen<'a>(&mut self, paths: impl IntoIterator<Item = &'a Path>) -> Seen {
+        (paths.into_iter())
+            .filter_map(|path| self.seen.remove_entry(path))
+            .collect()
     }
 }
 
@@ -164,5 +182,25 @@ impl AppState {
         }
         col.list_generation = col.list_generation.wrapping_add(1);
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fs::entry::AsSeen;
+
+    /// A Lua script's removals are all asked for before the first begins.
+    #[test]
+    fn each_of_two_removals_asked_for_at_once_keeps_what_was_seen() {
+        let (a, b) = (Path::new("a"), Path::new("b"));
+        let of = |path: &Path| Seen::from([(path.to_path_buf(), AsSeen::NOTHING)]);
+        let mut work = Work::default();
+        work.was_seen([a], of(a));
+        work.was_seen([b], of(b));
+        assert_eq!(work.take_seen([a]), of(a));
+        // Asked for again where the list doesn't say: what it said before counts no more.
+        work.was_seen([b], Seen::new());
+        assert_eq!(work.take_seen([b]), Seen::new());
     }
 }
