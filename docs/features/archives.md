@@ -44,8 +44,9 @@ decompressing all of it, so it extracts the members as it reads.
 - `:archive cancel` stops one that is taking too long.
 
 spyc asks before it extracts a lot, or from an archive that grows a great deal: `extracting
-3.1 GB — mount anyway? [Y/n]`. The question waits while another one or a prompt is open, and
-while you are in another project. A key you typed before it showed doesn't answer it.
+3.1 GB — mount anyway? [Y/n]`. The question waits while another one or a prompt is open. If
+you are in another project when it would come, spyc says so there, and you open the archive
+again. A key you typed before it showed doesn't answer it.
 
 ### Leave and come back
 
