@@ -7,7 +7,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 
 use spyc_jar::proto::{self, Msg, Role};
 
-use super::stall::{keeping, let_go, lines_in, turn};
+use super::stall::{keeping_in_the_loop, let_go, lines_in, turn};
 use super::*;
 
 /// What a gate does with the owner's hellos.
@@ -146,7 +146,7 @@ fn keys_typed_as_the_link_drops_are_said_or_sent_once() {
     scene.keepalive = 60;
     scene.run(|scene| {
         let mut app = scene.app();
-        let program = keeping(scene, &mut app);
+        let program = keeping_in_the_loop(scene, &mut app);
         // Nothing of what is typed now gets there.
         let link = scene.ssh.stall_link();
         // An Enter goes alone, so what follows waits behind it.
@@ -175,7 +175,7 @@ fn keys_typed_in_a_stall_that_ends_in_a_drop_are_said_or_sent_once() {
     };
     scene.run(|scene| {
         let mut app = scene.app();
-        let program = keeping(scene, &mut app);
+        let program = keeping_in_the_loop(scene, &mut app);
         let link = scene.ssh.stall_link();
         for key in [b"o", b"n", b"e", b"\r"] {
             type_into(&mut app, key);
@@ -206,7 +206,7 @@ fn a_link_that_drops_as_its_tab_is_taken_back_loses_no_key() {
     scene.keepalive = 60;
     scene.run(|scene| {
         let mut app = scene.app();
-        let program = keeping(scene, &mut app);
+        let program = keeping_in_the_loop(scene, &mut app);
         let link = scene.ssh.stall_link();
         let_go(&mut app);
         gate(&mut app, Hellos::OwnersHeld);
@@ -234,7 +234,7 @@ fn a_key_typed_into_a_tab_whose_host_is_away_is_kept() {
     };
     scene.run(|scene| {
         let mut app = scene.app();
-        let program = keeping(scene, &mut app);
+        let program = keeping_in_the_loop(scene, &mut app);
         eventually("the jar to have what was typed", || {
             !tabs(&mut app).active().host.input_writing()
         });
@@ -304,7 +304,7 @@ fn a_take_back_whose_hello_was_cut_short_is_made_again() {
     scene.keepalive = 60;
     scene.run(|scene| {
         let mut app = scene.app();
-        let (pid, typed) = keeping(scene, &mut app);
+        let (pid, typed) = keeping_in_the_loop(scene, &mut app);
         let link = scene.ssh.stall_link();
         type_into(&mut app, b"on its way\r");
         let_go(&mut app);
