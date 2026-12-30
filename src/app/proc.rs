@@ -957,6 +957,8 @@ impl super::App {
         }
         self.view.last_term_title = None;
         self.view.needs_full_repaint = true;
+        // A change of the window went to the shell's job in front alone (#2638).
+        self.follow_window(None);
         true
     }
 
