@@ -493,8 +493,18 @@ thread_local! {
 fn held_by_its_saves_jar(record: Record, own: &Path) -> bool {
     record.restoring().is_some_and(|saved| {
         let since = saved.jar_socket.as_deref() != Some(own) && jar::caught_starting(saved, own);
-        !since && saved.jar_process.is_some_and(jar::runs)
+        let its_own = |jar| jar::runs(jar) || ending_at(record.socket(), jar);
+        !since && saved.jar_process.is_some_and(its_own)
     })
+}
+
+/// Whether `jar` is ending and hasn't let go of its lock at `socket` yet: macOS
+/// finds no such process for about a millisecond before its lock is free.
+fn ending_at(socket: Option<&Path>, jar: jar::JarProcess) -> bool {
+    use crate::proc_group::{Start, start_of};
+    use spyc_jar::lock::{Holder, holder};
+    start_of(jar.pid) == Start::Gone
+        && socket.is_some_and(|socket| holder(socket) == Holder::Held(jar.pid))
 }
 
 /// What a restart says of the program a tab's jar may still hold: once a

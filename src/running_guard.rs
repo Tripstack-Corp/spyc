@@ -74,6 +74,8 @@ enum Whose {
 const JUDGES: &[(&str, Whose)] = &[
     // A run's staging directory, left for a later sweep.
     ("src/app/archive.rs", Whose::SpycAsAnyProgram),
+    // A restored tab's jar, by its lock's holder.
+    ("src/app/pane_starts/held.rs", Whose::Other),
     // What a tab's program left running.
     ("src/app/pane_starts/unseen.rs", Whose::Other),
     // An agent in a shell tab.
