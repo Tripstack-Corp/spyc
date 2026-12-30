@@ -102,8 +102,8 @@ fn a_delete_marks_its_row_in_each_column() {
     }
 }
 
-/// An archive's question lands over the delete's, which is gone with that:
-/// `y` answers the archive's.
+/// An archive's question lands under the delete's, which stays with its row marked. Once
+/// that is answered the archive's comes, and it takes no file.
 #[test]
 fn no_row_stays_marked_under_another_question() {
     with_loop(|on| {
@@ -115,6 +115,10 @@ fn no_row_stays_marked_under_another_question() {
             question: "open it?".into(),
             then: None,
         });
+        on.pass();
+        assert!(!drawn(&mut on.app).contains("open it?"));
+        assert_eq!(warned(on), ["sub/"]);
+        on.keys("n");
         on.pass();
         assert!(drawn(&mut on.app).contains("open it?"), "premise");
         assert_eq!(warned(on), [""; 0]);

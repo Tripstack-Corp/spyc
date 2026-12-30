@@ -43,6 +43,10 @@ decompressing all of it, so it extracts the members as it reads.
   spyc refuses to mount an archive that needs more, rather than fill the disk.
 - `:archive cancel` stops one that is taking too long.
 
+spyc asks before it extracts a lot, or from an archive that grows a great deal: `extracting
+3.1 GB — mount anyway? [Y/n]`. The question waits while another one or a prompt is open, and
+while you are in another project. A key you typed before it showed doesn't answer it.
+
 ### Leave and come back
 
 An archive stays mounted when you leave it. `Enter` takes you back in without
