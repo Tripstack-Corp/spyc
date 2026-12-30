@@ -194,7 +194,8 @@ in marked.
 ## Suspend a program
 
 **`^z`** in the pane suspends the tab's program, and `^z` again wakes it. This works for
-an agent and for any other command, such as `htop`, `vim` or a long build. The divider
+an agent and for any other command, such as `htop`, `vim` or a long build. A line that joins
+several commands stops [as a paused task does](shell.md#pause-a-task). The divider
 shows 💤 meanwhile.
 
 - In a **shell** tab (`zsh`, `bash` or `sh`), `^z` goes to the shell instead. So job

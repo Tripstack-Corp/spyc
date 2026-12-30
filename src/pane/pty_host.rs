@@ -738,7 +738,37 @@ impl PtyHost {
         let pid = self
             .process_id()
             .ok_or_else(|| anyhow::anyhow!("no process to signal"))?;
-        kill_group_checked(pid, local_signal(signal))
+        match signal {
+            JarSignal::Stop | JarSignal::Continue => self.stop_or_continue(pid, signal),
+            _ => kill_group_checked(pid, local_signal(signal)),
+        }
+    }
+
+    /// Stop the group `program` leads and then the one in front of its
+    /// terminal, or continue them the other way round, as a jar does for its
+    /// own program (`spyc_jar`'s `life::deliver`, which says why). It went if
+    /// it reached the one in front.
+    #[cfg(unix)]
+    fn stop_or_continue(&self, program: u32, signal: JarSignal) -> anyhow::Result<()> {
+        let send = |group| kill_group_checked(group, local_signal(signal));
+        let front = || self.foreground_pgrp().filter(|group| *group != program);
+        let (own, other) = if signal == JarSignal::Continue {
+            let other = front().map(send);
+            (send(program), other)
+        } else {
+            let own = send(program);
+            if let Some(pid) = i32::try_from(program)
+                .ok()
+                .and_then(rustix::process::Pid::from_raw)
+            {
+                spyc_jar::child_end::see_stopped(pid);
+            }
+            (own, front().map(send))
+        };
+        if matches!(other, Some(Ok(()))) {
+            return Ok(());
+        }
+        own
     }
 
     /// Signal the job in the PTY's foreground, as a capture's `^C` and `^\\`
@@ -759,30 +789,15 @@ impl PtyHost {
         kill_group_checked(pgrp, local_signal(signal))
     }
 
-    /// `^z`: stop the program's job with `SIGSTOP`, or continue it. Locally
-    /// that is the PTY's foreground group, the one a real `^z` signals; a
-    /// jarred program's jar signals its program's group.
+    /// `^z`: stop the program and what it runs in front with `SIGSTOP`, or
+    /// continue them.
     #[cfg(unix)]
     pub fn suspend(&self, resume: bool) -> anyhow::Result<()> {
-        if let Some(jar) = &self.jar {
-            return Ok(jar.send(if resume {
-                JarSignal::Continue
-            } else {
-                JarSignal::Stop
-            })?);
-        }
-        let pgrp = self
-            .foreground_pgrp()
-            .or_else(|| self.process_id())
-            .and_then(|p| rustix::process::Pid::from_raw(i32::try_from(p).ok()?))
-            .ok_or_else(|| anyhow::anyhow!("no process group to signal"))?;
-        let sig = if resume {
-            rustix::process::Signal::CONT
+        self.signal(if resume {
+            JarSignal::Continue
         } else {
-            rustix::process::Signal::STOP
-        };
-        rustix::process::kill_process_group(pgrp, sig)?;
-        Ok(())
+            JarSignal::Stop
+        })
     }
 
     /// Whether the program runs in a jar.

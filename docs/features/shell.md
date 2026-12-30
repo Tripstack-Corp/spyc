@@ -374,10 +374,15 @@ leaves it, and its output goes to the [pager's history](pager.md#pager-buffer-hi
 
 **`:pause`** stops a task and **`:resume`** lets it go on. In the task viewer, `S` and `C` do
 the same. A single command stops with all it started, such as `make` with the compiler and
-the linker. In a line that joins several, such as `a && b`, the one that runs can go on. Use
+the linker. In a line that joins several, such as `a && b`, the one that runs stops, and the
+next starts only once you let the task go on and that one has ended. Use
 it to free the CPU for a while, or while you change networks. `:fg` on a
 paused task lets it go on too. One you get back after a detach, an `:upgrade` or a crash is
 still paused, and says so.
+
+What a line starts in the background with `&` can go on. And if spyc was updated while a task
+ran, `a` in `a && b` can go on too until spyc has moved the task to the new version, which it
+does as it next starts.
 
 ### Move a task to a tab, or a tab to the tasks
 

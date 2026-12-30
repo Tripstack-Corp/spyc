@@ -643,12 +643,17 @@ impl StandIn {
     }
 
     /// Signal the program as a jar does, its exit not kept yet: an interrupt
-    /// to the terminal's foreground group, a kill to that and the program's,
-    /// any other to the program's.
+    /// to the terminal's foreground group, a kill to that and the program's, a
+    /// stop to the program's and then that one, a continue the other way
+    /// round, any other to the program's.
     fn signal(&self, signal: i32) {
         let Some(which) = JarSignal::from_wire(signal) else {
             return;
         };
+        if which == JarSignal::Stop {
+            let _ = kill_process_group(self.pid, Signal::STOP);
+            spyc_jar::child_end::see_stopped(self.pid);
+        }
         let front = rustix::termios::tcgetpgrp(&self.master)
             .ok()
             .filter(|front| *front != self.pid);
@@ -656,8 +661,8 @@ impl StandIn {
             JarSignal::Interrupt => ([front.or(Some(self.pid)), None], Signal::INT),
             JarSignal::Kill => ([Some(self.pid), front], Signal::KILL),
             JarSignal::Terminate => ([Some(self.pid), None], Signal::TERM),
-            JarSignal::Stop => ([Some(self.pid), None], Signal::STOP),
-            JarSignal::Continue => ([Some(self.pid), None], Signal::CONT),
+            JarSignal::Stop => ([front, None], Signal::STOP),
+            JarSignal::Continue => ([front, Some(self.pid)], Signal::CONT),
             JarSignal::Hangup => ([Some(self.pid), None], Signal::HUP),
         };
         for group in groups.into_iter().flatten() {
