@@ -290,3 +290,29 @@ fn a_kept_release_that_cant_be_saved_says_why_and_is_saved_later() {
         );
     });
 }
+
+/// A project's list of hosts is worth a session with no tab open: it is saved
+/// as it changes, and no prune takes the session for one with nothing in it.
+#[test]
+fn a_list_of_hosts_alone_is_saved() {
+    let tmp = short_dir();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let mut app = App::test_app_in_jars(std::fs::canonicalize(tmp.path()).unwrap(), &tmp);
+        app.state.session_id = Some(ID);
+        let mut ctx = RunCtx::for_test();
+        let first = ctx.last_refresh;
+        app.settle_autosave(first, &mut ctx);
+        assert_eq!(ctx.scheduler.next(), None, "premise: nothing to save");
+        for hosts in [&["gpu"][..], &["gpu", "build"], &[]] {
+            let hosts: Vec<String> = hosts.iter().map(|h| (*h).into()).collect();
+            let project = app.state.active_project_mut();
+            project.remote_hosts.clone_from(&hosts);
+            app.settle_autosave(first, &mut ctx);
+            wake(&mut app, &mut ctx);
+            let saved = saved().expect("a session");
+            assert_eq!(saved.projects[0].remote_hosts, hosts);
+            let holds = saved.holds_more_than_tasks_and_a_directory();
+            assert_eq!(holds, !hosts.is_empty(), "{hosts:?}");
+        }
+    });
+}

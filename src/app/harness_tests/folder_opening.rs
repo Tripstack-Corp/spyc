@@ -805,6 +805,7 @@ mod empty;
 mod ends;
 mod gap;
 mod gone;
+mod held_by_removal;
 mod joined;
 mod jumps;
 mod kept;

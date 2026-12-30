@@ -45,7 +45,7 @@ mod checks {
     ];
 
     /// The rest, by file and name, with what running out costs.
-    const SHORTER: [(&str, &str, &str); 63] = [
+    const SHORTER: [(&str, &str, &str); 64] = [
         (
             "src/pane/jar/kitty_owner.rs",
             "STOP_SHOWS",
@@ -60,6 +60,11 @@ mod checks {
             "src/pane/jar/listed.rs",
             "DESCRIBE",
             "a jar listed for another spyc over ssh: running out lists it as giving no answer, and concludes nothing of its program",
+        ),
+        (
+            "src/pane/jar/listed.rs",
+            "ALL",
+            "all the jars of that list, as `DESCRIBE` is for one",
         ),
         (
             "src/pane/jar/attach/takeover.rs",

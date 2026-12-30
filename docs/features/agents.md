@@ -159,16 +159,24 @@ only in [`:events`](shell.md#the-sessions-event-log). When the agent names a fil
   stays until you answer, or a newer report replaces it.
 
 - **`post_to_board(text, [kind], [body], [answers])`** posts one line of 300 characters at
-  most for you to read on the [agent board](projects.md#what-an-agent-says): what the agent
+  most for you and the project's other agents to read on the
+  [agent board](projects.md#what-an-agent-says): what the agent
   is starting, a `result`, or a `question`. `body` is a whole result of 20,000 characters at
   most, which you [open from the board](projects.md#read-a-whole-result). `answers` is the
-  number of the post that this one answers. A text that is too long is refused, never cut. A post doesn't touch the dot and notifies nobody. Other agents
-  don't see it. A tab can post 10 times a minute. After that, the refusal says how long to
-  wait. spyc keeps the posts on disk for thirty days, on
-  [the project's board](projects.md#the-projects-board), and answers the agent once its
-  post is there.
+  number of the post that this one answers. A text that is too long is refused, never cut. A post doesn't touch the dot and notifies nobody. A tab can
+  post 10 times a minute and 30 times an hour. After that, the refusal says how long to
+  wait. The same words of the same kind twice in a row in one thread make one post. spyc
+  keeps the posts on disk for thirty days, or fewer once there are more than 4 MB of them,
+  on [the project's board](projects.md#the-projects-board), and answers the agent once its
+  post is there. A project with no home folder keeps them only while spyc runs.
 
-An agent can report its status, post, claim files and wait for others' claims only in the
+- **`read_board([id], [since])`** gives the agent what
+  [the project's other agents posted](projects.md#agents-read-each-others-posts) and it
+  hasn't read yet: 20 titles at most. `id` gives one post whole with the titles that answer
+  it, and `since` the titles after a number. It answers at once and never waits for a post.
+  A tab can read 10 times a minute.
+
+An agent can report its status, post, read the board, claim files and wait for others' claims only in the
 name of its own tab. A call that names another tab is refused. So is one for a tab that has closed,
 one whose `pane` is no tab's number, or one from an agent with no tab. It never lands on the tab you are in. How reports, hooks and
 interrupts combine: [`docs/AGENT_ORCHESTRATION.md`](../AGENT_ORCHESTRATION.md).

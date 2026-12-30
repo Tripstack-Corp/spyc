@@ -10,7 +10,7 @@ use std::time::{Duration, UNIX_EPOCH};
 use rustix::fs::OFlags;
 use sha2::{Digest as _, Sha256};
 
-use super::lines::{self, Without};
+use super::lines::{self, Stands, Without};
 use super::{CAP, KEPT_FOR, ROOM};
 use crate::agent::board_posts::{Post, Said};
 use crate::state::private;
@@ -149,11 +149,15 @@ impl File {
         if let Some(to) = post.answers {
             // The lock is held, so it can't be taken off before the answer is in.
             match self.text() {
-                Ok((_, rest)) if lines::has(&rest, to) => {}
+                Ok((_, rest)) => match lines::stands(&rest, to) {
+                    Stands::Open => {}
+                    Stands::Stopped => return (others, Err(super::stopped(to))),
+                    Stands::Gone => return (others, Err(super::not_there(to))),
+                },
                 Err(e) if e.kind() != io::ErrorKind::NotFound => {
                     return (others, Err(cant("read", &e)));
                 }
-                _ => return (others, Err(super::not_there(to))),
+                Err(_) => return (others, Err(super::not_there(to))),
             }
         }
         post.number = self.next;
@@ -166,11 +170,11 @@ impl File {
         (others, written)
     }
 
-    /// Write that the tab `was` goes on as `tab`, on a board there is.
+    /// Write that the tab `was` goes on as `tab`, on a board that names it.
     pub(super) fn renamed(&mut self, was: &str, tab: &str, at: i64) -> Result<Read, String> {
         let held = lock(&self.dir).map_err(|e| not_locked(&e))?;
         let read = self.read()?;
-        if self.seen.is_some() {
+        if self.seen.is_some() && self.text().is_ok_and(|(_, rest)| lines::names(&rest, was)) {
             // One that isn't written costs an old post its place on a row.
             let _ = self.append(&lines::of_renamed(was, tab, at), held.is_some());
         }
@@ -234,6 +238,28 @@ impl File {
                 (self.read().unwrap_or(Read::Same), Ok(gone))
             }
         }
+    }
+
+    /// Write that the thread of `root` may take more answers, if it has stopped.
+    /// Returns what others wrote before it.
+    pub(super) fn go_on(&mut self, root: u64, at: i64) -> (Read, Result<(), String>) {
+        let held = match lock(&self.dir) {
+            Ok(held) => held,
+            Err(e) => return (Read::Same, Err(not_locked(&e))),
+        };
+        let others = match self.read() {
+            Ok(others) => others,
+            Err(why) => return (Read::Same, Err(why)),
+        };
+        let done = match self.text() {
+            Ok((_, rest)) if lines::can_go_on(&rest, root) => {
+                self.append(&lines::of_go_on(root, at), held.is_some())
+            }
+            // Another spyc's user was first, or took it off.
+            Ok(_) => Err("it has changed: look again".to_owned()),
+            Err(e) => Err(cant("read", &e)),
+        };
+        (others, done)
     }
 
     /// Remove what a rewrite of this board that was cut off left: it holds posts
@@ -450,9 +476,10 @@ fn cant(be: &str, e: &io::Error) -> String {
 
 /// Remove each board's file, and what a rewrite left, that nothing has written
 /// for [`KEPT_FOR`] at `now`. One written by a clock set back stays while a post
-/// in it does, and so does a later spyc's.
+/// in it does, and so does a later spyc's. With no lock to be had none goes: another
+/// spyc may post in it as it is looked at.
 pub(super) fn sweep(dir: &Path, now: i64) {
-    let Ok(_held) = lock(dir) else {
+    let Ok(Some(_held)) = lock(dir) else {
         return;
     };
     let since = u64::try_from(now.saturating_sub(KEPT_FOR)).unwrap_or(0);

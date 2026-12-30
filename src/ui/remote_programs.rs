@@ -12,6 +12,9 @@ use crate::ui::remote_hosts::cut_end;
 use crate::ui::theme::Theme;
 use crate::ui::{display_pad_right, display_width};
 
+/// The fewest columns that say something of a text that is cut.
+const CUT: usize = 4;
+
 /// One program.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Program {
@@ -61,6 +64,31 @@ impl Programs {
         Some(to.min(last))
     }
 
+    /// The columns of a program's name, of who has it and of its project in `room`,
+    /// 0 for one that has no room. A few are left for the directory.
+    fn widths(&self, room: usize) -> [usize; 3] {
+        let widest = |text: fn(&Program) -> &String, most: usize| {
+            let widths = self.rows.iter().map(|row| display_width(text(row)));
+            widths.max().unwrap_or(0).min(most)
+        };
+        // Two before the first, and a directory cut short.
+        let mut left = room.saturating_sub(2 + CUT);
+        [
+            widest(|r| &r.name, (room / 3).max(12)),
+            widest(|r| &r.has, (room / 3).max(20)),
+            widest(|r| &r.project, (room / 6).max(8)),
+        ]
+        .map(|wanted| {
+            // Two after each.
+            let width = wanted.min(left.saturating_sub(2));
+            if width < wanted.min(CUT) {
+                return 0;
+            }
+            left -= if width > 0 { width + 2 } else { 0 };
+            width
+        })
+    }
+
     /// The rows drawn for `room` columns. Who has it comes before the directory,
     /// which takes what is left.
     pub fn lines(&self, room: usize, theme: &Theme) -> Vec<Line<'static>> {
@@ -70,15 +98,7 @@ impl Programs {
                 Style::default().fg(theme.prompt_prefix),
             ))];
         }
-        let widest = |text: fn(&Program) -> &String, most: usize| {
-            let widths = self.rows.iter().map(|row| display_width(text(row)));
-            widths.max().unwrap_or(0).min(most)
-        };
-        let widths = [
-            widest(|r| &r.name, (room / 3).max(12)),
-            widest(|r| &r.has, (room / 3).max(20)),
-            widest(|r| &r.project, (room / 6).max(8)),
-        ];
+        let widths = self.widths(room);
         let draw = |row: &Program| {
             let mut text = String::from("  ");
             for (cell, width) in [&row.name, &row.has, &row.project].into_iter().zip(widths) {
@@ -142,6 +162,23 @@ mod tests {
         assert_eq!(programs.step(0, false), Some(0));
         for line in drawn(&programs, 40) {
             assert!(display_width(&line) <= 40, "{line:?}");
+        }
+    }
+
+    /// However narrow, a row ends at the edge, and one with no room for its directory
+    /// shows that there is one.
+    #[test]
+    fn a_narrow_row_keeps_its_directory() {
+        let mut wide = row("a", "claude@gpu", "in a tab in web-service", true);
+        wide.project = "web-service".into();
+        let programs = Programs::new("gpu".into(), vec![wide], String::new());
+        for room in 4..100 {
+            let line = drawn(&programs, room).remove(0);
+            assert!(display_width(&line) <= room, "{room}: {line:?}");
+            if room >= 24 {
+                assert!(line.contains("  claude@gpu  i"), "{room}: {line:?}");
+                assert!(line.contains("  /"), "{room}: {line:?}");
+            }
         }
     }
 

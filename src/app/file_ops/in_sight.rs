@@ -33,16 +33,24 @@ fn plain(path: &Path) -> PathBuf {
 }
 
 impl App {
-    /// Flash `done`, what a copy or a move did, or why it failed.
+    /// Flash `done`, what a copy or a move did, with what its copies couldn't keep. When
+    /// it failed, flash why: what they couldn't keep is in the event log.
     pub(super) fn flash_brought(
         &mut self,
         result: Result<(), String>,
         skips: &Skips,
         done: String,
     ) {
-        match result {
-            Ok(()) => self.state.flash_info(done),
-            Err(e) => self.flash_refused(&e, skips),
+        let not_kept = skips.not_kept.in_words();
+        match (result, not_kept) {
+            (Ok(()), None) => self.state.flash_info(done),
+            (Ok(()), Some(not_kept)) => self.state.flash_info(format!("{done}; {not_kept}")),
+            (Err(e), not_kept) => {
+                if let Some(not_kept) = not_kept {
+                    self.state.note_event(&not_kept);
+                }
+                self.flash_refused(&e, skips);
+            }
         }
     }
 

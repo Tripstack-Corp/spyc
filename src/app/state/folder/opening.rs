@@ -182,6 +182,9 @@ pub(in crate::app) struct TypedAhead {
     pub to_pager: bool,
     /// A chord was under way as the folder opened, and goes first.
     pub after_a_chord: bool,
+    /// The last key given removes files, or brings some back, and goes first
+    /// until that is done.
+    pub after_a_removal: bool,
 }
 
 /// What an opening's read found.

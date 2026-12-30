@@ -467,6 +467,162 @@ fn a_shell_with_a_command_typed_ahead_lets_that_have_its_paste() {
     assert!(!two.holds(), "in two");
 }
 
+/// The same with that command seen in front first, its shell's asking read after:
+/// a shell at its prompt asks before it runs anything. What the command may have
+/// asked for itself, once it has printed or its shell's asking was read, lets
+/// nothing in.
+#[test]
+fn an_asking_read_once_the_command_is_seen_in_front_is_the_shells() {
+    let blink = format!("{ON}{OFF}");
+    for text in [format!("{blink}running"), format!("zsh% {blink}")] {
+        let mut tab = Tab::new("zsh");
+        tab.enter();
+        tab.prints("starting");
+        tab.front(JOB);
+        tab.prints(&text);
+        assert!(!tab.holds(), "the shell's asking, in {text:?}");
+    }
+    let mut printed = Tab::new("zsh");
+    printed.enter();
+    printed.front(JOB);
+    printed.prints("running");
+    printed.prints(&blink);
+    assert!(printed.holds(), "it had printed: the asking is its own");
+    let mut asked = Tab::new("zsh");
+    asked.enter();
+    asked.enter();
+    asked.prints(&blink);
+    asked.front(JOB);
+    asked.prints(&blink);
+    assert!(asked.holds(), "the shell's asking had been read");
+    let mut back = Tab::new("zsh");
+    back.enter();
+    back.front(JOB);
+    back.runs(LATER, "running");
+    back.front(JOB);
+    back.prints(&blink);
+    assert!(back.holds(), "what it ran had printed");
+    let mut next = Tab::taken_back("zsh", 0);
+    printed = Tab::new("zsh");
+    printed.enter();
+    printed.front(JOB);
+    printed.prints("running");
+    next.pane.carry_held_input(printed.pane.take_held_input());
+    next.front(JOB);
+    next.prints(&blink);
+    assert!(next.holds(), "it had printed in the pane before");
+    let mut never = Tab::new("bash");
+    never.enter();
+    never.front(JOB);
+    never.prints(&blink);
+    assert!(never.holds(), "that shell may never ask");
+}
+
+/// With no line typed the shell has run nothing from its prompt: what is in
+/// front was run by its startup file, and the asking is its own.
+#[test]
+fn what_a_startup_file_runs_asks_for_itself() {
+    let mut tab = Tab::new("zsh");
+    tab.prints("starting");
+    tab.front(JOB);
+    tab.prints(&format!("{ON}{OFF}$ "));
+    assert!(tab.holds());
+}
+
+/// What follows a command let in that way on its line isn't let in by it: a `sh`
+/// at the far end or here, nor macOS's bash, though the command still runs.
+#[test]
+fn what_follows_a_command_let_in_by_its_first_output_waits() {
+    for (far, silent) in [(false, true), (false, false), (true, false)] {
+        let mut tab = if far {
+            Tab::far("zsh")
+        } else {
+            Tab::new("zsh")
+        };
+        tab.enter();
+        tab.front(JOB);
+        tab.prints(&format!("{ON}{OFF}running"));
+        assert!(!tab.holds(), "premise: far {far}");
+        if silent {
+            macoss_bash(&[LATER]);
+        } else {
+            macoss_bash(&[]);
+            GONE.with(|gone| gone.borrow_mut().push(JOB));
+        }
+        tab.runs(LATER, "sh-3.2$ ");
+        assert!(tab.holds(), "far {far}, macOS's bash {silent}");
+    }
+}
+
+/// The last output of what a program ran, read with that program back in front:
+/// it had printed before, whether the loop looked meanwhile or not.
+#[test]
+fn an_asking_after_a_programs_own_output_isnt_its_shells() {
+    for far in [false, true] {
+        for looked in [false, true] {
+            let mut tab = if far {
+                Tab::far("zsh")
+            } else {
+                Tab::new("zsh")
+            };
+            tab.enter();
+            tab.runs(JOB, "$ ");
+            tab.fronts(LATER);
+            tab.printed("editor");
+            if looked {
+                tab.pane.drain_output();
+                tab.front(JOB);
+            } else {
+                tab.fronts(JOB);
+            }
+            tab.prints(&format!("{ON}{OFF}$ "));
+            assert!(tab.holds(), "far {far}, looked {looked}");
+        }
+    }
+}
+
+/// A tab an earlier spyc had: what is in front may have printed to that one.
+#[test]
+fn the_first_asking_after_a_take_back_isnt_the_shells() {
+    started();
+    let (jar, mut host) = host_in_fake_jar_at(SHELL, 0);
+    host.had_an_earlier_spyc();
+    let mut tab = Tab::around(jar, host, "zsh", 0);
+    tab.front(JOB);
+    tab.enter();
+    tab.prints(&format!("{ON}{OFF}$ "));
+    assert!(tab.holds());
+}
+
+/// Keys typed right behind the lines stay there: with the asking read, all goes
+/// to the command at once, and before it, all waits, till the chord at the latest.
+#[test]
+fn keys_behind_lines_for_a_command_typed_ahead_keep_their_place() {
+    let blink = format!("{ON}zsh% cat{OFF}");
+    for read_first in [true, false] {
+        let mut tab = Tab::new("zsh");
+        tab.enter();
+        tab.prints("starting");
+        tab.front(JOB);
+        if read_first {
+            tab.prints(&blink);
+        }
+        tab.pane.send_paste(LINES).unwrap();
+        tab.key('k');
+        tab.pane.send_paste(LINES).unwrap();
+        if read_first {
+            assert_eq!(tab.sent(), format!("\r{LINES}k{LINES}z"));
+            continue;
+        }
+        tab.prints(&blink);
+        tab.prints("reading");
+        assert!(tab.pane.lines_held().is_some(), "sent to the command");
+        tab.runs(SHELL, &format!("{ON}zsh% "));
+        tab.pane.send_held_lines();
+        assert_eq!(tab.sent(), format!("\r{MARKED}k{MARKED}z"));
+    }
+}
+
 /// A shell that isn't the tab's own program (`su`, `sudo -i`) is known by its
 /// group in the same way.
 #[test]
@@ -763,6 +919,28 @@ fn a_shell_run_from_another_on_its_host_gets_the_lines_pasted_at_it() {
     tab.prints(&format!("{ON}zsh% "));
     assert!(tab.pane.lines_held().is_none(), "not sent at its prompt");
     assert_eq!(tab.sent(), format!("{MARKED}z"));
+}
+
+/// Pasted at a program that is over, or out of sight on another host, as an editor
+/// is in front with its marks on: they wait for the tab's shell.
+#[test]
+fn an_editor_gets_no_lines_pasted_at_what_was_there_before_it() {
+    for far in [true, false] {
+        let mut tab = if far {
+            Tab::far("bash")
+        } else {
+            Tab::new("bash")
+        };
+        tab.runs(JOB, "starting");
+        tab.pane.send_paste(LINES).unwrap();
+        assert!(tab.pane.lines_held().is_some(), "premise, far: {far}");
+        GONE.with(|gone| gone.borrow_mut().push(JOB));
+        tab.runs(LATER, &format!("{ON}editing"));
+        assert!(tab.pane.lines_held().is_some(), "to the editor, far: {far}");
+        tab.prints(OFF);
+        tab.runs(SHELL, &format!("{ON}bash$ "));
+        assert_eq!(tab.sent(), format!("{MARKED}z"), "far: {far}");
+    }
 }
 
 /// Marks that an editor there asked for, on or left on, let nothing into the

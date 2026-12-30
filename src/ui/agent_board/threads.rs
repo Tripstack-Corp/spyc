@@ -11,7 +11,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
 use super::{age, lead, next_age};
-use crate::agent::board_posts::{Kind, Post, Thread, Whose};
+use crate::agent::board_posts::{ANSWERS, Kind, Post, Thread, Whose};
 use crate::ui::project_chips::cut;
 use crate::ui::wrap::word_wrap_ranges;
 use crate::ui::{display_pad_right, display_truncate, display_width};
@@ -34,6 +34,11 @@ pub fn counted(n: usize, what: &str) -> String {
     format!("{n} {what}{}", if n == 1 { "" } else { "s" })
 }
 
+/// What is said of a thread with `n` answers that takes no more.
+fn stopped_at(n: usize) -> String {
+    format!("stopped at {}", counted(n, "answer"))
+}
+
 /// One thread's row, by its first post.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ThreadRow {
@@ -48,6 +53,8 @@ pub struct ThreadRow {
     title: String,
     pages: usize,
     pub answers: usize,
+    /// It takes no more until the user lets it go on.
+    pub stopped: bool,
 }
 
 impl ThreadRow {
@@ -63,12 +70,15 @@ impl ThreadRow {
             title: first.text.clone(),
             pages: first.pages(),
             answers: thread.posts.len() - 1,
+            stopped: thread.stopped,
         }
     }
 
     /// What stands at the row's end.
     fn end(&self, pages: bool) -> String {
         let answers = match self.answers {
+            n if self.stopped && pages => stopped_at(n),
+            _ if self.stopped => "stopped".to_owned(),
             0 => "no answer".to_owned(),
             n => counted(n, "answer"),
         };
@@ -269,6 +279,8 @@ pub struct ThreadPage {
     /// The number of its first post, and how many answers it has.
     pub number: u64,
     pub answers: usize,
+    /// It takes no more until the user lets it go on.
+    pub stopped: bool,
     /// `Posts::changes` and the columns its lines were made for.
     pub made_for: (u64, usize),
     /// For each line, which of the thread's posts it is of.
@@ -288,6 +300,13 @@ pub fn page(
         said(post, room, &mut lines);
         body(post, room, &mut lines);
         of.resize(lines.len(), n);
+    }
+    if thread.stopped {
+        let answers = thread.posts.len() - 1;
+        let says = format!("{}: + lets {ANSWERS} more come", stopped_at(answers));
+        let dim = Style::default().add_modifier(Modifier::DIM);
+        lines.push(Line::from(Span::styled(start(&says, room), dim)));
+        of.push(answers);
     }
     (lines, of)
 }
@@ -426,10 +445,12 @@ mod tests {
             Thread {
                 root: 44,
                 posts: vec![&posts[0]],
+                stopped: false,
             },
             Thread {
                 root: 38,
                 posts: posts[1..].iter().collect(),
+                stopped: false,
             },
         ];
         let threads = Threads::new(&threads, made_for(room), 660);
@@ -482,6 +503,7 @@ mod tests {
         let thread = Thread {
             root: 1,
             posts: vec![&old],
+            stopped: false,
         };
         let threads = Threads::new(&[thread], made_for(80), 1_800_000_000);
         let row = threads.lines()[1].to_string();
@@ -498,6 +520,7 @@ mod tests {
         let thread = |post| Thread {
             root: 1,
             posts: vec![post],
+            stopped: false,
         };
         let threads = Threads::new(&[thread(&new), thread(&old)], made_for(80), 110);
         assert_eq!(threads.until(), 120, "the old one's two minutes");
@@ -516,6 +539,7 @@ mod tests {
         let thread = Thread {
             root: post.number,
             posts: vec![post],
+            stopped: false,
         };
         let (lines, of) = page(&thread, room, |_| "2026-12-28 14:02".to_owned());
         assert_eq!(of.len(), lines.len());

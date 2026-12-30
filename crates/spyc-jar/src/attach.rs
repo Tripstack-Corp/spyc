@@ -121,21 +121,47 @@ pub fn run(socket: &Path, token: &[u8]) -> anyhow::Result<()> {
 /// this drops: on the way out, or as a panic unwinds.
 struct GiveBack(termios::Termios, Shown);
 
-/// What the output shown so far left on the terminal's stacks.
-type Shown = Arc<Mutex<Entries>>;
+/// What the output shown so far left on the terminal's stacks, and whether more of it
+/// is to be shown.
+#[derive(Default)]
+struct Showing {
+    entries: Mutex<Entries>,
+    over: AtomicBool,
+}
+
+type Shown = Arc<Showing>;
+
+impl Showing {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Entries> {
+        self.entries.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn is_over(&self) -> bool {
+        self.over.load(Ordering::SeqCst)
+    }
+}
 
 impl Drop for GiveBack {
     fn drop(&mut self) {
-        let mut out = std::io::stdout();
-        let mut entries = self.1.lock().unwrap_or_else(PoisonError::into_inner);
-        let _ = out.write_all(entries.taken_off_by(RESET).as_bytes());
-        let _ = out.flush();
-        // A signal from here on finds the stacks the shell's.
-        *entries = Entries::default();
-        entries.tell();
-        drop(entries);
+        reset(std::io::stdout(), &self.1);
         let _ = termios::tcsetattr(std::io::stdin().as_fd(), OptionalActions::Now, &self.0);
     }
+}
+
+/// Write [`RESET`] to the terminal, for what is on its stacks, once it has taken the
+/// frame under way. Nothing is shown after it.
+///
+/// A terminal that takes nothing holds this where the write of it would wait too, and
+/// not where that says so at once.
+fn reset(mut out: impl Write, shown: &Shown) {
+    // First, so that the relay, with frame after frame to show, doesn't keep the lock.
+    shown.over.store(true, Ordering::SeqCst);
+    let mut entries = shown.lock();
+    let _ = out.write_all(entries.taken_off_by(RESET).as_bytes());
+    let _ = out.flush();
+    // A signal from here on finds the stacks the shell's.
+    *entries = Entries::default();
+    entries.tell();
 }
 
 /// The key the attached client sets in its jar: `ssh` when this terminal
@@ -352,13 +378,7 @@ fn relay_output(
             match rx.recv(ATTACH_PING) {
                 Ok(Some(Msg::Output { offset, bytes })) => {
                     crate::panic_at::reached(crate::panic_at::Point::AttachOutput);
-                    let now = {
-                        let mut entries = entries.lock().unwrap_or_else(PoisonError::into_inner);
-                        entries.shown(&bytes);
-                        entries.clone()
-                    };
-                    let wrote = crate::last_word::write_then(&out, &bytes, || now.tell());
-                    if wrote.is_err() {
+                    if show(&out, &entries, &bytes).is_err() {
                         break Ended::Leave("the terminal went away");
                     }
                     let shown = offset + bytes.len() as u64;
@@ -380,6 +400,27 @@ fn relay_output(
     })
     .context("a thread for the program's output")?;
     Ok(())
+}
+
+/// Write `bytes` of the program's output to the terminal, and count what each part
+/// leaves there as it is taken: a signal may cut off the rest. The lock is held to
+/// the end of it, so a reset comes after the whole frame, and nothing after a reset.
+fn show(out: impl AsFd, shown: &Shown, bytes: &[u8]) -> std::io::Result<()> {
+    let mut entries = shown.lock();
+    if shown.is_over() {
+        return Err(std::io::ErrorKind::BrokenPipe.into());
+    }
+    let told = |taken: &[u8]| {
+        entries.shown(taken);
+        entries.tell();
+    };
+    crate::last_word::write_told(out, bytes, told, || shown.is_over())
+}
+
+/// Write `bytes` as the output relay does, for a test of a signal that comes then.
+#[cfg(feature = "test-support")]
+pub fn shows(out: impl AsFd, bytes: &[u8]) -> std::io::Result<()> {
+    show(out, &Shown::default(), bytes)
 }
 
 /// How the output relay's end reaches the relay: told once, or, if the
@@ -676,5 +717,122 @@ mod tests {
         ] {
             assert_eq!(detaches(keys, first), ends, "{keys:?}, first: {first}");
         }
+    }
+}
+
+#[cfg(test)]
+mod shown_tests {
+    //! What the client counts of a frame that the terminal has no room for yet.
+
+    use std::io::Read as _;
+    use std::time::Duration;
+
+    use super::*;
+
+    /// More than a pipe holds.
+    const FRAME: usize = 1 << 20;
+
+    /// One test at a time: what is told to a signal's handler is one for the process.
+    static ONE: Mutex<()> = Mutex::new(());
+
+    /// A frame on its way to a terminal that has taken some of it, and what shows it.
+    struct Halfway {
+        terminal: std::io::PipeReader,
+        out: std::io::PipeWriter,
+        entries: Shown,
+        writer: std::thread::JoinHandle<std::io::Result<()>>,
+    }
+
+    impl Halfway {
+        /// The frame is `first`, so much that the terminal must be read, then `last`.
+        fn through(first: &str, last: &str) -> Self {
+            let (mut terminal, out) = std::io::pipe().unwrap();
+            let entries = Shown::default();
+            // Another test's are told no more.
+            Entries::default().tell();
+            let mut frame = first.as_bytes().to_vec();
+            frame.resize(FRAME, b'x');
+            frame.extend_from_slice(last.as_bytes());
+            let (to, shown) = (out.try_clone().unwrap(), Arc::clone(&entries));
+            let writer = std::thread::spawn(move || show(to, &shown, &frame));
+            // Room is made for a second piece, so the first was counted.
+            let mut seen = vec![0; 2 * 65536];
+            terminal.read_exact(&mut seen).unwrap();
+            Self {
+                terminal,
+                out,
+                entries,
+                writer,
+            }
+        }
+    }
+
+    /// A signal may end the client before the rest of a frame is out: what the terminal
+    /// took is on its stacks, and what it didn't isn't.
+    #[test]
+    fn what_the_terminal_took_of_a_frame_is_counted() {
+        let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut half = Halfway::through("\x1b[>1u\x1b[22;0t", "\x1b[22;0t\x1b[22;0t");
+        let told = left();
+        assert_eq!((told.keyboard, told.title), (1, 1), "half way");
+        drop(half.out);
+        half.terminal.read_to_end(&mut Vec::new()).unwrap();
+        half.writer.join().unwrap().unwrap();
+        assert_eq!((left().keyboard, left().title), (1, 3), "all of it");
+    }
+
+    /// A client detaches at a terminal that takes nothing, on a descriptor that another
+    /// program left non-blocking: a write there says so at once, and the frame under way
+    /// keeps the client no longer than it takes to see that nothing is taken.
+    #[test]
+    fn a_detach_leaves_a_terminal_that_takes_nothing() {
+        let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+        let (terminal, out) = std::io::pipe().unwrap();
+        rustix::io::ioctl_fionbio(&out, true).unwrap();
+        let entries = Shown::default();
+        let (to, shown) = (out.try_clone().unwrap(), Arc::clone(&entries));
+        let writer = std::thread::spawn(move || show(to, &shown, &vec![b'x'; FRAME]));
+        crate::patience::until(
+            "the terminal to be full",
+            Duration::from_millis(1),
+            || matches!((&out).write(b"x"), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock),
+        );
+        let resets = std::thread::spawn(move || reset(&out, &entries));
+        crate::patience::until("the client to leave", Duration::from_millis(1), || {
+            resets.is_finished()
+        });
+        assert!(writer.join().unwrap().is_err(), "the rest isn't shown");
+        drop(terminal);
+    }
+
+    /// A client detaches as the terminal takes a frame: the reset comes after all of it,
+    /// takes off what all of it left, and is the last the terminal is sent.
+    #[test]
+    fn the_reset_waits_for_the_frame_and_ends_it() {
+        let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut half = Halfway::through("\x1b[22;0t", "\x1b[>1u");
+        let (out, entries) = (half.out, Arc::clone(&half.entries));
+        let resets = std::thread::spawn(move || {
+            reset(&out, &entries);
+            // Output that comes as the client leaves.
+            let late = show(&out, &entries, b"late");
+            assert!(late.is_err(), "shown after the reset");
+        });
+        // A reset that doesn't wait is in the pipe, or waits for room in it, by then.
+        std::thread::sleep(Duration::from_millis(50));
+        let mut seen = Vec::new();
+        half.terminal.read_to_end(&mut seen).unwrap();
+        let _ = half.writer.join().unwrap();
+        let ends = seen.strip_suffix(RESET.as_bytes());
+        let ends = ends.expect("the whole reset, last");
+        assert!(
+            ends.ends_with(b"x\x1b[>1u"),
+            "the frame's end comes before it"
+        );
+        assert!(
+            !ends[..ends.len() - 5].contains(&0x1b),
+            "it is in the frame"
+        );
+        resets.join().unwrap();
     }
 }

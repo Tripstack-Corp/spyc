@@ -28,21 +28,23 @@
 //! {"post":38,"at":1798495200,"kind":"result","title":"…","tab":"…","agent":"codex","place":"web:3","branch":"feat/csv"}
 //! {"tab":"…","was":"…","at":1798495200}
 //! {"off":38,"at":1798495200}
+//! {"go_on":38,"at":1798495200}
 //! ```
 //!
 //! A post with more to it has `body`, the whole result, Markdown or a diff, as
 //! one string, and one that answers another `answers`, that one's number. The
 //! second line is a tab that goes on under another id, as `^a R` gives it one.
 //! The third says that the thread of #38 was taken off, its own lines gone by a
-//! rewrite.
+//! rewrite, and the fourth that the user lets it take more answers: the lines
+//! after it are counted anew ([`ANSWERS`]). A line with `at` alone gives the time
+//! of lines that have gone, for a later one that a clock set back wrote.
 //!
-//! These names are taken, so a later spyc can write them in a file that this
+//! This name is taken, so a later spyc can write it in a file that this
 //! one reads, with no new version:
 //!
 //! | Line | Says |
 //! |---|---|
 //! | a post's `kind` `note` | the user wrote it; its `agent` is `user` |
-//! | `{"go_on":38,"at":…}` | the thread of #38 may take more answers |
 //!
 //! A reader passes over a field, a kind and a line it doesn't know, and still
 //! counts such a post's number. A rewrite keeps them as they are written, and
@@ -58,12 +60,13 @@
 //! Where the file system has no `flock` two may write at the same moment, and
 //! two posts may get one number: both are kept and shown. There nothing is taken
 //! out of a file but by `:board clear` and by `x` on a thread, as a rewrite could
-//! lose the other's post.
+//! lose the other's post, and no old file is removed.
 //!
 //! # How long
 //!
 //! A thread goes [`KEPT_FOR`] after its last post, and past [`CAP`] the thread
-//! silent the longest goes first. That is looked at as a board is opened and as
+//! silent the longest goes first, or before it those of a tab that began more
+//! than [`crate::agent::board_posts::A_TAB`] of them. That is looked at as a board is opened and as
 //! it is posted on. A board's file that nothing has written for as long goes as
 //! a spyc starts, unless a later spyc wrote it. The lines count as written in
 //! the order they are in, so a clock set back takes no post off.
@@ -77,7 +80,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
-use crate::agent::board_posts::{Post, Said, Whose};
+use crate::agent::board_posts::{ANSWERS, Post, Said, Whose};
 use crate::fs::WakingSender;
 
 mod file;
@@ -111,14 +114,20 @@ pub enum Write {
     Open(Whose),
     /// Look at these boards again, as their files may have changed.
     Look(Vec<Whose>),
+    /// Look at this board again for `:board`, and say once it is done.
+    LookFor(Whose),
     /// Put this on the board, under the next number and the time.
     Post(Box<Posting>),
-    /// The tab `was` goes on under the id `tab`.
+    /// The tab `was` goes on under the id `tab`: written on a board that names it.
     Renamed {
         whose: Whose,
         was: String,
         tab: String,
     },
+    /// Look at this board now, for the read of this number.
+    Read(Whose, u64),
+    /// Let the thread of the post `root` take more answers.
+    GoOn(Whose, u64),
     /// Take the thread of the post `root` off this board.
     TakeOff(TakeOff),
     /// Take every post off this board.
@@ -176,8 +185,16 @@ pub enum Note {
     More(Whose, Vec<Said>),
     /// A board's file can't be read, and why.
     Unread(Whose, String),
+    /// A board was looked at, as [`Write::LookFor`] asked: what it says, or why it
+    /// can't be read, has landed by then.
+    LookedFor(Whose),
     /// A post of this spyc's was written.
     Posted(Whose, Box<Post>),
+    /// The board was looked at for the read of this number, and what it says has
+    /// landed; or why it can't be read.
+    Looked(u64, Result<(), String>),
+    /// The thread of `root` takes more answers, or why it doesn't.
+    WentOn(Whose, u64, Result<(), String>),
     /// The thread was taken off its board, so many posts of it, or why it
     /// wasn't. What the board says without it has landed by then, but that
     /// of a board in memory.
@@ -212,6 +229,14 @@ pub fn not_there(number: u64) -> String {
     format!("`answers` names #{number}, which isn't on your project's board")
 }
 
+/// Why an answer to post `number` isn't posted, its thread having had enough.
+pub fn stopped(number: u64) -> String {
+    format!(
+        "the thread of #{number} has had {ANSWERS} answers and takes no more until the user lets \
+         it go on. Leave it, start no other on the same point and say in your own tab what is open"
+    )
+}
+
 /// Why a thread that post `number` came in stays.
 pub fn newer(number: u64) -> String {
     format!("#{number} came in it since")
@@ -228,12 +253,9 @@ struct Boards<'a> {
 }
 
 fn run(dir: Option<&Path>, rx: &Receiver<Write>, clock: &Clock, notes: &WakingSender<Note>) {
+    let mut untold = dir;
+    tell_folder(&mut untold, notes);
     if let Some(dir) = dir {
-        // A folder that can't be made is said to the first who posts.
-        if crate::state::private::make_dir(dir).is_ok() {
-            let heard = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
-            let _ = notes.send(Note::Folder(heard));
-        }
         file::sweep(dir, clock());
     }
     let mut boards = Boards {
@@ -247,8 +269,15 @@ fn run(dir: Option<&Path>, rx: &Receiver<Write>, clock: &Clock, notes: &WakingSe
         match told {
             Write::Open(whose) => boards.open(&whose),
             Write::Look(all) => all.iter().for_each(|whose| boards.look(whose)),
+            Write::LookFor(whose) => {
+                boards.look(&whose);
+                boards.say_unread();
+                let _ = notes.send(Note::LookedFor(whose));
+            }
             Write::Post(posting) => boards.post(*posting),
             Write::Renamed { whose, was, tab } => boards.renamed(&whose, &was, &tab),
+            Write::Read(whose, number) => boards.read(&whose, number),
+            Write::GoOn(whose, root) => boards.go_on(whose, root),
             Write::TakeOff(thread) => boards.take_off(thread),
             Write::Clear(whose) => boards.clear(whose),
             Write::Flush(done) => {
@@ -256,6 +285,19 @@ fn run(dir: Option<&Path>, rx: &Receiver<Write>, clock: &Clock, notes: &WakingSe
             }
         }
         boards.say_unread();
+        tell_folder(&mut untold, notes);
+    }
+}
+
+/// Tell of the folder that is `untold`, once it is there. That it can't be made is
+/// said to the first who posts.
+fn tell_folder(untold: &mut Option<&Path>, notes: &WakingSender<Note>) {
+    if let Some(dir) = *untold
+        && crate::state::private::make_dir(dir).is_ok()
+    {
+        let heard = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+        let _ = notes.send(Note::Folder(heard));
+        *untold = None;
     }
 }
 
@@ -301,6 +343,27 @@ impl Boards<'_> {
         if let Some(Ok(read)) = self.file(whose).map(File::look) {
             self.say(whose, read);
         }
+    }
+
+    fn read(&mut self, whose: &Whose, number: u64) {
+        let looked = match self.file(whose).map(File::look) {
+            Some(Err(why)) => Err(why),
+            Some(Ok(read)) => {
+                self.say(whose, read);
+                Ok(())
+            }
+            None => Ok(()),
+        };
+        let _ = self.notes.send(Note::Looked(number, looked));
+    }
+
+    fn go_on(&mut self, whose: Whose, root: u64) {
+        let at = (self.clock)();
+        // A board in memory has no line for it.
+        let went = self.file(&whose).map(|file| file.go_on(root, at));
+        let (others, went) = went.unwrap_or((Read::Same, Ok(())));
+        self.say(&whose, others);
+        let _ = self.notes.send(Note::WentOn(whose, root, went));
     }
 
     fn post(&mut self, posting: Posting) {

@@ -40,6 +40,14 @@ pub(super) struct GraveyardWork {
     counts: Counts,
 }
 
+impl GraveyardWork {
+    /// Whether a worker changes files or the graveyard: every one does but
+    /// those that count for a question.
+    pub(super) const fn changes_files(&self) -> bool {
+        self.results.awaited() > self.counts.out()
+    }
+}
+
 /// A graveyard mutation to run off-thread, or the count its question names. The cheap parts (picking the latest
 /// entry to restore, cloning the in-memory entry list) happen on the main
 /// thread at kick time; only the tar+zstd / trash IO — proportional to the tree
@@ -259,7 +267,7 @@ impl App {
             .runtime
             .graveyard
             .results
-            .sender(self.runtime.pane_wake_tx.clone(), Wake::Graveyard);
+            .sender_awaited(self.loop_waker(Wake::Graveyard));
         let what = match &op {
             GraveyardOp::Archive { paths } => {
                 Some(format!("the removal of {}", items(paths.len())))
@@ -291,10 +299,10 @@ impl App {
             _ => (None, Vec::new()),
         };
         let at_a_stop = picks.clone();
-        let work = move || {
+        let work = crate::state::on_this_root(move || {
             let _cooking = cooking;
             (origin, run_for(op, picks))
-        };
+        });
         spawn_worker(results, work, move |why| {
             let picks = at_a_stop.and_then(|picks| picks.left_by_removal(&removes));
             let failed = GraveyardOutcome::Failed(format!("{asked}: {why}"));
@@ -313,13 +321,13 @@ impl App {
             .runtime
             .graveyard
             .results
-            .sender(self.runtime.pane_wake_tx.clone(), Wake::Graveyard);
+            .sender_awaited(self.loop_waker(Wake::Graveyard));
         let cooking = self.start_cooking();
         let counted = move |removal| (origin, GraveyardOutcome::Counted { ask, removal });
-        let work = move || {
+        let work = crate::state::on_this_root(move || {
             let _cooking = cooking;
             counted(Removal::count(&paths, &stop))
-        };
+        });
         // One that panics, or gets no thread, lands too, or it would keep its place.
         spawn_worker(results, work, move |_| counted(None));
     }
