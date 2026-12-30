@@ -72,3 +72,19 @@ fn a_search_opens_no_folder_that_isnt_here_and_counts_it() {
         std::fs::set_permissions(&folder, mode).unwrap();
     });
 }
+
+/// Each of them says what it does with what isn't on this Mac.
+#[test]
+fn the_tools_say_what_they_do_with_what_isnt_here() {
+    let tools = crate::mcp::tool_schemas::tools();
+    let tools = tools["tools"].as_array().unwrap();
+    let passes = "the array then ends with `{not_on_this_mac: {files, folders}}`";
+    let named = |name: &str| {
+        let tool = tools.iter().find(|tool| tool["name"] == name).unwrap();
+        tool["description"].as_str().unwrap()
+    };
+    for tool in SEARCHES.into_iter().chain(["search_paths"]) {
+        assert!(named(tool).contains(passes), "{tool}");
+    }
+    assert!(named("get_file_content").contains("is downloaded first"));
+}

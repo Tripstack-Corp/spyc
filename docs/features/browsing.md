@@ -792,6 +792,9 @@ can be like that too. The mark never moves the list.
   `(not on this Mac)`, and `:filetype` how much there is to download.
 - **The mark goes** once the file is there: when you open it, or when the list next looks,
   as it does at `^L`.
+- **Searches pass over it.** `:grep` and the agents' searches don't read such a file or go
+  into such a directory. `F` lists the file, but doesn't go into the directory. If something
+  was passed over, the search says so: `3 files not on this Mac weren't searched`.
 - **The [tree that `L` shows](#see-sizes-and-details)** does go into such a directory. That
   fetches the names in it, but no file.
 

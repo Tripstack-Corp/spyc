@@ -141,6 +141,7 @@ fn the_find_picker() {
             limit: 200,
             walk_rx: None,
             walk_complete: true,
+            passed: crate::fs::Tally::default(),
             top: crate::fs::finder::TopK::default(),
         });
         on.keys("\n");

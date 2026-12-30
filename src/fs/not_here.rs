@@ -4,8 +4,10 @@
 //! when a path leads through it (`EDEADLK` in `open(2)`). Asking which costs a
 //! `stat` and starts no download.
 
+use std::collections::HashSet;
 use std::fs::Metadata;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// `SF_DATALESS` of `<sys/stat.h>`.
 const DATALESS: u32 = 0x4000_0000;
@@ -42,6 +44,65 @@ pub fn size_to_download(path: &Path, md: &Metadata) -> Option<u64> {
     #[cfg(test)]
     stand_in::read_now(path);
     size
+}
+
+/// Whether spyc looks for such files at all: elsewhere than on a Mac there are
+/// none.
+pub const LOOKS: bool = cfg!(any(test, target_os = "macos"));
+
+/// How many files and folders a search passed by, as they aren't here.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PassedBy {
+    pub files: usize,
+    pub folders: usize,
+}
+
+impl PassedBy {
+    /// `None` where none was.
+    pub fn words(self) -> Option<String> {
+        let count = |n: usize, what| match n {
+            0 => None,
+            1 => Some(format!("1 {what}")),
+            n => Some(format!("{n} {what}s")),
+        };
+        let counts = [count(self.files, "file"), count(self.folders, "folder")];
+        let counts: Vec<String> = counts.into_iter().flatten().collect();
+        let were = match self.files + self.folders {
+            0 => return None,
+            1 => "wasn't",
+            _ => "weren't",
+        };
+        let counts = counts.join(" and ");
+        Some(format!("{counts} not on this Mac {were} searched"))
+    }
+}
+
+/// What one search has passed by so far, shared by who searches and who shows
+/// it. By path, as a walk of a repository inside another can meet a file twice.
+#[derive(Clone, Default)]
+pub struct Tally(Arc<Mutex<[HashSet<PathBuf>; 2]>>);
+
+impl Tally {
+    fn paths(&self) -> MutexGuard<'_, [HashSet<PathBuf>; 2]> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether `path`, which `md` is of, is to be passed by. It is counted then.
+    pub fn passes(&self, path: &Path, md: &Metadata) -> bool {
+        let away = is_away(path, md);
+        if away {
+            self.paths()[usize::from(md.is_dir())].insert(path.to_path_buf());
+        }
+        away
+    }
+
+    pub fn so_far(&self) -> PassedBy {
+        let [files, folders] = &*self.paths();
+        PassedBy {
+            files: files.len(),
+            folders: folders.len(),
+        }
+    }
 }
 
 /// A test's word that a file or a folder isn't here. The flag is the system's
@@ -162,7 +223,10 @@ mod tests {
             listing.sort(mode, false);
         }
         unread("the list");
-        assert_ne!(crate::fs::finder::find_paths(tmp.path(), "a", 10).len(), 0);
+        assert_ne!(
+            crate::fs::finder::find_paths(tmp.path(), "a", 10, &Tally::default()).len(),
+            0
+        );
         unread("`F`");
         let refs = paths.each_ref().map(std::path::PathBuf::as_path);
         assert_ne!(crate::fs::long_listing::format_long_listing(&refs).len(), 0);
@@ -181,6 +245,25 @@ mod tests {
         // `UF_COMPRESSED`, `UF_HIDDEN`, `SF_RESTRICTED`: all of it is here.
         for flags in [0, 0x20, 0x8000, 0x0008_0000, 0x8000_0000, 0x2000_0000] {
             assert!(!not_here(flags), "{flags:#x}");
+        }
+    }
+
+    #[test]
+    fn what_was_passed_by_is_said_and_nothing_is_where_none_was() {
+        let words = |files, folders| PassedBy { files, folders }.words();
+        assert_eq!(words(0, 0), None);
+        for (files, folders, want) in [
+            (1, 0, "1 file not on this Mac wasn't searched"),
+            (3, 0, "3 files not on this Mac weren't searched"),
+            (0, 1, "1 folder not on this Mac wasn't searched"),
+            (1, 1, "1 file and 1 folder not on this Mac weren't searched"),
+            (
+                2,
+                3,
+                "2 files and 3 folders not on this Mac weren't searched",
+            ),
+        ] {
+            assert_eq!(words(files, folders).as_deref(), Some(want));
         }
     }
 

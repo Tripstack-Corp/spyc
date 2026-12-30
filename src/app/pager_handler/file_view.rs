@@ -404,6 +404,7 @@ mod tests {
 
     use crate::app::pager_handler::with_limits;
     use crate::app::{App, Effect};
+    use crate::fs::Tally;
     use crate::ui::pager::PagerView;
     use crate::ui::room::Room;
 
@@ -581,7 +582,9 @@ mod tests {
             assert_eq!(rows.len(), 41, "{name}");
 
             let lines = crate::fs::grep::Lines::AsFiled;
-            let hits = crate::fs::grep::search_to_vec(&root, "needle", lines, 10).unwrap();
+            let hits =
+                crate::fs::grep::search_to_vec(&root, "needle", lines, 10, &Tally::default())
+                    .unwrap();
             assert_eq!(hits.len(), 1);
             assert_eq!(hits[0].line, paged as u64, "{name}: grep");
             assert_eq!(hits[0].text, rows[paged - 1], "{name}: grep");

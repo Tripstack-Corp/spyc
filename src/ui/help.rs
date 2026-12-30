@@ -636,7 +636,7 @@ const SECTIONS: &[Section] = &[
         title: "Files not on this Mac",
         rows: &[(
             "[⇣]",
-            "after a name: in iCloud only, so opening it downloads it",
+            "after a name: in iCloud only, so opening it downloads it, and :grep passes over it",
         )],
     },
     Section {

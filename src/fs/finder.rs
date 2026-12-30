@@ -25,7 +25,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::fs::{GitFolders, WakingSender};
+use crate::fs::not_here::LOOKS;
+use crate::fs::{GitFolders, Tally, WakingSender};
 use nucleo_matcher::{Config, Matcher, Utf32Str, pattern::Pattern};
 
 /// Soft cap on candidate set. A monorepo with 200K files would
@@ -58,11 +59,18 @@ const STREAM_BATCH: usize = 256;
 /// Cancellation: when the receiver is dropped (e.g. user closes
 /// the picker), `tx.send` fails and we exit cleanly without
 /// finishing the walk -- no lingering threads.
-pub fn walk_streaming(root: &Path, tx: WakingSender<Vec<PathBuf>>, git: GitFolders) {
+///
+/// A folder that isn't on this Mac is not gone into, and `passed` counts it.
+pub fn walk_streaming(
+    root: &Path,
+    tx: WakingSender<Vec<PathBuf>>,
+    git: GitFolders,
+    passed: &Tally,
+) {
     let mut count = 0usize;
 
     // Pass 1: standard walk from the requested root.
-    if !walk_one(root, root, &tx, &mut count, git) {
+    if !walk_one(root, root, &tx, &mut count, git, passed) {
         return;
     }
 
@@ -70,8 +78,8 @@ pub fn walk_streaming(root: &Path, tx: WakingSender<Vec<PathBuf>>, git: GitFolde
     // pass 1's gitignore masked. `.exists()` not `.is_dir()`, so a worktree/
     // submodule `.git` pointer file still counts as a repo root.
     if root.join(".git").exists() {
-        for extra in git.outside(root, find_nested_git_repos(root)) {
-            if !walk_one(&extra, root, &tx, &mut count, git) {
+        for extra in git.outside(root, find_nested_git_repos(root, passed)) {
+            if !walk_one(&extra, root, &tx, &mut count, git, passed) {
                 return;
             }
         }
@@ -90,34 +98,26 @@ fn walk_one(
     tx: &WakingSender<Vec<PathBuf>>,
     count: &mut usize,
     git: GitFolders,
+    passed: &Tally,
 ) -> bool {
-    let walker = git.walk(walk_root);
     let mut batch: Vec<PathBuf> = Vec::with_capacity(STREAM_BATCH);
-    for entry in walker {
-        let Ok(entry) = entry else { continue };
-        if entry.file_type().is_some_and(|t| t.is_file()) {
-            let path = entry.path();
-            let rel = path
-                .strip_prefix(display_root)
-                .unwrap_or(path)
-                .to_path_buf();
-            batch.push(rel);
-            *count += 1;
-            if batch.len() >= STREAM_BATCH {
-                if tx.send(std::mem::take(&mut batch)).is_err() {
-                    return false;
-                }
-                batch = Vec::with_capacity(STREAM_BATCH);
-            }
-            if *count >= MAX_CANDIDATES {
-                if !batch.is_empty() {
-                    let _ = tx.send(batch);
-                }
-                return false;
-            }
+    let mut goes_on = true;
+    git.walk(walk_root, false, passed, |entry| {
+        if !entry.file_type().is_some_and(|t| t.is_file()) {
+            return true;
         }
-    }
-    batch.is_empty() || tx.send(batch).is_ok()
+        let path = entry.path();
+        let rel = path.strip_prefix(display_root).unwrap_or(path);
+        batch.push(rel.to_path_buf());
+        *count += 1;
+        goes_on = *count < MAX_CANDIDATES;
+        if batch.len() >= STREAM_BATCH {
+            let full = std::mem::replace(&mut batch, Vec::with_capacity(STREAM_BATCH));
+            goes_on &= tx.send(full).is_ok();
+        }
+        goes_on
+    });
+    (batch.is_empty() || tx.send(batch).is_ok()) && goes_on
 }
 
 /// Scan `root`'s subtree (without gitignore filtering) for
@@ -129,8 +129,10 @@ fn walk_one(
 /// pointless descent into build/dependency trees.
 ///
 /// Shared with `grep` (the `F` finder and `:grep` content search use the
-/// identical sibling-clone descent); kept here as the single definition.
-pub fn find_nested_git_repos(root: &Path) -> Vec<PathBuf> {
+/// identical sibling-clone descent); kept here as the single definition. A
+/// folder that isn't on this Mac is left to `passed`: to look for a `.git` in
+/// it would fetch its names.
+pub fn find_nested_git_repos(root: &Path, passed: &Tally) -> Vec<PathBuf> {
     const SKIP: &[&str] = &[
         "node_modules",
         "target",
@@ -169,6 +171,10 @@ pub fn find_nested_git_repos(root: &Path) -> Vec<PathBuf> {
             if name_str.starts_with('.') || SKIP.contains(&name_str.as_ref()) {
                 continue;
             }
+            let passes = |md: std::fs::Metadata| passed.passes(&entry.path(), &md);
+            if LOOKS && entry.metadata().is_ok_and(passes) {
+                continue;
+            }
             stack.push((entry.path(), depth + 1));
         }
     }
@@ -179,17 +185,24 @@ pub fn find_nested_git_repos(root: &Path) -> Vec<PathBuf> {
 /// `search_paths` tool which has a single-shot request/response
 /// shape (no streaming UI). Returns the top `limit` paths, scored
 /// against `query` (empty query = natural walk order, truncated).
-pub fn find_paths(root: &Path, query: &str, limit: usize) -> Vec<PathBuf> {
-    find_paths_in(root, query, limit, GitFolders::Searched)
+pub fn find_paths(root: &Path, query: &str, limit: usize, passed: &Tally) -> Vec<PathBuf> {
+    find_paths_in(root, query, limit, GitFolders::Searched, passed)
 }
 
 /// [`find_paths`], going into git folders or not.
-pub fn find_paths_in(root: &Path, query: &str, limit: usize, git: GitFolders) -> Vec<PathBuf> {
+pub fn find_paths_in(
+    root: &Path,
+    query: &str,
+    limit: usize,
+    git: GitFolders,
+    passed: &Tally,
+) -> Vec<PathBuf> {
     let (tx, rx) = std::sync::mpsc::channel();
     // Synchronous collector — no event loop to wake (rx drained right here).
     let tx = WakingSender::new(tx, Arc::new(|| {}));
     let walk_root = root.to_path_buf();
-    std::thread::spawn(move || walk_streaming(&walk_root, tx, git));
+    let passed = passed.clone();
+    std::thread::spawn(move || walk_streaming(&walk_root, tx, git, &passed));
     let mut all = Vec::new();
     while let Ok(batch) = rx.recv() {
         all.extend(batch);
@@ -209,7 +222,9 @@ fn walk(root: &Path) -> Vec<PathBuf> {
     let (tx, rx) = std::sync::mpsc::channel();
     let tx = WakingSender::new(tx, Arc::new(|| {}));
     let walk_root = root.to_path_buf();
-    std::thread::spawn(move || walk_streaming(&walk_root, tx, GitFolders::Searched));
+    std::thread::spawn(move || {
+        walk_streaming(&walk_root, tx, GitFolders::Searched, &Tally::default());
+    });
     let mut out = Vec::new();
     while let Ok(batch) = rx.recv() {
         out.extend(batch);
@@ -470,7 +485,9 @@ mod tests {
         }
         let (tx, rx) = std::sync::mpsc::channel();
         let tx = WakingSender::new(tx, Arc::new(|| {}));
-        std::thread::spawn(move || walk_streaming(&root, tx, GitFolders::Searched));
+        std::thread::spawn(move || {
+            walk_streaming(&root, tx, GitFolders::Searched, &Tally::default());
+        });
         let mut total = 0;
         let mut batch_count = 0;
         while let Ok(batch) = rx.recv() {
@@ -565,7 +582,7 @@ mod tests {
         let tx = WakingSender::new(tx, Arc::new(|| {}));
         let (done_tx, done_rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            walk_streaming(&root, tx, GitFolders::Searched);
+            walk_streaming(&root, tx, GitFolders::Searched, &Tally::default());
             let _ = done_tx.send(());
         });
         drop(rx); // immediate cancel

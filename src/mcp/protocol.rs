@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 
+use crate::fs::Tally;
 use crate::fs::grep::Lines;
 use crate::mcp_cmd::{McpCommand, McpRequest, McpResponse};
 
@@ -28,9 +29,9 @@ use super::let_go::{self, DETACH_METHOD};
 use super::pane_spyc::Unfound;
 use super::parked::{Line, send_answer};
 use super::readers::{
-    effective_root, grep_matches_to_json, is_in_mount, list_worktrees_json, read_context_or_empty,
-    read_cwd_from_context, read_file_content, read_inventory_from_context, read_member_content,
-    read_picks_from_context,
+    effective_root, found_to_json, grep_matches_to_json, is_in_mount, list_worktrees_json,
+    read_context_or_empty, read_cwd_from_context, read_file_content, read_inventory_from_context,
+    read_member_content, read_picks_from_context,
 };
 use super::{
     CONTEXT_URI, PROTOCOL_VERSION, SERVER_INSTRUCTIONS, SERVER_NAME, SERVER_VERSION, mcp_log,
@@ -651,12 +652,10 @@ fn handle_tools_call(
             let query = args["query"].as_str().unwrap_or("").to_string();
             let limit = args["limit"].as_u64().map_or(100, |n| n.min(1000) as usize);
             let found = read_at_root(READ_TOOL_TIMEOUT, name, args, ctx_path, move |root| {
-                let paths = crate::fs::finder::find_paths(&root, &query, limit);
-                let arr: Vec<Value> = paths
-                    .iter()
-                    .map(|p| Value::String(p.to_string_lossy().into_owned()))
-                    .collect();
-                Ok(Value::Array(arr).to_string())
+                let passed = Tally::default();
+                let paths = crate::fs::finder::find_paths(&root, &query, limit, &passed);
+                let paths = paths.iter().map(|p| json!(p.to_string_lossy()));
+                Ok(found_to_json(paths, passed.so_far()).to_string())
             });
             match found {
                 Ok(text) => send_tool_result(w, id, &text),
@@ -671,37 +670,34 @@ fn handle_tools_call(
             let pattern = pattern.to_string();
             let limit = args["limit"].as_u64().map_or(200, |n| n.min(5000) as usize);
             let found = read_at_root(READ_TOOL_TIMEOUT, name, args, ctx_path, move |root| {
-                crate::fs::grep::search_to_vec(&root, &pattern, Lines::AsFiled, limit)
-                    .map(|hits| grep_matches_to_json(&hits).to_string())
+                let passed = Tally::default();
+                crate::fs::grep::search_to_vec(&root, &pattern, Lines::AsFiled, limit, &passed)
+                    .map(|hits| grep_matches_to_json(&hits, passed.so_far()).to_string())
             });
             match found {
                 Ok(text) => send_tool_result(w, id, &text),
                 Err(e) => send_tool_error(w, id, &e),
             }
         }
-        "search_picks" => {
+        "search_picks" | "search_inventory" => {
             let pattern = args["pattern"].as_str().unwrap_or("");
             if pattern.is_empty() {
                 return send_tool_error(w, id, "missing required parameter: pattern");
             }
             let limit = args["limit"].as_u64().map_or(200, |n| n.min(5000) as usize);
-            let (files, root) = read_picks_from_context(ctx_path);
-            match crate::fs::grep::search_files(&files, pattern, root.as_deref(), limit) {
-                Ok(hits) => send_tool_result(w, id, &grep_matches_to_json(&hits).to_string()),
-                Err(e) => send_tool_error(w, id, &e),
-            }
-        }
-        "search_inventory" => {
-            let pattern = args["pattern"].as_str().unwrap_or("");
-            if pattern.is_empty() {
-                return send_tool_error(w, id, "missing required parameter: pattern");
-            }
-            let limit = args["limit"].as_u64().map_or(200, |n| n.min(5000) as usize);
-            let files = read_inventory_from_context(ctx_path);
-            // Inventory paths are absolute (cache files); display
-            // root is None so we report absolute paths to Claude.
-            match crate::fs::grep::search_files(&files, pattern, None, limit) {
-                Ok(hits) => send_tool_result(w, id, &grep_matches_to_json(&hits).to_string()),
+            let (files, root) = if name == "search_picks" {
+                read_picks_from_context(ctx_path)
+            } else {
+                // Inventory paths are absolute (cache files); display
+                // root is None so we report absolute paths to Claude.
+                (read_inventory_from_context(ctx_path), None)
+            };
+            let (root, passed) = (root.as_deref(), Tally::default());
+            match crate::fs::grep::search_files(&files, pattern, root, limit, &passed) {
+                Ok(hits) => {
+                    let found = grep_matches_to_json(&hits, passed.so_far());
+                    send_tool_result(w, id, &found.to_string())
+                }
                 Err(e) => send_tool_error(w, id, &e),
             }
         }

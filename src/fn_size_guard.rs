@@ -53,7 +53,7 @@ const FUNCTION: Rule = Rule {
         ("src/keymap/action.rs::Action::describe", 119),
         ("src/keymap/action/names.rs::action_from_name", 103),
         ("src/keymap/resolver/mod.rs::Resolver::feed", 386),
-        ("src/lua/api.rs::install", 170),
+        ("src/lua/api.rs::install", 160),
         ("src/mcp/protocol.rs::handle_tools_call", 222),
         ("src/ui/markdown/renderer.rs::Renderer::start_tag", 135),
     ],
