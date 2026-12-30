@@ -151,12 +151,13 @@ pub struct ProjectDrag {
     pub col: u16,
 }
 
-/// A pane tab's label held down on the divider: the tab, the place it was
-/// pressed in, and the pointer's last column, as [`ProjectDrag`] has them.
+/// A pane tab's label held down on the divider: the tab, those left of it when
+/// it was pressed, and the last column the pointer was on a label in, whose
+/// direction decides which labels it may pass.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TabDrag {
     pub id: String,
-    pub from: usize,
+    pub left: Vec<String>,
     pub col: u16,
 }
 

@@ -60,8 +60,9 @@ The actions `pane_tab_move_left` and `pane_tab_move_right` move it one place, an
 key until you give them one with a [`map` line](../config/keymap.md#action-names).
 
 A tab's number is its place, so `^a 1` goes to whichever tab is first now. The files an
-agent claimed show its new number at once, and so do the agent board and the questions
-about tabs. The programs run on meanwhile. The saved session keeps the order, and a tab
+agent claimed show its new number at once, and so do the agents on the agent board and
+the question about held tabs. A post on the board keeps the number its tab had when it
+was written. The programs run on meanwhile. The saved session keeps the order, and a tab
 stays in its project.
 
 ### Send a key that spyc uses

@@ -10,7 +10,7 @@
 use crossterm::event::MouseEvent;
 
 use super::super::Effect;
-use super::{MouseDragTarget, TabDrag, region_at};
+use super::{Gesture, MouseDragTarget, MouseSink, TabDrag, region_at, route_mouse};
 
 impl super::super::App {
     /// A press on a tab's label: the click, then the drag it may start.
@@ -29,7 +29,7 @@ impl super::super::App {
         };
         self.view.tab_drag = Some(TabDrag {
             id: tabs.active_info().id.clone(),
-            from: index,
+            left: self.tab_ids().take(index).map(str::to_owned).collect(),
             col: ev.column,
         });
         self.view.mouse_selection = Some(MouseDragTarget::Tab);
@@ -37,28 +37,35 @@ impl super::super::App {
 
     /// Where the tab `id` is in the project in view.
     fn held_tab_at(&self, id: &str) -> Option<usize> {
-        let tabs = self.runtime.project().pane_tabs.as_ref()?;
-        tabs.tabs().iter().position(|tab| tab.info.id == id)
+        self.tab_ids().position(|tab| tab == id)
     }
 
-    /// The tab whose label the pointer is on in the divider as drawn.
+    /// The tab whose label a press where the pointer is would go to: none under
+    /// a pager, a menu or a prompt.
     fn tab_label_under(&self, ev: MouseEvent) -> Option<usize> {
         let (cols, rows) = self.view.term_size;
-        let layout = self.frame_layout(ratatui::layout::Rect::new(0, 0, cols, rows));
+        let frame = ratatui::layout::Rect::new(0, 0, cols, rows);
+        let layout = self.frame_layout(frame);
         let region = region_at(&layout, ev.column, ev.row);
-        self.tab_under_pointer(region, &layout, ev)
+        let snap = self.mouse_snapshot(ev, Gesture::Left, &layout, frame, region);
+        match route_mouse(snap, Gesture::Left) {
+            MouseSink::PaneTab(index) => Some(index),
+            _ => None,
+        }
     }
 
     /// Move the held tab to the place of the label under the pointer, when the
-    /// pointer is moving towards it.
+    /// pointer is moving towards it, from the last label it was on.
     pub(super) fn extend_tab_drag(&mut self, ev: MouseEvent) -> Vec<Effect> {
-        let to = self.tab_label_under(ev);
+        let Some(to) = self.tab_label_under(ev) else {
+            return Vec::new();
+        };
         let Some(drag) = self.view.tab_drag.as_mut() else {
             return Vec::new();
         };
         let was = std::mem::replace(&mut drag.col, ev.column);
         let id = drag.id.clone();
-        if let (Some(to), Some(at)) = (to, self.held_tab_at(&id)) {
+        if let Some(at) = self.held_tab_at(&id) {
             let towards = (to < at && ev.column < was) || (to > at && ev.column > was);
             if towards {
                 self.move_tab(at, to);
@@ -67,15 +74,30 @@ impl super::super::App {
         Vec::new()
     }
 
+    /// The ids of the project's tabs, in their order.
+    fn tab_ids(&self) -> impl Iterator<Item = &str> {
+        let tabs = self.runtime.project().pane_tabs.as_ref();
+        tabs.into_iter()
+            .flat_map(|tabs| tabs.tabs().iter().map(|tab| tab.info.id.as_str()))
+    }
+
     /// Let go: the tab stays where the divider shows it, and the message says
-    /// where that is, as `:tab-order` does, when it moved.
+    /// where that is, as `:tab-order` does, when it moved. One that closed
+    /// beside it is no move.
     pub(super) fn finish_tab_drag(&mut self) -> Vec<Effect> {
         self.view.mouse_selection = None;
-        if let Some(drag) = self.view.tab_drag.take()
-            && let Some(at) = self.held_tab_at(&drag.id)
-            && at != drag.from
-        {
-            self.say_tab_place(at);
+        let Some(drag) = self.view.tab_drag.take() else {
+            return Vec::new();
+        };
+        if let Some(at) = self.held_tab_at(&drag.id) {
+            let open: Vec<&str> = self.tab_ids().collect();
+            let left = drag.left.iter().map(String::as_str);
+            if !left
+                .filter(|id| open.contains(id))
+                .eq(open[..at].iter().copied())
+            {
+                self.say_tab_place(at);
+            }
         }
         Vec::new()
     }
