@@ -5,9 +5,11 @@
 //!
 //! A thread ends with its process, so a quit and a handover wait for every one
 //! (`App::see_closes_out`): else the kill is never sent, and the program runs
-//! on with no tab (#2468, #2492). That wait has no clock of its own. Each
-//! thread's waits have theirs, a tab's at a quit: the grace, the wait for a
-//! killed program's exit, and for the jar to take what was queued for it.
+//! on with no tab (#2468, #2492). That wait has no clock of its own, but for the
+//! bound at spyc's end, after a quit or a crash, on a program on another host,
+//! whose link may stand still for as long as ssh takes to give up on it (#2805).
+//! Each thread's waits have theirs, a tab's at a quit: the grace, the wait for
+//! a killed program's exit, and for the jar to take what was queued for it.
 
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, mpsc};
 use std::time::{Duration, Instant};
@@ -310,7 +312,12 @@ impl Closes {
     /// `what` on `host` isn't waited for after a `^c`: it is named with those
     /// whose end wasn't seen.
     pub fn leave_far(&self, what: &str, host: &str) {
-        self.never_reached(format!("{what} (not waited for after ^c)"), host);
+        self.leave_far_after(what, host, "^c");
+    }
+
+    /// `what` on `host` isn't waited for after `after`.
+    fn leave_far_after(&self, what: &str, host: &str, after: &str) {
+        self.never_reached(format!("{what} (not waited for after {after})"), host);
     }
 
     /// `what` may run on `host`, which wasn't reached: it is named with those
@@ -327,20 +334,38 @@ impl Closes {
     /// seen, once.
     #[cfg(test)]
     pub fn wait(&self) -> Vec<Unseen> {
-        self.wait_unless(|| false)
+        self.wait_within(|| false, None)
     }
 
-    /// [`Self::wait`]; once `left`, no longer for one on another host, which is
-    /// named too. A program of this machine is never left: nothing would end it.
-    pub fn wait_unless(&self, left: impl Fn() -> bool) -> Vec<Unseen> {
+    /// [`Self::wait`]; once `left`, or once only programs on other hosts are
+    /// left and have been for `bound`, no longer for those, which are named
+    /// too. A program of this machine is never left: nothing would end it.
+    pub fn wait_within(&self, left: impl Fn() -> bool, bound: Option<Duration>) -> Vec<Unseen> {
         self.leaving();
+        let mut far_since = None;
         let mut state = self.0.lock();
         while !state.going.is_empty() {
-            if left() && state.going.iter().all(|e| e.host.is_some()) {
+            let all_far = state.going.iter().all(|e| e.host.is_some());
+            let now = Instant::now();
+            let since = *far_since.get_or_insert(now);
+            if !all_far {
+                far_since = None;
+            }
+            let after = if !all_far {
+                None
+            } else if left() {
+                Some("^c".to_string())
+            } else {
+                bound
+                    .filter(|bound| now >= since + *bound)
+                    .map(|bound| format!("{bound:?}"))
+            };
+            if let Some(after) = after {
                 let going = std::mem::take(&mut state.going);
                 drop(state);
                 for Ending { what, host, .. } in going {
-                    self.leave_far(&what, host.as_deref().unwrap_or_default());
+                    let host = host.as_deref().unwrap_or_default();
+                    self.leave_far_after(&what, host, &after);
                 }
                 state = self.0.lock();
                 break;

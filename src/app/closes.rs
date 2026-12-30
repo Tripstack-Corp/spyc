@@ -14,6 +14,11 @@ const LEAVES_FAR: &str = "^c leaves what runs on another host running";
 /// or a `^c` leaves what it waits for.
 pub(super) const FAR_POLL: std::time::Duration = std::time::Duration::from_millis(20);
 
+/// How long spyc, ending, waits for what runs on another host once nothing
+/// else is left. A host that answers ends a closed tab's program within a
+/// second or two.
+const FAR_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
 impl App {
     /// The closed programs still ending.
     pub(super) const fn closes(&self) -> &Closes {
@@ -23,6 +28,21 @@ impl App {
     /// Wait for the programs still ending, and say which weren't seen to end;
     /// `leaving` is what waits, as the event log names it.
     pub(super) fn see_closes_out(&mut self, leaving: &str) {
+        self.see_closes_out_within(leaving, None);
+    }
+
+    /// spyc ends: [`Self::see_closes_out`], but what runs on another host is
+    /// waited for no longer than [`FAR_WAIT`]. Its link may stand still until
+    /// ssh gives up on it, a minute and more (#2805).
+    pub(super) fn see_closes_out_at_the_end(&mut self, leaving: &str) {
+        #[cfg(test)]
+        let bound = self.runtime.handover_state.far_wait.unwrap_or(FAR_WAIT);
+        #[cfg(not(test))]
+        let bound = FAR_WAIT;
+        self.see_closes_out_within(leaving, Some(bound));
+    }
+
+    fn see_closes_out_within(&mut self, leaving: &str, bound: Option<std::time::Duration>) {
         self.finish_skill_work(leaving);
         let going = self.closes().going();
         if !going.is_empty() {
@@ -35,7 +55,7 @@ impl App {
             let leave = leaves_far(&hosts);
             self.say_it_waits(leaving, &format!("what was closed to end: {going}{leave}"));
         }
-        let unseen = self.closes().wait_unless(|| self.far_left());
+        let unseen = self.closes().wait_within(|| self.far_left(), bound);
         for said in not_seen_to_end(&unseen) {
             crate::stderr_capture::say(format_args!("spyc: {said}"));
             self.state.note_event(&format!("{leaving}: {said}"));

@@ -1317,10 +1317,11 @@ jar on the host, so it says nothing about that.
 - While a tab waits for its host, `:q` and `Space x` tell you so when they ask. `Space x`
   ends the program only if the host can be reached again. `:q` doesn't wait for that
   host: it stops trying it and leaves the program there.
-- While a connection stands still, the quit waits. `^d` and `:upgrade` wait too, for a
-  tab you have just closed. spyc says which host it waits for. `^c`, at any time, leaves
-  that host as it is. spyc then says that it was unavailable. What runs on this machine
-  ends all the same.
+- While a connection stands still, the quit waits for it about 10 seconds at most.
+  `^d` and `:upgrade` wait too, for a tab you have just closed. spyc says which host it
+  waits for. `^c`, at any time, leaves that host as it is, and so does the end of spyc
+  after a crash. When spyc stops waiting, it says that the host was unavailable and likely
+  still has running jars. What runs on this machine ends all the same.
 
 ### When the connection stops or drops
 

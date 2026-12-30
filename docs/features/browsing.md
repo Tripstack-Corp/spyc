@@ -54,6 +54,9 @@ and copies, the right way up.
 | `s` | Says where the file is, since it is on your disk already |
 | `q` | Closes it |
 
+A large photo takes a moment to copy. The keys work meanwhile, and spyc says
+`image copied to clipboard` once it is there.
+
 This needs a terminal that can show images. Another shows the picture in coarse blocks of
 colour, and `o` is the way to see it properly. `o` does that only in this view: in the list
 it switches a [mask](#ignore-masks--filtering).
@@ -668,6 +671,9 @@ One that fails, as on a full disk, or is cut short, as when the terminal closes,
 nothing, and the entry stays in the graveyard. spyc unpacks it in a hidden `.spyc-copy-`
 folder, as with [`c`](#file-operations). When spyc ends it waits a second at most for that
 folder to go, so a large one may stay until the next restore, `c` or `p` there.
+
+The keys work while `p`, `P` or `:undo` restores, and the entry's row stays until it is
+back. `:q` and the first `^d` ask first, as they do while a removal runs.
 
 If a folder of the same name is there, it takes what it hasn't got. But if a file is in
 both, nothing is restored, unless the two are the same: bytes, permissions and time. Then the

@@ -8,6 +8,7 @@
 
 use std::fmt::Write as _;
 use std::path::Path;
+use std::sync::PoisonError;
 
 use super::landing::{Landing, spawn_worker};
 use super::message::Wake;
@@ -45,6 +46,16 @@ pub(super) struct WiringOutcome {
     after: Result<Status, String>,
 }
 
+/// Held while a codex home is wired, so that two tabs' workers don't write one
+/// home's files at once.
+static CODEX_HOMES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Hold up the wiring of every codex home until what this gives drops.
+#[cfg(test)]
+pub(super) fn none_wired() -> std::sync::MutexGuard<'static, ()> {
+    CODEX_HOMES.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// Why nothing can be wired without a home.
 fn no_home() -> String {
     "no $HOME, so nothing to wire".to_string()
@@ -60,6 +71,9 @@ pub(super) struct WiringWork {
     /// Where a worker lands what it read of an agent that started
     /// (`wiring/look.rs`).
     looks: Landing<look::Seen>,
+    /// Where a codex home's worker ([`App::wire_codex_home`]) lands what it
+    /// changed; none for a home that was wired already.
+    homes: Landing<Option<WiringOutcome>>,
     /// How often the user has answered for an agent: what was read before the
     /// last answer is read again.
     answers: u64,
@@ -258,7 +272,8 @@ impl App {
     /// load hooks they read only at startup. Returns whether anything landed.
     pub(super) fn apply_wiring_outcomes(&mut self) -> bool {
         let looked = self.apply_wiring_looks();
-        let landed = self.runtime.wiring.results.drain();
+        let mut landed = self.runtime.wiring.results.drain();
+        landed.extend(self.runtime.wiring.homes.drain().into_iter().flatten());
         let any = looked || !landed.is_empty();
         for outcome in landed {
             self.apply_wiring_outcome(outcome);
@@ -470,30 +485,46 @@ impl App {
     }
 
     /// A codex tab's `CODEX_HOME`, learned once its shell has run: codex reads
-    /// its hooks there, so a wired codex gets them in that home too.
+    /// its hooks there, so a wired codex gets them in that home too. On a
+    /// worker, as the files are synced (#2552). The codex that runs there has
+    /// read its hooks already: its restart is asked for from the outcome, which
+    /// lands once the files are there.
     pub(super) fn wire_codex_home(&self, home: &Path) {
-        if !wiring_consent::opted_in(AgentKind::Codex) {
-            return;
-        }
-        let Some(mut env) = Env::for_spyc() else {
-            return;
-        };
-        if env.codex_home == home {
-            return;
-        }
-        env.codex_home = home.to_path_buf();
-        let before = wiring::status(AgentKind::Codex, &env);
-        let after = wiring::install(AgentKind::Codex, &env);
-        if before == after {
-            return;
-        }
-        self.runtime.wiring.results.land(WiringOutcome {
-            kind: AgentKind::Codex,
-            op: WiringOp::Install { restart: None },
-            before,
-            after: after.ok_or_else(no_home),
+        let results =
+            (self.runtime.wiring.homes).sender(self.runtime.pane_wake_tx.clone(), Wake::Wiring);
+        let home = home.to_path_buf();
+        let work = move || codex_home_wired(&home);
+        let work = crate::state::on_this_root(wiring::on_this_env(work));
+        spawn_worker(results, work, |why| {
+            Some(WiringOutcome {
+                kind: AgentKind::Codex,
+                op: WiringOp::Install { restart: None },
+                before: None,
+                after: Err(why),
+            })
         });
     }
+}
+
+/// Wire the codex home `home`, if the user wired codex: what changed there.
+fn codex_home_wired(home: &Path) -> Option<WiringOutcome> {
+    let _one_at_a_time = CODEX_HOMES.lock().unwrap_or_else(PoisonError::into_inner);
+    if !wiring_consent::opted_in(AgentKind::Codex) {
+        return None;
+    }
+    let mut env = Env::for_spyc()?;
+    if env.codex_home == home {
+        return None;
+    }
+    env.codex_home = home.to_path_buf();
+    let before = wiring::status(AgentKind::Codex, &env);
+    let after = wiring::install(AgentKind::Codex, &env);
+    (before != after).then(|| WiringOutcome {
+        kind: AgentKind::Codex,
+        op: WiringOp::Install { restart: None },
+        before,
+        after: after.ok_or_else(no_home),
+    })
 }
 
 #[cfg(test)]
@@ -676,6 +707,7 @@ mod tests {
             wiring_consent::set(AgentKind::Codex, Some(true));
             let other = root.join("work-codex");
             app.wire_codex_home(&other);
+            app.runtime.wiring.homes.wait_for_one();
             assert!(app.apply_wiring_outcomes());
             assert!(
                 std::fs::read_to_string(other.join("hooks.json"))
@@ -683,10 +715,30 @@ mod tests {
                     .contains("--report-status")
             );
             app.wire_codex_home(&other);
+            app.runtime.wiring.homes.wait_for_one();
             assert!(
                 !app.apply_wiring_outcomes(),
                 "an unchanged home reports nothing"
             );
+        });
+    }
+
+    /// Its files are synced, which may take long on a slow disk (#2552): spyc
+    /// goes on meanwhile, and hears of them once they are there.
+    #[test]
+    fn a_codex_home_is_wired_on_a_worker() {
+        with_app(|app, root| {
+            wiring_consent::set(AgentKind::Codex, Some(true));
+            let other = root.join("work-codex");
+            let held = none_wired();
+            app.wire_codex_home(&other);
+            let hooks = other.join("hooks.json");
+            assert!(!hooks.exists(), "wired on spyc's first thread");
+            drop(held);
+            let look = std::time::Duration::from_millis(2);
+            crate::patience::until("the wiring lands", look, || app.apply_wiring_outcomes());
+            let hooks = std::fs::read_to_string(hooks).unwrap();
+            assert!(hooks.contains("--report-status"), "{hooks}");
         });
     }
 

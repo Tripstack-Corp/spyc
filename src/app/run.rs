@@ -557,7 +557,7 @@ impl App {
             self.end_closed_starts("quit");
         }
         // Last: each tab's own end above ran beside these.
-        self.see_closes_out("quit");
+        self.see_closes_out_at_the_end("quit");
         self.save_far_ends(&far_ended);
         self.close_event_log();
     }
@@ -656,8 +656,10 @@ impl App {
         self.finish_autosave_within(Duration::from_secs(5));
         self.finish_visits_within(Duration::from_secs(5));
         self.flush_boards();
-        // A tab closed just before ends all the same (#2559).
-        self.see_closes_out(crash);
+        // A tab closed just before ends all the same (#2559), and a `^c` leaves
+        // what runs on another host, as at a quit.
+        self.ctrl_c_leaves_far();
+        self.see_closes_out_at_the_end(crash);
         self.close_event_log();
     }
 

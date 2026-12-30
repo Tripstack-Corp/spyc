@@ -103,8 +103,18 @@ impl App {
     /// in taking input a write's, and a program's in reading it
     /// [`READ_WAIT`]. What a program hadn't read by then is said on `say`.
     pub(in crate::app) fn wait_for_reads(&self, say: &mut dyn std::io::Write) {
+        self.wait_for_reads_within(say, WRITE_STALL * 2);
+    }
+
+    /// [`Self::wait_for_reads`], all of it over by `limit`, though a program
+    /// still reads.
+    pub(in crate::app) fn wait_for_reads_within(
+        &self,
+        say: &mut dyn std::io::Write,
+        limit: Duration,
+    ) {
         let start = Instant::now();
-        let (sent_by, at_most) = (start + WRITE_STALL, start + WRITE_STALL * 2);
+        let (sent_by, at_most) = (start + WRITE_STALL, start + limit);
         let mut read_by = start + READ_WAIT;
         let mut waits: Vec<(String, &PtyHost, Looks)> = (self.jar_hosts())
             .map(|(what, host)| (what, host, Looks::default()))
