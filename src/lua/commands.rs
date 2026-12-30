@@ -7,7 +7,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use mlua::{Lua, Value};
 
 /// Puts a note around Lua's own calls. A command a script reads from or writes to is over
-/// once the script has closed it, as Lua waits for its end there.
+/// once the script has closed it, as Lua waits for its end there. A call Lua refuses, by
+/// raising an error at what it was given, starts nothing and isn't noted: the note would
+/// outlive it.
 const NOTED: &str = r"
 local begins, is_over = ...
 local execute, popen, close = os.execute, io.popen, io.close
@@ -26,12 +28,16 @@ local function opened(id, file, ...)
 end
 
 function os.execute(command)
-  if command == nil then return execute() end
+  if type(command) ~= 'string' then return execute(command) end
   local id = begins(command)
   return over(id, execute(command))
 end
 
 function io.popen(command, ...)
+  local mode = ...
+  if type(command) ~= 'string' or (mode ~= nil and mode ~= 'r' and mode ~= 'w') then
+    return popen(command, ...)
+  end
   return opened(begins(command), popen(command, ...))
 end
 
