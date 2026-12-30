@@ -577,13 +577,16 @@ sees the second by the image's label, while your message is one or two lines lon
 longer message the preview stays till you send it. Codex gives the images that are left new
 numbers, so with Codex or agy the previews go once the message has no image at all.
 
-It hides while another tab, a menu, a pager or the tab's scrollback is in front, and where
-the pane has no room for it: in a pane under 45 columns, or one without some 5 to 12 rows
-above the prompt, as the size of the pane and the shape of the image have it.
+It hides while the agent has a question in the place of its prompt, and while another tab, a
+menu, a pager or the tab's scrollback is in front. Nor does it show where the pane has no room
+for it: in a pane under 45 columns, or one without some 5 to 12 rows above the prompt, as the
+size of the pane and the shape of the image have it.
 On a terminal that can't show images it is drawn in blocks of colour, which is enough to tell
-one screenshot from another but not to read it.
+one screenshot from another but not to read it. With no colours (`NO_COLOR`) it shows only in
+iTerm2 and in terminals with Sixel images.
 
-These copies are only in memory, unless you save one or open it with `o`. They go when you
+These copies are only in memory, unless you save one or open it with `o`. They end with spyc:
+after `:upgrade`, an image can still be in the agent's message with no preview. They go when you
 press `Enter` in the tab, even an `Enter` that doesn't send the message, such as one that
 picks from a list. `Shift+Enter`, `Alt+Enter` and `Ctrl+Enter`, which start a new line, keep
 them. Once it is sent, the image is in the agent's record. To turn off both the copies and
