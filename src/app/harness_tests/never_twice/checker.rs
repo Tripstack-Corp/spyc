@@ -239,6 +239,37 @@ fn a_tab_closed_on_its_second_start_starts_again_whichever_lands_first() {
     }
 }
 
+/// Another tab here has the closed one's id, as one brought from another spyc's
+/// copy of the session does: what the closed tab's start began is still noted, so
+/// its project opens again.
+#[test]
+fn a_closed_tabs_start_is_noted_though_another_tab_has_its_id() {
+    with_three(|t| {
+        let dir = short_dir();
+        claude_in_y(t, dir.path());
+        let app = &mut t.app;
+        let id = tabs(app).active_info().id.clone();
+        close_project(app);
+        drop(reached(&dir.path().join("files-gone")));
+        reopen(app);
+        eventually("its program", || starts(dir.path()).len() == 2);
+        close_project(app);
+        let other = short_dir();
+        app.runtime.jar_place.as_mut().unwrap().binary = built_jar();
+        assert!(app.open_pane_tab_in(&marking(other.path()), &t.x_home));
+        tabs(app).active_info_mut().id = id;
+        eventually("the closed tab's start to land", || {
+            app.apply_pane_starts();
+            app.runtime.pane_starts.awaited() == 0
+        });
+        app.closes().wait();
+        end(app);
+        let saved = app.state.closed_projects[0].project.clone();
+        let refused = app.as_its_starts_left_it(saved).err();
+        assert!(refused.is_none(), "still being ended: {refused:?}");
+    });
+}
+
 /// A tab whose lease ended, another spyc owning its jar before this one saw
 /// it: closed here, or its project closed, that spyc's program runs on.
 #[test]
