@@ -282,6 +282,19 @@ mod checks {
         far.ends(pane);
     }
 
+    /// A tab taken back learns how much its jar's log keeps, and from then on
+    /// sends no snapshot until enough was printed.
+    #[test]
+    fn a_far_tab_taken_back_learns_what_its_jars_log_keeps() {
+        let first = lines(0, 500);
+        let far = Far::new(&built_jar(), &far_flags(), &[&first]);
+        let pane = far.taken_once_copied(first.len());
+        let sink = pane.host.snapshot_sink().unwrap();
+        waited_for("the jar to say what its log keeps", || !sink.wants(0));
+        drop(sink);
+        far.ends(pane);
+    }
+
     /// A jar on another host that an older spyc started, or one a released
     /// `spyc-jar` runs (`SPYC_JAR_OLD_BIN`), keeps no more than it did: a tab
     /// taken back from it has a snapshot stored however little is printed.

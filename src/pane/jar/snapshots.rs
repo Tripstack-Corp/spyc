@@ -204,7 +204,7 @@ impl SnapshotSink {
 
     /// Whether the first `parsed` bytes are due a snapshot, once their time
     /// has come: always in a jar here.
-    fn wants(&self, parsed: u64) -> bool {
+    pub(super) fn wants(&self, parsed: u64) -> bool {
         let link = &self.0;
         link.far.is_none() || {
             let mut offsets = link.offsets.lock().unwrap_or_else(PoisonError::into_inner);
