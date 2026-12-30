@@ -52,7 +52,8 @@ pub(super) fn unwanted() -> Failure {
 /// Whether a try that failed with `failure` was given up here, which says
 /// nothing of its host: its login was left, or a script's `ssh` ended.
 pub(super) fn was_given_up(failure: &Failure) -> bool {
-    *failure == unwanted() || (matches!(failure, Failure::Lost { .. }) && !still_wanted())
+    let ended = matches!(failure, Failure::Lost { .. } | Failure::Ended { .. });
+    *failure == unwanted() || (ended && !still_wanted())
 }
 
 /// One who may use the login of a host, until this drops.
@@ -129,9 +130,13 @@ mod tests {
             said: String::new(),
         };
         assert!(was_given_up(&unwanted()));
-        assert!(!was_given_up(&refused) && !was_given_up(&lost));
+        let ended = Failure::Ended {
+            step: "looking",
+            said: String::new(),
+        };
+        assert!(!was_given_up(&refused) && !was_given_up(&lost) && !was_given_up(&ended));
         let _asking = spyc_jar::client::rest::while_wanted(|| false);
         assert!(!was_given_up(&refused));
-        assert!(was_given_up(&lost));
+        assert!(was_given_up(&lost) && was_given_up(&ended));
     }
 }

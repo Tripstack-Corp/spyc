@@ -406,7 +406,7 @@ impl App {
         let path = if path.is_absolute() {
             path
         } else {
-            self.state.asked_dir().join(path)
+            self.state.cur_real_dir().join(path)
         };
         self.ask_for_project(path, None, "project".into());
     }
@@ -600,8 +600,9 @@ impl App {
     /// - it is kept as a save writes it, taken before its tabs shut down, for
     ///   `Space j` to reopen ([`Self::closed_snapshot`]).
     pub(super) fn drop_project(&mut self, id: ProjectId) {
-        let snapshot = self.closed_snapshot(id);
+        let mut snapshot = self.closed_snapshot(id);
         self.note_closed_starts(id);
+        self.say_what_closing_tells(id, &mut snapshot.project);
         let ids: Vec<String> = self
             .runtime
             .every_tab_set()

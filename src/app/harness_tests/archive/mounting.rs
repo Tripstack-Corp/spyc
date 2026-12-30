@@ -228,6 +228,7 @@ fn opening_a_member_extracts_it_then_pages_it() {
             app.file_archive_outcome(outcome);
         }
         app.apply_archive_outcomes();
+        app.land_paged_files();
 
         let pager = app
             .view
@@ -243,10 +244,10 @@ fn opening_a_member_extracts_it_then_pages_it() {
     });
 }
 
-/// A second read costs nothing: the bytes are already staged, so no worker round
-/// trip and the pager opens straight away.
+/// A second read extracts nothing: the bytes are already staged, so the pager
+/// opens on them.
 #[test]
-fn re_opening_a_member_skips_the_worker() {
+fn re_opening_a_member_extracts_it_no_more() {
     let tmp = tempfile::tempdir().unwrap();
     crate::state::with_state_root(tmp.path(), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
@@ -272,11 +273,10 @@ fn re_opening_a_member_skips_the_worker() {
 
         app.apply(&Action::Down(1)).unwrap();
         let fx = app.apply(&Action::EnterOrDisplay).unwrap();
-        assert!(fx.is_empty(), "no worker round trip: {fx:?}");
-        assert!(
-            app.view.project().pager.is_some(),
-            "the pager opens immediately"
-        );
+        let extracts = |e: &Effect| matches!(e, Effect::Archive(_));
+        assert!(!fx.iter().any(extracts), "nothing is extracted: {fx:?}");
+        assert!(app.open_folders(fx).is_empty());
+        assert!(app.view.project().pager.is_some(), "the member is paged");
     });
 }
 
@@ -306,6 +306,7 @@ fn a_file_that_only_looks_like_an_archive_still_opens_as_a_file() {
             app.file_archive_outcome(outcome);
         }
         app.apply_archive_outcomes();
+        app.land_paged_files();
 
         assert!(app.state.mounts.is_empty(), "nothing was mounted");
         let pager = app
@@ -335,6 +336,7 @@ fn disabling_the_feature_pages_the_archive_instead() {
             !fx.iter().any(|e| matches!(e, Effect::Archive(_))),
             "no mount is attempted: {fx:?}"
         );
+        app.open_folders(fx);
         assert!(
             app.view.project().pager.is_some(),
             "the archive is paged as bytes"

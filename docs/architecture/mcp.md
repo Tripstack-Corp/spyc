@@ -15,10 +15,22 @@ whose spyc has gone asks its jar, by `SPYC_JAR_SOCKET`, where its owner is now,
 connects there, and replays the `initialize` and `initialized` it began with
 (`src/mcp/follow.rs`). A request made while no spyc owns the jar waits for one
 within its own wait, then gets an error, and the proxy stays for the next. A
-request sent to the spyc that went is never sent again, to that spyc or to the
-one that takes the pane back (`src/mcp/proxy.rs`, #1989): the spyc that went
-may have read it and run it, and a call sent twice runs twice, a second
-worktree or a second scope claim. The agent hears at once, before the proxy
+request that the spyc that went may have read is never sent again, to that spyc
+or to the one that takes the pane back (`src/mcp/proxy.rs`, #1989): it may have
+run it, and a call sent twice runs twice, a second worktree or a second scope
+claim. One it can't have read goes on, once: the proxy counts the messages that
+it wrote whole (`Upstream::end`), and a spyc runs only a message it has all of.
+So a call the agent makes just after its spyc went, before the proxy has word of
+that, runs in the next spyc. Written whole and never read, it can't be told from
+one that ran, and its outcome is unknown. To count, the proxy shuts the
+connection first, so a write that a spyc reading nothing holds up ends with it:
+each way by itself, as macOS shuts neither of both once the spyc's side has
+ended. A writer that still doesn't end counts as having written all it was given.
+Guarded by `no_order_of_calls_and_ends_runs_a_call_twice_or_tells_the_agent_wrong`,
+`a_call_taken_up_just_after_its_spyc_went_reaches_the_next_one_once`,
+`a_call_its_spyc_had_part_of_reaches_the_next_one_once`,
+`a_call_written_whole_and_never_read_is_told_its_outcome_is_unknown` and
+`a_call_sent_on_whose_next_spyc_goes_too_reaches_no_third`. The agent hears at once, before the proxy
 looks for the next spyc, that the call's outcome is unknown and to check before
 trying it again (#2063), as it does for a call whose wait runs out; only
 `initialize` goes again, as the follow replays it to every spyc anyway. Never
@@ -264,8 +276,8 @@ in view last, and the watcher watches every project's rc; a `spyc.map` key
 binds in every project's keymap. `get_spyc_context` adds `project` (its id,
 label, home, and whether
 the user is in it) and `pane`, that tab's live cwd, worktree root and branch,
-beside the fields that describe the user's view. `post_to_board` acts for that
-tab alone and has no argument to name one. `report_status`,
+beside the fields that describe the user's view. `post_to_board` and `read_board` act for that
+tab alone and have no argument to name one. `report_status`,
 `register_scope` and `wait_for_scope_clear` act for it alone too, never the
 focused one: naming another tab, by `pane_id` or `pane`, is refused before the
 call reaches the loop (`protocol::call_target`), and a bound report's hook-only

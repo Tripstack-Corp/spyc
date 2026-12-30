@@ -4,7 +4,7 @@
 //!
 //! One reader thread takes the jar's frames. Output goes to `PtyHost`'s reader
 //! through a bounded channel, whose backpressure paces the program, and is
-//! acknowledged once handed over. Everything spyc sends goes through the
+//! acknowledged once handed over ([`Acks`]). Everything spyc sends goes through the
 //! connection's [`Outbox`], whose own thread does the writing and the pings.
 //! The foreground process group and the exit arrive as frames and are kept, so
 //! no call here waits on the jar.
@@ -27,6 +27,7 @@ use super::place::{SocketState, state_after_end};
 use super::repaint::Repaint;
 use super::watch::{Starting, Watch};
 
+mod acks;
 mod gone;
 mod input;
 mod silence;
@@ -35,6 +36,7 @@ mod undelivered;
 use gone::{GoneChild, GoneMaster, NoteReader};
 use input::JarWriter;
 
+pub(super) use acks::Acks;
 pub(super) use input::Answers;
 pub(super) use undelivered::Undelivered;
 pub use undelivered::bytes_of;
@@ -52,6 +54,8 @@ pub(super) struct Link {
     pub jar: Option<super::JarProcess>,
     /// The host of a jar on another one (#2182).
     pub far: Option<String>,
+    /// Its program ended before this spyc had the jar: its tab says so.
+    pub ended_away: bool,
     /// The foreground process group the jar last reported; 0 unknown.
     pub fg: AtomicU32,
     pub exit: Mutex<Option<ExitStatus>>,
@@ -114,6 +118,12 @@ pub(super) struct Link {
     pub lost: AtomicBool,
     /// The jar answered the restart's ping ([`RESTART_PING`]) over it.
     pub answered: AtomicBool,
+    /// When a far jar is next sent a snapshot.
+    pub copies: super::snapshots::Copies,
+    /// How far the jar has been told that its output is read.
+    pub acks: Acks,
+    /// Its answers to who is in front of the terminal.
+    pub front: super::front::Front,
     /// The jar's answers to the input sent over it (#2073).
     pub input: input::Answers,
     /// What a far jar never answered for, its connection failed.
@@ -122,7 +132,7 @@ pub(super) struct Link {
 
 impl Link {
     /// The PTY's size as the pane has it.
-    fn rows_cols(&self) -> (u16, u16) {
+    pub(super) fn rows_cols(&self) -> (u16, u16) {
         let size = self.size.lock().unwrap_or_else(PoisonError::into_inner);
         (size.rows, size.cols)
     }
@@ -364,11 +374,12 @@ impl Link {
         self.input.end();
     }
 
-    /// A pong the jar sent: the restart's, or one of the input's.
+    /// A pong the jar sent: the restart's, one of the front's or of the input's.
     fn heard_pong(&self, n: u64) {
         if n == RESTART_PING {
             self.heard_answer();
         } else {
+            self.heard_front_pong(n);
             self.input.pong(n);
         }
     }
@@ -425,9 +436,11 @@ pub(super) fn read_frames(
     loop {
         let now = Instant::now();
         if repaint.ran_out(now) {
+            link.acks.ack_the_rest(&link.out);
             link.resize_pty_back();
         }
         let since = now.duration_since(began);
+        link.acks.ack_if_due(since, &link.out);
         if silence.ping_due(since) {
             pings += 1;
             let _ = link.out.send(&Msg::Ping { n: pings });
@@ -469,27 +482,23 @@ pub(super) fn read_frames(
                 if !live.is_empty() && pane_gone(bytes.send(live.to_vec())) {
                     break;
                 }
-                let _ = link.out.send(&Msg::Ack { offset: end });
+                (link.acks).read_through(end, began.elapsed(), &link.out);
             }
             Ok(Some(Msg::Exited { code, signaled })) => {
-                let status = if signaled {
-                    ExitStatus::with_signal(&format!("signal {code}"))
-                } else if let Ok(code) = u32::try_from(code) {
-                    ExitStatus::with_exit_code(code)
-                } else {
-                    // The code a jar keeps when it couldn't learn how its
-                    // program ended: its record says why.
-                    show_record(socket, bytes);
-                    ExitStatus::with_signal(EXIT_UNKNOWN)
-                };
+                let status = exit_told(code, signaled, socket, bytes);
+                if link.ended_away {
+                    let _ = bytes.send(vec![RESYNC]);
+                    let _ = bytes.send(ENDED_AWAY.into());
+                }
                 // Before the exit is told: a quit closes the connection once
                 // it has it, and an ack sent after that is refused, so a jar
                 // that keeps its exit until it is read would stay for good.
+                link.acks.ack_the_rest(&link.out);
                 let _ = link.out.send(&Msg::AckExit);
                 link.set_exit(status);
                 break;
             }
-            Ok(Some(Msg::Foreground { pgid })) => link.fg.store(pgid, Ordering::Relaxed),
+            Ok(Some(Msg::Foreground { pgid })) => link.fg.store(pgid, Ordering::Release),
             Ok(Some(Msg::Resized { offset, rows, cols })) => {
                 repaint.applied((rows, cols), offset, Instant::now());
             }
@@ -609,6 +618,30 @@ fn after_gap(link: &Link, repaint: &mut Repaint, end: u64) {
 /// program ended (#1792).
 pub const EXIT_UNKNOWN: &str = "exit unknown";
 
+/// The line under what a program last showed that ended before the restore
+/// that took its jar back, which starts it no more (#2788).
+const ENDED_AWAY: &str =
+    "\x1b[0m\r\n[spyc: this ended while no spyc was here. ^a R runs it again]\r\n";
+
+/// The exit a jar tells as `code`, a signal's number where `signaled`.
+fn exit_told(
+    code: i32,
+    signaled: bool,
+    socket: &std::path::Path,
+    bytes: &mpsc::SyncSender<Vec<u8>>,
+) -> ExitStatus {
+    if signaled {
+        ExitStatus::with_signal(&format!("signal {code}"))
+    } else if let Ok(code) = u32::try_from(code) {
+        ExitStatus::with_exit_code(code)
+    } else {
+        // The code a jar keeps when it couldn't learn how its program ended:
+        // its record says why.
+        show_record(socket, bytes);
+        ExitStatus::with_signal(EXIT_UNKNOWN)
+    }
+}
+
 /// The note on the record the jar at `socket` left, put on its tab's screen
 /// ([`record_note`]); nothing when it left none.
 fn show_record(socket: &std::path::Path, bytes: &mpsc::SyncSender<Vec<u8>>) {
@@ -619,6 +652,16 @@ fn show_record(socket: &std::path::Path, bytes: &mpsc::SyncSender<Vec<u8>>) {
             super::place::record_shown_as(&record, &text);
         }
     }
+}
+
+/// The note of [`record_note`], for a tab to open on: [`note_was_shown`] once it has.
+pub fn note_of_record(socket: &std::path::Path) -> Option<String> {
+    Some(record_note(socket)?.0)
+}
+
+/// The record the jar at `socket` left, if any, has been shown.
+pub fn note_was_shown(socket: &std::path::Path) {
+    super::place::record_shown_at(&spyc_jar::record::path(socket));
 }
 
 /// What a tab whose jar is gone says of the record the jar left (#1427):
@@ -772,6 +815,9 @@ impl MasterPty for JarMaster {
     /// size is kept and nothing sent, or a quit would say the jar never took
     /// it (#2206).
     fn resize(&self, size: PtySize) -> anyhow::Result<()> {
+        if self.link.rows_cols() != (size.rows, size.cols) {
+            self.link.copies.resized();
+        }
         *self
             .link
             .size

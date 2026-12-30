@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::handover_fault::Point;
+use crate::pane::jar::remote::Why;
 
 /// An `ssh` that holds the first start sent through it, before it goes, until
 /// `go` is there. The path of it, of what says that it holds, and of `go`.
@@ -32,7 +33,7 @@ fn goes_on(scene: &Scene, manifest: &Manifest, first: i32) {
 /// session it moves to takes it.
 #[test]
 fn a_remote_tab_moved_out_runs_on() {
-    let Some(scene) = Scene::new("rt-mvtab") else {
+    let Some(scene) = Scene::new("rt-mvtab").map(Scene::giving_up_soon) else {
         return;
     };
     scene.run(|scene| {
@@ -53,7 +54,7 @@ fn a_remote_tab_moved_out_runs_on() {
 /// `:detach project` does the same for each remote tab of the project.
 #[test]
 fn a_remote_tab_of_a_project_moved_out_runs_on() {
-    let Some(scene) = Scene::new("rt-mvproject") else {
+    let Some(scene) = Scene::new("rt-mvproject").map(Scene::giving_up_soon) else {
         return;
     };
     scene.run(|scene| {
@@ -78,7 +79,7 @@ fn a_remote_tab_of_a_project_moved_out_runs_on() {
 /// `release_jars`: a remote program runs on, and is the next spyc's.
 #[test]
 fn a_remote_tab_handed_over_runs_on() {
-    let Some(scene) = Scene::new("rt-over") else {
+    let Some(scene) = Scene::new("rt-over").map(Scene::giving_up_soon) else {
         return;
     };
     scene.run(|scene| {
@@ -160,7 +161,7 @@ fn a_take_back_with_no_thread_keeps_its_program() {
 /// A start still on its way as spyc hands its tabs over: once let go it may
 /// not run anything the next spyc doesn't know of.
 fn handed_over_with_a_start_held(name: &'static str, sent_first: bool) {
-    let Some(scene) = Scene::new(name) else {
+    let Some(scene) = Scene::new(name).map(Scene::giving_up_soon) else {
         return;
     };
     scene.run(|scene| {
@@ -208,7 +209,7 @@ fn a_start_sent_as_spyc_hands_over_runs_once() {
 /// pane: its connection ends with the others, so the next spyc has the jar.
 #[test]
 fn a_start_that_has_just_taken_its_jar_is_let_go() {
-    let Some(scene) = Scene::new("rt-over-made") else {
+    let Some(scene) = Scene::new("rt-over-made").map(Scene::giving_up_soon) else {
         return;
     };
     scene.run(|scene| {
@@ -240,7 +241,7 @@ fn a_start_that_has_just_taken_its_jar_is_let_go() {
 /// neither `:detach tab` nor `:detach project`: the next spyc waits for it.
 #[test]
 fn a_remote_tab_still_waiting_for_its_host_holds_up_no_move() {
-    let Some(scene) = Scene::new("rt-mvwait") else {
+    let Some(scene) = Scene::new("rt-mvwait").map(Scene::giving_up_soon) else {
         return;
     };
     scene.run(|scene| {
@@ -276,7 +277,7 @@ fn a_remote_tab_still_waiting_for_its_host_holds_up_no_move() {
 /// over sent it as it left.
 #[test]
 fn a_start_named_since_the_restore_looked_is_found() {
-    let Some(scene) = Scene::new("rt-since") else {
+    let Some(scene) = Scene::new("rt-since").map(Scene::giving_up_soon) else {
         return;
     };
     scene.run(|scene| {
@@ -314,7 +315,7 @@ fn a_start_named_since_the_restore_looked_is_found() {
 /// the tab says that it ended.
 #[test]
 fn a_handed_over_program_that_ended_isnt_started_again() {
-    let Some(scene) = Scene::new("rt-over-end") else {
+    let Some(scene) = Scene::new("rt-over-end").map(Scene::giving_up_soon) else {
         return;
     };
     scene.run(|scene| {
@@ -351,7 +352,7 @@ fn a_copys_remote_tab_names_no_jar_of_the_originals() {
         let first = scene.tab(&mut app);
         let (_, tab) = saved(&mut app);
         let mut copy = scene.app();
-        assert!(copy.restore_far_tab(&tab, Some("another-spyc"), false));
+        assert!(copy.restore_far_tab(&tab, Some("another-spyc"), Why::Restored));
         let (_, held) = saved(&mut copy);
         let remote = held.remote.expect("a remote tab");
         assert_eq!(
@@ -379,7 +380,7 @@ fn start_held_starts_a_copys_remote_tab_on_its_host() {
         let first = scene.tab(&mut app);
         let (_, tab) = saved(&mut app);
         let mut copy = scene.app();
-        assert!(copy.restore_far_tab(&tab, Some("another-spyc"), false));
+        assert!(copy.restore_far_tab(&tab, Some("another-spyc"), Why::Restored));
         let _ = copy.dispatch_command("start-held");
         let mut rows = Vec::new();
         if let Mode::Prompting(p) = &copy.state.mode
@@ -407,7 +408,7 @@ fn start_held_starts_a_copys_remote_tab_on_its_host() {
 /// it, isn't started: a handover starts nothing.
 #[test]
 fn a_handed_over_tab_that_names_no_program_starts_none() {
-    let Some(scene) = Scene::new("rt-over-none") else {
+    let Some(scene) = Scene::new("rt-over-none").map(Scene::giving_up_soon) else {
         return;
     };
     scene.run(|scene| {

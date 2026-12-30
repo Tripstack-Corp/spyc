@@ -91,6 +91,7 @@ by printing an escape sequence, [OSC 7501](docs/features/pane.md#activity-dots).
 - `^a F` forks a Claude or Codex conversation into a new tab.
 - `:tab @host` runs a program on another machine, over SSH. There, `gf` shows a file of that
   machine in the pager, to read only.
+- `:cd host:/dir` shows a folder of that machine in the list, to look only.
 
 Programs run on if spyc crashes or you detach, since each has a small process of its own, called
 a jar. `spyc --jars` lists them.
@@ -105,7 +106,8 @@ agents call tools. The first time you start one, spyc offers to connect it: pres
 `spyc --install-skill` gives your agents a guide to these tools.
 
 A strip below an agent shows its model, usage and more (`:agent hud off` hides it). `^a g` shows
-the images an agent received. In an Antigravity (`agy`) tab, `^a t` shows its thinking.
+the images an agent received, and one you pasted shows small above its prompt till you send it.
+In an Antigravity (`agy`) tab, `^a t` shows its thinking.
 
 See [Agents and MCP](docs/features/agents.md).
 

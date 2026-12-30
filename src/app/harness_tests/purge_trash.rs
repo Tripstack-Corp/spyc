@@ -18,6 +18,8 @@ const COPY: &str = "SPYC_PURGE_COPY";
 const STATE: &str = "SPYC_PURGE_STATE";
 /// Set in the copy: the keys that purge it.
 const KEYS: &str = "SPYC_PURGE_KEYS";
+/// Set in the copy: how many syncs of its purges go well before one doesn't.
+const FAILS: &str = "SPYC_PURGE_FAILS";
 const SAID: &str = "spyc said: ";
 
 struct Disks {
@@ -171,6 +173,9 @@ fn a_copy_that_purges() {
             if name != "home" && name != "state" {
                 Graveyard::write_entry(&entry.path()).unwrap();
             }
+        }
+        if let Ok(n) = std::env::var(FAILS) {
+            crate::fs::atomic::fail_a_sync_after(Some(n.parse().unwrap()));
         }
         if keys == "start" {
             // What spyc's start does with a graveyard that is too big.
@@ -347,13 +352,56 @@ fn a_purge_the_trash_refuses_keeps_the_file_and_leaves_nothing() {
 fn a_purge_takes_away_what_a_killed_one_left() {
     let disks = disks();
     let data = disks.home().join(".local/share");
-    let left = data.join(".spyc-copy-a1B2c3");
+    let left = left_by_a_killed_one(&data);
+    let said = disks.purge("x", &[]);
+    assert!(!left.exists(), "{said}");
+    disks.is_in(&disks.home_trash(), &said);
+}
+
+/// The folder that a spyc killed in the middle of a purge left in `within`.
+fn left_by_a_killed_one(within: &Path) -> PathBuf {
+    let left = within.join(".spyc-copy-a1B2c3");
     std::fs::create_dir_all(left.join("tree")).unwrap();
     std::fs::write(left.join("tree/half.txt"), "ha").unwrap();
     let machine = rustix::system::uname();
     let mark = format!("spyc on {}\n", machine.nodename().to_str().unwrap());
     std::fs::write(left.join("spyc-copies-here"), mark).unwrap();
-    let said = disks.purge("x", &[]);
-    assert!(!left.exists(), "{said}");
-    disks.is_in(&disks.home_trash(), &said);
+    left
+}
+
+/// A user's first purge, with no trash and no `~/.local`, unpacks in the home. The next one
+/// finds a trash (#2749).
+#[test]
+fn a_purge_takes_away_what_a_killed_first_one_left_in_the_home() {
+    for keys in WAYS {
+        let disks = disks();
+        std::fs::create_dir_all(disks.home_trash()).unwrap();
+        let left = [disks.home(), disks.home().join(".local")].map(|at| left_by_a_killed_one(&at));
+        let said = disks.purge(keys, &[]);
+        assert!(!left.iter().any(|at| at.exists()), "{keys}: {said}");
+        disks.is_in(&disks.home_trash(), &said);
+    }
+}
+
+/// The graveyard's copy goes only once the trash's is on its disk (#2749).
+#[test]
+fn a_purge_whose_flush_fails_keeps_the_entry_and_says_so() {
+    for keys in WAYS {
+        let mut failures = 0;
+        for n in 0.. {
+            let disks = disks();
+            let n = PathBuf::from(n.to_string());
+            let said = disks.purge(keys, &[(FAILS, Some(&n))]);
+            if !said.contains("failed") {
+                disks.is_in(&disks.home_trash(), &said);
+                break;
+            }
+            failures += 1;
+            assert_eq!(disks.in_graveyard(), 1, "{keys}, {n:?}: {said}");
+            // The trim at the start says only how many.
+            let says_why = keys == "start" || said.contains("flushed");
+            assert!(says_why, "{keys}, {n:?}: {said}");
+        }
+        assert!(failures > 0, "{keys}: nothing was flushed");
+    }
 }

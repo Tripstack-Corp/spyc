@@ -2,6 +2,9 @@
 //! and pressed again once it is, so they do what they do in a view at rest.
 //! That is so after `[b` to a file that is read again, and for a selection
 //! begun after `:N` while line N is still to come.
+//!
+//! One that needs more than the lines about that one, as `G` needs the last,
+//! waits for all of the text, and those after it wait with it.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -41,6 +44,20 @@ impl HeldKeys {
             KeyCode::Enter => false,
             _ => typing,
         })
+    }
+
+    pub const fn is_empty(&self) -> bool {
+        self.keys.is_empty()
+    }
+
+    /// The key pressed first.
+    pub fn first(&self) -> Option<KeyEvent> {
+        self.keys.first().copied()
+    }
+
+    /// Take that one out.
+    pub fn drop_first(&mut self) {
+        self.keys.drain(..self.keys.len().min(1));
     }
 
     fn press(&mut self, key: KeyEvent) -> Held {
@@ -83,9 +100,11 @@ impl PagerView {
         held.is_some_and(|held| held.keys.iter().any(is_y))
     }
 
-    /// Whether keys are held now.
+    /// Whether keys are held now: until the line they act from is in, and then
+    /// as long as one waits for the rest.
     pub fn holds_keys(&self) -> bool {
-        self.held_keys.is_some() && self.is_on_its_way_to_a_line()
+        let held = self.held_keys.as_ref();
+        held.is_some_and(|held| !held.is_empty() || self.is_on_its_way_to_a_line())
     }
 
     /// Hold `key` if it has to wait. `None` if it doesn't.
@@ -112,20 +131,61 @@ impl PagerView {
                 self.held_keys = None;
             }
         } else {
-            let said = if held.closes { HELD } else { HELD_TILL_ESC };
-            self.flash = Some(said.to_owned());
+            let closes = held.closes;
+            self.say_they_wait(closes);
         }
         Some(what)
     }
 
-    /// The keys that waited, once they need to no longer.
-    pub fn take_due_keys(&mut self) -> Vec<KeyEvent> {
+    /// The keys that waited, once the line they act from is in.
+    pub fn take_due_keys(&mut self) -> HeldKeys {
         if self.is_on_its_way_to_a_line() {
-            return Vec::new();
+            return HeldKeys::default();
         }
-        self.held_keys
-            .take()
-            .map_or_else(Vec::new, |held| held.keys)
+        self.held_keys.take().unwrap_or_default()
+    }
+
+    /// Hold what is left of `held` until more is in.
+    pub fn hold_again(&mut self, held: HeldKeys) {
+        self.say_they_wait(held.closes);
+        self.held_keys = Some(held);
+    }
+
+    fn say_they_wait(&mut self, closes: bool) {
+        let said = if closes { HELD } else { HELD_TILL_ESC };
+        self.flash = Some(said.to_owned());
+    }
+
+    /// Whether `key`, which was held, does now what it does with all of the
+    /// text in: the lines it can reach are there. How far a key other than
+    /// these goes may hang on the rest, as `G` does.
+    pub fn has_the_lines_for(&self, key: KeyEvent) -> bool {
+        if !self.more_below() || matches!(key.code, KeyCode::Char('H') | KeyCode::F(1)) {
+            return true;
+        }
+        let modifiers = key.modifiers.difference(KeyModifiers::SHIFT);
+        let is_near = match (key.code, modifiers) {
+            (KeyCode::Char('d' | 'u' | 'f' | 'b'), KeyModifiers::CONTROL) => true,
+            (_, m) if !m.is_empty() => false,
+            (
+                KeyCode::Char('j' | 'k' | 'g' | 'V' | ' ' | 'b')
+                | KeyCode::Down
+                | KeyCode::Up
+                | KeyCode::PageDown
+                | KeyCode::PageUp,
+                _,
+            ) => true,
+            (KeyCode::Char('y'), _) => self.is_visual() || self.table.is_some(),
+            _ => false,
+        };
+        let cursor = self.visual.map(|sel| sel.cursor);
+        let cursor = cursor.or_else(|| self.placement.map(|at| at.row));
+        let from = self.table.as_ref().map_or_else(
+            || self.scroll.max(cursor.unwrap_or(0)),
+            |table| table.cell().0,
+        );
+        let two_screens = 2 * usize::from(self.height_or_a_guess());
+        is_near && self.line_count() > from + two_screens
     }
 }
 

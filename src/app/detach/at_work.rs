@@ -43,6 +43,9 @@ pub(in crate::app) struct AtWork {
     runs: Option<JarRuns>,
     /// Why spyc stayed, said once what was typed has been taken.
     says: Option<String>,
+    /// The key that stopped a wait last, until it is let go or another is
+    /// pressed: held down, it repeats.
+    stopped_by: Option<KeyCode>,
 }
 
 /// A session's own jar that runs, for a `^d` a wait began: the handover to it,
@@ -106,20 +109,39 @@ impl App {
     /// wait's and goes no further. Any other says the user is at work, which
     /// calls off what a wait's end has just begun.
     pub(super) fn takes_for_the_wait(&mut self, key: Option<&KeyEvent>) -> bool {
-        if key.is_some_and(|k| k.kind == KeyEventKind::Release) {
+        let stopped_by = &mut self.runtime.handover_state.at_work.stopped_by;
+        if let Some(key) = key.filter(|k| k.kind == KeyEventKind::Release) {
+            if *stopped_by == Some(key.code) {
+                *stopped_by = None;
+            }
             return false;
         }
-        if key.is_some_and(|key| self.gives_up_start_wait(key)) {
+        if key.is_some_and(|k| k.kind == KeyEventKind::Repeat && *stopped_by == Some(k.code)) {
+            return true;
+        }
+        *stopped_by = None;
+        if let Some(key) = key.filter(|key| self.gives_up_start_wait(key)) {
+            self.runtime.handover_state.at_work.stopped_by = Some(key.code);
+            // The program had no press, so it is sent no release.
+            self.took_key(key.code);
             return true;
         }
         if key.is_some_and(is_ctrl_d) && matches!(self.keys_go_to(), InputSink::Resolver) {
             return false;
         }
         self.runtime.handover_state.at_work.typed += 1;
-        if let Some((leaving, what)) = self.call_off() {
+        let unread = self.ends_read_wait().map(|what| (Leaving::Detach, what));
+        if let Some((leaving, what)) = self.call_off().or(unread) {
             self.stays_at_work(leaving, &what);
         }
         false
+    }
+
+    /// Whether a key held down may stop what a wait is at, or has: its repeats
+    /// are then to be told from a key pressed for the program.
+    pub(in crate::app) const fn a_held_key_may_stop_it(&self) -> bool {
+        let stopped_by = self.runtime.handover_state.at_work.stopped_by;
+        self.awaits_reads() || self.a_wait_began_it() || stopped_by.is_some()
     }
 
     /// The `leaving` that waited for `what` goes on.
@@ -174,6 +196,11 @@ impl App {
         self.runtime.handover_state.at_work.says = Some(said);
     }
 
+    /// A handover asked for since: that spyc stayed before is said no more.
+    pub(super) fn says_no_more(&mut self) {
+        self.runtime.handover_state.at_work.says = None;
+    }
+
     /// Say why spyc stayed, once nothing typed waits and no prompt is open.
     /// Whether it did.
     pub(super) fn say_why_it_stayed(&mut self) -> bool {
@@ -208,6 +235,7 @@ impl App {
                 return true;
             }
             if stops(key) || (slow && is_ctrl_d(key)) {
+                self.runtime.handover_state.at_work.stopped_by = Some(key.code);
                 self.stop_the_start();
                 return true;
             }

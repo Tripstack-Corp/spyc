@@ -23,22 +23,31 @@ use ssh_host::{Setup, SshHost};
 
 mod back;
 mod checker;
+mod column;
+mod column_check;
 mod copies;
 mod dropped;
+mod ended_away;
 mod files;
+mod had_ended;
 mod hosts;
+mod images;
 mod joined;
 mod leaving;
 mod lost_start;
 mod moved_on;
 mod name_taken;
 mod no_record;
+mod no_room;
 mod pastes;
 mod pressed;
 mod prompts;
+mod read_wait;
 mod refused;
 mod reopened;
+mod shells;
 mod stall;
+mod stood_still;
 mod tools;
 mod typing;
 mod unread;
@@ -76,8 +85,10 @@ struct Scene {
     ssh: SshHost,
     dir: TestDir,
     name: &'static str,
-    /// Seconds between the master's keepalives, two unanswered ending it.
+    /// Seconds between the master's keepalives, `unanswered` of them ending
+    /// it: spyc's own, so that a busy machine ends no connection.
     keepalive: u32,
+    unanswered: u32,
 }
 
 impl Scene {
@@ -113,12 +124,21 @@ impl Scene {
         names.push(name);
         drop(names);
         assert!(!another, "two tests name their host {name}");
+        let alive = Alive::default();
         Some(Self {
             ssh: SshHost::start_set_up(setup)?,
             dir: short_dir(),
             name,
-            keepalive: 1,
+            keepalive: alive.interval_secs,
+            unanswered: alive.count,
         })
+    }
+
+    /// Have the master give up a host that says nothing for about three seconds:
+    /// for a test that waits for that. A busy machine can bring it on too.
+    fn giving_up_soon(mut self) -> Self {
+        (self.keepalive, self.unanswered) = (1, 2);
+        self
     }
 
     /// Run `test` with this scene's state directory, then end the host's
@@ -145,7 +165,7 @@ impl Scene {
                 control_dir: self.dir.path().join("ctl"),
                 alive: Alive {
                     interval_secs: self.keepalive,
-                    count: 2,
+                    count: self.unanswered,
                 },
                 compression: true,
             },
@@ -502,9 +522,11 @@ fn a_remote_tab_quit_and_restored_starts_again_on_its_host() {
     scene.run(|scene| {
         let mut app = scene.app();
         let first = scene.tab(&mut app);
-        let (manifest, _) = saved(&mut app);
+        let (mut manifest, _) = saved(&mut app);
         app.run_teardown();
         assert!(!alive(first), "the quit left the program running");
+        // As the quit's own save has it, once it has told the program (#2788).
+        manifest.projects[0].tabs[0].program_state = SavedProgramState::ToldToEnd;
         drop(app);
 
         let mut app = scene.app();

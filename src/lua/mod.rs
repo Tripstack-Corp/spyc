@@ -14,9 +14,10 @@
 
 mod api;
 mod bridge;
+mod commands;
 mod worker;
 
-pub use bridge::{LuaRequest, RegKind, Registration};
+pub use bridge::{LuaRequest, RegKind, Registration, Snapshot, TabRow};
 pub use worker::{LuaJob, LuaOutcome, LuaWorker};
 
 use std::sync::atomic::{AtomicBool, Ordering};

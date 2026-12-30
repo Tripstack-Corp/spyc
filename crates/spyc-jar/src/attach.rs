@@ -25,7 +25,8 @@
 //! kind it doesn't know ends it under the client rule (`client/rule.rs`):
 //! the connection closed, no connect again, and the kind said as it ends.
 //! It replays from what the terminal last showed, so nothing printed
-//! meanwhile is lost, and spyc, told a terminal attached, repaints.
+//! meanwhile is lost, and spyc, told a terminal attached, repaints. What was typed
+//! and waited to go is lost (`typed`), and how much of it is said once.
 
 use std::borrow::Cow;
 use std::io::Write;
@@ -96,7 +97,11 @@ const DETACH: u8 = 0x1c;
 const RESET: &str = "\x1b[?2026l\x1b7\x1b[<1u\x1b[?1049l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1007l\x1b[?2004l\x1b[>0p\x1b[23;0t\x1b[?25h\x1b[0m";
 
 /// Attach this terminal to the jar at `socket` until detach or exit.
-pub fn run(socket: &Path, token: &[u8]) -> anyhow::Result<()> {
+///
+/// `tells` has the program show a line as the client attaches again, one that
+/// repaints then and would paint over what is printed here; false when it
+/// can't, and the line is printed.
+pub fn run(socket: &Path, token: &[u8], tells: &dyn Fn(&str) -> bool) -> anyhow::Result<()> {
     let stdin = std::io::stdin();
     let saved = termios::tcgetattr(stdin.as_fd())?;
     let mut raw = saved.clone();
@@ -110,7 +115,7 @@ pub fn run(socket: &Path, token: &[u8]) -> anyhow::Result<()> {
     // would land wherever its focus is now. Drop them, never queue them.
     let _ = termios::tcflush(stdin.as_fd(), termios::QueueSelector::IFlush);
     crate::panic_at::reached(crate::panic_at::Point::AttachRelay);
-    let ended = relay(socket, token, &entries);
+    let ended = relay(socket, token, &entries, tells);
     drop(given_back);
     let why = ended?;
     crate::said::say(format_args!("[{why}]"));
@@ -121,21 +126,47 @@ pub fn run(socket: &Path, token: &[u8]) -> anyhow::Result<()> {
 /// this drops: on the way out, or as a panic unwinds.
 struct GiveBack(termios::Termios, Shown);
 
-/// What the output shown so far left on the terminal's stacks.
-type Shown = Arc<Mutex<Entries>>;
+/// What the output shown so far left on the terminal's stacks, and whether more of it
+/// is to be shown.
+#[derive(Default)]
+struct Showing {
+    entries: Mutex<Entries>,
+    over: AtomicBool,
+}
+
+type Shown = Arc<Showing>;
+
+impl Showing {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Entries> {
+        self.entries.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn is_over(&self) -> bool {
+        self.over.load(Ordering::SeqCst)
+    }
+}
 
 impl Drop for GiveBack {
     fn drop(&mut self) {
-        let mut out = std::io::stdout();
-        let mut entries = self.1.lock().unwrap_or_else(PoisonError::into_inner);
-        let _ = out.write_all(entries.taken_off_by(RESET).as_bytes());
-        let _ = out.flush();
-        // A signal from here on finds the stacks the shell's.
-        *entries = Entries::default();
-        entries.tell();
-        drop(entries);
+        reset(std::io::stdout(), &self.1);
         let _ = termios::tcsetattr(std::io::stdin().as_fd(), OptionalActions::Now, &self.0);
     }
+}
+
+/// Write [`RESET`] to the terminal, for what is on its stacks, once it has taken the
+/// frame under way. Nothing is shown after it.
+///
+/// A terminal that takes nothing holds this where the write of it would wait too, and
+/// not where that says so at once.
+fn reset(mut out: impl Write, shown: &Shown) {
+    // First, so that the relay, with frame after frame to show, doesn't keep the lock.
+    shown.over.store(true, Ordering::SeqCst);
+    let mut entries = shown.lock();
+    let _ = out.write_all(entries.taken_off_by(RESET).as_bytes());
+    let _ = out.flush();
+    // A signal from here on finds the stacks the shell's.
+    *entries = Entries::default();
+    entries.tell();
 }
 
 /// The key the attached client sets in its jar: `ssh` when this terminal
@@ -187,8 +218,14 @@ fn lock(link: &Link) -> std::sync::MutexGuard<'_, Option<Connected>> {
 }
 
 /// Relay until detach, exit or a lost connection; why it ended. A
-/// connection the jar dropped for silence is made again.
-fn relay(socket: &Path, token: &[u8], entries: &Shown) -> anyhow::Result<Cow<'static, str>> {
+/// connection the jar dropped for silence is made again, and what waited to go
+/// on the last one is said to be left ([`typed`]), once, by `tells` or here.
+fn relay(
+    socket: &Path,
+    token: &[u8],
+    entries: &Shown,
+    tells: &dyn Fn(&str) -> bool,
+) -> anyhow::Result<Cow<'static, str>> {
     let (mut client, welcome) = Client::connect(socket, Role::Owner, ATTACH_WAIT, token)?;
     let Msg::Welcome { head, .. } = welcome else {
         anyhow::bail!("expected a welcome");
@@ -228,25 +265,52 @@ fn relay(socket: &Path, token: &[u8], entries: &Shown) -> anyhow::Result<Cow<'st
             }
         };
         lock(&link).take();
-        let left = typed.finish(WRITE_STALL);
-        // The terminal is still raw here: a line ends in `\r\n`.
-        let unsent = tx.close_and_wait(WRITE_STALL);
+        let mut left = typed.finish(WRITE_STALL);
+        let mut unsent = tx.close_and_wait(WRITE_STALL);
+        if matches!(end, Ended::Lost(..)) {
+            // Said by how much of it there was, so not again by its kind.
+            left = typed.left(tx.typed_unsent());
+            unsent.0.retain(|kind| !crate::proto::is_input(*kind));
+        }
         if let Some(said) = said_unsent(unsent) {
-            crate::said::say_text(format_args!("[{said}]\r\n"));
+            say_raw(&said);
         }
-        match end {
-            Ended::Leave(why) if left > 0 && why != EXITED => {
-                return Ok(format!("{why}; {left} bytes typed may not have been read").into());
+        let why = match end {
+            Ended::Leave(why) => why.into(),
+            Ended::Lost(_, Some(met)) => met.to_string().into(),
+            Ended::Lost(_, None) => {
+                let again = (left > 0).then(|| with_left("attached again", left));
+                let mut told = false;
+                let tell = || told = again.as_deref().is_some_and(tells);
+                match reconnect(socket, token, &ended, tell) {
+                    Ok(next) => {
+                        if let Some(line) = again.filter(|_| !told) {
+                            say_raw(&line);
+                        }
+                        client = next;
+                        continue;
+                    }
+                    Err(why) => why,
+                }
             }
-            Ended::Leave(why) => return Ok(why.into()),
-            Ended::Lost(_, Some(met)) => return Ok(met.to_string().into()),
-            Ended::Lost(_, None) => match reconnect(socket, token, &ended) {
-                Ok(next) => client = next,
-                Err(why) => return Ok(why),
-            },
-        }
+        };
+        return Ok(if left > 0 && why != EXITED {
+            with_left(&why, left).into()
+        } else {
+            why
+        });
     }
     Ok("ended".into())
+}
+
+/// `what`, and that `left` bytes typed may be lost.
+fn with_left(what: &str, left: usize) -> String {
+    format!("{what}; {left} bytes typed may not have been read")
+}
+
+/// Say `line` on the terminal while it is raw, where a line ends in `\r\n`.
+fn say_raw(line: &str) {
+    crate::said::say_text(format_args!("[{line}]\r\n"));
 }
 
 /// What the client says of the frames it never sent: those whose loss loses
@@ -352,13 +416,7 @@ fn relay_output(
             match rx.recv(ATTACH_PING) {
                 Ok(Some(Msg::Output { offset, bytes })) => {
                     crate::panic_at::reached(crate::panic_at::Point::AttachOutput);
-                    let now = {
-                        let mut entries = entries.lock().unwrap_or_else(PoisonError::into_inner);
-                        entries.shown(&bytes);
-                        entries.clone()
-                    };
-                    let wrote = crate::last_word::write_then(&out, &bytes, || now.tell());
-                    if wrote.is_err() {
+                    if show(&out, &entries, &bytes).is_err() {
                         break Ended::Leave("the terminal went away");
                     }
                     let shown = offset + bytes.len() as u64;
@@ -380,6 +438,27 @@ fn relay_output(
     })
     .context("a thread for the program's output")?;
     Ok(())
+}
+
+/// Write `bytes` of the program's output to the terminal, and count what each part
+/// leaves there as it is taken: a signal may cut off the rest. The lock is held to
+/// the end of it, so a reset comes after the whole frame, and nothing after a reset.
+fn show(out: impl AsFd, shown: &Shown, bytes: &[u8]) -> std::io::Result<()> {
+    let mut entries = shown.lock();
+    if shown.is_over() {
+        return Err(std::io::ErrorKind::BrokenPipe.into());
+    }
+    let told = |taken: &[u8]| {
+        entries.shown(taken);
+        entries.tell();
+    };
+    crate::last_word::write_told(out, bytes, told, || shown.is_over())
+}
+
+/// Write `bytes` as the output relay does, for a test of a signal that comes then.
+#[cfg(feature = "test-support")]
+pub fn shows(out: impl AsFd, bytes: &[u8]) -> std::io::Result<()> {
+    show(out, &Shown::default(), bytes)
 }
 
 /// How the output relay's end reaches the relay: told once, or, if the
@@ -457,18 +536,25 @@ fn described(
         if crate::lock::state(socket) != crate::lock::LockState::Held {
             return Ok(None);
         }
-        if let Ok(Ended::Leave(why)) = ended.try_recv() {
-            return Err(why.into());
+        if let Some(why) = left_meanwhile(ended) {
+            return Err(why);
         }
         if say_at.is_some_and(|at| Instant::now() >= at) {
             say_at = None;
-            // The terminal is still raw here: a line ends in `\r\n`.
-            crate::said::say_text(format_args!(
-                "[the session doesn't answer: waiting for it; ^\\ leaves]\r\n"
-            ));
+            say_raw("the session doesn't answer: waiting for it; ^\\ leaves");
         }
         std::thread::sleep(RECONNECT_RETRY);
     }
+}
+
+/// Why the relay ends, when a thread said so while no connection was in use.
+/// The loss of a connection that is over is no reason; one that met a critical
+/// kind the client doesn't know is, by the client rule.
+fn left_meanwhile(ended: &mpsc::Receiver<Ended>) -> Option<Cow<'static, str>> {
+    ended.try_iter().find_map(|end| match end {
+        Ended::Leave(why) => Some(why.into()),
+        Ended::Lost(_, met) => met.map(|met| met.to_string().into()),
+    })
 }
 
 /// How often keys held for a test look for the file that lets them go.
@@ -594,10 +680,15 @@ fn relay_size(link: &Link) -> anyhow::Result<()> {
 /// whole deadline of silence, and the reconnects can't spin. A connection
 /// that meets a critical kind the client doesn't know ends it, naming the
 /// kind (the client rule).
+///
+/// `tell` is called just before it connects, and only once the jar says that no
+/// other terminal has attached since: the session looks for what it leaves as it
+/// hears of the connection, and what another terminal left there must stand.
 fn reconnect(
     socket: &Path,
     token: &[u8],
     ended: &mpsc::Receiver<Ended>,
+    tell: impl FnOnce(),
 ) -> Result<Client, Cow<'static, str>> {
     let left = described(socket, ended)?.and_then(|fields| {
         fields
@@ -610,12 +701,13 @@ fn reconnect(
         Some(OwnerLeft::Detached) => return Err("detached".into()),
         Some(OwnerLeft::Closed) | None => return Err("the connection closed".into()),
     }
+    tell();
     // The jar names the reason before it releases the lease, so it may still
     // hold this client's for a moment.
     let until = Instant::now() + ATTACH_WAIT;
     loop {
-        if let Ok(Ended::Leave(why)) = ended.try_recv() {
-            return Err(why.into());
+        if let Some(why) = left_meanwhile(ended) {
+            return Err(why);
         }
         let refused = match Client::connect(socket, Role::Owner, ATTACH_WAIT, token) {
             Ok((client, Msg::Welcome { .. })) => return Ok(client),
@@ -637,8 +729,30 @@ fn reconnect(
 
 #[cfg(test)]
 mod tests {
-    use super::{Unsent, detaches, said_unsent};
+    use super::{Ended, UnknownKind, Unsent, detaches, left_meanwhile, said_unsent};
     use crate::proto::{Msg, encode};
+
+    /// #2624: what ends the relay is heard in whatever order the threads said
+    /// it, behind the loss of the connection that is being made again or not.
+    #[test]
+    fn an_end_told_between_connections_is_never_passed_over() {
+        let met = UnknownKind { kind: 250 };
+        for (told, why) in [
+            (vec![], None),
+            (vec![Ended::Lost(0, None)], None),
+            (
+                vec![Ended::Lost(0, None), Ended::Leave("detached")],
+                Some("detached".to_string()),
+            ),
+            (vec![Ended::Lost(1, Some(met))], Some(met.to_string())),
+        ] {
+            let (tell, ended) = std::sync::mpsc::channel();
+            for end in told {
+                tell.send(end).unwrap();
+            }
+            assert_eq!(left_meanwhile(&ended).map(String::from), why);
+        }
+    }
 
     /// Output shown but not acknowledged as the session went, and a ping it
     /// never took, lose nothing: a detach says nothing of them. Typed input
@@ -676,5 +790,122 @@ mod tests {
         ] {
             assert_eq!(detaches(keys, first), ends, "{keys:?}, first: {first}");
         }
+    }
+}
+
+#[cfg(test)]
+mod shown_tests {
+    //! What the client counts of a frame that the terminal has no room for yet.
+
+    use std::io::Read as _;
+    use std::time::Duration;
+
+    use super::*;
+
+    /// More than a pipe holds.
+    const FRAME: usize = 1 << 20;
+
+    /// One test at a time: what is told to a signal's handler is one for the process.
+    static ONE: Mutex<()> = Mutex::new(());
+
+    /// A frame on its way to a terminal that has taken some of it, and what shows it.
+    struct Halfway {
+        terminal: std::io::PipeReader,
+        out: std::io::PipeWriter,
+        entries: Shown,
+        writer: std::thread::JoinHandle<std::io::Result<()>>,
+    }
+
+    impl Halfway {
+        /// The frame is `first`, so much that the terminal must be read, then `last`.
+        fn through(first: &str, last: &str) -> Self {
+            let (mut terminal, out) = std::io::pipe().unwrap();
+            let entries = Shown::default();
+            // Another test's are told no more.
+            Entries::default().tell();
+            let mut frame = first.as_bytes().to_vec();
+            frame.resize(FRAME, b'x');
+            frame.extend_from_slice(last.as_bytes());
+            let (to, shown) = (out.try_clone().unwrap(), Arc::clone(&entries));
+            let writer = std::thread::spawn(move || show(to, &shown, &frame));
+            // Room is made for a second piece, so the first was counted.
+            let mut seen = vec![0; 2 * 65536];
+            terminal.read_exact(&mut seen).unwrap();
+            Self {
+                terminal,
+                out,
+                entries,
+                writer,
+            }
+        }
+    }
+
+    /// A signal may end the client before the rest of a frame is out: what the terminal
+    /// took is on its stacks, and what it didn't isn't.
+    #[test]
+    fn what_the_terminal_took_of_a_frame_is_counted() {
+        let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut half = Halfway::through("\x1b[>1u\x1b[22;0t", "\x1b[22;0t\x1b[22;0t");
+        let told = left();
+        assert_eq!((told.keyboard, told.title), (1, 1), "half way");
+        drop(half.out);
+        half.terminal.read_to_end(&mut Vec::new()).unwrap();
+        half.writer.join().unwrap().unwrap();
+        assert_eq!((left().keyboard, left().title), (1, 3), "all of it");
+    }
+
+    /// A client detaches at a terminal that takes nothing, on a descriptor that another
+    /// program left non-blocking: a write there says so at once, and the frame under way
+    /// keeps the client no longer than it takes to see that nothing is taken.
+    #[test]
+    fn a_detach_leaves_a_terminal_that_takes_nothing() {
+        let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+        let (terminal, out) = std::io::pipe().unwrap();
+        rustix::io::ioctl_fionbio(&out, true).unwrap();
+        let entries = Shown::default();
+        let (to, shown) = (out.try_clone().unwrap(), Arc::clone(&entries));
+        let writer = std::thread::spawn(move || show(to, &shown, &vec![b'x'; FRAME]));
+        crate::patience::until(
+            "the terminal to be full",
+            Duration::from_millis(1),
+            || matches!((&out).write(b"x"), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock),
+        );
+        let resets = std::thread::spawn(move || reset(&out, &entries));
+        crate::patience::until("the client to leave", Duration::from_millis(1), || {
+            resets.is_finished()
+        });
+        assert!(writer.join().unwrap().is_err(), "the rest isn't shown");
+        drop(terminal);
+    }
+
+    /// A client detaches as the terminal takes a frame: the reset comes after all of it,
+    /// takes off what all of it left, and is the last the terminal is sent.
+    #[test]
+    fn the_reset_waits_for_the_frame_and_ends_it() {
+        let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut half = Halfway::through("\x1b[22;0t", "\x1b[>1u");
+        let (out, entries) = (half.out, Arc::clone(&half.entries));
+        let resets = std::thread::spawn(move || {
+            reset(&out, &entries);
+            // Output that comes as the client leaves.
+            let late = show(&out, &entries, b"late");
+            assert!(late.is_err(), "shown after the reset");
+        });
+        // A reset that doesn't wait is in the pipe, or waits for room in it, by then.
+        std::thread::sleep(Duration::from_millis(50));
+        let mut seen = Vec::new();
+        half.terminal.read_to_end(&mut seen).unwrap();
+        let _ = half.writer.join().unwrap();
+        let ends = seen.strip_suffix(RESET.as_bytes());
+        let ends = ends.expect("the whole reset, last");
+        assert!(
+            ends.ends_with(b"x\x1b[>1u"),
+            "the frame's end comes before it"
+        );
+        assert!(
+            !ends[..ends.len() - 5].contains(&0x1b),
+            "it is in the frame"
+        );
+        resets.join().unwrap();
     }
 }

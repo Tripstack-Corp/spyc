@@ -39,7 +39,7 @@
 #[cfg(not(target_os = "macos"))]
 mod home_trash;
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -297,6 +297,23 @@ impl Graveyard {
         crate::fs::ops::unpack_new(tarball, &entry.filename, dest_dir)
     }
 
+    /// [`Self::restore`], and the entry leaves the graveyard. One that another restore or
+    /// a purge has is left to it.
+    pub fn take_back(entry: &Entry, dest_dir: &Path) -> std::io::Result<()> {
+        let _on_its_way = OnItsWay::begin_as(entry, Way::Back).map_err(|way| {
+            std::io::Error::other(match way {
+                Way::Back => "it is being restored already",
+                Way::ToTrash => "it is on its way to the system trash",
+            })
+        })?;
+        if Self::stored(entry).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+            return Err(std::io::Error::other("it has left the graveyard already"));
+        }
+        Self::restore(entry, dest_dir)?;
+        Self::delete_entry(entry);
+        Ok(())
+    }
+
     /// `entry`'s compressed tarball, open to read.
     fn stored(entry: &Entry) -> std::io::Result<std::fs::File> {
         let dir = graveyard_dir()
@@ -323,12 +340,15 @@ impl Graveyard {
     /// [`crate::fs::trash`]. This is what the cascade calls per entry,
     /// and what the viewer's `dd`/`x` purge also calls.
     ///
-    /// On success, the spyc artifacts are removed. On failure, the
+    /// On success, the spyc artifacts are removed: what the trash has is
+    /// on its disk by then. On failure, the
     /// entry stays put so the user can retry. One that is on its way
     /// is not sent beside itself.
     pub fn cascade_entry_to_trash(entry: &Entry) -> std::io::Result<Purge> {
-        let Some(_on_its_way) = OnItsWay::begin(entry) else {
-            return Ok(Purge::Underway);
+        let _on_its_way = match OnItsWay::begin_as(entry, Way::ToTrash) {
+            Ok(on_its_way) => on_its_way,
+            Err(Way::ToTrash) => return Ok(Purge::Underway),
+            Err(Way::Back) => return Ok(Purge::Restoring),
         };
         if Self::stored(entry).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
             return Ok(Purge::Gone);
@@ -361,7 +381,8 @@ impl Graveyard {
         // Usually one, by the name we tarred. One that can't be listed is an error, since
         // the entry and the temporary directory go next.
         let held = std::fs::read_dir(temp.path())?.map(|held| held.map(|held| held.path()));
-        to_trash(&held.collect::<std::io::Result<Vec<_>>>()?).inspect_err(|_| {
+        let held = held.collect::<std::io::Result<Vec<_>>>()?;
+        crate::fs::ops::kept_by_the_trash(&held, temp.path(), to_trash).inspect_err(|_| {
             // Its drop can't empty a folder that is closed to writing.
             let _ = crate::fs::ops::remove_unpacked(temp.path());
         })
@@ -420,28 +441,47 @@ pub enum Purge {
     Moved,
     /// Another purge in this spyc has it, and hasn't ended.
     Underway,
+    /// A restore in this spyc has it, and hasn't ended.
+    Restoring,
     /// It had left the graveyard.
     Gone,
 }
 
-/// The tarballs whose purge goes on in this spyc: `dd`, `Z` and the trim at the start
-/// each have a thread of their own, and one may wait on Finder for long.
-static ON_THEIR_WAY: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+/// Where an entry goes from the graveyard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Way {
+    ToTrash,
+    Back,
+}
+
+/// The tarballs whose purge or restore goes on in this spyc: `dd`, `Z`, `p`, `:undo` and
+/// the trim at the start each have a thread of their own, and one may wait on Finder for
+/// long.
+static ON_THEIR_WAY: Mutex<BTreeMap<PathBuf, Way>> = Mutex::new(BTreeMap::new());
 
 /// An entry's place in [`ON_THEIR_WAY`], until this drops.
 struct OnItsWay(PathBuf);
 
 impl OnItsWay {
-    /// None when another has it.
-    fn begin(entry: &Entry) -> Option<Self> {
+    /// The way another takes it, when one has it.
+    fn begin_as(entry: &Entry, way: Way) -> Result<Self, Way> {
         let tarball = graveyard_dir()
             .unwrap_or_default()
             .join(format!("{}.tar.zst", entry.id));
+        let mut on_their_way = on_their_way();
         // None is made when refused: its drop would take the other's place.
-        if !on_their_way().insert(tarball.clone()) {
-            return None;
+        if let Some(way) = on_their_way.get(&tarball) {
+            return Err(*way);
         }
-        Some(Self(tarball))
+        on_their_way.insert(tarball.clone(), way);
+        drop(on_their_way);
+        Ok(Self(tarball))
+    }
+
+    /// To the system trash; none when another has it.
+    #[cfg(test)]
+    fn begin(entry: &Entry) -> Option<Self> {
+        Self::begin_as(entry, Way::ToTrash).ok()
     }
 }
 
@@ -451,13 +491,19 @@ pub fn on_its_way(entry: &Entry) -> impl Drop + use<> {
     OnItsWay::begin(entry).expect("no other purge has it")
 }
 
+/// Hold up whatever would take an entry, until what this gives drops.
+#[cfg(test)]
+pub fn none_begins() -> impl Drop {
+    on_their_way()
+}
+
 impl Drop for OnItsWay {
     fn drop(&mut self) {
         on_their_way().remove(&self.0);
     }
 }
 
-fn on_their_way() -> MutexGuard<'static, BTreeSet<PathBuf>> {
+fn on_their_way() -> MutexGuard<'static, BTreeMap<PathBuf, Way>> {
     ON_THEIR_WAY.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -778,6 +824,84 @@ mod tests {
         });
     }
 
+    /// What a restore that was cut short had brought is there already: the next one brings
+    /// the rest, however much that is, into folders that are closed again too (#2701).
+    #[test]
+    fn a_restore_goes_on_from_one_cut_short() {
+        crate::state::with_state_root(fresh_root().path(), || {
+            for missing in [&["a.txt"][..], &["sub/b.txt"], &["link", "a.txt"], &[]] {
+                let (entry, dest) = removed_folder(|proj| {
+                    std::os::unix::fs::symlink("nowhere", proj.join("link")).unwrap();
+                    set_mode(&proj.join("sub"), 0o500);
+                    set_mode(proj, 0o555);
+                });
+                let proj = dest.path().join("proj");
+                Graveyard::restore(&entry, dest.path()).unwrap();
+                if !missing.is_empty() {
+                    // It closes the folders last, once all is in.
+                    set_mode(&proj, 0o755);
+                    set_mode(&proj.join("sub"), 0o700);
+                }
+                for name in missing {
+                    std::fs::remove_file(proj.join(name)).unwrap();
+                }
+                let done = Graveyard::restore(&entry, dest.path());
+                let modes = [&proj, &proj.join("sub")].map(|at| mode_of(at));
+                set_mode(&proj, 0o755);
+                set_mode(&proj.join("sub"), 0o755);
+                assert!(done.is_ok(), "{missing:?}: {done:?}");
+                assert_eq!(modes, [0o555, 0o500], "{missing:?}");
+                assert_eq!(names(&proj), ["a.txt", "link", "sub"], "{missing:?}");
+                let b = std::fs::read_to_string(proj.join("sub/b.txt"));
+                assert_eq!(b.unwrap(), "beta", "{missing:?}");
+                assert_eq!(names(dest.path()), ["proj"], "{missing:?}");
+            }
+        });
+    }
+
+    /// Only what is as the restore would make it was brought by one: a file with other
+    /// bytes, another date or another mode, and a link that leads elsewhere, is the user's.
+    #[test]
+    fn a_restore_goes_past_nothing_that_differs() {
+        type Change = fn(&Path);
+        let changes: [(&str, Change); 4] = [
+            ("bytes", |proj| {
+                let a = proj.join("a.txt");
+                let then = std::fs::metadata(&a).unwrap().modified().unwrap();
+                std::fs::write(&a, "ALPHA").unwrap();
+                let a = std::fs::File::options().write(true).open(a).unwrap();
+                a.set_modified(then).unwrap();
+            }),
+            ("date", |proj| {
+                std::fs::write(proj.join("a.txt"), "alpha").unwrap();
+            }),
+            ("mode", |proj| set_mode(&proj.join("a.txt"), 0o600)),
+            ("link", |proj| {
+                std::fs::remove_file(proj.join("link")).unwrap();
+                std::os::unix::fs::symlink("elsewhere", proj.join("link")).unwrap();
+            }),
+        ];
+        crate::state::with_state_root(fresh_root().path(), || {
+            for (what, change) in changes {
+                let (entry, dest) = removed_folder(|proj| {
+                    std::os::unix::fs::symlink("nowhere", proj.join("link")).unwrap();
+                    set_mode(&proj.join("a.txt"), 0o644);
+                    let a = std::fs::File::options()
+                        .write(true)
+                        .open(proj.join("a.txt"));
+                    a.unwrap().set_modified(std::time::UNIX_EPOCH).unwrap();
+                });
+                let proj = dest.path().join("proj");
+                Graveyard::restore(&entry, dest.path()).unwrap();
+                std::fs::remove_file(proj.join("sub/b.txt")).unwrap();
+                change(&proj);
+                let why = Graveyard::restore(&entry, dest.path()).expect_err(what);
+                assert!(why.to_string().contains("already exists"), "{what}: {why}");
+                assert_eq!(names(&proj.join("sub")), [] as [&str; 0], "{what}");
+            }
+        });
+    }
+
     /// One with a file of the same name in it is left as it was, with nothing added.
     #[test]
     fn a_folder_refused_for_one_file_adds_no_other() {
@@ -1069,6 +1193,26 @@ mod tests {
             assert!(purge().is_err(), "one that failed may be tried again");
             Graveyard::delete_entry(&entry);
             assert_eq!(purge().unwrap(), Purge::Gone);
+        });
+    }
+
+    /// Else a purge would remove the archive a restore reads, or a restore bring back what
+    /// goes to the trash too.
+    #[test]
+    fn an_entry_goes_one_way_at_a_time() {
+        let root = fresh_root();
+        crate::state::with_state_root(root.path(), || {
+            plant_undeletable_entries(1, 10);
+            let entry = Graveyard::load().entries.remove(0);
+            let back = || Graveyard::take_back(&entry, root.path()).unwrap_err();
+            let restore = OnItsWay::begin_as(&entry, Way::Back).unwrap();
+            let purge = Graveyard::cascade_entry_to_trash(&entry);
+            assert_eq!(purge.unwrap(), Purge::Restoring);
+            assert_eq!(back().to_string(), "it is being restored already");
+            drop(restore);
+            let _purge = OnItsWay::begin(&entry).unwrap();
+            assert_eq!(back().to_string(), "it is on its way to the system trash");
+            assert_eq!(Graveyard::load().entries.len(), 1);
         });
     }
 

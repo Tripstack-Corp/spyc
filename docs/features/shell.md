@@ -133,6 +133,23 @@ Wait for the shell's prompt before you type. What you type or paste right behind
 lost. spyc keeps no line of the screen for a reminder, since `less`, `man` and `clear` would
 then have a smaller screen to draw in.
 
+### When a shell's tab ends
+
+A tab that runs `bash`, `zsh` or `fish` ends as a terminal window that you close does. That
+holds for `^a x`, `^a R`, `:q`, a closed project and `spyc shutdown`, and for a tab on another
+host.
+
+- The shell saves its history and tells its background jobs to end.
+- A job you began with `nohup`, or let go of with `disown`, goes on. spyc doesn't list it.
+- If you have a program in front of the shell, spyc ends both, so a server that ignores a
+  closed terminal doesn't run on unseen. The shell can't save its history then. End the
+  program first to keep it.
+- A shell that isn't done after a quarter of a second is killed, as any program is. So is
+  one you moved to the tasks and paused.
+
+spyc knows such a tab by its command: `zsh`, `bash -l` and the like. A shell that you reach
+another way, such as with `sudo -s`, ends as any other program does.
+
 ### `^Z` in a program on spyc's screen
 
 Your editor takes the whole screen, and so does a command you bound to a key with
@@ -152,7 +169,9 @@ mode, where these keys work:
 - **Change:** `x`, `D`, `C`, `r` and a character, `s`, and `~` for upper or lower case
 - **Change with a motion:** `dw`, `cw`, `db`, `d$`, `dd`, `cc` and so on
 - **Type again:** `i`, `a`, `I` and `A`
-- **Older and newer commands:** `k` and `j`. `Up` and `Down` do it in either mode
+- **Older and newer commands:** `k` and `j`. `Up` and `Down` do it in either mode. What
+  you change on an older command is there when you come back to it, until you run a command
+  or leave the prompt. The history itself keeps the command as you ran it
 
 spyc keeps the history for your next sessions. A command you use again moves to the end
 instead of appearing twice. The pane's prompts have histories of their own, so your shell
@@ -223,7 +242,8 @@ prompt](#edit-a-line) does, with a history of its own: `Up` and `Down` step thro
 **Go somewhere and arrange the list**
 
 - **`:cd <path>`** changes directory. `~` and `$VAR` work, and a relative path starts from
-  the column's directory. `:cd` alone goes home.
+  the column's directory. `:cd` alone goes home. `:cd <host>:<path>` shows a folder
+  [on another host](pane.md#folders-on-a-host).
 - **`:sort <mode>`** sorts by `name`, `size`, `mtime` or `ext`. The order stays when you
   change directory, and the cursor stays on its file. **`:sort reverse`** turns it round, or
   back.
@@ -239,7 +259,9 @@ prompt](#edit-a-line) does, with a history of its own: `Up` and `Down` step thro
   `path:line:col: text` as it finds them. It looks through the column's worktree, or else
   `PROJECT_HOME`, or else the current directory. It leaves out what `.gitignore` names. The
   pattern is a regular expression, and ignores case unless it holds a capital. It
-  stops at 5,000 matches, so make the pattern narrower if you reach that. If you have
+  stops at 5,000 matches, so make the pattern narrower if you reach that. It passes over
+  files that [aren't on your Mac](browsing.md#files-that-arent-on-your-mac), and then the
+  title and the last line say how many. If you have
   ripgrep installed, `! rg foo` gives you all its options.
 - **`:bprev`** opens the last pager you closed, and **`:bnext`** goes forward again while one
   is open. In the pager itself, use `[b` and `]b`.
@@ -355,10 +377,15 @@ leaves it, and its output goes to the [pager's history](pager.md#pager-buffer-hi
 
 **`:pause`** stops a task and **`:resume`** lets it go on. In the task viewer, `S` and `C` do
 the same. A single command stops with all it started, such as `make` with the compiler and
-the linker. In a line that joins several, such as `a && b`, the one that runs can go on. Use
+the linker. In a line that joins several, such as `a && b`, the one that runs stops, and the
+next starts only once you let the task go on and that one has ended. Use
 it to free the CPU for a while, or while you change networks. `:fg` on a
 paused task lets it go on too. One you get back after a detach, an `:upgrade` or a crash is
 still paused, and says so.
+
+What a line starts in the background with `&` can go on. And if spyc was updated while a task
+ran, `a` in `a && b` can go on too until spyc has moved the task to the new version, which it
+does as it next starts.
 
 ### Move a task to a tab, or a tab to the tasks
 

@@ -10,7 +10,7 @@
 //! the event loop under the anti-monolith ceiling
 //! (`app::guard_tests::mod_rs_stays_decomposed`): the vocabulary here, and
 //! `run_effects` in the `executor` child, an `impl App` block that reaches
-//! App's private state and helpers (`set_pager`, `build_pager_view_for_file`)
+//! App's private state and helpers (`set_pager`, `open_file`)
 //! via the descendant-module rule — same pattern as `actions` / `key_dispatch`.
 
 use std::path::PathBuf;
@@ -25,6 +25,7 @@ use super::{
 };
 
 mod executor;
+mod far_route;
 mod pane_text;
 
 /// A side effect for the run loop to execute. Producers (handlers) return
@@ -161,7 +162,7 @@ pub enum Effect {
     /// Write `learned.json`, what the user has learned of the keymap
     /// (`state::learned`). Emitted only when a count or the first-menu flag
     /// changed, so a key's writes stop once its hint has faded; small and that
-    /// rare, it is written in place, as `frecency.json` is.
+    /// rare, it is written in place.
     SaveLearned(crate::state::Learned),
 
     /// A-class. Set the terminal title. The compose + dedup stay loop-side
@@ -310,8 +311,9 @@ pub enum Effect {
     /// `runtime.makefile_reads` and wakes with `Message::Wake(Wake::Makefile)`.
     ReadMakefile(super::make_menu::MakefileRead),
 
-    /// Connect to a remote host and ready it, or end its connection, on a
-    /// worker; it lands on the project's `remote_results` or `pickers.hosts.ended`, with
+    /// Connect to a remote host and ready it, end its connection or send it a
+    /// pasted image, on a worker; it lands on the project's `remote_results`,
+    /// `pickers.hosts.ended` or `runtime.pastes.far_images`, with
     /// `Message::Wake(Wake::Remote)`.
     Remote(super::remote_host::Work),
 
@@ -368,6 +370,8 @@ pub enum PaneTextSink {
 pub enum PaneTarget {
     Active,
     Overlay,
+    /// The tab of this id, in whichever project, in front or not.
+    Tab(String),
 }
 
 /// Apply accepted prompt/interrupt input to semantic and scrape-derived activity.
@@ -815,7 +819,7 @@ pub mod matchers {
                 | FileOp::GitRestore { .. }
                 | FileOp::LongList { .. }
                 | FileOp::FileType { .. }
-                | FileOp::OpenSpecialFile { .. }
+                | FileOp::PageFile { .. }
                 | FileOp::RefreshListing { .. }
                 | FileOp::Relist { .. }
                 | FileOp::FindGone { .. }

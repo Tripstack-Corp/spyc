@@ -1382,9 +1382,14 @@ fn numbered(len: usize) -> Vec<u8> {
 /// A client that relays keys to a program that reads none until `go` exists,
 /// prints `n` bytes then, and copies what it reads to the file returned.
 fn typing_at_a_program_that_waits(go: &std::path::Path, n: u64) -> (Jar, Attached, PathBuf) {
+    typing_in_a_jar_with(&[], go, n)
+}
+
+/// [`typing_at_a_program_that_waits`], in a jar with `flags`.
+fn typing_in_a_jar_with(flags: &[&str], go: &std::path::Path, n: u64) -> (Jar, Attached, PathBuf) {
     let out = go.with_file_name("read");
     let jar = Jar::start_running(
-        &[],
+        flags,
         &test_programs::waits_then_prints_and_copies_to(go, n, &out),
     );
     let term = Attached::owning(&jar, &[]);
@@ -1455,6 +1460,229 @@ fn a_detach_with_a_paste_waiting_says_it_may_not_have_been_read() {
         "the client didn't say what it left: {:?}",
         term.shown()
     );
+}
+
+/// How the client ends its line on what was typed and may not have been read.
+const UNREAD: &str = " bytes typed may not have been read]";
+
+/// How many bytes `term`'s client says, behind `before`, may not have been
+/// read. It says so once.
+fn said_unread(term: &Attached, before: &str) -> usize {
+    term.wait_shown(UNREAD);
+    let shown = term.shown();
+    assert_eq!(shown.matches(UNREAD).count(), 1, "said again: {shown:?}");
+    let said = shown.split(UNREAD).next().unwrap();
+    let (_, count) = said
+        .rsplit_once(before)
+        .unwrap_or_else(|| panic!("not said behind {before:?}: {shown:?}"));
+    count.parse().unwrap()
+}
+
+/// Send `signal` to the process `pid`, a child of the test's.
+fn signal(pid: u32, signal: rustix::process::Signal) {
+    let pid = rustix::process::Pid::from_raw(i32::try_from(pid).unwrap()).unwrap();
+    rustix::process::kill_process(pid, signal).unwrap();
+}
+
+/// Wait for the jar to have dropped its stopped client.
+fn wait_dropped_for_silence(jar: &Jar) {
+    patience::until(
+        "the jar to drop its stopped client",
+        Duration::from_millis(50),
+        || jar.described("owner_left").as_deref() == Some("silent"),
+    );
+}
+
+/// #2602, #2617: what waits in the client as its connection ends goes with
+/// that connection, and the client, attached again, says once how much of it
+/// may not have been read. The program reads the start of the paste, then what
+/// is typed after: never a paste with a hole in it, never a byte twice.
+#[test]
+fn a_paste_waiting_as_the_client_attaches_again_is_said_to_be_left() {
+    use rustix::process::Signal;
+    let dir = tempfile::tempdir().unwrap();
+    let go = dir.path().join("go");
+    let (jar, mut term, out) = typing_in_a_jar_with(&["--deadline-ms", "3000"], &go, 0);
+    let typed = paste_past_the_inbox(&jar, &mut term);
+    signal(term.pid(), Signal::STOP);
+    wait_dropped_for_silence(&jar);
+    signal(term.pid(), Signal::CONT);
+    term.wait_attached(&jar);
+    let left = said_unread(&term, "[attached again; ");
+    assert!(left > 0, "a count of none is no news");
+    // Sizes go once keys do, so what is typed from here on is the new
+    // connection's.
+    term.resize(32, 92);
+    term.wait_size_heard(&jar, (32, 92));
+    term.type_keys(b"after\n");
+    std::fs::write(&go, "").unwrap();
+    let read = || std::fs::read(&out).unwrap_or_default();
+    patience::until_seen(
+        "the program to read what was typed after",
+        Duration::from_millis(50),
+        || read().ends_with(b"after\n"),
+        || format!("{} bytes read", read().len()),
+    );
+    let read = read();
+    let before = &read[..read.len() - b"after\n".len()];
+    assert!(typed.starts_with(before), "{} bytes read", before.len());
+    assert!(
+        before.len() + left <= typed.len(),
+        "{left} said unread of {} typed, {} read",
+        typed.len(),
+        before.len()
+    );
+    assert_eq!(said_unread(&term, "[attached again; "), left, "said again");
+}
+
+/// The same where there is no jar to attach to again: the client's last line
+/// says it, as a detach's does.
+#[test]
+fn a_paste_waiting_as_the_jar_goes_is_said_to_be_left() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut jar, mut term, _) = typing_at_a_program_that_waits(&dir.path().join("go"), 0);
+    paste_past_the_inbox(&jar, &mut term);
+    jar.process.kill().unwrap();
+    assert!(said_unread(&term, "[the connection closed; ") > 0);
+}
+
+/// What was typed into the connection itself and never written to it, its jar
+/// having stopped reading (#2087), is counted too, and said once: not a second
+/// time as input the jar never took.
+#[test]
+fn a_paste_a_stopped_jar_never_took_is_said_to_be_left() {
+    use rustix::process::Signal;
+    let dir = tempfile::tempdir().unwrap();
+    let (jar, mut term, _) = typing_at_a_program_that_waits(&dir.path().join("go"), 0);
+    signal(jar.process.id(), Signal::STOP);
+    // Little enough that none of it is held back for the jar's answers.
+    term.type_keys(&numbered(spyc_jar::limits::INBOX_CAP / 2 - 4096));
+    term.wait_shown("waiting for it");
+    signal(jar.process.id(), Signal::CONT);
+    term.wait_shown(UNREAD);
+    let shown = term.shown();
+    assert_eq!(shown.matches(UNREAD).count(), 1, "{shown:?}");
+    assert!(!shown.contains("never took typed input"), "{shown:?}");
+}
+
+/// An owner's connection that breaks at each byte of what it sends, time after
+/// time: the program gets each frame that came whole, once and in order, none of
+/// one that didn't, and the end of a paste it was left in before the next owner's
+/// keys.
+#[test]
+fn a_connection_cut_at_any_byte_gives_its_program_whole_frames_alone() {
+    use spyc_jar::proto::{Msg, Role, encode, read_msg};
+    let dir = tempfile::tempdir().unwrap();
+    let (go, out) = (dir.path().join("go"), dir.path().join("read"));
+    std::fs::write(&go, "").unwrap();
+    let jar = Jar::start_running(
+        &[],
+        &test_programs::waits_then_prints_and_copies_to(&go, 0, &out),
+    );
+    patience::until("the program to read", Duration::from_millis(20), || {
+        out.exists()
+    });
+    let mut want: Vec<u8> = Vec::new();
+    for cut in 0.. {
+        let typed = [
+            format!("{cut:03}").into_bytes(),
+            b"\x1b[200~a".to_vec(),
+            b"b\x1b[201~".to_vec(),
+        ];
+        let frames = typed.clone().map(|bytes| encode(&Msg::Input { bytes }));
+        let all = frames.concat();
+        if cut > all.len() {
+            break;
+        }
+        let mut conn = std::os::unix::net::UnixStream::connect(&jar.socket).unwrap();
+        let hello = Msg::Hello {
+            version: spyc_jar::proto::VERSION,
+            role: Role::Owner,
+            token: TOKEN.to_vec(),
+        };
+        conn.write_all(&encode(&hello)).unwrap();
+        let welcome = read_msg(&mut conn).unwrap();
+        assert!(matches!(welcome, Some(Msg::Welcome { .. })), "{welcome:?}");
+        conn.write_all(&all[..cut]).unwrap();
+        conn.shutdown(std::net::Shutdown::Write).unwrap();
+        // The jar ends the connection once it has let its owner go.
+        conn.read_to_end(&mut Vec::new()).unwrap();
+        let whole = frames
+            .iter()
+            .scan(0, |end, frame| {
+                *end += frame.len();
+                Some(*end)
+            })
+            .take_while(|end| *end <= cut)
+            .count();
+        want.extend(typed[..whole].concat());
+        if whole == 2 {
+            want.extend(b"\x1b[201~");
+        }
+    }
+    let read = || std::fs::read(&out).unwrap();
+    patience::until_seen(
+        "the program to read all of it",
+        Duration::from_millis(20),
+        || read().len() >= want.len(),
+        || format!("{} of {} bytes read", read().len(), want.len()),
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&read()),
+        String::from_utf8_lossy(&want)
+    );
+}
+
+/// The first read of a client's input alone may end in the detach key behind
+/// other keys (#2617). A client that attached again reads on as it did: no
+/// second reader of the terminal, whose first read would leave.
+#[test]
+fn a_client_attached_again_has_no_new_first_read() {
+    use rustix::process::Signal;
+    let dir = tempfile::tempdir().unwrap();
+    let at = |name: &str| dir.path().join(name);
+    let (go, out, hold) = (at("go"), at("read"), at("hold"));
+    std::fs::write(&go, "").unwrap();
+    std::fs::write(&hold, "").unwrap();
+    let program = test_programs::waits_then_prints_and_copies_to(&go, 1, &out);
+    let jar = Jar::start_running(&["--deadline-ms", "3000"], &program);
+    let mut term = Attached::owning(&jar, &[("SPYC_ATTACH_HOLD_INPUT", hold.as_os_str())]);
+    let read_to = |term: &mut Attached, len: usize| {
+        let read = || std::fs::read(&out).map_or(0, |read| read.len());
+        let mut patience = patience::Patience::new("the program to read what was typed");
+        while read() < len {
+            assert!(term.running(), "the client left: {}", term.shown());
+            patience.tick(|| format!("{} of {len} read", read()));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    term.resize(30, 90);
+    term.wait_size_heard(&jar, (30, 90));
+    // Its first read, over before its connection is.
+    term.type_keys(b"j");
+    read_to(&mut term, 1);
+    signal(term.pid(), Signal::STOP);
+    wait_dropped_for_silence(&jar);
+    signal(term.pid(), Signal::CONT);
+    term.wait_attached(&jar);
+    term.resize(32, 92);
+    term.wait_size_heard(&jar, (32, 92));
+    // A second reader may lose the race for a read, not for all of them.
+    let held = at("hold-held");
+    for round in 0..60 {
+        // Both keys wait in the terminal before a read: `^\` read alone leaves.
+        std::fs::remove_file(&hold).unwrap();
+        std::fs::remove_file(&held).unwrap();
+        term.type_keys(b"k\x1c");
+        patience::until(
+            "the client to see the keys",
+            Duration::from_millis(5),
+            || held.exists(),
+        );
+        std::fs::write(&hold, "").unwrap();
+        read_to(&mut term, 1 + 2 * (round + 1));
+    }
+    assert!(term.running(), "the client left: {}", term.shown());
 }
 
 /// Keys go to the program at once though the terminal has stopped reading what

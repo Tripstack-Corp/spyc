@@ -1,117 +1,134 @@
-//! How many counts for `R`'s question may wait on disks that don't answer. A
-//! count that has begun can't be stopped, so each question answered before its
-//! count is in leaves a thread until the disk answers. As with a folder's
-//! reads, a few are let out for the same files, since a share that was mounted
-//! again answers a new count and never the old ones. A further question then
-//! starts none: it is told what the newest of them finds. Past [`MOST`] in all,
-//! a question about other files says that they aren't counted. `y` removes them
-//! either way.
+//! The counts for `R`'s question, one worker each. A count stops when its
+//! question closes, whichever way (#2704), but one that waits on a disk that
+//! doesn't answer stops only once that disk does. So no other is begun on that
+//! disk before it has landed: a dead mount holds one thread, however often it
+//! is asked about. The question meanwhile says that its files are being
+//! counted, and `y` removes them either way. A question about files on another
+//! disk is counted at once.
+//!
+//! Which disk a file is on is what the listing said, as asking the disk would
+//! wait on it. A folder that has another disk mounted inside it is counted as
+//! on its own.
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-/// The counts let out for the same files.
-const FOR_THE_SAME: usize = 4;
+/// The disks some files are on, by number: `None` for files of which the
+/// listing doesn't say.
+pub(super) type Disks = Vec<Option<u64>>;
 
-/// The counts let out in all.
-const MOST: usize = 32;
-
-/// The counts that workers have, oldest first.
+/// The counts that workers have, and the question that has yet to get one.
 #[derive(Default)]
-pub(in crate::app) struct Counts(Vec<CountOut>);
-
-struct CountOut {
-    /// The question it was begun for, which it lands with.
-    begun_for: u64,
-    /// The question that is told what it finds.
-    serves: u64,
-    paths: Arc<Vec<PathBuf>>,
+pub(in crate::app) struct Counts {
+    out: Vec<CountOut>,
+    wanted: Option<Wanted>,
 }
 
-/// What a question that wants its files counted gets.
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum Begun {
-    /// A count of its own.
-    Counts,
-    /// What an earlier count of the same files finds.
-    Shares,
-    /// None.
-    Refused,
+struct CountOut {
+    ask: u64,
+    disks: Disks,
+    stop: Arc<AtomicBool>,
+}
+
+/// The `ask`th question, which wants `paths` counted.
+struct Wanted {
+    ask: u64,
+    paths: Arc<Vec<PathBuf>>,
+    disks: Disks,
+}
+
+/// A count for a worker to make, until `stop` is set.
+pub(super) struct Begun {
+    pub(super) ask: u64,
+    pub(super) paths: Arc<Vec<PathBuf>>,
+    pub(super) stop: Arc<AtomicBool>,
 }
 
 impl Counts {
-    /// The `ask`th question wants `paths` counted. One question is up at a
-    /// time, so every count out is an earlier one's.
-    pub(super) fn begin(&mut self, ask: u64, paths: &Arc<Vec<PathBuf>>) -> Begun {
-        let same = |count: &CountOut| same_paths(&count.paths, paths);
-        let of_the_same = self.0.iter().filter(|count| same(count)).count();
-        let full = self.0.len() >= MOST;
-        if (full || of_the_same >= FOR_THE_SAME)
-            && let Some(newest) = self.0.iter_mut().rfind(|count| same(count))
-        {
-            newest.serves = ask;
-            return Begun::Shares;
+    /// The `ask`th question wants `paths` counted, which are on `disks`. One
+    /// question is up at a time, so every count out is a closed one's.
+    pub(super) fn want(&mut self, ask: u64, paths: Arc<Vec<PathBuf>>, disks: Disks) {
+        self.only_for(None);
+        self.wanted = Some(Wanted { ask, paths, disks });
+    }
+
+    /// Stop each count but the one for the question that is `up`.
+    pub(super) fn only_for(&mut self, up: Option<u64>) {
+        for count in self.out.iter().filter(|count| Some(count.ask) != up) {
+            count.stop.store(true, Ordering::Relaxed);
         }
-        if full {
-            return Begun::Refused;
-        }
-        self.0.push(CountOut {
-            begun_for: ask,
-            serves: ask,
-            paths: Arc::clone(paths),
+        self.wanted.take_if(|wanted| Some(wanted.ask) != up);
+    }
+
+    /// The count that is wanted, unless one is still out on a disk of its.
+    pub(super) fn begin(&mut self) -> Option<Begun> {
+        let out = &self.out;
+        let held = |disk: &Option<u64>| out.iter().any(|count| count.disks.contains(disk));
+        let Wanted { ask, paths, disks } =
+            (self.wanted).take_if(|wanted| !wanted.disks.iter().any(held))?;
+        let stop = Arc::<AtomicBool>::default();
+        self.out.push(CountOut {
+            ask,
+            disks,
+            stop: Arc::clone(&stop),
         });
-        Begun::Counts
+        Some(Begun { ask, paths, stop })
     }
 
-    /// The count begun for the `ask`th question has landed: the question
-    /// that is told what it found.
-    pub(super) fn landed(&mut self, ask: u64) -> u64 {
-        let at = self.0.iter().position(|count| count.begun_for == ask);
-        at.map_or(ask, |at| self.0.remove(at).serves)
+    /// How many are out.
+    pub(super) const fn out(&self) -> usize {
+        self.out.len()
     }
-}
 
-/// Whether `a` and `b` are the same, byte for byte: comparing paths part by
-/// part takes too long for 100,000 picks.
-fn same_paths(a: &[PathBuf], b: &[PathBuf]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.as_os_str() == b.as_os_str())
+    /// The `ask`th question's count has landed.
+    pub(super) fn landed(&mut self, ask: u64) {
+        self.out.retain(|count| count.ask != ask);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn paths(name: &str) -> Arc<Vec<PathBuf>> {
-        Arc::new(vec![PathBuf::from("/share").join(name)])
+    /// The `ask`th question, about a file on each of `disks`: whether it is
+    /// counted at once.
+    fn asks(counts: &mut Counts, ask: u64, disks: &[Option<u64>]) -> Option<Begun> {
+        counts.want(ask, Arc::default(), disks.to_vec());
+        counts.begin()
     }
 
     #[test]
-    fn a_further_question_about_the_same_files_is_told_what_the_newest_count_finds() {
+    fn a_disk_has_one_count_at_a_time_and_the_newest_question_the_next() {
         let mut counts = Counts::default();
-        for ask in 1..=4 {
-            assert_eq!(counts.begin(ask, &paths("a")), Begun::Counts);
-        }
-        assert_eq!(counts.begin(5, &paths("a")), Begun::Shares);
-        assert_eq!(counts.begin(6, &paths("a")), Begun::Shares);
-        assert_eq!(counts.begin(7, &paths("b")), Begun::Counts, "other files");
-        assert_eq!([3, 4, 7].map(|ask| counts.landed(ask)), [3, 6, 7]);
-        assert_eq!(counts.begin(8, &paths("a")), Begun::Counts, "two landed");
+        let first = asks(&mut counts, 1, &[Some(7)]).expect("nothing else is out");
+        assert!(!first.stop.load(Ordering::Relaxed), "its question is up");
+        assert!(asks(&mut counts, 2, &[Some(7)]).is_none());
+        assert!(first.stop.load(Ordering::Relaxed), "its question closed");
+        assert!(asks(&mut counts, 3, &[Some(1), Some(7)]).is_none());
+        counts.landed(1);
+        assert_eq!(counts.begin().map(|begun| begun.ask), Some(3));
+        assert!(counts.begin().is_none(), "it is counted once");
     }
 
     #[test]
-    fn counts_are_bounded_over_all_files() {
+    fn another_disk_is_counted_while_one_does_not_answer() {
         let mut counts = Counts::default();
-        for ask in 0..MOST as u64 {
-            let paths = paths(&ask.to_string());
-            assert_eq!(counts.begin(ask, &paths), Begun::Counts);
-        }
-        assert_eq!(counts.begin(100, &paths("new")), Begun::Refused);
-        assert_eq!(counts.begin(101, &paths("3")), Begun::Shares);
-        assert_eq!(counts.landed(3), 101);
-        assert_eq!(
-            counts.begin(102, &paths("new")),
-            Begun::Counts,
-            "one landed"
-        );
+        assert!(asks(&mut counts, 1, &[Some(7)]).is_some());
+        assert!(asks(&mut counts, 2, &[Some(8)]).is_some());
+        assert!(asks(&mut counts, 3, &[None]).is_some());
+        assert!(asks(&mut counts, 4, &[None]).is_none(), "maybe the same");
+    }
+
+    #[test]
+    fn a_question_that_closed_is_not_counted_later() {
+        let mut counts = Counts::default();
+        let first = asks(&mut counts, 1, &[Some(7)]).unwrap();
+        counts.only_for(Some(1));
+        assert!(!first.stop.load(Ordering::Relaxed), "it is still up");
+        assert!(asks(&mut counts, 2, &[Some(7)]).is_none());
+        counts.only_for(None);
+        counts.landed(1);
+        assert!(counts.begin().is_none());
     }
 }

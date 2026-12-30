@@ -20,7 +20,10 @@
 //! is need, or a `^C` typed at a flood would wait for the flood.
 //!
 //! What waits belongs to its connection and goes with it, as keys typed under
-//! a connection the client lost never go out on the next (#1459).
+//! a connection the client lost never go out on the next (#1459). Nor could it
+//! go on there whole: a jar drops what it holds unread of an owner that left, up to
+//! `INBOX_CAP` of what came before, so the program would read the rest behind a
+//! hole. How much was left is said instead ([`Typed::left`], #2602).
 
 use std::collections::VecDeque;
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
@@ -70,6 +73,8 @@ struct State {
     /// The rest, oldest first; the frame sent and not yet answered is its
     /// start.
     held: VecDeque<u8>,
+    /// How long that frame is, 0 with none.
+    going: usize,
     /// The refusal heard since the last of these pongs, if any.
     refused: Option<u16>,
     /// The jar's answer to the frame, once its second pong is in.
@@ -85,6 +90,7 @@ impl State {
     /// gone once it took them. None once no answer can come.
     fn answered(&mut self, len: usize) -> Option<Answer> {
         let answer = self.answer.take()?;
+        self.going = 0;
         if answer == Answer::Taken {
             self.held.drain(..len);
         }
@@ -162,19 +168,23 @@ impl Typed {
     pub fn send_on(&self, tx: &Outbox) {
         let _ended = EndsWith(self);
         for first in (PINGS..).step_by(2) {
-            let st = self.wait_while(|st| st.held.is_empty() && !st.ended);
+            let mut st = self.wait_while(|st| st.held.is_empty() && !st.ended);
             if st.ended {
                 return;
             }
             let bytes: Vec<u8> = st.held.iter().take(CHUNK).copied().collect();
-            drop(st);
             let len = bytes.len();
             let frames = [
                 Msg::Ping { n: first },
                 Msg::Input { bytes },
                 Msg::Ping { n: first + 1 },
             ];
-            if tx.send_all(&frames).is_err() {
+            // Under the lock, so none goes once `ended`, and what is counted
+            // then is all there is.
+            st.going = len;
+            let sent = tx.send_all(&frames);
+            drop(st);
+            if sent.is_err() {
                 return;
             }
             drop(self.wait_while(|st| st.answer.is_none() && !st.ended));
@@ -201,6 +211,18 @@ impl Typed {
             st.ended = true;
             st.held.len()
         })
+    }
+
+    /// After [`Self::finish`], how many bytes typed under a connection that was
+    /// lost its jar hasn't said it took, `unsent` of them in frames its outbox
+    /// never wrote: the frame that was going is among those held, and may be
+    /// among those too.
+    ///
+    /// At least these: what the jar did take and its program hadn't read, the
+    /// jar drops as its owner leaves, and no frame says how much.
+    pub fn left(&self, unsent: usize) -> usize {
+        let st = self.lock();
+        st.held.len() + unsent.saturating_sub(st.going)
     }
 }
 
@@ -273,6 +295,61 @@ mod tests {
             assert_eq!(answer(None), b"after");
         });
         assert_eq!(typed.finish(NEVER), 0);
+    }
+
+    /// Once anything is held, a key small enough to go at once waits behind it.
+    #[test]
+    fn a_key_that_could_go_at_once_waits_behind_what_is_held() {
+        const NEVER: Duration = Duration::from_secs(3600);
+        let (client, _jar) = pair();
+        let (_rx, tx) = client.split_queued(NEVER, NEVER).unwrap();
+        let typed = Typed::default();
+        typed.lock().sent = NEVER_REFUSED - 2;
+        for keys in [&b"abc"[..], b"d"] {
+            typed.push(&tx, keys);
+        }
+        assert_eq!(typed.lock().held, b"abcd");
+    }
+
+    /// A frame both held for its answer and never written is counted once, with
+    /// what was typed ahead of it and never written, and what waits behind it.
+    #[test]
+    fn what_a_lost_connection_left_is_counted_once() {
+        const NEVER: Duration = Duration::from_secs(3600);
+        let (client, _jar) = pair();
+        let (_rx, tx) = client.split_queued(NEVER, NEVER).unwrap();
+        let typed = Typed::default();
+        // More than a socket holds, so its writer waits in the write of it.
+        let ahead = vec![b'a'; NEVER_REFUSED];
+        typed.push(&tx, &ahead);
+        typed.push(&tx, &[b'b'; CHUNK]);
+        typed.push(&tx, b"behind");
+        std::thread::scope(|threads| {
+            let _ended = EndsWith(&typed);
+            threads.spawn(|| typed.send_on(&tx));
+            crate::patience::until(
+                "the held frame to be sent",
+                Duration::from_millis(5),
+                || typed.lock().going > 0,
+            );
+        });
+        assert_eq!(typed.lock().going, CHUNK, "premise");
+        // At this end: macOS leaves a write under way waiting when its peer shuts.
+        tx.cut();
+        assert_eq!(typed.finish(Duration::ZERO), CHUNK + b"behind".len());
+        let closes = {
+            let tx = tx.clone();
+            std::thread::spawn(move || tx.close_and_wait(NEVER))
+        };
+        crate::patience::until(
+            "the writer to end on a connection that is over",
+            Duration::from_millis(5),
+            || closes.is_finished(),
+        );
+        assert_eq!(
+            typed.left(tx.typed_unsent()),
+            ahead.len() + CHUNK + b"behind".len()
+        );
     }
 
     /// Leaving waits for no program that isn't reading, nor for a jar that

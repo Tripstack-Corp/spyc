@@ -71,7 +71,9 @@
 //! session's spyc points its tabs there (`pane::ssh_agent`).
 //!
 //! What the terminal is goes with it too (`terminal::named`): the session's
-//! spyc draws on it by that, not by what the terminal it started in was.
+//! spyc draws on it by that, not by what the terminal it started in was. As the
+//! client attaches again, what it lost of what was typed is left there for that
+//! spyc to say (`have_session_say`).
 //!
 //! It refuses to run inside spyc, as tmux refuses to nest: from a pane, or
 //! from anything a spyc or a pane's program started, the session would show
@@ -221,11 +223,15 @@ pub fn run(
     if let Some(line) = &elsewhere {
         crate::stderr_capture::say(format_args!("spyc: {line}"));
     }
-    name_this_terminal(&chosen.socket, elsewhere, cwd_file);
+    let cwd_file = cwd_file.unwrap_or_default();
+    name_this_terminal(&chosen.socket, elsewhere, &cwd_file);
     crate::terminal::restore_on_signal(&displaced(&chosen.name));
     let spyc = session_spyc(&chosen.socket);
     crate::pause::at("attach.connects");
-    let attached = super::place::attach(&chosen.socket, &token);
+    let last = std::cell::RefCell::default();
+    let attached = super::place::attach(&chosen.socket, &token, &|line| {
+        have_session_say(&chosen.socket, line, &cwd_file, &mut last.borrow_mut())
+    });
     crate::pause::at("attach.ended");
     // The session's spyc may have ended without a quit of its own (killed,
     // crashed): its jar, holding only the exit, ends too. Judged on evidence:
@@ -368,19 +374,34 @@ fn inside_spyc(pane: Option<&std::ffi::OsStr>, jar: Option<&Path>) -> Option<Str
 /// Say what this terminal is, the `line` to show on it and its `cwd_file`, where the spyc of
 /// the session at `socket` looks as it hears it attach (#1864). Just before the
 /// attach, so one that ends sooner leaves what the attached terminal said.
-fn name_this_terminal(socket: &Path, line: Option<String>, cwd_file: Option<PathBuf>) {
-    use crate::terminal::named;
-    named::have_tmux_pass_on();
-    let said = super::session::Said {
-        named: named::Named::of_process(),
-        line,
-        cwd_file: Some(cwd_file.unwrap_or_default()),
-    };
-    if let Err(e) = super::session::name_terminal(socket, &said) {
+fn name_this_terminal(socket: &Path, line: Option<String>, cwd_file: &Path) {
+    crate::terminal::named::have_tmux_pass_on();
+    if let Err(e) = super::session::name_terminal(socket, &said_here(line, cwd_file)) {
         crate::stderr_capture::say(format_args!(
             "spyc: the session isn't told all of what terminal this is: {e:#}"
         ));
     }
+}
+
+fn said_here(line: Option<String>, cwd_file: &Path) -> super::session::Said {
+    super::session::Said {
+        named: crate::terminal::Named::of_process(),
+        line,
+        cwd_file: Some(cwd_file.to_path_buf()),
+    }
+}
+
+/// Leave `line` where the spyc of the session at `socket` looks as it hears this
+/// terminal attach again ([`name_this_terminal`]): what is printed here it paints
+/// over (#2602). Whether it could be left. That spyc shows a client's line
+/// once, so one the same as the `last` is told from it.
+fn have_session_say(socket: &Path, line: &str, cwd_file: &Path, last: &mut String) -> bool {
+    *last = if line == last {
+        format!("{line} (again)")
+    } else {
+        line.to_string()
+    };
+    super::session::name_terminal(socket, &said_here(Some(last.clone()), cwd_file)).is_ok()
 }
 
 /// Point the agent link of the session at `address` at this terminal's SSH

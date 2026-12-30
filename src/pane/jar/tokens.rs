@@ -45,11 +45,13 @@ fn path_in(dir: &Path, socket: &Path) -> Option<PathBuf> {
 /// Where the owner of the token for the jar at `socket` in the tokens
 /// directory `dir` is kept: `jar-token-owners/` beside it, by the same name.
 fn owner_path_in(dir: &Path, socket: &Path) -> Option<PathBuf> {
-    Some(
-        dir.parent()?
-            .join("jar-token-owners")
-            .join(socket.file_stem()?),
-    )
+    dir.parent()?;
+    Some(owners_beside(dir).join(socket.file_stem()?))
+}
+
+/// The folder of who keeps each token, beside the tokens directory `dir`.
+pub(super) fn owners_beside(dir: &Path) -> PathBuf {
+    dir.with_file_name("jar-token-owners")
 }
 
 /// Who keeps the token for the jar at `socket` in `dir`, named, when it is
@@ -89,27 +91,8 @@ pub(super) fn save(place: &Place, socket: &Path, token: &[u8]) -> anyhow::Result
 
 /// [`save`], a repair said in `notes`.
 fn save_noting(place: &Place, socket: &Path, token: &[u8], notes: &NoteBook) -> anyhow::Result<()> {
-    use rustix::fs::{Mode, OFlags};
-    use rustix::io::Errno;
     let path = path(place, socket).context("a socket without a name")?;
-    let (Some(above), Some(name)) = (place.tokens.parent(), place.tokens.file_name()) else {
-        anyhow::bail!("{} names no folder", place.tokens.display());
-    };
-    // Under the state root, the folder above and the token are reached from
-    // the handle spyc's start checked, so a link swapped in for the root
-    // since leads nowhere.
-    let at = crate::state::private::dir_fd(above, true)
-        .with_context(|| format!("open {}", above.display()))?;
-    match rustix::fs::openat(
-        &at,
-        name,
-        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-        Mode::empty(),
-    ) {
-        Ok(fd) => repair(&fd, &place.tokens, notes)?,
-        Err(Errno::NOENT | Errno::LOOP | Errno::NOTDIR) => {}
-        Err(e) => return Err(e).with_context(|| format!("open {}", place.tokens.display())),
-    }
+    close_tokens(&place.tokens, notes)?;
     crate::state::private::make_dir(&place.tokens)
         .with_context(|| format!("create {}", place.tokens.display()))?;
     not_anothers(place, socket)?;
@@ -125,6 +108,41 @@ fn save_noting(place: &Place, socket: &Path, token: &[u8], notes: &NoteBook) -> 
     crate::state::private::write(&path, token)
         .with_context(|| format!("write {}", path.display()))?;
     crate::handover_fault::wrote(crate::handover_fault::Wrote::Token);
+    Ok(())
+}
+
+/// Close the tokens directory `dir`, when it is there and this user's, if it
+/// was open to others ([`repair`]).
+fn close_tokens(dir: &Path, notes: &NoteBook) -> anyhow::Result<()> {
+    use rustix::fs::{Mode, OFlags};
+    use rustix::io::Errno;
+    let (Some(above), Some(name)) = (dir.parent(), dir.file_name()) else {
+        anyhow::bail!("{} names no folder", dir.display());
+    };
+    // Under the state root, the folder above and the token are reached from
+    // the handle spyc's start checked, so a link swapped in for the root
+    // since leads nowhere.
+    let at = crate::state::private::dir_fd(above, true)
+        .with_context(|| format!("open {}", above.display()))?;
+    match rustix::fs::openat(
+        &at,
+        name,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    ) {
+        Ok(fd) => repair(&fd, dir, notes),
+        Err(Errno::NOENT | Errno::LOOP | Errno::NOTDIR) => Ok(()),
+        Err(e) => Err(e).with_context(|| format!("open {}", dir.display())),
+    }
+}
+
+/// Refused where [`save`] couldn't keep a token in `dir`, or who keeps it,
+/// with the folder that takes nothing. Nothing is left there.
+pub(super) fn takes_one(dir: &Path) -> Result<(), (PathBuf, anyhow::Error)> {
+    close_tokens(dir, &NOTES).map_err(|e| (dir.to_path_buf(), e))?;
+    for dir in [dir.to_path_buf(), owners_beside(dir)] {
+        crate::state::private::takes_a_file(&dir).map_err(|e| (dir, e.into()))?;
+    }
     Ok(())
 }
 

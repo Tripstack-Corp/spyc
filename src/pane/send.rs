@@ -20,11 +20,18 @@
 //! program has said how it wants its input ([`super::early`]). There a `^c`
 //! drops what was held before it, as in a terminal's line, and goes on; not in
 //! a pane that says it holds lines, which only their two chords settle.
+//!
+//! What waits has a most, here and in the input's own queue. A paste or a
+//! report past it is refused whole. A key past it is where typing stops
+//! ([`Pane::stop_typing`]): with the keys after it dropped only till there is
+//! room, a program would read a text with a hole in it, and a shell run that.
+//! Nothing says when the text is over, so `^c` starts the typing again, which
+//! also clears the line that was cut.
 
 use super::early::{Early, Landed, Needs, try_again_in};
 use super::held_paste::{Job, Knew};
+use super::held_queue::{HeldQueue, Text};
 use super::{Pane, input, preview_bytes};
-use std::collections::VecDeque;
 use std::time::Instant;
 
 /// The most a tab that is starting holds: far more than anyone types ahead, and
@@ -38,10 +45,10 @@ pub(super) enum Held {
     Bytes(Vec<u8>),
     /// A paste's text, marked by the program's mode as it goes, and who it was
     /// pasted at, if known.
-    Paste(String, Option<Job>),
+    Paste(Text, Option<Job>),
     /// The same of a text that would run by itself: it goes once the marks are
     /// on.
-    Lines(String, Option<Job>),
+    Lines(Text, Option<Job>),
     /// A confirmed file-pipe's payload.
     Pipe(Vec<u8>),
 }
@@ -51,18 +58,20 @@ pub(super) enum Held {
 /// ([`Pane::take_held_input`], [`Pane::carry_held_input`]).
 #[derive(Default)]
 pub struct HeldInput {
-    pub(super) held: VecDeque<Held>,
+    pub(super) held: HeldQueue,
     pub(super) knew: Knew,
     /// The wait of what was typed as the tab started, if some of it is left.
     early: Option<(Instant, Early)>,
     /// Some was refused past [`HELD_MOST`]: nothing typed after that is held
     /// either, or it would go without what came before it.
     refused: bool,
+    /// Typing stopped at a key past the most that waits, behind so many bytes.
+    pub(super) stopped: Option<usize>,
 }
 
 impl Held {
     /// How much was typed, a key as one byte.
-    const fn len(&self) -> usize {
+    pub(super) fn len(&self) -> usize {
         match self {
             Self::Key(_) => 1,
             Self::Bytes(bytes) | Self::Pipe(bytes) => bytes.len(),
@@ -73,8 +82,8 @@ impl Held {
 
 impl HeldInput {
     /// How much was typed, a key as one byte.
-    pub(crate) fn bytes(&self) -> usize {
-        self.held.iter().map(Held::len).sum()
+    pub(crate) const fn bytes(&self) -> usize {
+        self.held.bytes()
     }
 }
 
@@ -84,6 +93,15 @@ impl Pane {
     /// yet to say how it wants its keys. That program had no key's press yet, so
     /// a release is dropped.
     pub fn send_key(&mut self, key: crossterm::event::KeyEvent) -> anyhow::Result<()> {
+        if self.held_input.stopped.is_some() {
+            if key.kind == crossterm::event::KeyEventKind::Release {
+                return Ok(());
+            }
+            if interrupts(key) {
+                self.held_input.stopped = None;
+            }
+        }
+        self.goes_on()?;
         let held = Held::Key(key);
         if self.holds_for_its_start() {
             if key.kind == crossterm::event::KeyEventKind::Release {
@@ -102,17 +120,67 @@ impl Pane {
         if self.holding(&held) {
             return self.hold(held);
         }
-        self.send_key_now(key)
+        self.send_key_now(key).map_err(|e| {
+            if queue_full(&e) {
+                self.stop_typing(self.host.input_queued())
+            } else {
+                e
+            }
+        })
+    }
+
+    /// Typing stops here, `behind` so many bytes that wait: the error that says
+    /// so.
+    pub(super) fn stop_typing(&mut self, behind: usize) -> anyhow::Error {
+        self.held_input.stopped = Some(behind);
+        self.typing_stopped(behind)
+    }
+
+    fn typing_stopped(&self, behind: usize) -> anyhow::Error {
+        let behind = if behind < 1 << 20 {
+            super::jar::bytes_of(behind)
+        } else {
+            format!("{:.1} MiB", behind as f64 / f64::from(1 << 20))
+        };
+        let why = if self.host.input_queued() > 0 {
+            super::pty_host::NOT_SENT
+        } else {
+            "input was not sent"
+        };
+        // Behind lines that are held, a `^c` waits as well.
+        let again = if self.lines_held().is_some() {
+            "^a Del drops that and"
+        } else {
+            "^c"
+        };
+        anyhow::anyhow!(
+            "{why}: typing stopped behind {behind} not read yet; {again} starts it again"
+        )
+    }
+
+    /// Fail once typing has stopped, for all that comes after.
+    fn goes_on(&self) -> anyhow::Result<()> {
+        self.held_input
+            .stopped
+            .map_or(Ok(()), |behind| Err(self.typing_stopped(behind)))
     }
 
     /// Write arbitrary bytes to the child (e.g. paste, or send-selection);
     /// held, in order, while a taken-back tab awaits its jar's answer.
     pub fn send_bytes(&mut self, bytes: &[u8]) -> anyhow::Result<()> {
+        self.goes_on()?;
         let held = Held::Bytes(bytes.to_vec());
         if self.holding(&held) {
             return self.hold(held);
         }
-        self.send_bytes_now(bytes)
+        self.send_bytes_now(bytes).map_err(|e| {
+            // One byte is a key: a chord's own, or an `Esc`.
+            if bytes.len() == 1 && queue_full(&e) {
+                self.stop_typing(self.host.input_queued())
+            } else {
+                e
+            }
+        })
     }
 
     /// Paste `text`, in bracketed-paste markers when the child has the mode on;
@@ -120,13 +188,15 @@ impl Pane {
     /// yet to read the replay that says the mode, or while its lines would run
     /// by themselves.
     pub fn send_paste(&mut self, text: &str) -> anyhow::Result<()> {
+        self.goes_on()?;
         self.look_who_asked();
+        self.look_for_a_silent_shell();
         let replayed = self.host.replay_ended();
         let at = self.pasted_at();
         if replayed && self.would_run(text) {
-            return self.hold(Held::Lines(text.to_owned(), at));
+            return self.hold(Held::Lines(text.into(), at));
         }
-        let held = Held::Paste(text.to_owned(), at);
+        let held = Held::Paste(text.into(), at);
         if self.holding(&held) || !replayed {
             return self.hold(held);
         }
@@ -146,6 +216,7 @@ impl Pane {
     /// Deliver the payload of a confirmed file-pipe prompt through the same
     /// worker; held, in order, like the rest.
     pub(crate) fn send_confirmed_pipe(&mut self, bytes: Vec<u8>) -> anyhow::Result<()> {
+        self.goes_on()?;
         let held = Held::Pipe(bytes);
         if self.holding(&held) {
             return self.hold(held);
@@ -158,6 +229,9 @@ impl Pane {
     fn hold(&mut self, input: Held) -> anyhow::Result<()> {
         let much = self.held_input.refused || self.held_input.bytes() + input.len() > HELD_MOST;
         if much && self.holds_for_its_start() {
+            if matches!(input, Held::Key(_)) && !self.held_input.refused {
+                return Err(self.stop_typing(self.held_input.bytes()));
+            }
             self.held_input.refused = true;
             anyhow::bail!(
                 "this tab holds at most {} MiB until its program takes it: this wasn't kept, nor \
@@ -240,8 +314,9 @@ impl Pane {
     pub fn carry_held_input(&mut self, earlier: HeldInput) {
         self.know(earlier.knew);
         let later = std::mem::replace(&mut self.held_input.held, earlier.held);
-        self.held_input.held.extend(later);
+        self.held_input.held.append(later);
         self.held_input.refused |= earlier.refused;
+        self.held_input.stopped = earlier.stopped.or(self.held_input.stopped);
         self.early = earlier.early.or(self.early);
     }
 
@@ -277,6 +352,27 @@ impl Pane {
         }
     }
 
+    /// When what is held for the program's terminal goes at the latest.
+    #[cfg(test)]
+    pub(crate) fn long_wait_ends(&self) -> Option<Instant> {
+        let (landed, early) = self.early?;
+        let needs = Needs::default().and_raw(true);
+        early.at_most(needs).map(|most| landed + most)
+    }
+
+    /// This tab landed `by` earlier than it did.
+    #[cfg(test)]
+    pub(crate) fn landed_earlier(&mut self, by: std::time::Duration) {
+        if let Some((landed, _)) = &mut self.early {
+            *landed = landed.checked_sub(by).expect("a time before");
+        }
+    }
+
+    /// Whether what is held was typed before the program ran.
+    pub(super) const fn holds_early(&self) -> bool {
+        self.early.is_some()
+    }
+
     /// Whether what is held waits for the tab's `/resume`.
     pub(super) fn resuming(&self) -> bool {
         self.early.is_some_and(|(_, early)| early.resuming)
@@ -308,7 +404,7 @@ impl Pane {
     }
 
     /// How much this pane holds.
-    pub(crate) fn held_bytes(&self) -> usize {
+    pub(crate) const fn held_bytes(&self) -> usize {
         self.held_input.bytes()
     }
 
@@ -330,7 +426,8 @@ impl Pane {
         }
         if self.early_waits(next) {
             let (landed, early) = self.early?;
-            return early.at_most(Needs::of(next)).map(|most| landed + most);
+            let looked = early.looks_again(self.needs(next), landed.elapsed());
+            return looked.map(|after| landed + after);
         }
         let stuck = self.stuck.map_or_default(|since| since.elapsed());
         Some(Instant::now() + try_again_in(stuck))
@@ -423,8 +520,12 @@ impl Pane {
     /// has ended.
     fn early_waits(&self, held: &Held) -> bool {
         self.early.is_some_and(|(landed, early)| {
-            self.is_closed() || early.waits(self.modes.get(), Needs::of(held), landed.elapsed())
+            self.is_closed() || early.waits(self.modes.get(), self.needs(held), landed.elapsed())
         })
+    }
+
+    fn needs(&self, held: &Held) -> Needs {
+        Needs::of(held).and_raw(self.line.cuts_early())
     }
 
     /// Whether a paste is held that the replay, not yet read, says how to send.
@@ -445,6 +546,7 @@ impl Pane {
             return;
         }
         self.look_who_asked();
+        self.look_again_for_what_is_held();
         self.look_at_the_line(None);
         self.keep_what_would_run();
         if self.left_for_good() && self.early.is_some() {
@@ -461,6 +563,8 @@ impl Pane {
             let Some(next) = self.held_input.held.pop_front() else {
                 return;
             };
+            let earlier = self.pastes.own_lines();
+            self.say_if_cuts_early(&next);
             match self.send_held(&next) {
                 Err(e) if queue_full(&e) => {
                     self.stuck.get_or_insert_with(Instant::now);
@@ -470,9 +574,10 @@ impl Pane {
                 Err(e) => self.say_not_sent(&e),
                 Ok(()) => {
                     self.stuck = None;
-                    if self.early.is_some() && ends_a_line(&next) {
-                        self.pastes.sent_a_line_ahead();
+                    if self.early.is_some() {
+                        self.pastes.sent_lines_ahead(prompts_for(&next), earlier);
                     }
+                    self.look_at_the_next_line();
                 }
             }
         }
@@ -515,12 +620,24 @@ fn interrupts(key: crossterm::event::KeyEvent) -> bool {
     key.code == KeyCode::Char('c') && key.modifiers == KeyModifiers::CONTROL
 }
 
-/// Whether `held` has a shell run what stands on its line.
-fn ends_a_line(held: &Held) -> bool {
+/// How often `held` has a shell come to a new prompt: for each line it ends and
+/// for a `^c`.
+fn prompts_for(held: &Held) -> u32 {
+    use crossterm::event::{KeyCode, KeyEventKind, KeyModifiers};
     match held {
-        Held::Key(key) => key.code == crossterm::event::KeyCode::Enter,
-        Held::Bytes(bytes) | Held::Pipe(bytes) => bytes.iter().any(|b| matches!(b, b'\r' | b'\n')),
-        Held::Paste(..) | Held::Lines(..) => false,
+        Held::Key(key) => {
+            let ends = match key.code {
+                KeyCode::Enter => true,
+                KeyCode::Char('c' | 'j' | 'm') => key.modifiers == KeyModifiers::CONTROL,
+                _ => false,
+            };
+            u32::from(ends && key.kind != KeyEventKind::Release)
+        }
+        Held::Bytes(bytes) | Held::Pipe(bytes) => {
+            let ends = bytes.iter().filter(|b| matches!(b, b'\r' | b'\n'));
+            u32::try_from(ends.count()).unwrap_or(u32::MAX)
+        }
+        Held::Paste(..) | Held::Lines(..) => 0,
     }
 }
 

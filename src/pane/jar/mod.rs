@@ -8,6 +8,7 @@
 //! - [`attach`]: `spyc attach`, a terminal attached to a session's own jar.
 //! - `exit_watch`: the end of a jar that can't be reached, heard from the
 //!   kernel (#1800).
+//! - `front`: which group is in front of the program's terminal now.
 //! - `link`: the connection, its reader thread and the `portable-pty` traits.
 //! - [`listing`]: `spyc --jars`.
 //! - `offsets`: the jar offset of what the pane has parsed.
@@ -53,6 +54,7 @@ mod ending;
 mod exit_watch;
 mod facts;
 pub mod far_name;
+mod front;
 pub mod image;
 mod kitty_owner;
 mod link;
@@ -85,6 +87,8 @@ mod welcome;
 mod whose;
 
 #[cfg(test)]
+mod ack_tests;
+#[cfg(test)]
 mod build_info_tests;
 #[cfg(test)]
 mod client_rule_tests;
@@ -98,6 +102,8 @@ mod exit_tests;
 pub mod fake;
 #[cfg(test)]
 mod fake_tests;
+#[cfg(test)]
+mod far_log_tests;
 #[cfg(test)]
 mod guard_tests;
 #[cfg(test)]
@@ -114,6 +120,8 @@ mod own_link_tests;
 mod owner_tests;
 #[cfg(test)]
 mod place_end_tests;
+#[cfg(test)]
+mod quiet_tests;
 #[cfg(test)]
 mod record_tests;
 #[cfg(test)]
@@ -134,6 +142,8 @@ mod start_tests;
 mod start_token_tests;
 #[cfg(test)]
 mod store_tests;
+#[cfg(test)]
+mod taken_back_tests;
 #[cfg(test)]
 pub mod test_dir;
 #[cfg(test)]
@@ -167,13 +177,13 @@ pub use exit_watch::ExitWatch;
 pub use facts::JarFacts;
 pub use kitty_owner::{KittyOwnerAnswer, KittyWake, SuspendedAnswer};
 pub use link::bytes_of;
-pub use link::{EXIT_UNKNOWN, Lost};
-pub use not_started::{NoUsableJar, takes_a_socket};
+pub use link::{EXIT_UNKNOWN, Lost, note_of_record, note_was_shown};
+pub use not_started::{NoUsableJar, takes_a_socket, takes_a_start, takes_a_token};
 pub use place::Place;
 use session::LINK_WAIT;
 use snapshots::choose;
 pub use snapshots::{SnapshotSink, Snapshotter};
-pub use spec::{Spec, caught_starting, jar_of, spec_for};
+pub use spec::{AfterQuit, Spec, caught_starting, jar_of, spec_for};
 pub use stand_ins::{detached, ended, ended_at, ended_unknown, no_token_screen, starting_watched};
 pub use take::{
     ASK_AGAIN_EVERY, ASK_AGAIN_FOR, HANDED_INSTANCE, NoJarToTake, NoToken, OtherSpyc, Owned,
@@ -344,6 +354,8 @@ pub struct Adoption {
     /// The (rows, cols) the program has: the tab's, or its own
     /// ([`Watch::may_keep`]).
     pub size: (u16, u16),
+    /// Its program had ended before this spyc had it.
+    pub ended_away: bool,
 }
 
 /// `text`'s lines as a terminal shows them.
@@ -734,6 +746,7 @@ pub fn spawn(
         offsets: offsets::Offsets::new(base),
         gate: ReplayGate::open(),
         far: None,
+        ended_away: false,
     };
     let left = (process, process_of(child_pid));
     let connects = || connect(client, from, &socket, (rows, cols), place.repaint_hold);
@@ -756,7 +769,7 @@ fn take_back_or_look(
             take::Back::Taken(jarred) => return Ok(ControlFlow::Break(jarred)),
             // The jar said its program ended, so what the save names is looked
             // for: only a jar that went with no word may have run another.
-            take::Back::EndedByQuit => earlier = spec.after_quit.unwrap_or(earlier),
+            take::Back::EndedByQuit => earlier = spec.after_quit.map_or(earlier, |a| a.saved),
             take::Back::Gone => {}
         }
     }
@@ -822,6 +835,8 @@ struct Resume {
     /// The host of a jar on another one (#2182), `pid` then a number of that
     /// host's, which means nothing here.
     far: Option<String>,
+    /// Its program ended before this spyc had the jar.
+    ended_away: bool,
 }
 
 /// Reach the jar just started as `jar` at `socket` and take its welcome.
@@ -919,25 +934,20 @@ fn connect(
         .split_queued(PING_EVERY, WRITE_STALL)
         .map_err(|unsplit| unsplit.error)?;
     out.send(&Msg::Replay { from: from.replay })?;
-    // The jar names its owner's MCP socket to the pane's proxy and hooks, which
-    // follow it to this spyc after a crash, a handover or an upgrade. The jar
-    // forgets it when this connection goes.
-    if let Some(mcp) = crate::mcp::socket_path().filter(|_| here) {
-        out.send(&Msg::SetInfo {
-            key: OWNER_MCP.into(),
-            value: mcp.display().to_string(),
+    // SPYC-TRAP(new-owner-caught-up): with nothing to replay, nothing else
+    // tells the jar that this owner isn't as far behind as the last one.
+    if from.replay > 0 {
+        out.send(&Msg::Ack {
+            offset: from.replay,
         })?;
     }
-    // #2182: which spyc owns the jar, in its own word; the jar forgets it too.
-    out.send(&Msg::SetInfo {
-        key: take::OWNER_SPYC.into(),
-        value: take::own_spyc().into(),
-    })?;
+    whose::name_owner(&out, here)?;
     let link = Arc::new(Link {
         out,
         pid: if here { from.pid } else { 0 },
         leads: from.pid,
         far: from.far,
+        ended_away: from.ended_away,
         jar,
         fg: std::sync::atomic::AtomicU32::new(0),
         exit: Mutex::new(None),
@@ -970,6 +980,9 @@ fn connect(
         severed: std::sync::atomic::AtomicBool::new(false),
         lost: std::sync::atomic::AtomicBool::new(false),
         answered: std::sync::atomic::AtomicBool::new(false),
+        copies: snapshots::Copies::default(),
+        acks: link::Acks::default(),
+        front: front::Front::default(),
         input: link::Answers::default(),
         undelivered: link::Undelivered::default(),
     });

@@ -130,8 +130,17 @@ decides what a build does by its version (`src/version_guard.rs`).
   build, or one that doesn't speak spyc's wire version fails the tab with
   `jar::NoUsableJar`: it ends `[not started]`, saying to check spyc's
   installation. A runtime directory that can't be made, or isn't this user's
-  alone, fails it with what to set instead (`Place::prepare`). `^a R` starts
-  it once that is mended: a store that found no usable `spyc-jar` looks again
+  alone, fails it with what to set instead (`Place::prepare`). A restart makes
+  that directory where it is missing, and puts a file in the tokens' folder and
+  takes it away, before it ends the program it replaces (`jar::takes_a_start`; for a
+  tab on another host `remote::mark::takes_a_far_start`): on the loop, so a refused
+  tab stays as it was, and again on the start's worker. `access` would say yes for a
+  full disk or a link in the folder's place, and no for a folder that a start sets
+  right. A runtime directory that is there and won't do is refused on the worker
+  alone (`jar::takes_a_socket`), and the tab says so. For a tab on another host the
+  loop looks at that too: the start takes the tab's connection, which ends the
+  program there before the worker could look.
+  `^a R` starts the tab once that is mended: a store that found no usable `spyc-jar` looks again
   for the next start (`store::start`). No unit test starts a jar in the user's
   own runtime directory (`pane_starts::this_users`).
 - **What a spyc before 3.1 left outside a jar is still looked for.** A session
@@ -367,7 +376,11 @@ decides what a build does by its version (`src/version_guard.rs`).
   has the socket of the jar asked first, as a restored tab's does. A restore
   whose jar has gone by the time its start looks goes by the program its save
   names only where that jar was the process the save names
-  (`held::held_by_its_saves_jar`, #2553): a jar runs one program in its life. A
+  (`held::held_by_its_saves_jar`, #2553): a jar runs one program in its life. That
+  takes two looks, at the jar's lock and at the process, so a jar that goes
+  between them is looked for once more (`held::looked`), never taken for
+  another's. Guarded by
+  `a_tab_restored_as_its_jar_goes_between_two_looks_starts_again`. A
   jar at the same socket that is another process may have run a later program,
   so then nothing starts and the tab can't be restarted. A restore's
   start that waits for its jar, its program ended, is never replaced (#2680): a
@@ -427,7 +440,10 @@ decides what a build does by its version (`src/version_guard.rs`).
   its own: the tab's connection is handed to the start (`jar::OwnLink`), the
   replaced pane signals nothing through it, and `end_held` kills over it
   only past every check that can refuse, then sees the exit and the jar go
-  before anything starts. A restart that refuses drops the connection as a
+  before anything starts. A shell that is itself in front is hung up on there
+  first, and killed if it hasn't ended a quarter of a second later (#2650);
+  once it has ended no kill goes, since its jar would give that to what the
+  shell left on its terminal. A restart that refuses drops the connection as a
   crash would, and the jar holds the program. Guarded by
   `a_restart_that_refuses_sends_its_program_nothing`.
   A jar stopped with its socket in place passed every check, took the kill
@@ -663,7 +679,7 @@ that.
 The pid a jar reports is its program's when the jar says so, and only the jar
 knows when that stops being true: after the exit is recorded the kernel may
 give it to anyone. So `PtyHost` sends every signal for a jarred program, the
-shutdown's `TERM` and `KILL`, a drop's `KILL` (none in a panic: below),
+shutdown's `TERM` or `HUP` and its `KILL`, a drop's `KILL` (none in a panic: below),
 `^z`'s `STOP` and `CONT`, and
 a task's and a `!` capture's (`:pause`, `:resume`, `^C`, `^\`, and the
 `CONT` that `:fg` and `:task-to-pane` give a paused task), as a frame to its
@@ -673,6 +689,9 @@ jar, and never to the pid (finding 10, the 3.0 review's E3). Nothing in
 foreground group, as a terminal's `^C` would, and a kill to that group and its
 program's: a capture's `zsh -i -c` runs its command as a job of its own, which
 a byte would not interrupt in raw mode and its shell's hangup need not end.
+A stop goes to the program's group and, once that has stopped, to the
+foreground one. A continue goes to the two in the other order (#2789): a shell
+that still runs when its job stops acts on it, and goes on to `b` in `a && b`.
 The jar reads the group from the PTY it holds, so it is always one of the
 program's session. A host whose jar has gone signals nothing. The pid stays
 for reading what the process is doing. A signal sent to

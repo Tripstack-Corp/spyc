@@ -25,6 +25,7 @@ use crate::git::worktree::Worktree;
 use crate::ui::pager::{self, PagerView, PickerKind};
 
 use super::landing::{Landing, spawn_worker};
+use super::route::InputSink;
 use super::scheduler::Deadline;
 use super::state::folder::TypedAhead;
 use super::state::{ProjectId, Side};
@@ -738,8 +739,9 @@ impl App {
                 side: coming.side,
                 dir: coming.dir,
                 events: coming.typed,
-                to_pager: true,
+                to: InputSink::PagerKey,
                 after_a_chord: false,
+                after_a_removal: false,
             });
         }
         true

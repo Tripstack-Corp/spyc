@@ -188,18 +188,21 @@ same names, except `set_mark` and `jump_mark`. It can't give a value, so
 | `pane_next_tab` | go to the next pane tab |
 | `pane_prev_tab` | go to the previous pane tab |
 | `pane_last_tab` | go to the pane tab you were in last |
+| `pane_tab_move_left` | move the pane tab one place left |
+| `pane_tab_move_right` | move the pane tab one place right |
 | `pane_rename_tab` | rename the pane tab |
 | `pane_restart_tab` | restart the pane tab's program |
 | `pane_fork_tab` | fork the pane tab's conversation |
 | `pane_toggle_suspend` | suspend the pane tab, or resume it |
 | `pane_to_task` | move the pane tab to the background tasks |
 | `pane_info` | show what the active tab runs (`:pane-info`) |
-| `pane_start_held` | start the project's tabs that a restore left unstarted (`:start-held`) |
+| `pane_start_held` | start the project's tabs that a restore left unstarted or ended (`:start-held`) |
 | `pane_pipe_content` | send the file's contents to the pane (your own files only) |
 | `pane_pipe_inventory` | send the contents of the inventory's files to the pane (your own files only) |
 | `pane_send_held` | send the lines that spyc holds for a shell (your own files only) |
 | `pane_drop_held` | drop the lines that spyc holds for a shell |
 | `vsplit_toggle` | open or close the vertical split |
+| `vsplit_reopen` | open what you closed last on the right again, a preview or a second file list |
 | `vsplit_toggle_height` | make the vertical split full height, or only above the pane |
 | `vsplit_focus_left` | go to the left column (`a`) |
 | `vsplit_focus_right` | go to the right column (`b`) |

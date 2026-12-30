@@ -16,11 +16,11 @@ use serde_json::{Value, json};
 
 use super::super::deadline::READ_TOOL_TIMEOUT;
 use super::super::protocol::call_with_timeout;
-use super::super::readers::{grep_matches_to_json, read_file_content};
+use super::super::readers::{found_to_json, grep_matches_to_json, read_file_content};
 use super::Reading;
 use super::git::{NoPatch, Repository, Unanswered};
 use crate::config::remote_map::PathMap;
-use crate::fs::GitFolders;
+use crate::fs::{GitFolders, Tally};
 use crate::git::discovery::is_git_folder;
 
 /// The longest query or pattern, in bytes.
@@ -251,12 +251,15 @@ pub(super) fn look(name: &str, read: &Read<'_>, reading: Arc<Reading>) -> Result
         "search_paths" => {
             let (root, query) = (read.root()?.here, read.query("query")?);
             let limit = read.limit(100, 1000);
+            let passed = Tally::default();
+            let passed_by = passed.clone();
+            let kept_back = GitFolders::KeptBack;
             let found = timed(name, reading, move || {
-                crate::fs::finder::find_paths_in(&root, &query, limit, GitFolders::KeptBack)
+                crate::fs::finder::find_paths_in(&root, &query, limit, kept_back, &passed_by)
             })?;
             let under = found.iter().filter(|p| p.is_relative());
-            let paths: Vec<_> = under.map(|p| p.to_string_lossy()).collect();
-            Ok(json!(paths).to_string())
+            let paths = under.map(|p| json!(p.to_string_lossy()));
+            Ok(found_to_json(paths, passed.so_far()).to_string())
         }
         "search_content" => {
             let (root, pattern) = (read.root()?.here, read.query("pattern")?);
@@ -265,6 +268,8 @@ pub(super) fn look(name: &str, read: &Read<'_>, reading: Arc<Reading>) -> Result
             }
             let limit = read.limit(200, 5000);
             let lines = crate::fs::grep::Lines::AsFiled;
+            let passed = Tally::default();
+            let passed_by = passed.clone();
             let mut found = timed(name, reading, move || {
                 crate::fs::grep::search_to_vec_in(
                     &root,
@@ -272,11 +277,12 @@ pub(super) fn look(name: &str, read: &Read<'_>, reading: Arc<Reading>) -> Result
                     lines,
                     limit,
                     GitFolders::KeptBack,
+                    &passed_by,
                 )
             })?
             .map_err(|why| pathless(name, &why))?;
             found.retain(|hit| hit.path.is_relative());
-            Ok(grep_matches_to_json(&found).to_string())
+            Ok(grep_matches_to_json(&found, passed.so_far()).to_string())
         }
         "git_status" => {
             let repo = read.repository()?;

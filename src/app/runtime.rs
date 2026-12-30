@@ -165,6 +165,8 @@ pub(super) struct HandoverState {
     pub(super) start_wait: super::detach::StartWait,
     /// What the user did since, and the `^d` or `:upgrade` its end began.
     pub(super) at_work: super::detach::AtWork,
+    /// The `^d` that waits for a program to read its input.
+    pub(super) read_wait: super::detach::ReadWait,
     /// `:upgrade`'s look at the installed spyc.
     pub(super) upgrade_ask: super::detach::UpgradeAsk,
     /// The `spyc/upgrade`s accepted, their answers still to be written.
@@ -175,6 +177,9 @@ pub(super) struct HandoverState {
     /// A test's `^c`, beside the process's.
     #[cfg(test)]
     pub(super) interrupts: std::sync::Arc<std::sync::atomic::AtomicU32>,
+    /// A test's bound on the wait for programs on other hosts at a quit.
+    #[cfg(test)]
+    pub(super) far_wait: Option<std::time::Duration>,
     /// The closed tabs' and captures' programs still ending, which a handover
     /// and a quit wait for (`App::see_closes_out`).
     pub(super) closes: crate::pane::Closes,
@@ -218,6 +223,9 @@ pub(super) struct ListingRefresh {
     /// The folder reads that haven't landed, over every project
     /// (`App::let_out`), oldest first.
     pub(super) out: Vec<super::navigate::ReadOut>,
+    /// How many `FileOp::PageFile`s are out, for a test that waits for them.
+    #[cfg(test)]
+    pub(super) paging: usize,
 }
 
 /// The two channels to the background git worker; neither end in the test
@@ -332,6 +340,8 @@ pub(super) struct Runtime {
     pub(super) autosave: super::session::Autosave,
     /// The autosave in flight, on its worker (`session::autosave_worker`).
     pub(super) autosaves: Landing<super::session::Autosaved>,
+    /// The list of visited folders, on its way to the disk.
+    pub(super) visits: super::navigate::VisitWrites,
     /// A deferred terminal scrollback snapshot: when to take it, and which tab
     /// asked for it. `Some` only between `open_pane_scroll_pager` arming the
     /// settle and `settle_pane_scroll` taking the shot, so idle stays 0 dps.
@@ -465,6 +475,9 @@ pub(super) struct Runtime {
     /// the in-flight half waits here — beside `archive_shared`, the other piece of
     /// in-flight mount state.
     pub(super) archive_mount_then: Option<(std::path::PathBuf, Box<Effect>)>,
+    /// The archives that are to ask before they open, oldest first, while another
+    /// question or a prompt is up (`App::offer_waiting_mount`).
+    pub(super) archive_asks: Vec<super::archive::WaitsToAsk>,
     /// Archive reads in flight, by the path each reads, with the requests that
     /// joined each (`App::join_read`): one read of an archive at a time.
     pub(super) archive_reads:
@@ -489,12 +502,8 @@ pub(super) struct Runtime {
     /// Where off-thread file operations land, each tagged with the project
     /// that started it (`App::spawn_file_op`).
     pub(super) file_results: Landing<(super::state::ProjectId, file_ops::FileOutcome)>,
-    /// Where the off-thread middle-click clipboard read lands
-    /// (`Effect::PasteFromClipboard`). The worker lands the read's result here
-    /// and wakes with `Message::Wake(Wake::ClipboardPaste)`; `apply_clipboard_pastes`
-    /// drains it each pre-recv scan. A middle click is cheap to repeat, so
-    /// reads can overlap, and each lands its own result.
-    pub(super) clipboard_paste_results: Landing<std::io::Result<String>>,
+    /// What is pasted by way of a worker.
+    pub(super) pastes: Pastes,
     /// Where `J`'s off-thread default lands (`spawn_jump_default`).
     /// Drained by `apply_jump_defaults`, which keeps only the answer to
     /// `latest.jump_default`.
@@ -617,6 +626,20 @@ impl TabAgent {
     }
 }
 
+/// Where what is read or sent for a paste lands.
+#[derive(Default)]
+pub(super) struct Pastes {
+    /// The middle click's clipboard read (`Effect::PasteFromClipboard`), landed
+    /// with `Wake::ClipboardPaste`; `apply_clipboard_pastes` drains it. A middle
+    /// click is cheap to repeat, so reads can overlap, and each lands its own
+    /// result.
+    pub(super) clipboard: Landing<std::io::Result<String>>,
+    /// What came of each image pasted at an agent on another host
+    /// (`app::far_images`), landed with `Wake::Remote`; `apply_far_images`
+    /// drains it.
+    pub(super) far_images: Landing<super::far_images::ImageLanded>,
+}
+
 /// What two pickers have learnt off the loop.
 #[derive(Default)]
 pub(super) struct Pickers {
@@ -659,6 +682,7 @@ impl Runtime {
             next_sink_id: 0,
             autosave: super::session::Autosave::default(),
             autosaves: Landing::default(),
+            visits: super::navigate::VisitWrites::default(),
             pane_scroll_settle: None,
             scope_waiters: Vec::new(),
             cooking: super::cooking::Cooking::default(),
@@ -693,13 +717,14 @@ impl Runtime {
             archive_results: Landing::default(),
             archive_shared: super::archive::Shared::default(),
             archive_mount_then: None,
+            archive_asks: Vec::new(),
             archive_reads: std::collections::HashMap::new(),
             archive_writes: std::collections::HashMap::new(),
             archive_held: std::collections::HashMap::new(),
             staging_watches: std::collections::HashMap::new(),
             editor_copies: Vec::new(),
             file_results: Landing::default(),
-            clipboard_paste_results: Landing::default(),
+            pastes: Pastes::default(),
             jump_default_results: Landing::default(),
             pane_starts: Landing::default(),
             left_running: Landing::default(),

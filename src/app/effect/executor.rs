@@ -8,6 +8,7 @@ use crate::ui::pager::PagerView;
 
 use super::Effect;
 use crate::app::clipboard::SaidIn;
+use crate::app::file_ops::PagerDest;
 use crate::app::{App, ForegroundExec, PagerReturn, image_ops, mermaid_ops};
 
 impl App {
@@ -43,7 +44,10 @@ impl App {
             // container is refused. `run_effects` is the only route to the OS, so
             // this is the only place that has to know.
             // A relative `ChangeDir` is anchored on its column first.
-            let Some(effect) = self.screen_archive_effect(self.anchor_change_dir(effect)) else {
+            let Some(effect) = self.screen_far_effect(self.anchor_change_dir(effect)) else {
+                continue;
+            };
+            let Some(effect) = self.screen_archive_effect(effect) else {
                 continue;
             };
             match effect {
@@ -307,6 +311,7 @@ impl App {
         // never launched) and the listing refresh is harmless.
         // Child may have clobbered our title; force a re-emit on next draw.
         self.view.last_term_title = None;
+        self.view.paste_previews.screen_was_cleared();
         // The listing may have changed (mv, rm, chmod, etc).
         self.state.refresh_listing();
         // If we were editing a pager buffer, restore it.
@@ -324,7 +329,7 @@ impl App {
     /// `$EDITOR` through `$`): if a pager buffer was closed for the child to
     /// edit the same file, reopen it now that the child has exited. Moved
     /// out of `run_effects` to keep that function under its size pin.
-    fn restore_pending_pager_return(&mut self) {
+    pub(in crate::app) fn restore_pending_pager_return(&mut self) {
         // An editor handed a member's private copy has exited: what it saved
         // goes back in the staged copy before a pager shows it again.
         self.put_back_edits();
@@ -372,25 +377,14 @@ impl App {
                 mount,
                 pane_scroll,
             } => {
-                // Reuse `build_pager_view_for_file` so a markdown file
-                // edited via `v` re-renders on return. Reported by JRob:
-                // open a .md (rendered), `v` to edit, quit $EDITOR — file
-                // came back as plain text with no `m`-toggle (the inline
-                // rebuild here used `PagerView::new_plain` and skipped the
-                // markdown / alt_lines branch entirely).
-                if let Some(mut view) = self.build_pager_view_for_file(&path, None) {
-                    // Override the position restored from the per-file
-                    // cache with the scroll we explicitly stashed before
-                    // launching $EDITOR — it's the more recent intent for
-                    // this round-trip.
-                    view.open_at(scroll);
-                    view.mount = mount;
-                    view.pane_scroll = pane_scroll;
-                    if pane_scroll {
-                        self.restore_scroll_pager_view(view);
-                    } else {
-                        self.set_pager(view);
-                    }
+                let seek = self.file_seek(&path, None);
+                let dest = PagerDest::Back {
+                    scroll,
+                    mount,
+                    pane_scroll,
+                };
+                if let Some(op) = self.open_file(&path, seek, dest, None) {
+                    self.spawn_file_op(op);
                 }
             }
         }

@@ -11,6 +11,8 @@ mod frame_tests;
 mod input;
 mod pace;
 mod perf;
+#[cfg(test)]
+mod preview_tests;
 
 use crate::spyc_debug;
 
@@ -418,9 +420,11 @@ impl App {
         // mermaid image overlay is up: iTerm2 drops inline-image (OSC 1337)
         // escapes emitted inside a synchronized update, so the diagram never
         // paints. The overlay is a single static frame, so skipping the sync
-        // wrap there costs nothing.
+        // wrap there costs nothing. A pasted image's preview goes without it
+        // for the one frame that sends the image.
         use crossterm::terminal::{BeginSynchronizedUpdate, EndSynchronizedUpdate};
-        let sync_update = self.view.image_view.is_none();
+        let sends_preview = self.settle_paste_preview(pending_clear);
+        let sync_update = self.view.image_view.is_none() && !sends_preview;
         let drawing = crate::term_out::frame();
         if sync_update {
             crossterm::queue!(terminal.backend_mut(), BeginSynchronizedUpdate)?;
@@ -431,6 +435,7 @@ impl App {
             // round-trip hangs/errs over SSH and races the input reader.
             crate::force_full_repaint(terminal)?;
         }
+        self.send_preview_images(pending_clear, terminal.backend_mut())?;
         let draw_start = std::time::Instant::now();
         let frame_area = terminal
             .draw(|frame| {
@@ -531,15 +536,20 @@ impl App {
         } else {
             self.runtime.every_tab_set_mut().collect()
         };
+        let mut told = Vec::new();
         for (_, tabs) in ending {
             for entry in tabs.tabs_mut() {
                 if entry.info.far.is_some() && far_left() {
                     continue;
                 }
+                if entry.pane.has_one_to_end() {
+                    told.push(entry.info.id.clone());
+                }
                 end_at_quit(&entry.info.shown_label(), &mut entry.pane.host);
             }
         }
         if ends_jars {
+            self.save_what_a_quit_told(&told);
             // Each task's and capture's program is ended as a tab's is, and one
             // still starting once it lands. Before the queues are sent, which
             // closes each jar's connection: a kill asked for later, by a host's
@@ -551,12 +561,13 @@ impl App {
         // Released jars no quit let go: a loop that ended another way. With
         // no word that the answer was written, they stay this session's.
         let _ = self.let_released_jars_go();
+        self.finish_visits();
         self.flush_boards();
         if !ends_jars {
             self.end_closed_starts("quit");
         }
         // Last: each tab's own end above ran beside these.
-        self.see_closes_out("quit");
+        self.see_closes_out_at_the_end("quit");
         self.save_far_ends(&far_ended);
         self.close_event_log();
     }
@@ -653,9 +664,12 @@ impl App {
         };
         self.state.note_event(&format!("{crash}: {runs_on}"));
         self.finish_autosave_within(Duration::from_secs(5));
+        self.finish_visits_within(Duration::from_secs(5));
         self.flush_boards();
-        // A tab closed just before ends all the same (#2559).
-        self.see_closes_out(crash);
+        // A tab closed just before ends all the same (#2559), and a `^c` leaves
+        // what runs on another host, as at a quit.
+        self.ctrl_c_leaves_far();
+        self.see_closes_out_at_the_end(crash);
         self.close_event_log();
     }
 

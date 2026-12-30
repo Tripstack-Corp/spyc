@@ -158,15 +158,25 @@ only in [`:events`](shell.md#the-sessions-event-log). When the agent names a fil
   from the output. A report lapses after a while unless the agent repeats it. But `blocked`
   stays until you answer, or a newer report replaces it.
 
-- **`post_to_board(text, [kind])`** posts one line of 300 characters at most for you to read
-  on the [agent board](projects.md#what-an-agent-says): what the agent is starting, a
-  `result`, or a `question`. It doesn't touch the dot and notifies nobody. Other agents
-  don't see it. A tab can post 10 times a minute. After that, the refusal says how long to
-  wait. spyc keeps the posts on disk for thirty days, on
-  [the project's board](projects.md#the-projects-board), and answers the agent once its
-  post is there.
+- **`post_to_board(text, [kind], [body], [answers])`** posts one line of 300 characters at
+  most for you and the project's other agents to read on the
+  [agent board](projects.md#what-an-agent-says): what the agent
+  is starting, a `result`, or a `question`. `body` is a whole result of 20,000 characters at
+  most, which you [open from the board](projects.md#read-a-whole-result). `answers` is the
+  number of the post that this one answers. A text that is too long is refused, never cut. A post doesn't touch the dot and notifies nobody. A tab can
+  post 10 times a minute and 30 times an hour. After that, the refusal says how long to
+  wait. The same words of the same kind twice in a row in one thread make one post. spyc
+  keeps the posts on disk for thirty days, or fewer once there are more than 4 MB of them,
+  on [the project's board](projects.md#the-projects-board), and answers the agent once its
+  post is there. A project with no home folder keeps them only while spyc runs.
 
-An agent can report its status, post, claim files and wait for others' claims only in the
+- **`read_board([id], [since])`** gives the agent what
+  [the project's other agents posted](projects.md#agents-read-each-others-posts) and it
+  hasn't read yet: 20 titles at most. `id` gives one post whole with the titles that answer
+  it, and `since` the titles after a number. It answers at once and never waits for a post.
+  A tab can read 10 times a minute.
+
+An agent can report its status, post, read the board, claim files and wait for others' claims only in the
 name of its own tab. A call that names another tab is refused. So is one for a tab that has closed,
 one whose `pane` is no tab's number, or one from an agent with no tab. It never lands on the tab you are in. How reports, hooks and
 interrupts combine: [`docs/AGENT_ORCHESTRATION.md`](../AGENT_ORCHESTRATION.md).
@@ -256,7 +266,10 @@ too, or from the start directory.
 - After that, `navigate_to`, `pick_files` and the searches act on `b`.
 - If `b` showed a preview, spyc sets it aside. `^s x` in the file list closes `b` and brings
   the preview back, read again from the disk. When you open `b` yourself, with `^s n`, a
-  preview there is gone for good.
+  preview there closes. `^s x` then closes your list, and `^s r` opens the list again, not the
+  preview.
+- If `b` was a list of your own, the agent's list takes its place. `^s x` closes the agent's,
+  and `^s r` then opens yours as it was.
 
 If a worktree is deleted in any other way, a column that shows it goes to `PROJECT_HOME`, or
 to the nearest folder above that is still there. spyc says `directory not found, …`.
@@ -274,6 +287,10 @@ to the nearest folder above that is still there. spyc says `directory not found,
 The first two look in the worktree of the column you are in. If that isn't in a repository,
 they look in `PROJECT_HOME`, or else in the column's directory. They leave out what
 `.gitignore` names. The other two read just the files listed, ignored or not.
+
+None of them downloads what [isn't on your Mac](browsing.md#files-that-arent-on-your-mac). If
+something was passed over, the answer ends with `{not_on_this_mac: {files, folders}}`, how
+many. `get_file_content` is asked for one file by name, so it does download that one.
 
 ### Git
 
@@ -550,12 +567,48 @@ An image you have pasted but not sent yet comes first in the list:
 The agent reads your clipboard itself when you press its paste key: `^v` for all three, and
 also `Ctrl+Alt+V` for Codex and `Alt+V` for Antigravity, on a terminal that passes them on.
 spyc reads the clipboard at the same moment and keeps a copy. The agent's paste isn't
-changed. In a shell tab, spyc doesn't look.
+changed. In a shell tab, spyc doesn't look. For an agent on another host, it
+[sends the image there](pane.md#paste-an-image-to-an-agent-on-a-host) instead. It keeps no copy, and
+no preview shows.
 
-These copies are only in memory, unless you save one or open it with `o`. They go when you
-press `Enter` in the tab, even an `Enter` that doesn't send the message. Once it is sent,
-the image is in the agent's record. To turn this off, set `preview_pasted_images = false`
-under `[pane]`.
+While an image waits to be sent, a small preview of it shows in the bottom right corner of
+the tab's pane, above the agent's prompt:
+
+```
+ ⏺ Done. What next?                                           ┌──────────────┐
+                                                              │              │
+                                                              │  (the image) │
+                                                              │              │
+                                                              └──────────────┘
+ ─────────────────────────────────────────────────────────────────────────────
+ ❯ what is wrong in this one? [Image #1]
+```
+
+A click on it opens the image full-screen. With several unsent images it is the newest, and
+its border says `2 of 2`.
+
+It goes when you send the message, or when you take the image out of the message again. spyc
+sees the second by the image's label, while your message is one or two lines long. In a
+longer message the preview stays till you send it. Codex gives the images that are left new
+numbers, so with Codex or agy the previews go once the message has no image at all.
+
+It hides while the agent has a question in the place of its prompt, and while another tab, a
+menu, a pager or the tab's scrollback is in front. Nor does it show where the pane has no room
+for it: in a pane under 45 columns, or one without some 5 to 12 rows above the prompt, as the
+size of the pane and the shape of the image have it.
+On a terminal that can't show images it is drawn in blocks of colour, which is enough to tell
+one screenshot from another but not to read it. With no colours (`NO_COLOR`) it shows only in
+iTerm2 and in terminals with Sixel images.
+
+If the box is there with no image in it, say after you attach to tmux from another terminal,
+press `^L` in the file list. spyc then sends the image again.
+
+These copies are only in memory, unless you save one or open it with `o`. They end with spyc:
+after `:upgrade`, an image can still be in the agent's message with no preview. They go when you
+press `Enter` in the tab, even an `Enter` that doesn't send the message, such as one that
+picks from a list. `Shift+Enter`, `Alt+Enter` and `Ctrl+Enter`, which start a new line, keep
+them. Once it is sent, the image is in the agent's record. To turn off both the copies and
+the preview, set `preview_pasted_images = false` under `[pane]`.
 
 ### Labels and repeats
 

@@ -36,6 +36,8 @@ mod boot;
 pub mod exact;
 mod left_running;
 mod looks;
+#[cfg(target_os = "macos")]
+pub mod own_args;
 pub mod table;
 #[cfg(not(all(test, target_os = "linux")))]
 use crate::running::signalable;
@@ -685,8 +687,30 @@ pub fn own_start_secs() -> Option<u64> {
     Some(*OWN.get_or_init(|| secs))
 }
 
+/// Whether process `pid` has started a program (`exec`): not a copy that its
+/// parent made to do a part of its own work.
 #[cfg(target_os = "macos")]
-fn group_pids(pgid: u32) -> Vec<u32> {
+pub fn became_a_program(pid: u32) -> bool {
+    /// `PROC_FLAG_EXEC` of `sys/proc_info.h`.
+    const EXEC: u32 = 0x4000;
+    bsd_info(pid).is_some_and(|info| info.pbi_flags & EXEC != 0)
+}
+
+/// The group in front in the terminal of process `pid`, as the system says now.
+#[cfg(target_os = "macos")]
+pub fn in_front_of(pid: u32) -> Option<u32> {
+    Some(bsd_info(pid)?.e_tpgid)
+}
+
+#[cfg(target_os = "macos")]
+fn bsd_info(pid: u32) -> Option<libproc::bsd_info::BSDInfo> {
+    let pid = i32::try_from(pid).ok()?;
+    libproc::proc_pid::pidinfo::<libproc::bsd_info::BSDInfo>(pid, 0).ok()
+}
+
+/// The processes in group `pgid`, by pid alone.
+#[cfg(target_os = "macos")]
+pub fn group_pids(pgid: u32) -> Vec<u32> {
     use libproc::processes::{ProcFilter, pids_by_type};
     pids_by_type(ProcFilter::ByProgramGroup { pgrpid: pgid })
         .unwrap_or_default()

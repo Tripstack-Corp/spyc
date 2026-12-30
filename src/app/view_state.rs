@@ -1,8 +1,8 @@
 //! The **ViewState** half of the MVU split: render ephemerals and caches,
-//! plus the eight types that exist only as its field types — the per-project
+//! plus the types that exist only as its field types — the per-project
 //! views, the pager-return slot, the harpoon menu, the image gallery and
-//! full-screen view, the chord hint, the visual bell, and the tab-rename
-//! scratch.
+//! full-screen view, the chord hint (`view_state/chord_hint.rs`), the visual bell
+//! and the tab-rename scratch.
 //!
 //! They travel with the fields they describe. Extracted from `app/mod.rs` for
 //! the same reason as [`super::runtime`].
@@ -10,6 +10,8 @@
 //! Fields are `pub(super)`: from here that is the reachability they had as
 //! items of `app`, which is what render, the handlers and the loop steps read
 //! them through.
+
+mod chord_hint;
 
 use std::path::PathBuf;
 
@@ -20,6 +22,8 @@ use crate::ui::line_edit::LineEditor;
 use crate::ui::list_view::Row;
 use crate::ui::pager::PagerView;
 use crate::ui::theme::Theme;
+
+pub use chord_hint::{ChordHint, CommandRow, HintEntry, MenuState};
 
 /// State for returning to the pager after `v` (edit) exits.
 pub(super) enum PagerReturn {
@@ -96,95 +100,6 @@ pub struct ImageView {
     pub(super) flash: Option<String>,
 }
 
-/// The which-key chord-hint popup's render data — a chord prefix's title and
-/// its continuation rows (`keys → label`). Built in `settle_chord_hint` from
-/// `Resolver::continuations` once the hint delay elapses while a chord is still
-/// pending, or by `open_menu` for the menu of an object (`menus.rs`); read
-/// (never mutated) by `render_chord_hint`.
-pub struct ChordHint {
-    /// The armed prefix, e.g. `"^a"` or `"g"`.
-    pub(super) title: String,
-    /// The continuations as the resolver offers them, or an object's rows, so
-    /// a click on a row fires what the row's key fires.
-    pub(super) entries: Vec<HintEntry>,
-    /// `(keys, label)` per entry, e.g. `("z", "zoom pane (toggle fullscreen)")`:
-    /// what is drawn and hit-tested. Owned, as a task's row names its number
-    /// and a make target's row its target and label.
-    pub(super) rows: Vec<(String, String)>,
-    /// The lines above the rows: who claimed a menu's entry. The entries that
-    /// are on them are the first of `entries`.
-    pub(super) head: Vec<super::mouse::chord_hit::head::HeadLine>,
-    /// The keys that armed the chord (`g`, `^a`, `Space`), which a row's key
-    /// follows when the hint names it; empty for an object's menu, whose rows
-    /// carry whole keys.
-    pub(super) prefix: &'static str,
-    /// An object's menu, which no chord armed and which takes its own keys;
-    /// `None` for a chord's popup.
-    pub(super) menu: Option<MenuState>,
-}
-
-impl ChordHint {
-    /// The rows as `chord_hit` lays them out.
-    pub(super) fn row_refs(&self) -> Vec<(&str, &str)> {
-        self.rows
-            .iter()
-            .map(|(k, l)| (k.as_str(), l.as_str()))
-            .collect()
-    }
-
-    /// Whether this is an open pager's menu, whose keys are the pager's.
-    pub(super) fn is_pager_menu(&self) -> bool {
-        matches!(self.entries.first(), Some(HintEntry::Pager(_)))
-    }
-}
-
-/// One entry of the which-key popup: what a click on its row, or `Enter` on
-/// its highlight, fires.
-#[derive(Debug, Clone)]
-pub enum HintEntry {
-    /// A chord's continuation, or a row of an object's menu: an `Action`.
-    Chord(crate::keymap::ChordEntry),
-    /// A row of an open pager's menu, fired as the pager's key for it is.
-    Pager(super::pager_handler::PagerAction),
-    /// A row that runs a `:` command as typing it does: a make menu's target,
-    /// or a task's `:fg N`; or one that opens the `:` line holding a command
-    /// to finish, as the session's `:name` does. `None` for a row that says
-    /// something and runs nothing.
-    Command(Option<CommandRow>),
-}
-
-/// What a command row runs.
-#[derive(Debug, Clone)]
-pub enum CommandRow {
-    /// A make menu's target, run as `:make <target>` runs it, from its
-    /// Makefile's directory.
-    Make(super::make_menu::MakeRun),
-    /// A `:` command line, dispatched as typed: `fg 2`.
-    Typed(String),
-    /// A `:` command line opened for editing, as typed but not yet run:
-    /// `name SAFFRON_CUMIN`. `Enter` runs it and `Esc` cancels, as on any
-    /// `:` line.
-    Edit(String),
-    /// Go to the tab with this pane id: the agent that claimed a file.
-    Agent(String),
-}
-
-/// What an object's menu holds beside a chord popup's rows.
-#[derive(Debug, Clone, Default)]
-pub struct MenuState {
-    /// The entry the arrows highlighted, which `Enter` fires: none until an
-    /// arrow, or the first match of a make menu's filter.
-    pub(super) selected: Option<usize>,
-    /// A make menu's targets and the filter typed over them, which its rows
-    /// are rebuilt from; `None` in any other menu.
-    pub(super) make: Option<super::make_menu::MakeMenu>,
-    /// Whether it is a claim mark's: it has no row with a letter for its key,
-    /// so `j` and `k` move the highlight.
-    pub(super) is_claims: bool,
-    /// What its rows act on in the list; `None` in a menu of anything else.
-    pub(super) about: Option<super::menus::About>,
-}
-
 /// A brief spice-heat border-pulse flash, the visual bell. `start` times the
 /// ~half-second decay; `frame` is the animation step advanced in
 /// `settle_visual_bell` (a `&mut` settle — the pure draw can't read the clock)
@@ -227,6 +142,10 @@ pub(super) struct ProjectView {
     /// `None` until the vsplit keys open a split; it is re-read + re-rendered
     /// off-thread when its `source_path` changes.
     pub(super) right_pager: Option<PagerView>,
+    /// A file being read for the split.
+    pub(super) beside: Option<super::pager_handler::Beside>,
+    /// A file being read for a table that is to be text, or the other way round.
+    pub(super) turning: Option<super::pager_handler::Beside>,
     /// A preview an **agent** displaced: `create_worktree(open:true)` /
     /// `open_worktree` put a commander in the right column while the user was
     /// reading there. The right column hosts one thing, so the preview has to
@@ -234,8 +153,15 @@ pub(super) struct ProjectView {
     /// split shape it had and comes back when `b` closes. `None` when the user
     /// opened `b` themselves (`^s n` IS the ask) or after a restore.
     pub(super) displaced_preview: Option<(super::state::VSplit, PagerView)>,
+    /// What the **user** closed last on the right: a second list, or a preview,
+    /// whichever way it closed, or whose place they gave to a `b` of their own.
+    /// `^s r` opens it again. It waits for the key, where a
+    /// [`Self::displaced_preview`] comes back by itself, and a preview's text may
+    /// have been let go of (`App::keep_closed_preview`).
+    pub(super) closed_right: Option<super::vsplit::ClosedRight>,
     /// What the right column held, while the `b` opened over it hasn't opened.
     pub(super) before_b: Option<super::navigate::BeforeB>,
+    pub(super) whose_b: super::navigate::WhoseB,
     pub(super) pager_history: PagerHistory,
     /// The open `W l` list's rows, which its pager is numbered by.
     pub(super) worktree_list: Option<super::worktree_picker::WorktreeList>,
@@ -303,8 +229,12 @@ impl ProjectView {
             scroll_pager: None,
             pager_right: None,
             right_pager: None,
+            beside: None,
+            turning: None,
             displaced_preview: None,
+            closed_right: None,
             before_b: None,
+            whose_b: super::navigate::WhoseB::default(),
             pager_history: PagerHistory::new(),
             worktree_list: None,
             worktree_times: super::worktree_picker::LastTimes::default(),
@@ -342,6 +272,11 @@ impl ProjectView {
             .into_iter()
             .flatten()
             .chain(self.displaced_preview.as_mut().map(|(_, view)| view))
+            .chain(
+                self.closed_right
+                    .as_mut()
+                    .and_then(super::vsplit::ClosedRight::preview_mut),
+            )
             .chain(
                 self.before_b
                     .as_mut()
@@ -402,6 +337,9 @@ pub struct ViewState {
     pub(super) active: super::state::ProjectId,
     /// How many views were ever closed, which tells the older of two.
     pub(super) next_closed: u64,
+    /// The texts closed previews let go of, which the next pass drops off the
+    /// loop (`App::settle_closed_views`).
+    pub(super) texts_let_go: Vec<PagerView>,
     /// Whether to fade the inactive split column / list (the focus dim). On by
     /// default; toggled by `^a d` for users who prefer both columns bright.
     pub(super) dim_inactive: bool,
@@ -421,6 +359,8 @@ pub struct ViewState {
     /// The `^a g` gallery popup, when open.
     pub(super) image_gallery: Option<ImageGallery>,
     pub(super) image_gallery_epoch: u64,
+    /// The previews of images pasted and not sent (`app::paste_preview`).
+    pub(super) paste_previews: super::paste_preview::PastePreviews,
     pub(super) pager_pending_bracket: Option<char>,
     /// True after a bare `z` in the pager — the vim fold prefix, awaiting
     /// `a` / `R` / `M`. Its own flag rather than a second use of
@@ -497,8 +437,8 @@ pub struct ViewState {
     pub(super) scroll_pending_g: bool,
     /// Whether the MCP socket server is running.
     pub(super) mcp_running: bool,
-    /// When a focus-switch chord just completed: (when, completing key) —
-    /// the next dispatch drops a Press/Repeat of that key within ~60 ms.
+    /// When a focus-switch chord completed and its last key, till another key
+    /// comes or that one is let go: its repeats are dropped.
     pub(super) focus_chord_completed: Option<(std::time::Instant, KeyCode)>,
     /// The answer to the question whether to connect an agent, while its key
     /// may still be down, and when it was last pressed.
@@ -609,6 +549,9 @@ pub struct ViewState {
     /// The project label held down while `mouse_selection` is
     /// [`mouse::MouseDragTarget::Project`].
     pub(super) project_drag: Option<mouse::ProjectDrag>,
+    /// The tab label held down while `mouse_selection` is
+    /// [`mouse::MouseDragTarget::Tab`].
+    pub(super) tab_drag: Option<mouse::TabDrag>,
     /// A file-list row selection, kept after the drag ends so the highlight
     /// persists and a follow-up yank can still find it (same contract as the
     /// pager's charwise selection).
@@ -741,6 +684,24 @@ impl ViewState {
         self.no_colour && self.theme.mono
     }
 
+    /// Whether what [`Self::settle_colours`] leaves of a cell still shows an
+    /// image sent by `protocol`: Kitty's cells name it by a 24-bit colour, half
+    /// blocks are its colours, and the others send it whole.
+    pub(super) fn shows_image_colours(
+        &self,
+        protocol: ratatui_image::picker::ProtocolType,
+    ) -> bool {
+        use ratatui_image::picker::ProtocolType;
+        match protocol {
+            ProtocolType::Iterm2 | ProtocolType::Sixel => true,
+            ProtocolType::Halfblocks => !self.draws_no_colour(),
+            ProtocolType::Kitty => {
+                !self.draws_no_colour()
+                    && self.color_depth == crate::ui::color_depth::ColorDepth::TrueColor
+            }
+        }
+    }
+
     /// Where a frame has no colour, tell the marks of the program just drawn in
     /// `area` from the background it paints its screen with.
     pub(super) fn part_ground(
@@ -777,12 +738,14 @@ impl ViewState {
             projects,
             active,
             next_closed: 0,
+            texts_let_go: Vec::new(),
             dim_inactive: true,
             preview_dirty: false,
             claimed_files: super::claimed_files::ClaimedFiles::default(),
             image_view: None,
             image_gallery: None,
             image_gallery_epoch: 0,
+            paste_previews: super::paste_preview::PastePreviews::default(),
             pager_pending_bracket: None,
             pager_pending_z: false,
             pager_was_open: false,
@@ -847,6 +810,7 @@ impl ViewState {
             mouse_press_forwarded: None,
             mouse_selection: None,
             project_drag: None,
+            tab_drag: None,
             list_selection: None,
             pane_selection: None,
             pane_selection_snapshot: None,
@@ -892,6 +856,11 @@ impl ViewState {
     }
 
     /// The view of project `id`, in view or not, while it's open.
+    pub(super) fn project_by_id(&self, id: super::state::ProjectId) -> Option<&ProjectView> {
+        self.projects.get(&id)
+    }
+
+    /// Mutable twin of [`Self::project_by_id`].
     pub(super) fn project_by_id_mut(
         &mut self,
         id: super::state::ProjectId,

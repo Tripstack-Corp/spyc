@@ -14,15 +14,56 @@ use crate::app::{App, Mode, OrphanDiscard, PromptKind};
 /// stands for.
 type ConsentAnswer = (&'static str, &'static str, KeyCode);
 
+/// A consent pop-up's title, widest width and answers.
+type ConsentFrame = (&'static str, u16, &'static [ConsentAnswer]);
+
+/// [`consent_frame`] for what a second key does to the jars.
+const fn discard_frame(asks: &OrphanDiscard) -> ConsentFrame {
+    match asks {
+        OrphanDiscard::Programs => (
+            " spyc — end their programs? ",
+            90,
+            &[
+                ("[Y] ", "shift-y ends them     ", KeyCode::Char('Y')),
+                ("[n] ", "no", KeyCode::Char('n')),
+            ],
+        ),
+        OrphanDiscard::Jar => (
+            " spyc — discard the jar? ",
+            90,
+            &[
+                ("[Y] ", "shift-y discards     ", KeyCode::Char('Y')),
+                ("[n] ", "no", KeyCode::Char('n')),
+            ],
+        ),
+        OrphanDiscard::Jars => (
+            " spyc — discard jars? ",
+            90,
+            &[
+                ("[Y] ", "shift-y discards     ", KeyCode::Char('Y')),
+                ("[n] ", "no", KeyCode::Char('n')),
+            ],
+        ),
+    }
+}
+
 /// A consent pop-up's title, widest width and answers, for each prompt that
 /// draws as one; `None` for any other.
-const fn consent_frame(kind: &PromptKind) -> Option<(&'static str, u16, &'static [ConsentAnswer])> {
+const fn consent_frame(kind: &PromptKind) -> Option<ConsentFrame> {
     Some(match kind {
         PromptKind::HookConsent { .. } => (
             " spyc — agent status ",
             68,
             &[
                 ("[y] ", "yes     ", KeyCode::Char('y')),
+                ("[n] ", "no", KeyCode::Char('n')),
+            ],
+        ),
+        PromptKind::BoardTakeOffConfirm(_) => (
+            " spyc — take a thread off the board ",
+            76,
+            &[
+                ("[y] ", "take it off     ", KeyCode::Char('y')),
                 ("[n] ", "no", KeyCode::Char('n')),
             ],
         ),
@@ -44,36 +85,7 @@ const fn consent_frame(kind: &PromptKind) -> Option<(&'static str, u16, &'static
                 ("[Esc] ", "not now", KeyCode::Esc),
             ],
         ),
-        PromptKind::OrphanJarsDiscard {
-            asks: OrphanDiscard::Programs,
-        } => (
-            " spyc — end their programs? ",
-            90,
-            &[
-                ("[Y] ", "shift-y ends them     ", KeyCode::Char('Y')),
-                ("[n] ", "no", KeyCode::Char('n')),
-            ],
-        ),
-        PromptKind::OrphanJarsDiscard {
-            asks: OrphanDiscard::Jar,
-        } => (
-            " spyc — discard the jar? ",
-            90,
-            &[
-                ("[Y] ", "shift-y discards     ", KeyCode::Char('Y')),
-                ("[n] ", "no", KeyCode::Char('n')),
-            ],
-        ),
-        PromptKind::OrphanJarsDiscard {
-            asks: OrphanDiscard::Jars,
-        } => (
-            " spyc — discard jars? ",
-            90,
-            &[
-                ("[Y] ", "shift-y discards     ", KeyCode::Char('Y')),
-                ("[n] ", "no", KeyCode::Char('n')),
-            ],
-        ),
+        PromptKind::OrphanJarsDiscard { asks } => discard_frame(asks),
         PromptKind::OlderUpgrade => (
             " spyc — an older spyc is installed ",
             76,
@@ -559,7 +571,10 @@ impl App {
             .into_iter()
             .map(|l| Line::from(Span::styled(format!(" {l}"), body_style)))
             .collect();
-        lines.push(Line::from("")); // spacer
+        // The spacer, or what became of a key or a paste that answered nothing.
+        let word = prompt.suggestion.as_deref().unwrap_or_default();
+        let dim = body_style.add_modifier(Modifier::DIM);
+        lines.push(Line::from(Span::styled(format!(" {word}"), dim)));
         let footer_row = u16::try_from(lines.len()).unwrap_or(u16::MAX);
         if footer_row < inner.height {
             self.record_consent_answers(answers, inner.x, inner.y + footer_row);
@@ -700,6 +715,42 @@ impl App {
             lines.push(Line::from(spans));
         }
         frame.render_widget(Paragraph::new(lines), inner);
+    }
+}
+
+impl App {
+    /// Draw the preview of an image pasted and not sent, where
+    /// `settle_paste_preview` put it (`app::paste_preview`). No-op with none.
+    pub(super) fn render_paste_preview(&self, frame: &mut Frame) {
+        use ratatui::style::Style;
+        use ratatui::widgets::Block;
+        let previews = &self.view.paste_previews;
+        let Some(shown) = previews.shown() else {
+            return;
+        };
+        let Some(image) = previews.cells(shown) else {
+            return;
+        };
+        let rect = shown.rect;
+        if rect.intersection(frame.area()) != rect {
+            return;
+        }
+        clear_box(frame, rect);
+        let mut block =
+            Block::bordered().border_style(Style::default().fg(self.view.theme.popup_border));
+        if shown.of > 1 {
+            block = block.title(format!(" {0} of {0} ", shown.of));
+        }
+        let inner = block.inner(rect);
+        frame.render_widget(block, rect);
+        let left = inner.x + inner.width.saturating_sub(image.area.width) / 2;
+        let top = inner.y + inner.height.saturating_sub(image.area.height) / 2;
+        let buf = frame.buffer_mut();
+        for at in image.area.positions() {
+            if let Some(cell) = buf.cell_mut((left + at.x, top + at.y)) {
+                *cell = image[at].clone();
+            }
+        }
     }
 }
 

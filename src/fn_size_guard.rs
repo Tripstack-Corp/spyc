@@ -33,11 +33,7 @@ const FUNCTION: Rule = Rule {
         ("src/app/actions.rs::App::apply_inner", 260),
         ("src/app/bootstrap.rs::App::new", 131),
         ("src/app/effect/executor.rs::App::run_effects", 118),
-        ("src/app/file_ops.rs::run_file_op", 130),
-        (
-            "src/app/key_dispatch/prompts.rs::App::handle_vi_prompt_key",
-            133,
-        ),
+        ("src/app/file_ops.rs::run_file_op", 115),
         ("src/app/mcp.rs::App::execute_mcp_command", 143),
         (
             "src/app/pager_handler/motion.rs::App::handle_pager_motion",
@@ -53,7 +49,7 @@ const FUNCTION: Rule = Rule {
         ("src/keymap/action.rs::Action::describe", 119),
         ("src/keymap/action/names.rs::action_from_name", 103),
         ("src/keymap/resolver/mod.rs::Resolver::feed", 386),
-        ("src/lua/api.rs::install", 170),
+        ("src/lua/api.rs::install", 160),
         ("src/mcp/protocol.rs::handle_tools_call", 222),
         ("src/ui/markdown/renderer.rs::Renderer::start_tag", 135),
     ],

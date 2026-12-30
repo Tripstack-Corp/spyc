@@ -30,6 +30,77 @@ fn shut(at: &Path, shut: bool) {
     mode(at, if shut { 0o555 } else { 0o755 });
 }
 
+/// Nothing is said of an attribute that a system puts on each file, as SELinux does.
+#[test]
+fn only_what_a_user_gave_a_file_is_missed() {
+    let its_own = [
+        "security.selinux",
+        "system.nfs4_acl",
+        "com.apple.provenance",
+    ];
+    let users = [
+        "user.note",
+        "com.apple.metadata:_kMDItemUserTags",
+        "com.apple.ResourceFork",
+        "system.posix_acl_access",
+        "security.capability",
+    ];
+    for (names, is) in [(&its_own[..], false), (&users[..], true)] {
+        for name in names {
+            assert_eq!(moved::is_the_users(name.as_bytes()), is, "{name}");
+        }
+    }
+}
+
+/// The first failed on another file, and nothing replaces a read-only one: its source goes
+/// now, so what the copy there is without is said now.
+#[test]
+fn a_move_made_again_says_what_the_first_couldnt_give() {
+    let tmp = tempdir().unwrap();
+    let (from, to) = (tmp.path().join("from"), tmp.path().join("to"));
+    for at in [&from, &to] {
+        fs::write(at, NEW).unwrap();
+        mode(at, 0o444);
+    }
+    let mut copies = Copies::of(&[&from], Apart::default(), "move");
+    nothing_is_given(|| move_by_copying(&from, &to, &mut copies)).unwrap();
+    assert!(!from.exists());
+    let said = copies.take_not_kept().in_words().unwrap_or_default();
+    assert!(said.starts_with("not kept: the group of "), "{said:?}");
+}
+
+/// Refused by the system itself: what is made in `/private/tmp` has its group, which only
+/// an administrator may give. A copy is to have the group of the file it replaces, and a
+/// move that of its source.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_group_the_system_lets_no_one_give_is_missed() {
+    use std::os::unix::fs::{MetadataExt as _, chown};
+    let tmp = tempfile::tempdir_in("/private/tmp").unwrap();
+    let (from, to) = (tmp.path().join("from.txt"), tmp.path().join("to"));
+    fs::create_dir(&to).unwrap();
+    let at = to.join("at.txt");
+    fs::write(&from, NEW).unwrap();
+    fs::write(&at, OLD).unwrap();
+    let gid = |at: &Path| fs::metadata(at).unwrap().gid();
+    let refused = gid(&from);
+    chown(&to, None, Some(rustix::process::getegid().as_raw())).unwrap();
+    assert_ne!(gid(&to), refused, "premise");
+
+    let mut copies = Copies::of(&[&from], Apart::default(), "copy");
+    copy_tree_by(&from, &at, &mut copies).unwrap();
+    assert_ne!(gid(&at), refused, "premise: it couldn't be given");
+    let said = copies.take_not_kept().in_words().unwrap_or_default();
+    assert!(said.starts_with("not kept: the group of "), "{said:?}");
+    assert!(said.ends_with("to/at.txt"), "{said:?}");
+
+    let mut copies = Copies::of(&[&from], Apart::default(), "move");
+    move_by_copying(&from, &to.join("moved.txt"), &mut copies).unwrap();
+    let said = copies.take_not_kept().in_words().unwrap_or_default();
+    assert!(said.starts_with("not kept: the group of "), "{said:?}");
+    assert!(said.ends_with("from.txt"), "{said:?}");
+}
+
 /// A folder closed to writing in the middle of a copy keeps the copy's folder, which
 /// keeps its mark.
 #[test]

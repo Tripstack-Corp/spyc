@@ -6,13 +6,14 @@
 //! Best-effort like the other state files: a missing or corrupt store reads as
 //! "never answered".
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 
 use crate::state::sessions::AgentKind;
 
-fn disk_path() -> Option<PathBuf> {
+/// Where the answers are kept.
+pub fn disk_path() -> Option<PathBuf> {
     crate::state::state_root().map(|d| d.join("wiring.json"))
 }
 
@@ -26,8 +27,13 @@ const fn key(kind: AgentKind) -> Option<&'static str> {
 }
 
 fn load() -> Map<String, Value> {
-    disk_path()
-        .and_then(|p| crate::state::private::read_to_string(&p).ok())
+    disk_path().map_or_default(|path| load_from(&path))
+}
+
+fn load_from(path: &Path) -> Map<String, Value> {
+    crate::reads_here::reading();
+    crate::state::private::read_to_string(path)
+        .ok()
         .and_then(|t| serde_json::from_str::<Value>(&t).ok())
         .and_then(|v| match v {
             Value::Object(map) => Some(map),
@@ -40,6 +46,13 @@ fn load() -> Map<String, Value> {
 #[must_use]
 pub fn answer(kind: AgentKind) -> Option<bool> {
     load().get(key(kind)?).and_then(Value::as_bool)
+}
+
+/// [`answer`], read from `path`, for a worker the loop gave
+/// [`disk_path`].
+#[must_use]
+pub fn answer_in(path: &Path, kind: AgentKind) -> Option<bool> {
+    load_from(path).get(key(kind)?).and_then(Value::as_bool)
 }
 
 /// Whether `kind`'s wiring lives in user scope.

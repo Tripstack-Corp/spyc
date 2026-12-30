@@ -67,19 +67,25 @@ impl App {
         vec![Effect::CopyToPagerClipboard { text, ok_msg }]
     }
 
-    /// Press the keys that waited for the line the view was going to, now that
-    /// it is there, as long as they stay in that view or the help over it.
+    /// Press the keys that waited for the line the view was going to, once it
+    /// is there, as long as they stay in that view or the help over it. From
+    /// the first that needs more than is in, they wait on.
     fn press_due_keys(&mut self) -> Vec<Effect> {
         let Some(view) = active_pager_mut!(self) else {
             return Vec::new();
         };
-        let (keys, path) = (view.take_due_keys(), view.source_path.clone());
+        let (mut held, path) = (view.take_due_keys(), view.source_path.clone());
         let mut effects = Vec::new();
-        for key in keys {
-            let is_there = |view: &PagerView| view.source_path == path || view.is_help();
-            if !self.active_pager_ref().is_some_and(is_there) {
+        while let Some(key) = held.first() {
+            let is_there = |view: &&mut PagerView| view.source_path == path || view.is_help();
+            let Some(view) = active_pager_mut!(self).filter(is_there) else {
+                break;
+            };
+            if !view.has_the_lines_for(key) {
+                view.hold_again(held);
                 break;
             }
+            held.drop_first();
             effects.extend(self.handle_pager_key(key));
         }
         effects

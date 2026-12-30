@@ -3,7 +3,7 @@
 //! and in its conversation, by the next `^a R` and by the next spyc.
 
 use super::saved::started_or_settled;
-use super::survivors::{restart_shows, starts_one_copy};
+use super::survivors::{place_is_back, place_that_can_go, restart_shows, starts_one_copy};
 use super::*;
 use crate::pane::tabs::PendingResumeSend;
 use crate::state::sessions::SavedProgramState;
@@ -24,18 +24,21 @@ fn claudes_tab(app: &mut App, root: &Path) -> i32 {
     first
 }
 
-/// Restart the tab with no `spyc-jar` to start, its landing with no thread to
-/// be had, then have both again.
+/// Restart the tab, its jar [`pausing_at`] `socket-gone`: the place for the new
+/// jar goes as its program ends, and its landing has no thread to be had. Then
+/// have both again.
 fn restarts_with_no_thread_to_say_so(app: &mut App, root: &Path) {
-    let place = app.runtime.jar_place.as_mut().unwrap();
-    let nowhere = vec![root.join("missing").join("spyc")];
-    let dirs = std::mem::replace(&mut place.dirs, nowhere);
+    let gate = place_that_can_go(app, root);
     app.restart_tab_now(0);
+    let holding = reached(&root.join("socket-gone"));
+    std::fs::remove_dir_all(gate).unwrap();
+    drop(holding);
     eventually("the restart to fail", || {
         app.runtime.pane_starts.wait(Duration::from_millis(20))
     });
     with_no_threads(|| app.apply_pane_starts());
-    app.runtime.jar_place.as_mut().unwrap().dirs = dirs;
+    place_is_back(app);
+    app.runtime.jar_place.as_mut().unwrap().binary = built_jar();
 }
 
 /// The active tab doesn't say that it starts with nothing left to start it.
@@ -60,7 +63,8 @@ fn a_restart_with_no_thread_to_say_it_failed_starts_at_the_next() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         let root = std::fs::canonicalize(dir.path()).unwrap();
-        let mut app = jar_app(&root, built_jar(), crate::pane::jar::place::HOLD);
+        let jar = pausing_at(&root, "socket-gone");
+        let mut app = jar_app(&root, jar, crate::pane::jar::place::HOLD);
         let first = claudes_tab(&mut app, &root);
         let _ends = Ends(vec![first]);
         restarts_with_no_thread_to_say_so(&mut app, &root);
@@ -77,7 +81,8 @@ fn a_restart_with_no_thread_to_say_it_failed_starts_in_the_next_spyc() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         let root = std::fs::canonicalize(dir.path()).unwrap();
-        let mut app = jar_app(&root, built_jar(), crate::pane::jar::place::HOLD);
+        let jar = pausing_at(&root, "socket-gone");
+        let mut app = jar_app(&root, jar, crate::pane::jar::place::HOLD);
         let first = claudes_tab(&mut app, &root);
         let _ends = Ends(vec![first]);
         restarts_with_no_thread_to_say_so(&mut app, &root);

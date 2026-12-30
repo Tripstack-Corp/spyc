@@ -1,0 +1,19 @@
+---
+source: src/app/render/other_column_tests.rs
+expression: drawing(app)
+---
+80 columns
+ 🌶️   buildbox:/srv  [read only] 
+
+  app/                                 │  lib.rs
+  notes.txt                            │  main.rs
+120 columns
+ 🌶️   buildbox:/srv  [read only] 
+
+  app/                                                     │  lib.rs
+  notes.txt                                                │  main.rs
+200 columns
+ 🌶️   buildbox:/srv  [read only] 
+
+  app/                                                                                             │  lib.rs
+  notes.txt                                                                                        │  main.rs

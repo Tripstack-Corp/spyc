@@ -5,11 +5,11 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use spyc_jar::proto::Msg;
 
 use super::engine::Engine as _;
-use super::held_paste::{GONE, STARTS};
+use super::held_paste::{GONE, SILENT, STARTS};
 use super::jar::fake::{FakeJar, Heard, host_in_fake_jar_at, host_in_far_jar};
 use super::{Pane, PaneEngine};
 
@@ -467,6 +467,162 @@ fn a_shell_with_a_command_typed_ahead_lets_that_have_its_paste() {
     assert!(!two.holds(), "in two");
 }
 
+/// The same with that command seen in front first, its shell's asking read after:
+/// a shell at its prompt asks before it runs anything. What the command may have
+/// asked for itself, once it has printed or its shell's asking was read, lets
+/// nothing in.
+#[test]
+fn an_asking_read_once_the_command_is_seen_in_front_is_the_shells() {
+    let blink = format!("{ON}{OFF}");
+    for text in [format!("{blink}running"), format!("zsh% {blink}")] {
+        let mut tab = Tab::new("zsh");
+        tab.enter();
+        tab.prints("starting");
+        tab.front(JOB);
+        tab.prints(&text);
+        assert!(!tab.holds(), "the shell's asking, in {text:?}");
+    }
+    let mut printed = Tab::new("zsh");
+    printed.enter();
+    printed.front(JOB);
+    printed.prints("running");
+    printed.prints(&blink);
+    assert!(printed.holds(), "it had printed: the asking is its own");
+    let mut asked = Tab::new("zsh");
+    asked.enter();
+    asked.enter();
+    asked.prints(&blink);
+    asked.front(JOB);
+    asked.prints(&blink);
+    assert!(asked.holds(), "the shell's asking had been read");
+    let mut back = Tab::new("zsh");
+    back.enter();
+    back.front(JOB);
+    back.runs(LATER, "running");
+    back.front(JOB);
+    back.prints(&blink);
+    assert!(back.holds(), "what it ran had printed");
+    let mut next = Tab::taken_back("zsh", 0);
+    printed = Tab::new("zsh");
+    printed.enter();
+    printed.front(JOB);
+    printed.prints("running");
+    next.pane.carry_held_input(printed.pane.take_held_input());
+    next.front(JOB);
+    next.prints(&blink);
+    assert!(next.holds(), "it had printed in the pane before");
+    let mut never = Tab::new("bash");
+    never.enter();
+    never.front(JOB);
+    never.prints(&blink);
+    assert!(never.holds(), "that shell may never ask");
+}
+
+/// With no line typed the shell has run nothing from its prompt: what is in
+/// front was run by its startup file, and the asking is its own.
+#[test]
+fn what_a_startup_file_runs_asks_for_itself() {
+    let mut tab = Tab::new("zsh");
+    tab.prints("starting");
+    tab.front(JOB);
+    tab.prints(&format!("{ON}{OFF}$ "));
+    assert!(tab.holds());
+}
+
+/// What follows a command let in that way on its line isn't let in by it: a `sh`
+/// at the far end or here, nor macOS's bash, though the command still runs.
+#[test]
+fn what_follows_a_command_let_in_by_its_first_output_waits() {
+    for (far, silent) in [(false, true), (false, false), (true, false)] {
+        let mut tab = if far {
+            Tab::far("zsh")
+        } else {
+            Tab::new("zsh")
+        };
+        tab.enter();
+        tab.front(JOB);
+        tab.prints(&format!("{ON}{OFF}running"));
+        assert!(!tab.holds(), "premise: far {far}");
+        if silent {
+            macoss_bash(&[LATER]);
+        } else {
+            macoss_bash(&[]);
+            GONE.with(|gone| gone.borrow_mut().push(JOB));
+        }
+        tab.runs(LATER, "sh-3.2$ ");
+        assert!(tab.holds(), "far {far}, macOS's bash {silent}");
+    }
+}
+
+/// The last output of what a program ran, read with that program back in front:
+/// it had printed before, whether the loop looked meanwhile or not.
+#[test]
+fn an_asking_after_a_programs_own_output_isnt_its_shells() {
+    for far in [false, true] {
+        for looked in [false, true] {
+            let mut tab = if far {
+                Tab::far("zsh")
+            } else {
+                Tab::new("zsh")
+            };
+            tab.enter();
+            tab.runs(JOB, "$ ");
+            tab.fronts(LATER);
+            tab.printed("editor");
+            if looked {
+                tab.pane.drain_output();
+                tab.front(JOB);
+            } else {
+                tab.fronts(JOB);
+            }
+            tab.prints(&format!("{ON}{OFF}$ "));
+            assert!(tab.holds(), "far {far}, looked {looked}");
+        }
+    }
+}
+
+/// A tab an earlier spyc had: what is in front may have printed to that one.
+#[test]
+fn the_first_asking_after_a_take_back_isnt_the_shells() {
+    started();
+    let (jar, mut host) = host_in_fake_jar_at(SHELL, 0);
+    host.had_an_earlier_spyc();
+    let mut tab = Tab::around(jar, host, "zsh", 0);
+    tab.front(JOB);
+    tab.enter();
+    tab.prints(&format!("{ON}{OFF}$ "));
+    assert!(tab.holds());
+}
+
+/// Keys typed right behind the lines stay there: with the asking read, all goes
+/// to the command at once, and before it, all waits, till the chord at the latest.
+#[test]
+fn keys_behind_lines_for_a_command_typed_ahead_keep_their_place() {
+    let blink = format!("{ON}zsh% cat{OFF}");
+    for read_first in [true, false] {
+        let mut tab = Tab::new("zsh");
+        tab.enter();
+        tab.prints("starting");
+        tab.front(JOB);
+        if read_first {
+            tab.prints(&blink);
+        }
+        tab.pane.send_paste(LINES).unwrap();
+        tab.key('k');
+        tab.pane.send_paste(LINES).unwrap();
+        if read_first {
+            assert_eq!(tab.sent(), format!("\r{LINES}k{LINES}z"));
+            continue;
+        }
+        tab.prints(&blink);
+        tab.prints("reading");
+        assert!(tab.pane.lines_held().is_some(), "sent to the command");
+        tab.runs(SHELL, &format!("{ON}zsh% "));
+        tab.pane.send_held_lines();
+        assert_eq!(tab.sent(), format!("\r{MARKED}k{MARKED}z"));
+    }
+}
+
 /// A shell that isn't the tab's own program (`su`, `sudo -i`) is known by its
 /// group in the same way.
 #[test]
@@ -681,16 +837,19 @@ fn lines_pasted_at_nobody_known_are_held_as_for_a_shell() {
 }
 
 /// What is typed as a tab starts, at a shell landed `ago`: `keys`, each a key
-/// or an Enter, then two lines.
+/// or an Enter, or by its byte `^c` or `^j`, or for a tab a `Ctrl+Tab`, which waits
+/// 10 s for the kitty flags; then two lines.
 fn typed_ahead(tab: &mut Tab, keys: &str, ago: Duration) {
     use super::early::{Early, Landed};
     let mut held = super::send::HeldInput::default();
     for c in keys.chars() {
-        let code = match c {
-            '\r' => KeyCode::Enter,
-            c => KeyCode::Char(c),
+        let key = match c {
+            '\r' => KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+            '\n' => KeyEvent::new(KeyCode::Char('j'), KeyModifiers::CONTROL),
+            '\x03' => KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
+            '\t' => KeyEvent::new(KeyCode::Tab, KeyModifiers::CONTROL),
+            c => KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE),
         };
-        let key = KeyEvent::new(code, KeyModifiers::NONE);
         held.held.push_back(super::send::Held::Key(key));
     }
     (held.held).push_back(super::send::Held::Paste(LINES.into(), None));
@@ -735,6 +894,180 @@ fn early_lines_behind_a_command_wait_for_the_prompt_after_it() {
     assert_eq!(tab.sent(), format!("cat\r{MARKED}z"));
 }
 
+/// The same behind more commands than one: the lines wait for the prompt after
+/// the last of them, whoever is in front as each goes (#2779).
+#[test]
+fn early_lines_behind_two_commands_wait_for_the_prompt_after_the_last() {
+    for keys in ["true\rcat\r", "true\rtrue\rcat\r"] {
+        let mut tab = Tab::new("zsh");
+        typed_ahead(&mut tab, keys, Duration::ZERO);
+        let commands = keys.matches('\r').count();
+        for command in 0..commands {
+            tab.prints(&format!("{ON}zsh% "));
+            assert!(tab.pane.lines_held().is_some(), "{keys:?}: at {command}");
+            tab.prints(OFF);
+            tab.runs(JOB, "reading");
+            assert!(tab.pane.lines_held().is_some(), "{keys:?}: to {command}");
+            tab.fronts(SHELL);
+        }
+        tab.prints(&format!("{ON}zsh% "));
+        assert_eq!(tab.sent(), format!("{keys}{MARKED}z"));
+    }
+}
+
+/// The wait of what was typed early is over, and the loop has looked.
+fn early_wait_over(tab: &mut Tab) {
+    let (landed, early) = tab.pane.early.unwrap();
+    tab.pane.early = Some((landed.checked_sub(Duration::from_hours(1)).unwrap(), early));
+    tab.pane.drain_output();
+}
+
+/// Nor before a command that went before the shell had asked for anything is read:
+/// the prompt that asks first is that one's.
+#[test]
+fn early_lines_wait_behind_commands_sent_before_and_after_the_first_prompt() {
+    let mut tab = Tab::new("zsh");
+    typed_ahead(&mut tab, "true\r\tcat\r", Duration::from_secs(2));
+    tab.printed(&format!("{ON}zsh% "));
+    early_wait_over(&mut tab);
+    assert!(tab.pane.lines_held().is_some(), "at the first command's");
+    tab.prints(OFF);
+    tab.runs(JOB, "true");
+    tab.runs(SHELL, &format!("{ON}zsh% "));
+    assert!(tab.pane.lines_held().is_some(), "at the second's");
+    tab.prints(OFF);
+    tab.runs(JOB, "reading");
+    tab.runs(SHELL, &format!("{ON}zsh% "));
+    let sent = tab.sent();
+    assert!(sent.starts_with("true\r"), "{sent:?}");
+    assert!(sent.ends_with(&format!("cat\r{MARKED}z")), "{sent:?}");
+}
+
+/// Lines pasted at a prompt with its marks on, behind a command that still waits, are
+/// for the prompt after it as well.
+#[test]
+fn lines_pasted_at_a_prompt_wait_behind_a_command_still_held() {
+    use super::early::{Early, Landed};
+    use super::send::{Held, HeldInput};
+    let mut tab = Tab::new("zsh");
+    tab.prints(&format!("{ON}zsh% "));
+    let mut held = HeldInput::default();
+    for (code, mods) in [
+        (KeyCode::Tab, KeyModifiers::CONTROL),
+        (KeyCode::Char('w'), KeyModifiers::NONE),
+        (KeyCode::Enter, KeyModifiers::NONE),
+    ] {
+        held.held.push_back(Held::Key(KeyEvent::new(code, mods)));
+    }
+    let of = Landed {
+        agent: false,
+        resuming: false,
+    };
+    tab.pane.take_early(held, of);
+    let (landed, _) = tab.pane.early.unwrap();
+    tab.pane.early = Some((landed, Early::new(of, false)));
+    tab.pane.send_paste(LINES).unwrap();
+    early_wait_over(&mut tab);
+    assert!(tab.pane.lines_held().is_some(), "sent with the command");
+    tab.prints(OFF);
+    tab.runs(JOB, "reading");
+    assert!(tab.pane.lines_held().is_some(), "sent to the command");
+    tab.runs(SHELL, &format!("{ON}zsh% "));
+    let sent = tab.sent();
+    assert!(sent.ends_with(&format!("w\r{MARKED}z")), "{sent:?}");
+}
+
+/// A `^j` runs what stands on the line as an Enter does, and a shell asks once
+/// more for a `^c`, which runs nothing.
+#[test]
+fn early_lines_wait_behind_a_command_run_by_ctrl_j_and_behind_a_ctrl_c() {
+    for (keys, prompts) in [("cat\n", 1), ("\x03cat\r", 2)] {
+        let mut tab = Tab::new("zsh");
+        typed_ahead(&mut tab, keys, Duration::ZERO);
+        for prompt in 0..prompts {
+            tab.prints(&format!("{ON}zsh% "));
+            assert!(tab.pane.lines_held().is_some(), "{keys:?}: at {prompt}");
+            tab.prints(OFF);
+        }
+        tab.runs(JOB, "reading");
+        assert!(tab.pane.lines_held().is_some(), "{keys:?}: to the command");
+        tab.runs(SHELL, &format!("{ON}zsh% "));
+        assert_eq!(tab.sent(), format!("{keys}{MARKED}z"));
+    }
+}
+
+/// Typing that stopped goes on by a `^c`, not by that key let go: the one pressed
+/// may have found no room either.
+#[test]
+fn letting_go_of_an_interrupt_starts_no_typing_that_stopped() {
+    let mut tab = Tab::new("cat");
+    tab.pane.stop_typing(1);
+    let ctrl_c = |kind| KeyEvent::new_with_kind(KeyCode::Char('c'), KeyModifiers::CONTROL, kind);
+    tab.pane.send_key(ctrl_c(KeyEventKind::Release)).unwrap();
+    let key = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE);
+    assert!(tab.pane.send_key(key).is_err(), "it goes on");
+    tab.pane.send_key(ctrl_c(KeyEventKind::Press)).unwrap();
+    assert_eq!(tab.sent(), "\x03z");
+}
+
+/// Typing that stopped is still stopped in the pane that takes the tab back: what comes
+/// next belongs to the text that was cut.
+#[test]
+fn typing_that_stopped_stays_so_in_the_pane_that_takes_the_tab_back() {
+    let (mut lapsed, mut tab) = (Tab::new("cat"), Tab::new("cat"));
+    lapsed.pane.stop_typing(1);
+    tab.pane.carry_held_input(lapsed.pane.take_held_input());
+    let key = |c, mods| KeyEvent::new(KeyCode::Char(c), mods);
+    let more = tab.pane.send_key(key('x', KeyModifiers::NONE));
+    assert!(more.is_err(), "it goes on");
+    assert!(tab.pane.send_paste("more").is_err(), "a paste goes on");
+    (tab.pane.send_key(key('c', KeyModifiers::CONTROL))).unwrap();
+    assert_eq!(tab.sent(), "\x03z");
+}
+
+/// A tab that holds lines from its start stops the typing at the most it holds. A
+/// `^c` would only wait behind them, so what is said names the chord that starts it
+/// again, and that does.
+#[test]
+fn typing_past_what_a_starting_tab_holds_goes_on_once_that_is_dropped() {
+    let mut tab = Tab::new("zsh");
+    typed_ahead(&mut tab, "", Duration::ZERO);
+    let nearly = vec![b'x'; (1 << 20) - LINES.len() - 2];
+    tab.pane.send_bytes(&nearly).unwrap();
+    tab.key('a');
+    tab.key('b');
+    let key = |c, mods| KeyEvent::new(KeyCode::Char(c), mods);
+    for (c, mods) in [
+        ('x', KeyModifiers::NONE),
+        ('c', KeyModifiers::CONTROL),
+        ('y', KeyModifiers::NONE),
+    ] {
+        let said = tab.pane.send_key(key(c, mods)).unwrap_err().to_string();
+        assert!(said.contains("^a Del") && !said.contains("^c"), "{said}");
+    }
+    assert!(tab.pane.drop_held_lines().is_some());
+    tab.prints(&format!("{ON}zsh% "));
+    assert_eq!(tab.sent(), "z");
+}
+
+/// Lines behind commands wait too at a shell that asks before spyc first looks: its
+/// marks are on for the first command, not for them.
+#[test]
+fn early_lines_behind_a_command_wait_though_the_shell_asked_first() {
+    let mut tab = Tab::new("zsh");
+    tab.prints(&format!("{ON}zsh% "));
+    typed_ahead(&mut tab, "true\rcat\r", Duration::ZERO);
+    assert!(tab.pane.lines_held().is_some(), "at the first prompt");
+    for _ in 0..2 {
+        tab.prints(OFF);
+        tab.runs(JOB, "reading");
+        assert!(tab.pane.lines_held().is_some(), "to a command");
+        tab.fronts(SHELL);
+        tab.printed(&format!("{ON}zsh% "));
+    }
+    assert_eq!(tab.sent(), format!("true\rcat\r{MARKED}z"));
+}
+
 /// On another host a group goes by its number there, and nothing is asked of
 /// this machine's process of that number: lines wait for the shell, and go to it
 /// marked once it asks.
@@ -763,6 +1096,28 @@ fn a_shell_run_from_another_on_its_host_gets_the_lines_pasted_at_it() {
     tab.prints(&format!("{ON}zsh% "));
     assert!(tab.pane.lines_held().is_none(), "not sent at its prompt");
     assert_eq!(tab.sent(), format!("{MARKED}z"));
+}
+
+/// Pasted at a program that is over, or out of sight on another host, as an editor
+/// is in front with its marks on: they wait for the tab's shell.
+#[test]
+fn an_editor_gets_no_lines_pasted_at_what_was_there_before_it() {
+    for far in [true, false] {
+        let mut tab = if far {
+            Tab::far("bash")
+        } else {
+            Tab::new("bash")
+        };
+        tab.runs(JOB, "starting");
+        tab.pane.send_paste(LINES).unwrap();
+        assert!(tab.pane.lines_held().is_some(), "premise, far: {far}");
+        GONE.with(|gone| gone.borrow_mut().push(JOB));
+        tab.runs(LATER, &format!("{ON}editing"));
+        assert!(tab.pane.lines_held().is_some(), "to the editor, far: {far}");
+        tab.prints(OFF);
+        tab.runs(SHELL, &format!("{ON}bash$ "));
+        assert_eq!(tab.sent(), format!("{MARKED}z"), "far: {far}");
+    }
 }
 
 /// Marks that an editor there asked for, on or left on, let nothing into the
@@ -811,9 +1166,9 @@ fn a_long_line_on_another_host_waits_for_the_shell_it_was_pasted_at() {
     let mut tab = Tab::far("bash");
     tab.prints(&format!("{ON}bash$ "));
     let long = "x".repeat(5000);
-    let for_the_shell = Held::Paste(long.clone(), tab.pane.pasted_at());
+    let for_the_shell = Held::Paste(long.clone().into(), tab.pane.pasted_at());
     tab.runs(JOB, "reading");
-    let for_the_job = Held::Paste(long, tab.pane.pasted_at());
+    let for_the_job = Held::Paste(long.into(), tab.pane.pasted_at());
     for (front, waits) in [(JOB, true), (SHELL, false)] {
         tab.fronts(front);
         tab.pane.look_at_the_line(Some(&for_the_shell));
@@ -821,4 +1176,89 @@ fn a_long_line_on_another_host_waits_for_the_shell_it_was_pasted_at() {
         assert_eq!(line(&for_the_shell), waits, "{front} in front");
         assert!(!line(&for_the_job), "{front} in front");
     }
+}
+
+/// `groups` are macOS's bash, at a prompt, from now on.
+fn macoss_bash(groups: &[u32]) {
+    SILENT.with(|silent| *silent.borrow_mut() = groups.to_vec());
+}
+
+/// macOS's bash never asks, so that the zsh it is run from did says nothing of
+/// it. Lines pasted there wait, and are put on the zsh's prompt once that is back.
+#[test]
+fn a_macos_bash_run_from_a_zsh_holds_a_paste() {
+    let mut tab = Tab::new("zsh");
+    tab.prints(&format!("{ON}zsh% "));
+    tab.key('b');
+    tab.prints(OFF);
+    macoss_bash(&[JOB]);
+    tab.runs(JOB, "bash-3.2$ ");
+    assert!(tab.holds());
+    tab.pane.send_paste(LINES).unwrap();
+    tab.prints("still there");
+    assert!(tab.pane.lines_held().is_some(), "looked at again");
+    tab.runs(LATER, "cat, run by the bash");
+    assert!(tab.pane.lines_held().is_some(), "sent to what it runs");
+    tab.runs(SHELL, &format!("{ON}zsh% "));
+    assert_eq!(tab.sent(), format!("b{MARKED}z"));
+    assert!(!tab.holds(), "the zsh");
+}
+
+/// `exec bash` keeps the zsh's group, and `exec zsh` typed there the bash's.
+#[test]
+fn a_macos_bash_that_takes_a_zshs_place_holds_a_paste() {
+    let mut tab = Tab::new("zsh");
+    tab.prints(&format!("{ON}zsh% "));
+    tab.key('e');
+    macoss_bash(&[SHELL]);
+    tab.prints(&format!("{OFF}bash-3.2$ "));
+    assert!(tab.holds(), "the bash");
+    tab.pane.send_paste(LINES).unwrap();
+    macoss_bash(&[]);
+    tab.prints(&format!("{ON}zsh% "));
+    assert_eq!(tab.sent(), format!("e{MARKED}z"), "a zsh again");
+}
+
+/// Marks left on by a program that is over before its output is read, with the
+/// next of its line in front (`killed; /bin/bash --norc`). Let in by the
+/// chord, that bash gets the lines without marks, which it would run.
+#[test]
+fn marks_read_late_arent_the_macos_bash_in_front() {
+    let mut tab = Tab::new("bash");
+    macoss_bash(&[SHELL, LATER]);
+    tab.prints("bash-3.2$ ");
+    tab.enter();
+    tab.runs(LATER, &format!("{ON}sh-3.2$ "));
+    assert!(tab.holds());
+    tab.pane.send_paste(LINES).unwrap();
+    assert!(tab.pane.send_held_lines().is_some());
+    assert_eq!(tab.sent(), format!("\r{LINES}z"));
+}
+
+/// Two such programs, a line each, with the shell back in front: neither a new
+/// paste nor lines that wait are for it.
+#[test]
+fn marks_left_on_twice_arent_the_macos_bash_behind_them() {
+    let mut tab = Tab::new("bash");
+    macoss_bash(&[SHELL]);
+    tab.prints("bash-3.2$ ");
+    tab.pane.send_paste(LINES).unwrap();
+    for time in 1..=3 {
+        tab.prints(&format!("{ON}Killed: 9\r\nbash-3.2$ "));
+        assert!(tab.pane.lines_held().is_some(), "waiting, time {time}");
+    }
+    assert!(tab.pane.drop_held_lines().is_some());
+    assert!(tab.holds());
+}
+
+/// Marks left on, the tab then taken by a spyc that was told nothing of it.
+#[test]
+fn marks_a_jar_replays_as_on_arent_the_macos_bash_in_front() {
+    macoss_bash(&[SHELL]);
+    let mut next = Tab::taken_back("bash", ON.len());
+    next.prints(ON);
+    crate::patience::until("the replay's end", Duration::from_millis(1), || {
+        next.pane.host.replay_ended()
+    });
+    assert!(next.holds());
 }

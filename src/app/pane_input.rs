@@ -21,7 +21,8 @@ impl App {
         if matches!(input, PaneInput::Held) {
             return self.send_held_lines();
         }
-        let result = match target {
+        let target = self.in_front_or_not(target);
+        let result = match &target {
             PaneTarget::Active => self.runtime.project_mut().pane_tabs.as_mut().map(|tabs| {
                 if let PaneInput::ConfirmedPipe { tab_id, .. } = &input
                     && *tab_id != tabs.active_info().id
@@ -50,6 +51,7 @@ impl App {
                 };
                 slot.map(|overlay| input.send_to(overlay))
             }
+            PaneTarget::Tab(id) => self.send_to_tab(id, &mut input, on_ok.is_some()),
         };
         match result {
             Some(Ok(())) => {
@@ -60,7 +62,7 @@ impl App {
                     self.track_accepted_pane_input(&input);
                 }
                 if let Some(message) = on_ok {
-                    let held = self.held_as_sent(target);
+                    let held = self.held_as_sent(&target);
                     self.state.flash_info(held.unwrap_or(message));
                 } else if matches!(target, PaneTarget::Active) {
                     self.say_held_without_room();
@@ -74,9 +76,41 @@ impl App {
         }
     }
 
+    /// `target`, as the active one when it is the tab in front.
+    fn in_front_or_not(&self, target: PaneTarget) -> PaneTarget {
+        let tabs = self.runtime.project().pane_tabs.as_ref();
+        match target {
+            PaneTarget::Tab(id) if tabs.is_some_and(|t| t.active_info().id == id) => {
+                PaneTarget::Active
+            }
+            target => target,
+        }
+    }
+
+    /// Deliver `input` to the tab `id`, which isn't in front; `None` when it has
+    /// gone. What is `said` to have reached its program needs one.
+    fn send_to_tab(
+        &mut self,
+        id: &str,
+        input: &mut PaneInput,
+        said: bool,
+    ) -> Option<anyhow::Result<()>> {
+        let mut tabs = (self.runtime.every_tab_set_mut()).flat_map(|(_, tabs)| tabs.tabs_mut());
+        let entry = tabs.find(|entry| entry.info.id == id)?;
+        if said && program_ended(&entry.pane) {
+            return Some(Err(anyhow::anyhow!("the tab's program has ended")));
+        }
+        let result = input.send_to(&mut entry.pane);
+        if result.is_ok() {
+            let recovery = self.state.codex_recovery.get_mut(id);
+            clear_blocked_for_input(&mut entry.info, input, recovery);
+        }
+        Some(result)
+    }
+
     /// What to say of input just sent to `target` that its program hasn't got
     /// yet, held behind lines that wait or till the program is ready.
-    fn held_as_sent(&self, target: PaneTarget) -> Option<String> {
+    fn held_as_sent(&self, target: &PaneTarget) -> Option<String> {
         let tabs = self.runtime.project().pane_tabs.as_ref();
         let pane = tabs.filter(|_| matches!(target, PaneTarget::Active))?;
         if let Some(held) = pane.active().lines_held() {
@@ -94,16 +128,17 @@ impl App {
             return Vec::new();
         }
         // The last key of a chord that just focused the pane is spyc's.
-        if self
-            .view
-            .focus_chord_completed
-            .is_some_and(|(_, code)| code == key.code)
-        {
-            return Vec::new();
+        let chords = (self.view.focus_chord_completed).is_some_and(|(_, code)| code == key.code);
+        if chords {
+            self.view.focus_chord_completed = None;
         }
-        // A key whose press spyc took: a pane chord's keys, a binding's.
-        if let Some(at) = self.view.keys_spyc_took.iter().position(|c| *c == key.code) {
+        // A key whose press spyc took: a pane chord's keys, a binding's. The chord's
+        // is noted here too, and this release is the only one it has.
+        let took = self.view.keys_spyc_took.iter().position(|c| *c == key.code);
+        if let Some(at) = took {
             self.view.keys_spyc_took.remove(at);
+        }
+        if chords || took.is_some() {
             return Vec::new();
         }
         let target = match route::route_input(self.route_snapshot(), route::InputKind::Key(key)) {
@@ -155,9 +190,13 @@ impl App {
     /// Whether the active tab or an open top overlay holds a program that
     /// asked for key repeats and releases, whatever has focus; or spyc wants
     /// them itself, to tell the answer to its question from that key held
-    /// (`key_dispatch/held_answer.rs`).
+    /// (`key_dispatch/held_answer.rs`), or the `^c` that stopped `^d`'s wait
+    /// (`detach/at_work.rs`).
     pub(super) fn key_releases_wanted(&self) -> bool {
-        if self.asks_to_connect() || self.view.held_answer.is_some() {
+        if self.asks_to_connect()
+            || self.view.held_answer.is_some()
+            || self.a_held_key_may_stop_it()
+        {
             return true;
         }
         let project = self.runtime.project();
@@ -218,7 +257,11 @@ impl App {
                         self.state.active_project_mut().pane.last_pane_prompt = Some(trimmed);
                     }
                     self.state.active_project_mut().pane.pane_prompt_buf.clear();
-                    self.clear_pending_images_for_active_tab();
+                    // With a modifier it is a new line (`encode_key`), which
+                    // sends nothing.
+                    if key.modifiers.is_empty() {
+                        self.clear_pending_images_for_active_tab();
+                    }
                 }
                 KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                     self.state.active_project_mut().pane.pane_prompt_buf.clear();

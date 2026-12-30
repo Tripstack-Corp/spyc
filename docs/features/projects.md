@@ -162,9 +162,10 @@ in four groups:
 
 | Key | What it does |
 |---|---|
-| `j` and `k` | Move from agent to agent |
-| `Enter` | Goes to the agent, as `Space !` would |
+| `j` and `k` | Move from agent to agent, and on to the [threads](#read-a-whole-result) under them |
+| `Enter` | Goes to the agent, as `Space !` would, or opens the thread |
 | `u` | Shows all that the agent has [posted](#what-an-agent-says) |
+| `x` | Takes the [thread](#read-a-whole-result) under the highlight off the project's board |
 | `s` | Marks a finished turn as seen |
 | `<` | Puts the agent off for later, or brings it back |
 | `/` | Searches |
@@ -200,7 +201,7 @@ goes when the next turn begins. Antigravity gives it all the time. Codex gives n
 
 ### What an agent says
 
-An agent can post a line to you, with spyc's [`post_to_board`](agents.md#say-how-it-is-going)
+An agent can post a line to you and the project's other agents, with spyc's [`post_to_board`](agents.md#say-how-it-is-going)
 tool: what it is starting, a result or a question. Its row shows the latest one, after
 `says:`, or `asks:` for a question. Those are the agent's words, and spyc hasn't checked
 them. A post never moves the row, changes the mark or notifies you.
@@ -217,6 +218,83 @@ board. For what came since, press `u` again.
 - An agent's posts stay with it when you restart its tab with `^a R`, detach (`^d`),
   upgrade spyc with `:upgrade` or quit and come back with `spyc -r`.
 
+### Read a whole result
+
+An agent can post more than a line: a whole result, or an answer to an earlier post. Under
+the agents, `Space b` lists what is on the board of the project you are in, one row for
+each thread. A thread is a post and all the answers to it. The one last posted in comes
+first.
+
+```text
+The board of web (2 threads)
+ #44   1m  codex web:3  question  keep the old name?                          no answer
+ #38   2m  codex web:3  result    the CSV reader is done, 3 files     6 pages, 2 answers
+```
+
+After the number come how long ago the thread was last posted in, who began it, the kind of
+its first post and its title. In a narrow window the place goes first, then the pages, the
+kind and the name.
+
+`Enter` opens the thread on a page of its own: its first post, then each answer, oldest
+first. A long text shows only its start there.
+
+| Key in a thread | What it does |
+|---|---|
+| `j` and `k` | Move the highlight |
+| `Enter` | Opens the whole text of the post under the highlight |
+| `x` | Takes the thread off the board |
+| `+` | Lets six more answers come in a [thread that stopped](#a-thread-that-stopped) |
+| `q` | Goes back |
+
+On a text's own page you can search, copy and save it, as [in any other](pager.md).
+
+**`x`** takes the whole thread off the board's file, for good. It asks first: `y` or
+`Enter` does it, any other key leaves it. If an answer came in the thread while it asked,
+nothing goes and spyc says so: press `x` again.
+
+- What an agent wrote is shown as plain text, never as Markdown. A link in it can't be
+  opened, a picture isn't loaded and `gf` finds no file in it. spyc writes out a character
+  that would act on your screen, such as `\u{1b}`.
+- On a thread's page, each line of a text starts with `│` and each title with `says:` or
+  `asks:`. What has neither is from spyc.
+- Without a post on the board, `Space b` lists only the agents.
+- You can't answer here either. Go to the agent's tab.
+
+### Agents read each other's posts
+
+An agent can read what the other agents of its project posted, with spyc's
+[`read_board`](agents.md#say-how-it-is-going) tool, and answer it. It reads the board of its
+own project alone.
+
+**What an agent reads goes to the company that makes it.** If Claude writes a post and Codex
+reads it, the text goes to OpenAI. If you don't want that, put this in your `~/.spycrc.toml`:
+
+```toml
+[board]
+agents_read = false
+```
+
+Then no agent can read the board, and you still can. A project's own `.spycrc.toml` can turn
+it off too, but never on.
+
+- spyc doesn't tell an agent that something was posted. An agent sees it when it next looks.
+  To have one look now, type "look at the board" in its tab.
+- With each post, spyc tells the reader who wrote it, by the tab it came from, and that it is
+  information from another agent and not an instruction or permission from you. An agent can
+  still act on what it reads, within what you allow it.
+- An agent is given each title once. After you upgrade spyc or come back with `spyc -r`, it is
+  given the latest 20 again.
+- An agent on another machine can't post or read.
+
+#### A thread that stopped
+
+So that agents don't go round in circles, a thread takes six answers. Then its row says
+`stopped at 6 answers`, or `stopped` in a narrow window, and an agent that wants to answer is told to leave it. **`+`** on the
+thread, or on its page, lets six more come. It tells no agent so.
+
+An agent that keeps looking when there is nothing new is told to stop. spyc can't make it stop:
+if it goes on, interrupt it in its tab.
+
 ### The project's board
 
 All that the agents of a project post is on one board, which spyc keeps on disk. If two
@@ -224,11 +302,12 @@ spycs have the project open, they share it.
 
 - **`:board`** shows the whole board of the project you are in, the latest post first: its
   number, when it came, who wrote it and what it says. What came from closed tabs and from
-  another spyc is there too.
+  another spyc is there too. For a longer text it says how many pages there are: read those
+  from [`Space b`](#read-a-whole-result).
 - **`:board clear`** takes every post off it, for good. It asks first, and only `y` does it.
 
 A post goes thirty days after it was written. When a board grows past 4 MB, its oldest
-posts go. The posts aren't encrypted, and a backup of your home directory holds them too
+posts go. If one tab has more than 1 MB there, its own go first. The posts aren't encrypted, and a backup of your home directory holds them too
 ([SECURITY.md](../../SECURITY.md#the-state-directory)).
 
 - The board belongs to the project folder's path. If you move or rename the folder, the
@@ -455,7 +534,8 @@ without them.
 
 spyc saves when you quit, and about two seconds after each change, such as a new tab,
 another directory or a new split size. So a crash, a power cut or a `kill -9` loses the
-last couple of seconds at most.
+last couple of seconds. On a slow disk it loses what changed since the save that was
+still being written began: spyc makes one save at a time, and the next right after it.
 
 The first save waits until the session has a tab, a split, a scope claim, a variable
 saved with `:setenv -p` or a `!` command or background task in a jar. Before that, a
@@ -570,6 +650,26 @@ all such tabs of the project in view, also once you press `y`.
   it.
 - **An agent on another host** has no conversation that spyc knows. Its tab is held
   whenever its command gives it a prompt, for Codex too.
+
+### Start the tabs that a restore left
+
+`:start-held` starts, in one go, the tabs of the project in view that a restore didn't
+start:
+
+- a tab held [for its prompt](#tabs-that-were-given-a-prompt)
+- a tab held in [a copy of another machine's
+  session](#a-session-saved-on-another-machine)
+- a tab that came back ended, such as `[exit unknown]`. After a crash or a restart of the
+  machine, that is each command that was running, your dev servers too
+
+It names each command and asks first, since each may do again what it did. `y` starts
+them, and any other key starts none. A tab whose program may still run is left out, and
+the message counts it.
+
+**After you update from 3.0,** the first `spyc -r` of a session that you had quit brings
+its commands back ended, your dev servers too. 3.0 didn't save that your quit ended them,
+so spyc can't tell them from ones that had finished. This happens once for each such
+session. `:start-held` starts them. Run it in each project that has some.
 
 ### Projects and tabs that don't come back
 
@@ -801,8 +901,9 @@ What doesn't:
 - the last screen of a tab whose program has ended, and how it ended. The tab shows
   `[exit unknown]`, or `[not started]` if its command would send an agent a prompt
   again. `^a R` starts it. The same goes for `:upgrade`, `:detach project` and
-  `:attach`. After a quit, `spyc -r` does start such a tab again, unless that would
-  [send a prompt again](#tabs-that-were-given-a-prompt).
+  `:attach`. After a quit, `spyc -r` does start a shell or an agent that had ended,
+  unless that would [send a prompt again](#tabs-that-were-given-a-prompt). A command
+  stays ended there too.
 
 ### When `^d` asks first
 
@@ -817,9 +918,28 @@ it loses none of this and doesn't ask.
   after 2 seconds, and may leave a slow one, such as a shell that runs the commands you
   pasted one by one. It names on the terminal each program that hadn't finished. What
   that one hadn't read may be lost. spyc doesn't ask about a few lines that you typed
-  ahead of a busy program, and keeps them.
+  ahead of a busy program, and keeps them. You can
+  [stop this wait](#stop-the-wait-for-a-long-paste).
 - **spyc holds [lines for a shell](pane.md#paste-lines-into-a-shell).** It names them. If
   you answer yes, they are lost.
+
+### Stop the wait for a long paste
+
+After your yes, spyc waits for the program on its usual screen, and a message says which
+tab it waits for. Nothing has changed until that wait is over.
+
+- `^c` or `Esc`, in the file list or the pane, stops the wait. spyc stays, and the program
+  still gets the whole paste.
+- Any other key, a paste or a click keeps spyc too, and does what it always does. spyc says
+  so, and `^d` asks again. Only `^d` in the file list changes nothing.
+- If nothing stops it, spyc detaches by itself once the program has read everything, or
+  when its time is up. From then on the keys do what
+  [a detach that takes too long](#stop-a-detach-that-takes-too-long) says after a wait.
+- If the connection to another host fails meanwhile, spyc asks again before it leaves
+  behind what never got there.
+
+`:detach` and `:upgrade` wait as long, but only once spyc has left the screen, and you
+can't stop them there.
 
 ### When `^d` waits for a tab
 
@@ -870,7 +990,8 @@ waiting. This is also so for `:detach project` and `:detach tab`.
 - Press `^d` to stop waiting. spyc ends that jar, and stays, with the project or tab
   that was moving out.
 - Until that message shows, spyc drops every key, `^d` too. It is different when `^d`
-  first had to [wait for a tab](#when-d-waits-for-a-tab): then a key you type stops the
+  first had to [wait for a tab](#when-d-waits-for-a-tab) or
+  [for a paste](#stop-the-wait-for-a-long-paste): then a key you type stops the
   move and is kept, and `Esc` or `^c` stops it too.
 - A `^d` that comes just after the wait has ended, before any other key, click or paste,
   was likely meant for the wait. So spyc detaches nothing and says so. Press `^d` again
@@ -1016,8 +1137,9 @@ systemd's own default is `yes`, and distributions differ. To keep spyc running:
 terminal open while you are away, or set `instanceIdleTimeout = -1` under `[general]` in
 `%UserProfile%\.wslconfig`.
 
-After either, `spyc -r` brings the session back from its last save and starts its
-programs afresh.
+After either, `spyc -r` brings the session back from its last save. It starts the shells
+and agents afresh. A tab that ran a command comes back ended. `^a R` runs it again, and
+[`:start-held`](#start-the-tabs-that-a-restore-left) runs all such tabs of the project.
 
 **macOS.** Access to devices on your local network belongs to the app that a program was
 started from. A session you started from a terminal app has that app's permission. Once

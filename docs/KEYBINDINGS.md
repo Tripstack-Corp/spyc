@@ -45,6 +45,7 @@ menu, the status bar shows `. menu` at its end until you first open one.
 | `^B` / `PageUp` | Previous page |
 | `^F` / `PageDown` | Next page |
 | `:cd [<path>]` | Go to a directory. Alone, go to your home directory |
+| `:cd <host>:[<path>]` | Show a folder [on another host](features/pane.md#folders-on-a-host), to look only. With no path, your home there |
 | `Enter` | Open the directory or archive, or the file in the pager. An image fills the screen |
 | `e` / `v` | Open the directory or archive, or the file in your editor (`$VISUAL`, then `$EDITOR`, then `vi`) |
 | `V` | Open the file in your editor, above the pane |
@@ -201,8 +202,9 @@ You can keep Ctrl down for the second key if it is a small letter. The exception
 | `^z` | Suspend the tab's program (💤), or go on. In a shell, `^z` is the shell's |
 | `^a .` | Menu for the tab, with why its agent needs you. Works as `.` does |
 | `^a !` | Go to the agent that needs you, in any project (as `Space !`) |
+| `:tab-order [N]` | Move the tab to place N. Alone, show the order. To move it one place, give `pane_tab_move_left` and `pane_tab_move_right` [keys of your own](config/keymap.md#action-names) |
 | `:pane-info` | What the tab runs: the command, its jar and the process in front now |
-| `:start-held` | Start this project's held tabs; asks first. A tab is held when you restored [a copy of another machine's session](features/projects.md#a-session-saved-on-another-machine), or when starting it would [send its prompt again](features/projects.md#tabs-that-were-given-a-prompt) |
+| `:start-held` | Start this project's held tabs; asks first. A tab is held when you restored [a copy of another machine's session](features/projects.md#a-session-saved-on-another-machine), or when starting it would [send its prompt again](features/projects.md#tabs-that-were-given-a-prompt). It starts [tabs that came back ended](features/projects.md#start-the-tabs-that-a-restore-left) too |
 
 ### Keyboard, size and columns
 
@@ -216,12 +218,13 @@ You can keep Ctrl down for the second key if it is a small letter. The exception
 | `^a +` / `^a -` | Make the pane taller / shorter. With two columns and the keyboard in one of them, make the right one wider / narrower |
 | `^a d` | Dim what doesn't have the keyboard, or stop dimming it. At the start, it is on |
 | `^s \|` / `^a \|` | Show the file under the cursor in a second column, kept up to date as it changes. Press it on another file to show that one, or on the same file to close the column. Refused while a second file list is open: `^s x` closes that |
+| `^s r` | Open what you closed last in the second column again, as it was: a preview or a second file list. Refused while that column is open |
 | `^s f` / `^a f` | Make the second column as tall as the screen, or only as the file list |
 | `^s n` | Open a second file list, column `b`, at `PROJECT_HOME` |
-| `^s x` | Close the second file list. If you quit instead, `spyc -r` brings it back |
+| `^s x` | Close the second file list. `^s r` opens it again. If you quit instead, `spyc -r` brings it back |
 
-The `^s` keys work from the file list. In the pane, use `^a |` and `^a f`. `^s n` and `^s x` have
-no such key, and `^a x` closes the tab: press `^a k` first. `^a X`, `^a =` and `^a _` do the same
+The `^s` keys work from the file list. In the pane, use `^a |` and `^a f`. `^s r`, `^s n` and
+`^s x` have no such key, `^a r` renames the tab and `^a x` closes it: press `^a k` first. `^a X`, `^a =` and `^a _` do the same
 as `^a x`, `^a +` and `^a -`. While something is zoomed, spyc refuses `^a j`, `^a k` and a change
 of the pane's height.
 
@@ -234,6 +237,7 @@ of the pane's height.
 | `^a i` | The text in the inventory's tagged files, or in all of them |
 | `^a >` | Send the lines spyc holds. It holds what you paste into a shell that [would run each line at once](features/pane.md#paste-lines-into-a-shell). Later pastes then go straight in |
 | `^a Del` | Throw those lines away, with what you typed after them (Delete or Backspace) |
+| `^v` | (in an agent's tab) The agent's own key to paste an image. In a tab on another host, spyc [sends the image there](features/pane.md#paste-an-image-to-an-agent-on-a-host), and `Esc` gives that up |
 | `Ctrl+J` | A new line, for a message of several lines |
 | `^a ↓` | A plain `^a` |
 | `^w ^w` / `^w ↓` | A plain `^w`, which deletes a word in a shell or an agent |
@@ -320,6 +324,21 @@ A `.csv` or `.tsv` file opens as a table:
 | `y` / `Y` | Copy the cell / the row as the file has it |
 | `m` | The file as written, and back |
 
+### Diff
+
+In a diff or a commit:
+
+| Key | Action |
+| --- | --- |
+| `[[` / `]]` | Previous / next file |
+| `[c` / `]c` | Previous / next hunk |
+| `za` | Fold the file you are reading to its first line, or open it again |
+| `zM` / `zR` | Fold every file / open them all |
+| `\|` | Old and new side by side, or in one column |
+
+`O`, `Tab`, `<` and `>` are for the list of files and hunks beside it, with the keys of
+[the outline](#markdown-outline) below.
+
 ### Markdown outline
 
 In a formatted Markdown file (`m` changes to it from the source):
@@ -372,7 +391,7 @@ A folded heading is marked `▸ N lines`. The smaller headings under it fold wit
 | `:setenv [-p] NAME=VALUE` / `:unsetenv NAME` | Set an environment variable for this project, or take one back. `-p` keeps it, as plain text, so not for a secret |
 | `:remote connect <host>` | Connect to a remote host, and put this spyc there if it isn't. A message says how it went |
 | `:remote disconnect <host>` | End the connection. The tabs there stay and their programs run on. Asks first when that cuts a tab off, or when it is a production host |
-| `:remote add <host> [ssh alias]` / `:remote remove <host>` | Put a host on this project's list, or take it off. With an alias, a host your configuration doesn't name; `Tab` completes the alias from your ssh configuration |
+| `:remote add <host> [ssh alias]` / `:remote remove <host>` | Put a host on this project's list, or take it off. With an alias, a host your configuration doesn't name; `Tab` completes the alias from your ssh configuration. `user@address` alone names the host after its address |
 | `:remote production <host> [off]` | Mark a host you added as a [production host](features/pane.md#production-hosts), or clear the mark |
 | `:remote list` | This project's remote hosts and the others, as `Space h` shows them |
 | `:tab @<host> [command]` | Open a tab whose program runs on that host, in your home directory there. Without a command, your shell |
@@ -480,7 +499,7 @@ lists its keys.
 | `Space 1`..`Space 9` | Go to project N |
 | `Space ]` / `Space [` | Next / previous project; goes round at the end |
 | `Space !` / `^a !` | Go to the agent that needs you, in any project: first the one that waits longest, then one that failed, then one that finished and you haven't seen. Again, for the next |
-| `Space b` | The agent board: every agent, and what it needs from you (`j`/`k` and `Enter` go to one, `u` shows all it has posted, `s` marks its finished turn seen, `<` puts it off until its state changes, `/` searches, `q` closes) |
+| `Space b` | The agent board: every agent, and what it needs from you (`j`/`k` and `Enter` go to one, `u` shows all it has posted, on a [thread](features/projects.md#read-a-whole-result) `Enter` opens it and `x` takes it off the project's board and `+` lets more answers come once it stopped at six, `s` marks its finished turn seen, `<` puts it off until its state changes, `/` searches, `q` closes) |
 | `Space h` | The remote hosts with their addresses, this project's first (`j`/`k` move, `Enter` lists what runs there and opens it, `t` opens a shell tab there, `c` connects, `D` disconnects, `a` adds a host, `P` marks a production host, `x` takes one off the list, `/` searches, `q` closes) |
 | `:order [N]` | Move this project to place N. Alone, show the order |
 
@@ -561,6 +580,8 @@ In the pane, `^d` goes to the program, so press `^a Space d`. From another termi
   none of this and doesn't ask.
 - **If a tab is still starting,** `^d` waits for it, then detaches if you did nothing meanwhile.
   `Esc` or `^c` stops the wait.
+- **If a program is still reading a long paste** after you answer yes, `^d` waits for it, up to 40
+  seconds. `^c`, `Esc` or any other key keeps you in spyc, and the paste isn't lost.
 
 [When `^d` refuses](features/projects.md#when-d-refuses) has the rest.
 
@@ -600,7 +621,7 @@ For more, see [Mouse](features/mouse.md).
 | Gesture | Action |
 |-----|--------|
 | Left click | Give that part the keyboard. A program that uses the mouse gets the click too |
-| Left click on a file row | Move the cursor there, and copy the name. With `Ctrl`, copy the full path |
+| Left click on a file row | Move the cursor there. To copy names, [drag](#drag) |
 | `Ctrl` + left click (pane) | Only gives the pane the keyboard; the program doesn't get the click: see [Ctrl+drag](config/mouse.md#ctrldrag) |
 | Left click on a pane tab | Go to that tab |
 | Left click on a project's name (status bar) | Go to that project, as `Space N` does. On the count (`2/4`), list the projects, as `Space j` does |
@@ -622,10 +643,11 @@ For more, see [Mouse](features/mouse.md).
 
 | Gesture | Action |
 |-----|--------|
-| Left drag | Select text, and copy it when you let go. In the file list, copy names |
+| Left drag | Select text, and copy it when you let go. In the file list, copy the names of the rows you drag over |
 | `Ctrl` + left drag (list) | Copy full paths instead of names |
 | `Ctrl` + left drag (pane) | Select in a program that uses the mouse itself. The pane holds still until you let go. Your terminal must pass it on: see [Selecting text](config/mouse.md#selecting-text) |
 | Drag a project's name along the status bar | Move that project, as `:order` does |
+| Drag a tab's label along the divider | Move that tab, as `:tab-order` does |
 | `Shift` + drag | Your terminal's own selection, without spyc (Option or Fn in iTerm2) |
 
 ### Right click

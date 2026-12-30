@@ -8,8 +8,8 @@
 
 use super::saved::{restored, saved_now};
 use super::survivors::{
-    end_it, gives_its_kill, outlived_its_spyc_and_jar, restart_shows, saved_and_crashed,
-    starts_one_copy,
+    end_it, gives_its_kill, outlived_its_spyc_and_jar, place_is_back, place_that_can_go,
+    restart_shows, saved_and_crashed, starts_one_copy,
 };
 use super::*;
 use crate::state::sessions::{SavedProgramState, SavedTab};
@@ -385,22 +385,20 @@ fn a_restart_that_failed_once_it_found_the_program_gone_starts_again() {
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
         let (first, socket, jar) = hup_tab(&mut app, dir.path());
         let _ends = Ends(vec![first]);
-        with_no_place(&mut app, dir.path(), |app| {
-            app.restart_active_tab();
-            assert!(restart_asked(app), "premise: ^a R asks");
-            stop(jar);
-            app.handle_key(key('y')).unwrap();
-            eventually("the restart to wait on its jar", || {
-                app.apply_pane_starts();
-                held_text(app).contains("Ending its program in its jar first")
-            });
-            end_it(first);
-            killed(&socket, jar);
-            eventually("the restart to settle", || {
-                app.apply_pane_starts();
-                !tabs(app).active().starting()
-            });
+        let gate = place_that_can_go(&mut app, dir.path());
+        app.restart_active_tab();
+        assert!(restart_asked(&app), "premise: ^a R asks");
+        stop(jar);
+        app.handle_key(key('y')).unwrap();
+        eventually("the restart to wait on its jar", || {
+            app.apply_pane_starts();
+            held_text(&mut app).contains("Ending its program in its jar first")
         });
+        std::fs::remove_dir_all(gate).unwrap();
+        end_it(first);
+        killed(&socket, jar);
+        lands(&mut app);
+        place_is_back(&mut app);
         says(&mut app, NO_PLACE);
         starts_one_copy(&mut app, dir.path(), first);
     });

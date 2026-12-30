@@ -15,6 +15,7 @@ use super::board_posts::{pane_id, refusal, reply_to, said};
 use super::many_agents::{Many, with_projects};
 use super::*;
 use crate::mcp_cmd::{McpCommand, McpRequest, McpResponse};
+use crate::pane::TabInfo;
 
 /// The agent in `tab` of project `i` posts `text`. Returns the post's number,
 /// as the agent is told it.
@@ -34,7 +35,7 @@ fn boards() -> PathBuf {
 }
 
 /// The boards' files, by name.
-fn files() -> Vec<PathBuf> {
+pub(super) fn files() -> Vec<PathBuf> {
     let entries = std::fs::read_dir(boards()).into_iter().flatten();
     let mut files: Vec<PathBuf> = entries
         .map(|entry| entry.unwrap().path())
@@ -161,6 +162,37 @@ fn two_spycs_share_a_projects_board() {
                 assert!(line.contains("claude aproj:1"), "{line}");
             }
         }
+    });
+}
+
+/// `:board` asks the disk, and its page has what it says, with no watcher to tell of
+/// it: over an old page, and where nothing was known. A page the user has left stays
+/// away.
+#[test]
+fn board_shows_what_another_spyc_posted_since() {
+    with_projects(THREE, 0, |t| {
+        let (mut other, _jars) = t.beside();
+        t.agent(0);
+        other.agent(0);
+        let asks = |t: &mut Many| {
+            t.app.dispatch_command("board");
+            t.app.flush_boards();
+            lines(&t.app).unwrap_or_default()
+        };
+        settle(t, 1, &mut RunCtx::for_test());
+        t.app.flush_boards();
+        number(&mut other, 0, 0, "one there");
+        let page = asks(t);
+        assert_eq!(page.len(), 1, "nothing was known: {page:?}");
+        number(&mut other, 0, 0, "two there");
+        let page = asks(t);
+        assert_eq!(page.len(), 2, "an old page: {page:?}");
+        number(&mut other, 0, 0, "three there");
+        t.app.dispatch_command("board");
+        press(t, KeyCode::Char('q'));
+        t.app.flush_boards();
+        assert_eq!(lines(&t.app), None, "the user left it");
+        assert_eq!(asks(t).len(), 3);
     });
 }
 
@@ -398,6 +430,8 @@ fn asks(pane: &str, text: &str, reply: std::sync::mpsc::Sender<McpResponse>) -> 
             pane_id: pane.to_owned(),
             kind: crate::agent::board_posts::Kind::Progress,
             text: text.to_owned(),
+            body: String::new(),
+            answers: None,
         },
         reply,
         project: None,
@@ -430,6 +464,50 @@ fn the_loop_never_waits_for_the_disk() {
         assert!(matches!(&answered, McpResponse::Ok { message } if message.contains("#2")));
         assert_eq!(file().len(), 3);
         assert_eq!(shown(t, "held up").len(), 2);
+    });
+}
+
+/// A tab is restarted, twice, while its first post waits for the disk: the file says
+/// that the tab goes on, so the post is its own for the next spyc too. One that never
+/// posted is no line of it.
+#[test]
+fn a_post_that_waits_as_its_tab_is_restarted_stays_its_own() {
+    use rustix::fs::{FlockOperation, flock};
+    with_projects(THREE, 0, |t| {
+        let (quiet, tab) = (t.agent(0), t.agent(0));
+        assert_eq!(number(t, 0, quiet, "of another tab"), 1);
+        let restart = |t: &mut Many| {
+            t.edit(0, tab, |info| {
+                *info = TabInfo {
+                    id: info.id.clone(),
+                    ..TabInfo::new("cat", "/tmp")
+                };
+            });
+            t.app.restart_active_tab_now();
+            pane_id(t, 0, tab)
+        };
+        let silent = restart(t);
+        let lock = std::fs::File::open(boards().join("changing.lock")).unwrap();
+        flock(&lock, FlockOperation::LockExclusive).unwrap();
+        let (reply, answer) = std::sync::mpsc::channel();
+        t.app.route_mcp_request(asks(&silent, "held up", reply));
+        let (second, third) = (restart(t), restart(t));
+        flock(&lock, FlockOperation::Unlock).unwrap();
+        assert!(matches!(answer.recv(), Ok(McpResponse::Ok { .. })));
+        t.app.flush_boards();
+        let lines = file();
+        let renamed: Vec<_> = lines
+            .iter()
+            .filter(|line| line["was"].is_string())
+            .collect();
+        let ids = |line: &&Value| (line["was"].clone(), line["tab"].clone());
+        assert_eq!(
+            renamed.iter().map(ids).collect::<Vec<_>>(),
+            [
+                (json!(silent), json!(second)),
+                (json!(second), json!(third))
+            ]
+        );
     });
 }
 
@@ -480,6 +558,8 @@ fn a_change_in_the_boards_folder_is_looked_at() {
             .unwrap()
             .to_path_buf();
         assert!(t.app.config_parents().contains(&folder), "it isn't watched");
+        // The board is opened on its own thread, which could come after the post.
+        t.app.flush_boards();
         number(&mut other, 0, 0, "from the other");
         let theirs = pane_id(&mut other, 0, 0);
         let change = |path: PathBuf| {

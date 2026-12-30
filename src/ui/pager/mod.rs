@@ -12,6 +12,7 @@ use ratatui::text::Line;
 mod above;
 pub mod below;
 mod construct;
+pub mod diff;
 mod display_only;
 mod held;
 pub mod held_keys;
@@ -74,6 +75,8 @@ pub enum PickerKind {
     History,
     JumpHistory,
     Agents,
+    /// One thread of a project's board, over the board.
+    Thread,
     Hosts,
     /// `F`: its keys are the finder's before any pager's.
     Finder,
@@ -314,6 +317,8 @@ pub struct PagerView {
     pub file: Option<crate::fs::file_parts::Stamp>,
     /// Set on the row left of a closed view whose text was let go of.
     pub let_go: Option<held::LetGo>,
+    /// The rest of how that view was, till its text is in again.
+    pub kept: Option<Box<held::Kept>>,
     /// The file on disk isn't all UTF-8: `lines` has U+FFFD where it has other
     /// bytes, so a copy of them isn't the file's text ([`Self::copied`]).
     pub not_utf8: bool,
@@ -328,6 +333,10 @@ pub struct PagerView {
     /// The agent board's rows, on the pager that shows them: `lines` is drawn
     /// from these and the two change together.
     pub agent_board: Option<crate::ui::agent_board::Board>,
+    /// Whose board's posts the pager shows (`:board`).
+    pub board_page: Option<crate::agent::board_posts::Whose>,
+    /// Which thread of a board the pager shows, and which post each line is of.
+    pub board_thread: Option<crate::ui::agent_board::threads::ThreadPage>,
     /// The remote hosts the picker shows, kept beside `lines` as the board is.
     pub remote_hosts: Option<crate::ui::remote_hosts::Board>,
     /// What runs on one of them, while the picker lists that instead.
@@ -487,6 +496,13 @@ pub struct PagerView {
     /// Empty when nothing is folded, in which case the mapping is the identity
     /// and every lookup falls back to it.
     pub md_kept: Vec<usize>,
+    /// The files and hunks of the diff the view shows.
+    diff: Option<Box<diff::DiffPage>>,
+    /// The columns the outline takes beside the diff as it was last laid out.
+    pub diff_beside: u16,
+    /// The diff is from the history: nothing lays it out anew, so its outline
+    /// stays as it was.
+    pub diff_kept: bool,
     /// The outline beside the page.
     pub outline: panel::Panel,
     /// A CSV or TSV file's rows, shown in place of `lines`, which has none.

@@ -71,9 +71,15 @@ Part of [ARCHITECTURE.md](../../ARCHITECTURE.md): a hosted program's PTY and eng
   socket was full: then the program runs on.
 - **Child input never waits for the child on the UI thread.** `PtyHost`
   queues keys, wheel commands and complete pastes to its private input worker.
-  Ordinary input is bounded to 512 waiting batches and 8 MiB including the
-  batch being written. A single larger paste is rejected with a size-limit
-  error; queue pressure has a separate retryable error. File piping (`^a P`)
+  Ordinary input is bounded to 8 MiB including the batch being written. Past 512
+  waiting batches, keys, pastes and mouse reports are put together as they are
+  queued, so a paste that comes as keys isn't cut by their number (#2645). `Esc`,
+  Enter and the interrupt keys keep a write of their own, and 131,072 batches are
+  the most that wait. A single larger paste is rejected with a size-limit
+  error; queue pressure has a separate error, and what it refuses is refused
+  whole. A key that finds the queue full stops the typing: nothing typed or pasted
+  after it is taken, though there is room again, until `^c`, so the program never
+  reads a text with a hole in it (`Pane::send_key`). File piping (`^a P`)
   above that limit asks for explicit confirmation of the payload size. A
   confirmed large pipe requires an empty queue and moves its existing allocation
   to the worker as one exclusive batch, preserving its bracketed-paste envelope.
@@ -366,6 +372,21 @@ shell or the next of its line in front. There it lets in what its group runs, or
 a group first seen that way, but not a group seen before, until something is
 sent to that group with the marks on: a wrong hold costs a chord, a wrong send
 runs commands.
+
+On macOS one shell is known by what it is: the system's own bash, which `/bin/sh`
+runs as well, never asks. So marks that are on aren't its, and a zsh that ran it, or
+gave way to it by `exec`, doesn't speak for it. As lines are pasted, `pane::silent_shell`
+reads which file the leader of the group in front runs, and holds them if that is
+`/bin/bash`, given no script or command. It asks the system which group that is, by the
+tab's own program, as a jar names another only once something is printed or sent: a bash that
+starts, or a `cat` run from it, is in front unsaid, and the group last named may have gone. A leader that never started a program is a copy
+that the bash made to run a part of a line, such as `(read x)`, and reads its paste. A
+program in its `$(…)` or its startup files is in the bash's own group. While marks that
+were asked for there are on, the rest of the rules decide, as they do where nothing can be
+read. With none on, or those of a group that has gone, the lines are held, as the program may help to
+make the prompt (`PS1='$(git …)'`) and the bash reads next. Lines that wait are looked at
+again only when another group is in front or marks are asked for. A jar on another host
+says neither the file nor the group's members, so nothing is concluded there.
 
 A paste can also wait for the jar's replay, and another program is in front by
 the time it goes. So it keeps who it was pasted at, by process group and the

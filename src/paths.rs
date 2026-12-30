@@ -64,6 +64,9 @@ fn expand_with(
 /// Matches at directory boundaries so `/Users/xx` is not rewritten
 /// when `$HOME` is `/Users/x`.
 pub fn display_tilde(path: &std::path::Path) -> String {
+    if let Some(far) = crate::remote::far_path::shown(path) {
+        return far;
+    }
     let s = path.to_string_lossy();
     let Some(home) = std::env::var_os("HOME") else {
         return s.into_owned();

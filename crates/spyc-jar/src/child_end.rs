@@ -6,6 +6,8 @@
 //! stopped, at once and every time it is asked, for as long as the child is
 //! stopped. So a wait that took any answer for the end took a stop for one,
 //! and a wait that asked again at once spun.
+//!
+//! [`see_stopped`] is the one that asks for a stop.
 
 use std::time::Duration;
 
@@ -30,6 +32,30 @@ pub fn wait(pid: Pid) -> Result<WaitIdStatus, Errno> {
             return Ok(end);
         }
         std::thread::sleep(STOPPED_POLL);
+    }
+}
+
+/// How often [`see_stopped`] looks.
+const STOP_POLL: Duration = Duration::from_millis(1);
+
+/// How long [`see_stopped`] looks. A stop takes a moment to be acted on;
+/// running out says nothing of the child, and the caller goes on.
+const STOP_SEEN: Duration = Duration::from_millis(100);
+
+/// Wait a moment for `pid`, a child of this process that was sent a stop, to
+/// have stopped, or ended.
+pub fn see_stopped(pid: Pid) {
+    let until = std::time::Instant::now() + STOP_SEEN;
+    let options = WaitIdOptions::STOPPED
+        | WaitIdOptions::EXITED
+        | WaitIdOptions::NOWAIT
+        | WaitIdOptions::NOHANG;
+    while matches!(
+        waitid(WaitId::Pid(pid), options),
+        Ok(None) | Err(Errno::INTR)
+    ) && std::time::Instant::now() < until
+    {
+        std::thread::sleep(STOP_POLL);
     }
 }
 

@@ -1,7 +1,9 @@
 //! A copy or a move made again after one that failed part-way. What that one brought is
 //! replaced by the same, but for a read-only file, which nothing replaces: that one is
-//! taken as brought when it is as this one would make it.
+//! taken as brought when it is as this one would make it. A restore from the graveyard
+//! replaces nothing either, and goes past what one that was cut short had brought.
 
+use super::apart::is_beside_a_file;
 use super::moved::{attribute, attributes};
 use std::fs::{self, File, Metadata};
 use std::io::{self, BufRead as _, BufReader};
@@ -26,6 +28,28 @@ pub(super) fn is_brought(src: &Path, was: Option<&Metadata>, at: &Path, old: &Me
             was.mtime().abs_diff(old.mtime()) <= ONE_TIME && has_attributes_of(at, src)
         })
         && same_bytes(src, at).unwrap_or(false)
+}
+
+/// Whether the file or link `there` is what a restore of `made`, which one has just
+/// unpacked, brought before it was cut short: the same in all that an archive keeps. One
+/// that anyone changed or made since is not.
+pub(super) fn is_restored(made: &Path, there: &Path) -> bool {
+    let [Ok(new), Ok(old)] = [made, there].map(fs::symlink_metadata) else {
+        return false;
+    };
+    if new.is_symlink() {
+        let text = fs::read_link(made).ok();
+        return text.is_some() && text == fs::read_link(there).ok();
+    }
+    // macOS makes the one beside a file anew each time, with a time of its own.
+    let beside = made.file_name().is_some_and(is_beside_a_file);
+    let same_time = (new.mtime(), new.mtime_nsec()) == (old.mtime(), old.mtime_nsec());
+    let kept = |at: &Metadata| (at.len(), at.mode(), at.uid());
+    new.is_file()
+        && old.is_file()
+        && kept(&new) == kept(&old)
+        && (same_time || beside)
+        && same_bytes(made, there).unwrap_or(false)
 }
 
 /// Whether `at` has each attribute of `src`, on macOS its resource fork among them, but

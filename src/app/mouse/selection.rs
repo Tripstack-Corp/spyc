@@ -62,6 +62,7 @@ impl super::super::App {
                         MouseDragTarget::Pane => self.extend_pane_selection(ev),
                         MouseDragTarget::Chrome => self.extend_chrome_selection(ev),
                         MouseDragTarget::Project => self.extend_project_drag(ev),
+                        MouseDragTarget::Tab => self.extend_tab_drag(ev),
                         MouseDragTarget::OutlineEdge(slot) => {
                             self.drag_outline_edge(ev, slot);
                             Vec::new()
@@ -75,6 +76,7 @@ impl super::super::App {
                         MouseDragTarget::Pane => self.finish_pane_selection(ev),
                         MouseDragTarget::Chrome => self.finish_chrome_selection(ev),
                         MouseDragTarget::Project => self.finish_project_drag(),
+                        MouseDragTarget::Tab => self.finish_tab_drag(),
                         MouseDragTarget::OutlineEdge(_) => {
                             self.view.mouse_selection = None;
                             Vec::new()
@@ -104,6 +106,7 @@ impl super::super::App {
         self.clear_pane_selection();
         self.view.mouse_selection = None;
         self.view.project_drag = None;
+        self.view.tab_drag = None;
     }
 
     /// Anchor a charwise selection where the pointer pressed.
@@ -632,9 +635,8 @@ impl super::super::App {
 
     /// Anchor a row selection where the pointer pressed, and move the cursor there.
     ///
-    /// Moving the cursor is deliberate: clicking a file should put the cursor on it,
-    /// which is what makes the click useful on its own rather than only as the start
-    /// of a drag. Claims the drag only if the press landed on a row, so a press in
+    /// Moving the cursor is deliberate: it is all that a click does, as only a
+    /// drag copies. Claims the drag only if the press landed on a row, so a press in
     /// the gutter between columns leaves forwarding and focus untouched.
     ///
     /// A press on the row's claim mark is a row's press too, so a drag from there
@@ -665,6 +667,7 @@ impl super::super::App {
             .modifiers
             .contains(crossterm::event::KeyModifiers::CONTROL);
         self.state.col_mut(side).cursor.index = idx;
+        self.drop_keys_after_a_removal(side);
         if self.is_list_double_click(side, idx, now) {
             return self.open_double_clicked_row();
         }
@@ -674,6 +677,7 @@ impl super::super::App {
             focus: idx,
             full_path,
             on_mark: !full_path && self.claim_mark_at(side, ev).is_some(),
+            pressed: (ev.column, ev.row),
         });
         self.view.mouse_selection = Some(MouseDragTarget::List(side));
         Vec::new()
@@ -739,12 +743,15 @@ impl super::super::App {
         Vec::new()
     }
 
-    /// Copy the selected rows' names (or absolute paths) and keep the highlight.
+    /// Copy the names (or absolute paths) of the rows dragged over and keep the
+    /// highlight.
+    ///
+    /// Let go on the row that was pressed, it is a click, whatever way the pointer
+    /// went meanwhile: it copies nothing and leaves nothing highlighted. So is one
+    /// let go on the cell that was pressed, though the list changed under it.
     ///
     /// Paths are resolved from the LIVE listing here rather than captured at press
-    /// time, so a selection can't paste stale paths after a refresh. A single row is
-    /// still a copy — unlike the pager, where a click that never moved is just a
-    /// click, clicking one filename to copy it is the obvious gesture.
+    /// time, so a selection can't paste stale paths after a refresh.
     pub(super) fn finish_row_selection(&mut self, ev: MouseEvent) -> Vec<Effect> {
         self.view.mouse_selection = None;
         let Some(sel) = self.view.list_selection else {
@@ -756,9 +763,13 @@ impl super::super::App {
             s.focus = idx;
         }
         let sel = self.view.list_selection.expect("checked above");
-        if sel.on_mark && sel.anchor == sel.focus {
+        if sel.anchor == sel.focus || sel.pressed == (ev.column, ev.row) {
             self.view.list_selection = None;
-            return self.open_claims_menu();
+            return if sel.on_mark && sel.anchor == sel.focus {
+                self.open_claims_menu()
+            } else {
+                Vec::new()
+            };
         }
         let (lo, hi) = sel.range();
         let commander = self.state.col(sel.side);
@@ -1050,6 +1061,7 @@ mod tests {
                 picked: false,
                 taken: false,
                 deleted: false,
+                away: false,
                 git_status: crate::ui::list_view::GitFileStatus::clean(),
                 pending_delete: false,
             })
@@ -1077,6 +1089,7 @@ mod tests {
                         display: (*n).to_string(),
                         kind: crate::fs::EntryKind::File,
                         deleted: false,
+                        away: false,
                         entry_id: None,
                     })
                     .collect();
@@ -1137,6 +1150,7 @@ mod tests {
                     display: format!("f{i}"),
                     kind: crate::fs::EntryKind::File,
                     deleted: false,
+                    away: false,
                     entry_id: None,
                 })
                 .collect();
@@ -1190,6 +1204,7 @@ mod tests {
                 focus: 3,
                 full_path: false,
                 on_mark: false,
+                pressed: (0, 2),
             });
             app.view.pane_selection = Some(((0, 0), (2, 4)));
             app.view.chrome_selection = Some(super::ChromeSelection {

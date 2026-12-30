@@ -32,3 +32,13 @@ impl App {
         left
     }
 }
+
+#[cfg(test)]
+impl super::PaneStart {
+    /// What it began runs on with no owner, as a killed spyc leaves it.
+    pub(in crate::app) fn sever(&self) {
+        if let Ok(pane) = &self.pane {
+            pane.host.sever_jar();
+        }
+    }
+}

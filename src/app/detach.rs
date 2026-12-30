@@ -34,6 +34,7 @@
 mod adopted_name;
 mod argv;
 mod at_work;
+mod read_wait;
 mod start_wait;
 mod taken;
 mod unjarred;
@@ -43,6 +44,7 @@ pub(super) use argv::handover_argv;
 pub use argv::taken_argv;
 use argv::{HANDED_OVER_BY, HANDED_OVER_SESSION};
 pub(super) use at_work::{AtWork, says_nothing};
+pub(super) use read_wait::ReadWait;
 pub(super) use start_wait::StartWait;
 pub(super) use unjarred::{Unjarred, not_in_its_conversation};
 #[cfg(test)]
@@ -144,10 +146,10 @@ pub(super) use upgrade_ask::UpgradeAsk;
 impl App {
     /// Quit, or with `detach`, detach: the keys and commands that leave spyc.
     pub(super) fn leave(&mut self, detach: bool) {
-        if detach {
-            self.detach();
-        } else {
+        if !detach {
             self.request_quit();
+        } else if !self.awaits_reads() {
+            self.detach_asked(true);
         }
     }
 
@@ -157,14 +159,21 @@ impl App {
         self.runtime.handed_save = id;
     }
 
-    /// `^d` / `:detach`.
+    /// `:detach`.
     pub(super) fn detach(&mut self) {
+        self.detach_asked(false);
+    }
+
+    /// `^d` / `:detach`: `by_key` for the first, which waits in the loop for
+    /// what its programs haven't read (`read_wait`).
+    fn detach_asked(&mut self, by_key: bool) {
         if self.runtime.own_jar.is_some() {
             self.runtime.detach_pending = true;
             return;
         }
         // The user's own, whatever a wait had begun.
         let _ = self.call_off();
+        self.asks_anew(by_key);
         self.detach_unless_held_up();
     }
 
@@ -219,7 +228,9 @@ impl App {
             self.not_taken(&why);
             self.state.flash_error(why);
         } else if self.may_hand_over() {
-            self.prepare_handover();
+            if taken || !self.waits_for_reads() {
+                self.prepare_handover();
+            }
         } else {
             self.withdraw_agreement();
         }
@@ -591,6 +602,7 @@ impl App {
     /// user agreed (`upgrade_ask`), and either drops an archive's unwritten
     /// changes and what a program hasn't read, so it asks about those next.
     pub(super) fn upgrade(&mut self) {
+        self.asks_anew(false);
         let answered = std::mem::take(&mut self.runtime.handover_state.drop_unwritten);
         let (newer, now) = self.newer_install();
         if !newer {
@@ -687,6 +699,7 @@ impl App {
         } else {
             Point::DetachReleased
         };
+        self.finish_visits();
         self.flush_boards();
         let leaving = if *in_place {
             self.flush_events();
@@ -728,6 +741,7 @@ impl App {
     /// whose spyc runs is restored as a copy. `saved` is the handover's
     /// fault point just after it (`handover_fault`).
     pub(super) fn save_released(&mut self, saved: Point) -> std::io::Result<SavedReleased> {
+        self.finish_visits();
         let _step = crate::handover_fault::step();
         let mut manifest = self.build_manifest();
         manifest.pid = None;

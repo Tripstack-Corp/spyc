@@ -20,7 +20,9 @@
 //! program has asked, its pastes go by its mode, on or off, as in any
 //! terminal: what a shell runs turns the marks off and reads its own input.
 //! What a program in front of the shell asked for says nothing of the shell
-//! ([`super::who_asked`]).
+//! ([`super::who_asked`]), nor of macOS's own bash, which never asks: that one,
+//! at its prompt in front, holds a paste whoever seems to have asked
+//! ([`super::silent_shell`]).
 //!
 //! That is for a paste to come. Lines that wait already go in only while the
 //! marks are on, at a prompt that has read all that was typed ahead of them: a
@@ -40,6 +42,7 @@
 use std::fmt;
 
 use super::Pane;
+use super::held_queue::{HeldQueue, Text, ends_a_line, lines_of};
 use super::modes::Asking;
 use super::pty_host::ProgramEnd;
 use super::runs_input::{asks_at_each_prompt, runs_a_shell_here, runs_its_input};
@@ -89,14 +92,24 @@ pub(super) struct Pastes {
     knew: Knew,
     /// What was parsed before the next look is a jar's replay.
     replayed: bool,
+    /// The group said to be in front as a paste last looked, and whether a shell
+    /// that never asks was there. Nothing once marks are asked for again: that shell may
+    /// have given way to another.
+    silent: Option<(u32, bool)>,
     /// What the user is to be told ([`Pane::take_input_notes`]).
     notes: Vec<String>,
 }
 
 impl Pastes {
-    /// A line typed as the tab started was sent to its shell.
-    pub(super) fn sent_a_line_ahead(&mut self) {
-        self.knew.who.sent_a_line_ahead();
+    /// The lines the tab's own shell was sent with its marks off.
+    pub(super) fn own_lines(&self) -> u32 {
+        self.knew.who.own_lines()
+    }
+
+    /// `lines` lines typed as the tab started were sent to its shell, which had
+    /// `earlier` before them ([`Self::own_lines`]).
+    pub(super) fn sent_lines_ahead(&mut self, lines: u32, earlier: u32) {
+        self.knew.who.sent_lines_ahead(lines, earlier);
     }
 }
 
@@ -117,12 +130,26 @@ impl LinesHeld {
         self.lines == 1 && self.keys == 0
     }
 
+    /// What `held` has from the one at `from` on, which isn't a key; `long` as
+    /// [`Self::long`].
+    fn of(held: &HeldQueue, from: usize, long: bool) -> Self {
+        let mut all = Self {
+            lines: 0,
+            keys: held.presses_from(from),
+            long,
+        };
+        for (_, held) in held.others().filter(|(at, _)| *at >= from) {
+            all.count(held);
+        }
+        all
+    }
+
+    /// Count `held`, unless it is a key.
     fn count(&mut self, held: &Held) {
-        use crossterm::event::KeyEventKind;
         match held {
-            Held::Key(key) => self.keys += usize::from(key.kind != KeyEventKind::Release),
+            Held::Key(_) => {}
             Held::Paste(text, _) | Held::Lines(text, _) => {
-                self.lines += lines_of(text.as_bytes());
+                self.lines += text.lines();
             }
             Held::Bytes(bytes) | Held::Pipe(bytes) => {
                 // A key sent as its byte, or what a file or a chord sends.
@@ -145,17 +172,6 @@ impl fmt::Display for LinesHeld {
         }
         Ok(())
     }
-}
-
-/// The lines in `text`, however they end; the last may have no end.
-fn lines_of(text: &[u8]) -> usize {
-    let ends = |(at, byte): (usize, &u8)| match byte {
-        b'\n' => true,
-        b'\r' => text.get(at + 1) != Some(&b'\n'),
-        _ => false,
-    };
-    let ended = text.iter().enumerate().filter(|line| ends(*line)).count();
-    ended + usize::from(!matches!(text.last(), None | Some(b'\n' | b'\r')))
 }
 
 #[cfg(not(test))]
@@ -183,6 +199,20 @@ fn start_of_group(group: u32) -> Read {
     )
 }
 
+#[cfg(not(test))]
+use super::silent_shell::reads_in_front;
+
+/// A test's groups are silent as it says; any other is a process, read as one.
+#[cfg(test)]
+fn reads_in_front(there: [u32; 2], marks_on: bool) -> bool {
+    let group = there[1];
+    if STARTS.with(|starts| starts.borrow().contains_key(&group)) {
+        SILENT.with(|silent| silent.borrow().contains(&group))
+    } else {
+        super::silent_shell::reads_in_front(there, marks_on)
+    }
+}
+
 #[cfg(test)]
 thread_local! {
     pub(super) static GONE: std::cell::RefCell<Vec<u32>> =
@@ -190,6 +220,9 @@ thread_local! {
     /// When a test's groups started, each a second of its own.
     pub(super) static STARTS: std::cell::RefCell<std::collections::BTreeMap<u32, u64>> =
         const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
+    /// Which of a test's groups are macOS's bash at its prompt.
+    pub(super) static SILENT: std::cell::RefCell<Vec<u32>> =
+        const { std::cell::RefCell::new(Vec::new()) };
 }
 
 impl Pane {
@@ -205,10 +238,7 @@ impl Pane {
     /// are off, or on for another program than the one in front, which isn't let
     /// in without them either, and the user hasn't said to send it.
     pub(super) fn would_run(&self, text: &str) -> bool {
-        self.pastes.guarded
-            && !self.user_lets_in()
-            && !self.takes_a_paste()
-            && text.contains(['\n', '\r'])
+        self.pastes.guarded && !self.user_lets_in() && !self.takes_a_paste() && ends_a_line(text)
     }
 
     fn job(&self, group: u32) -> Option<Job> {
@@ -236,20 +266,54 @@ impl Pane {
     }
 
     /// Whether the held paste `text` goes as things are: whom it was pasted at
-    /// is still in front and would get it at once.
-    fn paste_may_go(&self, text: &str, at: Option<Job>) -> bool {
-        let runs_nothing = !text.contains(['\n', '\r']);
+    /// is still in front and would get it at once. At the tab's own shell that is
+    /// not before it has read the lines typed ahead.
+    fn paste_may_go(&self, text: &Text, at: Option<Job>) -> bool {
+        let runs_nothing = !text.ends_a_line();
         !self.pastes.guarded
             || self.user_lets_in()
             || runs_nothing
-            || (!self.would_run(text) && at.is_some() && at == self.in_front())
+            || (!self.would_run(text)
+                && at.is_some()
+                && at == self.in_front()
+                && !(self.pastes.knew.who.runs_a_line() && self.is_for_the_shell(at)))
     }
 
     /// Whether who is in front takes a paste as text: at a prompt with its marks
     /// on, or let in without them.
     fn takes_a_paste(&self) -> bool {
         let who = &self.pastes.knew.who;
-        who.lets_in() || (self.bracketed_paste_enabled() && who.at_its_prompt())
+        (who.lets_in() || (self.bracketed_paste_enabled() && who.at_its_prompt()))
+            && !self.is_silent()
+    }
+
+    /// Whether who is in front was found to be a shell that never asks for
+    /// marks: those that are on are another's.
+    fn is_silent(&self) -> bool {
+        (self.pastes.silent)
+            .is_some_and(|(group, never)| never && self.foreground_pgrp() == Some(group))
+    }
+
+    /// Look who is in front, for a paste made now. A program on another host
+    /// can't be looked at from here.
+    pub(super) fn look_for_a_silent_shell(&mut self) {
+        let front =
+            (self.foreground_pgrp()).filter(|_| self.pastes.guarded && !self.host.runs_far());
+        // Marks another group left on are none of what is in front.
+        let on = self.bracketed_paste_enabled() && self.pastes.knew.who.marks_are_its_own();
+        let program = self.host.program_group();
+        self.pastes.silent = front.map(|group| {
+            let there = [program.unwrap_or(group), group];
+            (group, reads_in_front(there, on))
+        });
+    }
+
+    /// The same for a paste held, once for each group in front and each asking.
+    pub(super) fn look_again_for_what_is_held(&mut self) {
+        let looked = self.pastes.silent.map(|(group, _)| group);
+        if self.holds_a_paste() && (looked.is_none() || looked != self.foreground_pgrp()) {
+            self.look_for_a_silent_shell();
+        }
     }
 
     /// Whether the user has said to send this program's pastes as they are.
@@ -282,12 +346,16 @@ impl Pane {
             }
         };
         let pastes = &mut self.pastes;
+        if !askings.is_empty() {
+            pastes.silent = None;
+        }
         // What a jar replays says that the marks are on, not who asks now.
         if std::mem::take(&mut pastes.replayed) {
             let asked = !askings.is_empty() && !pastes.knew.who.knows_whose_marks();
             askings = Vec::from_iter(asked.then_some(Asking {
                 group: None,
                 times: 1,
+                at_once: false,
             }));
         }
         pastes.knew.who.look(seen, (&askings, on), runs);
@@ -311,7 +379,9 @@ impl Pane {
     /// by another program than the one in front.
     pub(super) fn marks_a_paste(&self) -> bool {
         let who = &self.pastes.knew.who;
-        self.bracketed_paste_enabled() && (who.marks_are_its_own() || who.lets_in())
+        self.bracketed_paste_enabled()
+            && (who.marks_are_its_own() || who.lets_in())
+            && !self.is_silent()
     }
 
     /// What this pane knows for the pane that takes its place.
@@ -338,6 +408,7 @@ impl Pane {
             && !who.was_typed_ahead()
             && !who.runs_a_line()
             && !who.is_behind_another(at.map(|job| job.group))
+            && !self.is_silent()
     }
 
     /// Whether the program runs what it reads and the user hasn't said to send
@@ -375,15 +446,13 @@ impl Pane {
     /// for another program, wait for the marks to be on, whoever asks for them
     /// meanwhile.
     pub(super) fn keep_what_would_run(&mut self) {
-        let mut all = std::mem::take(&mut self.held_input.held);
-        for held in &mut all {
-            if let Held::Paste(text, at) = held
-                && !self.paste_may_go(text, *at)
-            {
-                *held = Held::Lines(std::mem::take(text), *at);
-            }
+        let runs =
+            |held: &Held| matches!(held, Held::Paste(text, at) if !self.paste_may_go(text, *at));
+        let held = self.held_input.held.others();
+        let all: Vec<_> = held.filter(|(_, h)| runs(h)).map(|(at, _)| at).collect();
+        for at in all {
+            self.held_input.held.hold_as_lines(at);
         }
-        self.held_input.held = all;
     }
 
     /// Say that input held couldn't be sent, `e` saying why.
@@ -401,28 +470,28 @@ impl Pane {
         if self.starting || self.host.closed || !self.host.replay_ended() || self.resuming() {
             return None;
         }
-        (self.held_input.held.iter()).position(|h| self.waits_for_the_shell(h))
+        self.first_for_the_shell()
+    }
+
+    /// The same, wherever this pane is; never a key.
+    fn first_for_the_shell(&self) -> Option<usize> {
+        let mut others = self.held_input.held.others();
+        others.find_map(|(at, held)| self.waits_for_the_shell(held).then_some(at))
     }
 
     /// The lines held until the program asks for marks or takes a long one, and
     /// all that is held behind them.
     pub fn lines_held(&self) -> Option<LinesHeld> {
         let from = self.first_waiting()?;
-        let first = &self.held_input.held[from];
-        let mut all = LinesHeld {
-            lines: 0,
-            keys: 0,
-            long: !self.waits_for_marks(first),
-        };
-        for held in self.held_input.held.iter().skip(from) {
-            all.count(held);
-        }
-        Some(all)
+        let held = &self.held_input.held;
+        let (_, first) = held.others().find(|(at, _)| *at == from)?;
+        Some(LinesHeld::of(held, from, !self.waits_for_marks(first)))
     }
 
     /// Whether this pane holds a paste its program hasn't been sent.
     pub fn holds_a_paste(&self) -> bool {
-        (self.held_input.held.iter()).any(|h| matches!(h, Held::Paste(..) | Held::Lines(..)))
+        let mut others = self.held_input.held.others();
+        others.any(|(_, h)| matches!(h, Held::Paste(..) | Held::Lines(..)))
     }
 
     /// Send the lines held as they are, and this program's pastes from now on:
@@ -442,6 +511,8 @@ impl Pane {
         let held = self.lines_held()?;
         let from = self.first_waiting()?;
         self.held_input.held.truncate(from);
+        // The text that typing stopped in went with them.
+        self.held_input.stopped = None;
         Some(held)
     }
 
@@ -449,8 +520,7 @@ impl Pane {
     pub(super) fn drop_pastes_of_the_ended(&mut self) {
         let ended = (self.exit_status())
             .is_some_and(|status| !matches!(ProgramEnd::of(status), ProgramEnd::Lost(_)));
-        let from = (self.held_input.held.iter()).position(|h| self.waits_for_the_shell(h));
-        if let Some(from) = from.filter(|_| ended) {
+        if ended && let Some(from) = self.first_for_the_shell() {
             self.held_input.held.truncate(from);
             self.pastes.notes.push(ENDED.into());
         }
@@ -465,7 +535,7 @@ impl Pane {
 
 #[cfg(test)]
 mod tests {
-    use super::{Held, Job, LinesHeld, lines_of};
+    use super::{Held, HeldQueue, Job, LinesHeld};
     use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
     /// A process is itself, whenever it is read, and one that has gone is
@@ -477,20 +547,6 @@ mod tests {
         assert_eq!(me, Job::of(std::process::id()));
         assert_ne!(me, Job::of(std::os::unix::process::parent_id()));
         assert_eq!(Job::of(u32::MAX), None);
-    }
-
-    #[test]
-    fn lines_are_counted_however_they_end() {
-        for (text, lines) in [
-            ("ls\n", 1),
-            ("one\ntwo", 2),
-            ("one\r\ntwo\r\n", 2),
-            ("one\rtwo\r", 2),
-            ("one\n\ntwo", 3),
-            ("", 0),
-        ] {
-            assert_eq!(lines_of(text.as_bytes()), lines, "{text:?}");
-        }
     }
 
     /// A key counts once, pressed and let go; what a file sends counts by its
@@ -509,7 +565,7 @@ mod tests {
             keys,
             long: false,
         };
-        let mut all = LinesHeld::default();
+        let mut all = HeldQueue::default();
         for held in [
             Held::Paste("one\ntwo\n".into(), None),
             key(KeyEventKind::Press),
@@ -517,8 +573,9 @@ mod tests {
             Held::Bytes(b"\n".to_vec()),
             Held::Bytes(b"a file\nof two lines".to_vec()),
         ] {
-            all.count(&held);
+            all.push_back(held);
         }
+        let all = LinesHeld::of(&all, 0, false);
         assert_eq!(all.to_string(), "4 lines and 2 keys");
         assert_eq!(lines(1, 0).to_string(), "1 line");
         assert_eq!(lines(1, 1).to_string(), "1 line and 1 key");

@@ -81,7 +81,8 @@
 //! file made beside its place and still empty, once the test has made its FIFO;
 //! `copy.made`, a file copied or put beside its place and not yet renamed there,
 //! once the test has made its FIFO; `restore.halfway`, a restore from the graveyard
-//! with some of its archive read, once the test has made its FIFO;
+//! with some of its archive read, and `restore.joins`, one with the first of what
+//! goes into a folder that is there in it, once the test has made its FIFO;
 //! `copy.folder-made`, a copy that has just made its folder and not yet said so,
 //! `copy.mark-held`, one whose mark there is locked and empty, `copy.folder-going`,
 //! one about to remove it, and `move.arrived`, a move to another disk with all of it
@@ -90,8 +91,9 @@
 //! `HEAD` and config), once the test has made its FIFO; `process.cwd`, the
 //! process about to follow the focused column to its folder, once the test has
 //! made its FIFO; `folder.list`, a folder about to be listed, as on a disk
-//! that doesn't answer (#60); and `remote.master-started`, a remote host's
-//! master `ssh` started and its pid not yet noted. They are the jar's mechanism (`spyc_jar::pause`),
+//! that doesn't answer (#60); `remote.master-starts`, a remote host's
+//! master `ssh` about to be started; and `remote.master-started`, that one started and
+//! its pid not yet noted by spyc. They are the jar's mechanism (`spyc_jar::pause`),
 //! asked for by spyc's own variables: spyc stops at a
 //! point named in `SPYC_PAUSE` (comma-separated), once per process, when the
 //! test has made a FIFO named after it in `SPYC_PAUSE_DIR`, until the test

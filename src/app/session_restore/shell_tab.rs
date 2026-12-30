@@ -22,7 +22,7 @@
 //! its project saved here ([`CopyOf::elsewhere`], [`CopyOf::holds`]).
 
 use crate::pane::earlier::Earlier;
-use crate::state::sessions::{Manifest, SavedTab, Taken};
+use crate::state::sessions::{AgentKind, Manifest, SavedTab, Taken};
 
 /// What a restore is a copy of: where the original may still run, as a
 /// person is told it, and whether that is another process table.
@@ -217,6 +217,17 @@ pub(super) fn is_the_users_shell(command: &str, shell: Option<&str>) -> bool {
     !command.is_empty() && (command == shell || command == bare)
 }
 
+/// Whether `tab` runs a command (#2788), which may be one to run once, as a
+/// deploy is: neither an agent, by itself or behind a `cd`, nor a bare shell,
+/// which does nothing by itself. What spyc can't tell is a command.
+pub(in crate::app) fn runs_a_command(tab: &SavedTab) -> bool {
+    !tab.is_an_agents()
+        && tab.launches() == AgentKind::Other
+        && !crate::agent::behind_a_shell::only_starts_an_agent(&tab.command)
+        && !crate::shell::is_a_bare_shell(&tab.command)
+        && !is_the_users_shell(&tab.command, login_shell().as_deref())
+}
+
 /// The command a copy starts for `tab`, which it doesn't hold, whose plan
 /// runs `command`: the person's shell as `shell`, else `command` with its
 /// program word found on spyc's own `PATH` (`crate::mcp::find_on_path`). A
@@ -322,7 +333,32 @@ pub(in crate::app) fn with_login_shell<T>(shell: Option<&str>, run: impl FnOnce(
 
 #[cfg(test)]
 mod tests {
-    use super::{CopyOf, is_the_users_shell, started_here};
+    use super::{CopyOf, is_the_users_shell, runs_a_command, started_here};
+
+    /// #2788: an agent and a shell start again however they are started; a
+    /// command, and what spyc can't tell from one, waits for the user.
+    #[test]
+    fn an_agent_behind_a_cd_or_a_hint_is_no_command() {
+        use serde_json::json;
+        for (command, more, runs_one) in [
+            ("claude", json!({"agent_kind": "claude"}), false),
+            ("./start-it", json!({"agent_hint": "claude"}), false),
+            ("npx @openai/codex", json!({"agent_hint": "codex"}), false),
+            ("cd api && claude", json!({}), false),
+            ("sh -c 'cd api && exec codex -m o3'", json!({}), false),
+            ("env A=1 claude", json!({}), false),
+            ("bash -l", json!({}), false),
+            ("make deploy && claude", json!({}), true),
+            ("./start-it", json!({}), true),
+            ("npm run dev", json!({}), true),
+        ] {
+            let mut tab = json!({"command": command, "label": "x", "cwd": "/"});
+            let fields = tab.as_object_mut().unwrap();
+            fields.extend(more.as_object().unwrap().clone());
+            let tab = serde_json::from_value(tab).unwrap();
+            assert_eq!(runs_a_command(&tab), runs_one, "{command:?}");
+        }
+    }
 
     /// #1997: a copy of a session running here starts every agent's tab,
     /// one an older spyc recorded only by its conversation and a wrapper

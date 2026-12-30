@@ -1,0 +1,83 @@
+---
+source: src/app/harness_tests/reopen_preview.rs
+expression: "format!(\"{closed}\\n\\n{open}\")"
+---
+  docs/
+  guide.md
+  notes.txt
+  other.txt
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+preview closed (^s r opens it again)
+
+  docs/                                                    ││ 81 one two three four five six seven eight nine ten      │
+  guide.md                                                 ││ 82                                                       │
+  notes.txt                                                ││ 83 alpha19 one two three four five six seven eight nine  │
+  other.txt                                                ││ 84 ten one two three four five six seven eight nine ten  │
+                                                           ││ 85 one two three four five six seven eight nine ten      │
+                                                           ││ 86                                                       │
+                                                           ││ 87 ## Beta                                               │
+                                                           ││ 88                                                       │
+                                                           ││ 89 beta0 one two three four five six seven eight nine ten│
+                                                           ││ 90 one two three four five six seven eight nine ten one  │
+                                                           ││ 91 two three four five six seven eight nine ten          │
+                                                           ││ 92                                                       │
+                                                           ││ 93 beta1 one two three four five six seven eight nine ten│
+                                                           ││ 94 one two three four five six seven eight nine ten one  │
+                                                           ││ 95 two three four five six seven eight nine ten          │
+                                                           ││ 96                                                       │
+                                                           ││ 97 beta2 one two three four five six seven eight nine ten│
+                                                           ││ 98 one two three four five six seven eight nine ten one  │
+                                                           ││ 99 two three four five six seven eight nine ten          │
+                                                           ││100                                                       │
+                                                           ││101 beta3 one two three four five six seven eight nine ten│
+                                                           ││102 one two three four five six seven eight nine ten one  │
+                                                           ││103 two three four five six seven eight nine ten          │
+                                                           ││104                                                       │
+                                                           ││105 beta4 one two three four five six seven eight nine ten│
+                                                           ││106 one two three four five six seven eight nine ten one  │
+                                                           ││107 two three four five six seven eight nine ten          │
+                                                           ││108                                                       │
+                                                           ││109 beta5 one two three four five six seven eight nine ten│
+                                                           ││110 one two three four five six seven eight nine ten one  │
+                                                           ││111 two three four five six seven eight nine ten          │
+                                                           ││112                                                       │
+                                                           ││113 beta6 one two three four five six seven eight nine ten│
+                                                           ││114 one two three four five six seven eight nine ten one  │
+                                                           ││115 two three four five six seven eight nine ten          │
+                                                           ││116                                                       │
+                                                           ││117 beta7 one two three four five six seven eight nine ten│
+                                                           ││/beta1  1/11                                              │
+preview: guide.md                                          │└───────────────────────────────────────────────────  27%  ┘

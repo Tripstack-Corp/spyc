@@ -37,6 +37,9 @@ mod early;
 #[cfg(unix)]
 mod end_wake;
 pub mod held_paste;
+mod held_queue;
+#[cfg(test)]
+pub use held_queue::LOOKED_AT;
 pub mod in_hand;
 mod in_turn;
 pub mod jar;
@@ -51,6 +54,7 @@ pub mod pty_host;
 mod runs_input;
 mod scroll;
 mod send;
+mod silent_shell;
 pub mod unread;
 mod who_asked;
 
@@ -216,6 +220,10 @@ impl Pane {
         wake: PaneWake,
     ) -> Self {
         let modes = parser.modes().clone();
+        if host.adopted() {
+            // What it printed before was read by the spyc that had it.
+            modes.read_with_in_front(None);
+        }
         let parser = Arc::new(Mutex::new(parser));
         let parser_gen = Arc::new(AtomicU64::new(0));
         let stop = Arc::new(AtomicBool::new(false));
@@ -407,11 +415,16 @@ impl Pane {
         }
     }
 
-    /// Whether the terminal has closed and the program runs on past it, as far
-    /// as spyc has seen: closing the tab ends it. A look, which takes its exit
-    /// if that has come.
-    pub fn outlived_its_terminal(&mut self) -> bool {
-        self.host.closed && self.host.outlived_its_terminal()
+    /// Whether the tab has a program whose end isn't in, for a quit or a close
+    /// to tell to end. One in a jar is looked at first, as its jar may have said
+    /// so just now. A look at spyc's own child would take its exit, after which
+    /// its pid may be another's, and the one who asks signals it next. A detached
+    /// tab's program is out of reach, so nothing tells it.
+    pub fn has_one_to_end(&mut self) -> bool {
+        if self.jarred() {
+            self.try_harvest_exit_status();
+        }
+        !self.starting && !self.host.detached() && self.host.exit_status.is_none()
     }
 
     /// Tell the pty about a new size. We also resize the emulator so the
@@ -438,6 +451,9 @@ impl Pane {
         // because only the pane calls it.
         parser.screen_mut().set_size(rows, cols);
         drop(parser);
+        // A far tab's snapshot can be due for its new size alone, and the
+        // worker of a quiet tab waits for output alone (#2834).
+        self.worker.bell.ring();
         Ok(())
     }
 
@@ -726,9 +742,7 @@ fn parse(parser: &Mutex<PaneEngine>, bytes: &[u8], front: Option<u32>) -> (bool,
     let mut p = parser
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if front.is_some() {
-        p.modes().read_with_in_front(front);
-    }
+    p.modes().read_with_in_front(front);
     p.process(bytes);
     (p.synchronized_update(), p.take_replies())
 }
@@ -1004,6 +1018,8 @@ mod idle_tests;
 mod kitty_take_back_tests;
 #[cfg(test)]
 mod modes_tests;
+#[cfg(all(test, target_os = "macos"))]
+mod silent_shell_tests;
 #[cfg(test)]
 mod tests;
 mod waits;

@@ -76,9 +76,18 @@ script is running. Cursor moves and a pane's output have no event.
 
 - **Where you are:** `spyc.context()`, `spyc.cwd()`, `spyc.cursor()`. The
   context has the fields in the first example, and `filter`.
+- **List the pane's tabs:** `spyc.tabs()` gives the project's tabs in their
+  order, as they were when the script or the event began. Each is
+  `{ number, name, agent, active }`. `name` is the tab's label as the divider
+  has it. `agent` is `claude`, `codex`, `agy` or `zot`, also once that agent has
+  ended, and `nil` in any other tab and in one on another host. `active` is true
+  for the tab you are in. To change the order, use
+  [`spyc.cmd("tab-order N")`](../features/pane.md#put-the-tabs-in-order).
 - **Read files and git:** `spyc.worktrees()`, `spyc.git_status()`,
   `spyc.git_log{ limit = N }`, `spyc.read(path)`, `spyc.search_paths(query)` and
-  `spyc.search_content(regex)`, which gives rows of `{ file, line, text }`.
+  `spyc.search_content(regex)`, which gives rows of `{ file, line, text }`. On a
+  Mac, a search passes over what is in iCloud only, and the table's
+  `not_on_this_mac` is then `{ files, folders }`, how many.
 - **Change the view:** `spyc.navigate(path)`, `spyc.pick(...)`,
   `spyc.clear_picks()`, `spyc.filter(...)`, `spyc.report_status(state)`.
 - **Do what a key does:** `spyc.action("<snake_case_name>")`, or with a count,
@@ -132,6 +141,9 @@ spyc tells you when it drops something.
 A script ends when spyc does. So the first `^d` in a session, `:q` and `:upgrade`
 ask first while one is running: `the Lua script mymacro is still running and would
 be cut short`. A later `^d` only frees your terminal, and the script goes on.
+
+A command that the script started with `os.execute` or `io.popen` doesn't end with it. spyc
+leaves without waiting for it, and the question names it: `what it started may run on`.
 
 ## Stop a script, or turn Lua off
 

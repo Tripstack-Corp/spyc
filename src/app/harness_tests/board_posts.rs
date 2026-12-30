@@ -70,7 +70,7 @@ pub(super) fn refusal(app: &mut App, pane: Option<&str>, args: Value) -> String 
 }
 
 /// The agent in `tab` of project `i` posts `args`, and spyc takes it.
-fn posts(t: &mut Many, i: usize, tab: usize, args: Value) -> String {
+pub(super) fn posts(t: &mut Many, i: usize, tab: usize, args: Value) -> String {
     let pane = pane_id(t, i, tab);
     let reply = reply_to(&mut t.app, Some(&pane), args);
     assert_ne!(reply["result"]["isError"], json!(true), "refused: {reply}");
@@ -373,7 +373,7 @@ fn a_wrong_argument_is_refused_with_the_right_names() {
             tab,
             json!({"text": "x", "_meta": {}, "toolSummary": "y"}),
         );
-        posts(t, 0, tab, json!({"text": "x", "kind": null}));
+        posts(t, 0, tab, json!({"text": "y", "kind": null}));
     });
 }
 
@@ -443,13 +443,19 @@ fn posts_stay_with_a_restarted_tab() {
         t.app.close_active_tab_now();
         let at = t.at(2);
         t.app.settle_agent_activity(at, &mut RunCtx::for_test());
-        let rows = board(t).concat();
+        let rows = agents(&board(t));
         assert!(!rows.contains("half way"), "{rows}");
         press(t, KeyCode::Char('q'));
         t.app.dispatch_command("board");
         let page = lines(&t.app).expect("the project's board").concat();
         assert!(page.contains("says: half way"), "{page}");
     });
+}
+
+/// The board's rows over the project's threads.
+fn agents(rows: &[String]) -> String {
+    let threads = rows.iter().position(|r| r.starts_with("The board of"));
+    rows[..threads.expect("the thread stays")].concat()
 }
 
 /// A tab made a task has closed: it takes no more posts, and the board has no
@@ -464,8 +470,8 @@ fn a_tab_made_a_task_posts_no_more() {
         t.app.demote_pane_to_task();
         let why = refusal(&mut t.app, Some(&own), json!({"text": "more"}));
         assert!(why.contains("tab isn't open"), "{why}");
-        let lines = board(t);
-        assert!(!lines.concat().contains("half way"), "{lines:#?}");
+        let rows = agents(&board(t));
+        assert!(!rows.contains("half way"), "{rows}");
     });
 }
 

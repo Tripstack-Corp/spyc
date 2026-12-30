@@ -201,6 +201,59 @@ pub fn command_is_shell(command: &str) -> bool {
         })
 }
 
+/// Whether `command` is a shell alone, given nothing to run: no word after its
+/// name but one that makes it interactive or a login shell, and no assignment
+/// before it, which could run something. `sh -c '…'` and `bash deploy.sh`
+/// aren't.
+pub fn is_a_bare_shell(command: &str) -> bool {
+    const ALONE: [&str; 6] = ["-i", "-l", "-il", "-li", "--login", "--interactive"];
+    let mut words = command.split_whitespace();
+    words
+        .next()
+        .is_none_or(|name| !name.contains('=') && command_is_shell(name))
+        && words.all(|word| ALONE.contains(&word))
+}
+
+/// Whether a pane command is a shell the user types at, not one that runs a
+/// script or a `-c` string: `bash`, `zsh -l`, `FOO=1 bash --rcfile F`, or an
+/// empty one. "Unsure" is no: such a shell ends as any program does.
+pub fn command_is_shell_prompt(command: &str) -> bool {
+    if !command_is_shell(command) {
+        return false;
+    }
+    let plain = |c: char| c.is_ascii_alphanumeric() || "-+_=./~".contains(c);
+    let mut words = command[assignments::program_start(command)..]
+        .split_whitespace()
+        .skip(1);
+    while let Some(word) = words.next() {
+        let option = word.starts_with(['-', '+']) && word.contains(char::is_alphanumeric);
+        // Without `--`, a word of letters: `-lc` holds a `c`.
+        let runs_a_string = if word.starts_with("--") {
+            word.starts_with("--command") || word.starts_with("--init-command")
+        } else {
+            word.contains(['c', 'C'])
+        };
+        if !option || runs_a_string || !word.chars().all(plain) {
+            return false;
+        }
+        // Each takes the next word as its own.
+        if matches!(word, "--rcfile" | "--init-file" | "-o" | "+o" | "-O" | "+O")
+            && !words.next().is_some_and(|value| value.chars().all(plain))
+        {
+            return false;
+        }
+    }
+    true
+}
+
+/// Whether a pane command names `fish`; an empty one, whichever `$SHELL` is,
+/// doesn't.
+pub fn command_is_fish(command: &str) -> bool {
+    program_word(command)
+        .and_then(|word| Path::new(word).file_name())
+        .is_some_and(|name| name == "fish")
+}
+
 /// Builds the `$SHELL -i -c <cmd>` invocation, taking the SHELL value as an
 /// argument. Tests call this directly so they don't need to mutate the
 /// process-global env var.
@@ -247,6 +300,27 @@ mod tests {
         let (sh, args) = pane_invocation("cat", true, &[], None);
         assert_eq!(sh, "/bin/sh");
         assert_eq!(args, vec!["-c", "exec cat"]);
+    }
+
+    /// Only a shell given nothing to run is bare: whatever else its line has may
+    /// do work, and a restore would do it again (#2788).
+    #[test]
+    fn a_shell_is_bare_only_with_nothing_to_run() {
+        for bare in ["zsh", "/bin/zsh -l", "bash --login", " fish  -i ", ""] {
+            assert!(is_a_bare_shell(bare), "{bare:?}");
+        }
+        for runs in [
+            "sh -c 'make deploy'",
+            "bash deploy.sh",
+            "zsh -s",
+            "FOO=$(deploy) zsh",
+            "zsh; deploy",
+            "zsh && deploy",
+            "exec zsh",
+            "./deploy.sh",
+        ] {
+            assert!(!is_a_bare_shell(runs), "{runs:?}");
+        }
     }
 
     #[test]
@@ -407,6 +481,42 @@ mod tests {
         // Empty ⇒ bare $SHELL. "Unsure" must forward, never swallow.
         assert!(command_is_shell(""));
         assert!(command_is_shell("   "));
+    }
+
+    /// #2650: only a shell the user types at is ended by a hangup.
+    #[test]
+    fn a_shell_at_its_prompt_is_told_from_one_that_runs_something() {
+        for cmd in [
+            "",
+            "bash",
+            "/bin/zsh -l",
+            "fish --login",
+            "sh -i",
+            "bash --rcfile ~/rc --noprofile",
+            "zsh -o vi",
+            "HISTFILE=/tmp/h bash --noprofile --norc",
+        ] {
+            assert!(command_is_shell_prompt(cmd), "{cmd}");
+        }
+        for cmd in [
+            "bash deploy.sh",
+            "sh -c 'npm run dev'",
+            "bash -lc claude",
+            "bash -- run",
+            "bash --rcfile x;claude",
+            "bash --rcfile x claude",
+            "bash -o",
+            "fish --command=claude",
+            "fish -C claude",
+            "bash; claude",
+            "bash && claude",
+            "bash\nclaude",
+            "bash -l; claude",
+            "claude",
+            "sudo zsh",
+        ] {
+            assert!(!command_is_shell_prompt(cmd), "{cmd}");
+        }
     }
 
     #[test]

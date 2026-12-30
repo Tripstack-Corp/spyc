@@ -21,6 +21,7 @@ use super::*;
 mod attribution;
 mod coexistence;
 mod control;
+mod cut_short;
 mod discovery;
 mod git_below_top;
 mod git_diff_base;
@@ -30,6 +31,7 @@ mod handed_back;
 mod held_calls;
 mod later_server;
 mod moved_pane;
+mod not_here;
 mod parked_calls;
 mod peer_closed;
 mod private_state;
@@ -156,6 +158,7 @@ fn resources_read_with_context_file() {
         git_branch: Some("develop".into()),
         project_home: None,
         search_root: None,
+        on_another_host: None,
         session_name: String::new(),
         pid: 0,
         version: String::new(),
@@ -192,7 +195,7 @@ fn tools_list_response() {
     .unwrap();
     let resp = parse_response(&output);
     let tools = resp["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 27);
+    assert_eq!(tools.len(), 28);
     assert_eq!(tools[0]["name"], "get_spyc_context");
     assert_eq!(tools[1]["name"], "report_status");
     assert_eq!(tools[2]["name"], "register_scope");
@@ -220,6 +223,7 @@ fn tools_list_response() {
     assert_eq!(tools[24]["name"], "git_diff");
     assert_eq!(tools[25]["name"], "get_pane_info");
     assert_eq!(tools[26]["name"], "post_to_board");
+    assert_eq!(tools[27]["name"], "read_board");
 }
 
 #[test]
@@ -235,6 +239,7 @@ fn tools_call_returns_context() {
         git_branch: Some("feature".into()),
         project_home: None,
         search_root: None,
+        on_another_host: None,
         session_name: String::new(),
         pid: 0,
         version: String::new(),
@@ -349,6 +354,7 @@ fn search_paths_tool_walks_root() {
         git_branch: None,
         project_home: Some(root.to_path_buf()),
         search_root: Some(root.to_path_buf()),
+        on_another_host: None,
         session_name: String::new(),
         pid: 0,
         version: String::new(),
@@ -404,6 +410,7 @@ fn search_root_overrides_project_home() {
         git_branch: None,
         project_home: Some(home),
         search_root: Some(worktree),
+        on_another_host: None,
         session_name: String::new(),
         pid: 0,
         version: String::new(),
@@ -465,6 +472,7 @@ fn git_diff_tool_honors_explicit_root_arg() {
         git_branch: None,
         project_home: Some(focused.clone()),
         search_root: Some(focused),
+        on_another_host: None,
         session_name: String::new(),
         pid: 0,
         version: String::new(),
@@ -565,6 +573,7 @@ fn search_content_tool_returns_matches() {
         git_branch: None,
         project_home: Some(root.to_path_buf()),
         search_root: Some(root.to_path_buf()),
+        on_another_host: None,
         session_name: String::new(),
         pid: 0,
         version: String::new(),
@@ -619,6 +628,7 @@ fn a_search_hit_says_when_its_line_was_cut() {
             git_branch: None,
             project_home: Some(root.to_path_buf()),
             search_root: Some(root.to_path_buf()),
+            on_another_host: None,
             session_name: String::new(),
             pid: 0,
             version: String::new(),
@@ -713,6 +723,7 @@ fn search_picks_tool_only_picked_files() {
         git_branch: None,
         project_home: Some(root.to_path_buf()),
         search_root: Some(root.to_path_buf()),
+        on_another_host: None,
         session_name: String::new(),
         pid: 0,
         version: String::new(),
@@ -769,6 +780,7 @@ fn socket_server_responds() {
         git_branch: None,
         project_home: None,
         search_root: None,
+        on_another_host: None,
         session_name: String::new(),
         pid: 0,
         version: String::new(),
@@ -814,6 +826,7 @@ fn disconnect_notification_routes_through_channel() {
         git_branch: None,
         project_home: None,
         search_root: None,
+        on_another_host: None,
         session_name: String::new(),
         pid: 0,
         version: String::new(),
@@ -1223,6 +1236,7 @@ fn get_file_content_blocks_path_traversal() {
         git_branch: None,
         project_home: None,
         search_root: None,
+        on_another_host: None,
         session_name: String::new(),
         pid: 0,
         version: String::new(),
@@ -1292,6 +1306,7 @@ fn get_file_content_resolves_relative_against_search_root() {
         git_branch: None,
         project_home: None,
         search_root: Some(root),
+        on_another_host: None,
         session_name: String::new(),
         pid: 0,
         version: String::new(),
@@ -1515,6 +1530,7 @@ fn mounted_zip(dir: &std::path::Path, staging: &std::path::Path) -> (PathBuf, Pa
         git_branch: None,
         project_home: Some(dir.to_path_buf()),
         search_root: Some(dir.to_path_buf()),
+        on_another_host: None,
         session_name: String::new(),
         pid: 0,
         version: String::new(),
@@ -1764,6 +1780,7 @@ fn an_understated_member_size_does_not_defeat_the_mcp_read_cap() {
         git_branch: None,
         project_home: Some(dir.clone()),
         search_root: Some(dir.clone()),
+        on_another_host: None,
         session_name: String::new(),
         pid: 0,
         version: String::new(),

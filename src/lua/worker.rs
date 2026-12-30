@@ -11,16 +11,15 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use mlua::{Function, HookTriggers, Lua, VmState};
 
-use crate::context::SpycContext;
-
 use super::api::{self, FnRegistry, SharedFnRegistry};
-use super::bridge::{Bridge, LuaRequest, Registration, SharedBridge};
+use super::bridge::{Bridge, LuaRequest, Registration, SharedBridge, Snapshot};
+use super::commands::Commands;
 
 /// VM instructions between hook checks: small enough to interrupt a tight
 /// `while true do end` promptly, large enough not to tax normal scripts.
@@ -29,6 +28,10 @@ const HOOK_EVERY: u32 = 100_000;
 /// Default hard wall-clock ceiling for one run — a backstop that fires even if
 /// the user never intervenes via the abort flag.
 const DEFAULT_CEILING: Duration = Duration::from_secs(30);
+
+/// How long the worker's end waits for its thread. A script stops at once, but for one in a
+/// call that blocks, such as `os.execute`, which may never return (#2808).
+const LEAVES_AFTER: Duration = Duration::from_millis(500);
 
 /// Work handed to the worker. `RunFile` / `Load` / `Reload` carry a one-shot
 /// context snapshot; `LuaJob` is moved singly through the job channel, so the
@@ -39,20 +42,20 @@ pub enum LuaJob {
     RunFile {
         name: String,
         lua_dir: PathBuf,
-        snapshot: SpycContext,
+        snapshot: Snapshot,
     },
     /// Run `init.lua`, collecting the `spyc.map` / `spyc.command` / `spyc.on`
     /// registrations it makes into the outcome (and storing each callback in
     /// the persistent [`FnRegistry`]).
     Load {
         init_path: PathBuf,
-        snapshot: SpycContext,
+        snapshot: Snapshot,
     },
     /// Drop the interpreter + every stored callback, build a fresh one, then
     /// re-run `init.lua` — the live-reload path. Yields fresh registrations.
     Reload {
         init_path: PathBuf,
-        snapshot: SpycContext,
+        snapshot: Snapshot,
     },
     /// Invoke a previously-registered callback by its `fn_id` (a `spyc.map`
     /// key, a `spyc.command`, or a `spyc.on` event hook), collecting its
@@ -62,7 +65,7 @@ pub enum LuaJob {
     /// passed as the single `ev` argument.
     RunRegistered {
         fn_id: u64,
-        snapshot: SpycContext,
+        snapshot: Snapshot,
         event: Option<serde_json::Value>,
     },
     /// Stop the worker thread.
@@ -92,6 +95,9 @@ pub struct LuaWorker {
     abort: Arc<AtomicBool>,
     busy: Arc<AtomicBool>,
     handle: Option<JoinHandle<()>>,
+    /// Closes as the thread ends; nothing is sent.
+    running: Receiver<()>,
+    commands: Commands,
 }
 
 impl LuaWorker {
@@ -112,12 +118,20 @@ impl LuaWorker {
         let (outcome_tx, outcomes) = mpsc::channel::<LuaOutcome>();
         let abort = Arc::new(AtomicBool::new(false));
         let busy = Arc::new(AtomicBool::new(false));
+        let commands = Commands::default();
+        let (runs, running) = mpsc::channel::<()>();
         let handle = {
-            let abort = Arc::clone(&abort);
-            let busy = Arc::clone(&busy);
+            let flags = Flags {
+                abort: Arc::clone(&abort),
+                busy: Arc::clone(&busy),
+                commands: commands.clone(),
+            };
             std::thread::Builder::new()
                 .name("spyc-lua".to_string())
-                .spawn(move || run(&job_rx, &outcome_tx, &abort, &busy, ceiling, &wake))
+                .spawn(move || {
+                    let _runs = runs;
+                    run(&job_rx, &outcome_tx, &flags, ceiling, &wake);
+                })
                 .ok()
         };
         Self {
@@ -126,6 +140,8 @@ impl LuaWorker {
             abort,
             busy,
             handle,
+            running,
+            commands,
         }
     }
 
@@ -152,6 +168,11 @@ impl LuaWorker {
         self.abort.load(Ordering::SeqCst)
     }
 
+    /// The commands the script that is executing has started and that may still run.
+    pub fn commands(&self) -> Vec<String> {
+        self.commands.running()
+    }
+
     /// Take all completed outcomes (the main loop drains these on wake).
     pub fn drain_outcomes(&self) -> Vec<LuaOutcome> {
         self.outcomes.try_iter().collect()
@@ -161,13 +182,24 @@ impl LuaWorker {
 impl Drop for LuaWorker {
     fn drop(&mut self) {
         // Abort any in-flight script so a runaway can't block the join, then
-        // ask the thread to stop and wait for it.
+        // ask the thread to stop and wait for it. One in a call that blocks is
+        // left: it ends with spyc's process, and a command it waits for runs on.
         self.abort.store(true, Ordering::SeqCst);
         let _ = self.job_tx.send(LuaJob::Shutdown);
-        if let Some(h) = self.handle.take() {
+        let waited = self.running.recv_timeout(LEAVES_AFTER);
+        if let Some(h) = self.handle.take()
+            && matches!(waited, Err(RecvTimeoutError::Disconnected))
+        {
             let _ = h.join();
         }
     }
+}
+
+/// What the thread shares with its [`LuaWorker`].
+struct Flags {
+    abort: Arc<AtomicBool>,
+    busy: Arc<AtomicBool>,
+    commands: Commands,
 }
 
 /// The worker thread body: build the interpreter, install the kill hook, then
@@ -176,16 +208,20 @@ impl Drop for LuaWorker {
 fn run<W: Fn()>(
     job_rx: &Receiver<LuaJob>,
     outcomes: &Sender<LuaOutcome>,
-    abort: &Arc<AtomicBool>,
-    busy: &Arc<AtomicBool>,
+    flags: &Flags,
     ceiling: Duration,
     wake: &W,
 ) {
+    let Flags {
+        abort,
+        busy,
+        commands,
+    } = flags;
     let bridge: SharedBridge = Rc::new(RefCell::new(Bridge::default()));
     let fnreg: SharedFnRegistry = Rc::new(RefCell::new(FnRegistry::default()));
     let deadline: Rc<Cell<Option<Instant>>> = Rc::new(Cell::new(None));
 
-    let mut lua = match new_interpreter(&bridge, &fnreg, abort, &deadline) {
+    let mut lua = match new_interpreter(&bridge, &fnreg, flags, &deadline) {
         Ok(lua) => lua,
         Err(e) => {
             report_setup_failure(
@@ -207,8 +243,9 @@ fn run<W: Fn()>(
         deadline.set(Some(Instant::now() + ceiling));
         let outcome = outcome_fn();
         deadline.set(None);
+        commands.clear();
         busy.store(false, Ordering::SeqCst);
-        // The receiver lives on `LuaWorker`, which joins this thread on drop.
+        // The receiver has gone with a `LuaWorker` that left this thread.
         let _ = outcomes.send(outcome);
         wake();
     };
@@ -248,7 +285,7 @@ fn run<W: Fn()>(
                 // A fresh interpreter frees every old `RegistryKey`; clearing
                 // the registry keeps ids aligned with the new keys.
                 fnreg.borrow_mut().clear();
-                match new_interpreter(&bridge, &fnreg, abort, &deadline) {
+                match new_interpreter(&bridge, &fnreg, flags, &deadline) {
                     Ok(fresh) => {
                         lua = fresh;
                         run_job(&mut || run_load(&lua, &bridge, &init_path, snapshot.clone()));
@@ -270,12 +307,13 @@ fn run<W: Fn()>(
 fn new_interpreter(
     bridge: &SharedBridge,
     fnreg: &SharedFnRegistry,
-    abort: &Arc<AtomicBool>,
+    flags: &Flags,
     deadline: &Rc<Cell<Option<Instant>>>,
 ) -> mlua::Result<Lua> {
     let lua = Lua::new();
     api::install(&lua, bridge, fnreg)?;
-    install_hook(&lua, abort, deadline)?;
+    flags.commands.install(&lua)?;
+    install_hook(&lua, &flags.abort, deadline)?;
     Ok(lua)
 }
 
@@ -303,12 +341,14 @@ fn install_hook(
 }
 
 /// Reset the bridge for a new run: drop the prior run's requests/registrations
-/// and install the snapshot the script will read via `spyc.context()`.
-fn reset_bridge(bridge: &SharedBridge, snapshot: SpycContext) {
+/// and install the snapshot the script will read via `spyc.context()` and
+/// `spyc.tabs()`.
+fn reset_bridge(bridge: &SharedBridge, snapshot: Snapshot) {
     let mut b = bridge.borrow_mut();
     b.requests.clear();
     b.registrations.clear();
-    b.snapshot = Some(snapshot);
+    b.snapshot = Some(snapshot.context);
+    b.tabs = snapshot.tabs;
 }
 
 fn run_file(
@@ -316,7 +356,7 @@ fn run_file(
     bridge: &SharedBridge,
     name: &str,
     lua_dir: &Path,
-    snapshot: SpycContext,
+    snapshot: Snapshot,
 ) -> LuaOutcome {
     reset_bridge(bridge, snapshot);
     let path = lua_dir.join(format!("{name}.lua"));
@@ -353,12 +393,7 @@ fn run_file(
 /// Run `init.lua`, returning the registrations it made. Each `spyc.map` /
 /// `spyc.command` / `spyc.on` call stored its `Function` in the [`FnRegistry`]
 /// and pushed a [`Registration`] onto the bridge during the run.
-fn run_load(
-    lua: &Lua,
-    bridge: &SharedBridge,
-    init_path: &Path,
-    snapshot: SpycContext,
-) -> LuaOutcome {
+fn run_load(lua: &Lua, bridge: &SharedBridge, init_path: &Path, snapshot: Snapshot) -> LuaOutcome {
     reset_bridge(bridge, snapshot);
     let code = match std::fs::read_to_string(init_path) {
         Ok(c) => c,
@@ -400,7 +435,7 @@ fn run_registered(
     bridge: &SharedBridge,
     fnreg: &SharedFnRegistry,
     fn_id: u64,
-    snapshot: SpycContext,
+    snapshot: Snapshot,
     event: Option<serde_json::Value>,
 ) -> LuaOutcome {
     reset_bridge(bridge, snapshot);
@@ -466,10 +501,11 @@ fn report_setup_failure<W: Fn()>(
 mod tests {
     use super::super::bridge::RegKind;
     use super::*;
+    use crate::context::SpycContext;
     use crate::git::test_support::run_git;
 
-    fn dummy_snapshot() -> SpycContext {
-        SpycContext {
+    fn dummy_snapshot() -> Snapshot {
+        let context = SpycContext {
             root: PathBuf::from("/tmp"),
             cwd: PathBuf::from("/tmp"),
             cursor_file: None,
@@ -479,21 +515,25 @@ mod tests {
             git_branch: None,
             project_home: None,
             search_root: None,
+            on_another_host: None,
             session_name: String::new(),
             pid: 0,
             version: String::new(),
             archive_mounts: Vec::new(),
+        };
+        Snapshot {
+            context,
+            tabs: Vec::new(),
         }
     }
 
     /// A snapshot rooted at `dir` (both `cwd` and `search_root`), so the live
     /// reads scope to a real temp dir / git repo the test just built.
-    fn snapshot_at(dir: &Path) -> SpycContext {
-        SpycContext {
-            cwd: dir.to_path_buf(),
-            search_root: Some(dir.to_path_buf()),
-            ..dummy_snapshot()
-        }
+    fn snapshot_at(dir: &Path) -> Snapshot {
+        let mut snapshot = dummy_snapshot();
+        snapshot.context.cwd = dir.to_path_buf();
+        snapshot.context.search_root = Some(dir.to_path_buf());
+        snapshot
     }
 
     /// The single request a live-read test produces: the script computed a read
@@ -952,6 +992,40 @@ mod tests {
         assert_eq!(notify_text(&outcome), "a.txt:2:NEEDLE here");
     }
 
+    /// Neither search reads what isn't on this Mac, and the table says how much
+    /// that was beside its rows (#2837).
+    #[test]
+    fn a_search_says_what_wasnt_on_this_mac() {
+        let dir = tempfile::tempdir().unwrap();
+        let (file, folder) = (dir.path().join("a.txt"), dir.path().join("d"));
+        std::fs::create_dir_all(dir.path().join(".git")).unwrap();
+        std::fs::write(&file, "NEEDLE\n").unwrap();
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("a.txt"), "NEEDLE\n").unwrap();
+        std::fs::write(
+            dir.path().join("t.lua"),
+            "local said = {}\n\
+             for _, t in ipairs({ spyc.search_content('^NEEDLE'), spyc.search_paths('a.txt') }) do\n\
+               local away = t.not_on_this_mac\n\
+               said[#said + 1] = #t .. (away and (':' .. away.files .. ':' .. away.folders) or '')\n\
+             end\n\
+             spyc.notify(table.concat(said, ' '))",
+        )
+        .unwrap();
+        let said = || {
+            let outcome = run_one(LuaJob::RunFile {
+                name: "t".to_string(),
+                lua_dir: dir.path().to_path_buf(),
+                snapshot: snapshot_at(dir.path()),
+            });
+            notify_text(&outcome).to_owned()
+        };
+
+        assert_eq!(said(), "2 2");
+        let _away = [&file, &folder].map(|path| crate::fs::not_here::stand_in::NotHere::of(path));
+        assert_eq!(said(), "0:1:1 1:0:1");
+    }
+
     /// `spyc.search_content` with an invalid regex raises (aborting the run).
     #[test]
     fn spyc_search_content_bad_regex_raises() {
@@ -1087,5 +1161,40 @@ mod tests {
             snapshot: snapshot_at(&repo),
         });
         assert_eq!(notify_text(&outcome), "1:main");
+    }
+
+    /// A script may leave a command it reads from open. No later script is said to run it,
+    /// and spyc's end doesn't wait for it, though Lua does as its interpreter goes.
+    #[test]
+    fn a_command_left_open_is_no_later_scripts_and_holds_no_end() {
+        let dir = tempfile::tempdir().unwrap();
+        let command = crate::test_programs::waits_for_go_in(dir.path());
+        std::fs::write(
+            dir.path().join("t.lua"),
+            format!("left = io.popen([[{command}]])"),
+        )
+        .unwrap();
+        let (tx, rx) = mpsc::channel::<()>();
+        let worker = LuaWorker::spawn(move || {
+            let _ = tx.send(());
+        });
+        worker
+            .submit(LuaJob::RunFile {
+                name: "t".to_string(),
+                lua_dir: dir.path().to_path_buf(),
+                snapshot: dummy_snapshot(),
+            })
+            .unwrap();
+        let look = Duration::from_millis(2);
+        crate::patience::until("the script ends", look, || rx.try_recv().is_ok());
+        let named = worker.commands();
+        let there = |name: &str| dir.path().join(name).exists();
+        crate::patience::until("the command runs", look, || there("STARTED"));
+        drop(worker);
+        let waited = there("ENDED");
+        std::fs::write(dir.path().join("GO"), "").unwrap();
+        crate::patience::until("the command ends", look, || there("ENDED"));
+        assert_eq!(named, Vec::<String>::new());
+        assert!(!waited, "the end waited for the command");
     }
 }

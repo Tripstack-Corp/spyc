@@ -67,6 +67,99 @@ fn divider(t: &mut Many, width: u16) -> (String, Buffer, u16) {
     (text, buf, y)
 }
 
+/// Columns on a host are named in the question before a disconnect, in every
+/// project and of that host alone (#2182).
+#[test]
+fn a_disconnect_names_the_file_lists_there() {
+    with_marked(|t| {
+        on_host(t, 0, "lab");
+        let go = |t: &mut Many, i: usize, host: &str| {
+            let dir = crate::remote::far_path::held(host, std::path::Path::new("/srv"));
+            t.app.as_project(t.ids[i], |app| {
+                app.state.cur_mut().listing.dir = dir.unwrap();
+            });
+        };
+        let question = |t: &mut Many| {
+            let fx = t.app.dispatch_command("remote disconnect lab");
+            assert!(fx.is_empty(), "it was cut unasked: {fx:?}");
+            asked(t).unwrap_or_else(|| panic!("not asked: {:?}", t.app.flash_text()))
+        };
+        assert!(question(t).contains("Its 1 tab stays and"), "none is there");
+        go(t, 0, "box");
+        assert!(question(t).contains("Its 1 tab stays and"), "it is on box");
+        go(t, 0, "lab");
+        let said = question(t);
+        assert!(
+            said.contains("Its 1 tab and a file list stay and its program runs on there."),
+            "{said}"
+        );
+        go(t, 1, "lab");
+        let said = question(t);
+        assert!(said.contains("Its 1 tab and 2 file lists stay"), "{said}");
+    });
+}
+
+/// The second column's list counts as the first one's does, and a host known only
+/// by a list is no unknown one.
+#[test]
+fn a_disconnect_counts_the_second_columns_list() {
+    with_marked(|t| {
+        let dir = crate::remote::far_path::held("listed-only", std::path::Path::new("/srv"));
+        let home = t.home(0);
+        t.app.open_second_commander_at(&home);
+        t.app.state.col_mut(state::Side::Right).listing.dir = dir.unwrap();
+        let said = says(t, "remote disconnect listed-only");
+        assert_eq!(said, "remote listed-only: not connected");
+        on_host(t, 1, "listed-only");
+        t.app.dispatch_command("remote disconnect listed-only");
+        let said = asked(t).expect("a question");
+        assert!(said.contains("Its 1 tab and a file list stay"), "{said}");
+    });
+}
+
+/// A `y` cuts off what the question said and no more: with a tab or a list there
+/// that came since, as a Lua script may open one, it asks again (#2182).
+#[test]
+fn a_disconnect_asks_again_when_more_would_be_cut_off() {
+    use crate::app::unseen_ends::AnsweredBy;
+    const HOST: &str = "asked-again";
+    with_marked(|t| {
+        // The answer to the question on screen, once that was drawn: whether it
+        // cut the host off.
+        let yes = |t: &mut Many| {
+            let Mode::Prompting(prompt) = &mut t.app.state.mode else {
+                panic!("not asked: {:?}", t.app.flash_text());
+            };
+            prompt.answered_by = AnsweredBy::Any;
+            t.app.handle_key(key('y')).unwrap();
+            crate::remote::ssh::hosts().is_cut_off(HOST)
+        };
+        let now = |t: &Many| {
+            let Mode::Prompting(prompt) = &t.app.state.mode else {
+                panic!("not asked: {:?}", t.app.flash_text());
+            };
+            let held = matches!(prompt.answered_by, AnsweredBy::NoneYet);
+            assert!(held, "a key typed ahead answers it");
+            prompt.prefix.clone()
+        };
+        on_host(t, 0, HOST);
+        t.app.dispatch_command("remote disconnect asked-again");
+        assert!(now(t).contains("Its 1 tab stays"), "{}", now(t));
+
+        on_host(t, 1, HOST);
+        assert!(!yes(t), "a tab was cut off that the question didn't say");
+        assert!(now(t).contains("Its 2 tabs stay"), "{}", now(t));
+
+        let dir = crate::remote::far_path::held(HOST, std::path::Path::new("/srv"));
+        t.app.state.cur_mut().listing.dir = dir.unwrap();
+        assert!(!yes(t), "nor is a list left out");
+        assert!(now(t).contains("Its 2 tabs and a file list"), "{}", now(t));
+
+        assert!(yes(t), "nothing came since, and it asked again");
+        assert!(matches!(t.app.state.mode, Mode::Normal));
+    });
+}
+
 /// The question on screen, and the prompt closed as `n` closes it.
 fn asked(t: &mut Many) -> Option<String> {
     let Mode::Prompting(prompt) = &mut t.app.state.mode else {
@@ -346,6 +439,35 @@ fn the_tab_in_front_has_its_word_among_many() {
     });
 }
 
+/// With no room for its word beside every other tab's number, those furthest from
+/// it go. What is drawn is what a click lands on.
+#[test]
+fn the_tab_in_front_stays_in_a_bar_too_narrow_for_all() {
+    with_marked(|t| {
+        for _ in 0..8 {
+            on_host(t, 0, "box");
+        }
+        for (front, gone) in [(7, 1), (0, 8), (4, 1)] {
+            let tabs = t.app.runtime.project_mut().pane_tabs.as_mut().unwrap();
+            tabs.switch_to(front);
+            let (line, ..) = divider(t, 40);
+            let at = line.find(&format!("PROD[{}]", front + 1));
+            let at = at.unwrap_or_else(|| panic!("{front}: {line:?}"));
+            for tab in 1..=8 {
+                let shown = line.contains(&format!("[{tab}]"));
+                assert_eq!(shown, tab != gone, "{front}: {line:?}");
+            }
+            let tabs = t.app.runtime.project().pane_tabs.as_ref().unwrap();
+            let cells = t.app.tab_cells(tabs, false, 40);
+            let widths: Vec<u16> = cells.iter().map(|cell| cell.width).collect();
+            let spans = crate::app::mouse::tab_hit::tab_spans(0, 40, &widths);
+            let x = u16::try_from(line[..at].chars().count()).unwrap();
+            let hit = crate::app::mouse::tab_hit::tab_at(x, &spans);
+            assert_eq!(hit, Some(front), "{line:?}");
+        }
+    });
+}
+
 /// The mark of a host added in spyc holds in a project whose own file names that
 /// host and says nothing of it, and can be cleared there; one that another
 /// project's file sets can't.
@@ -416,6 +538,28 @@ fn a_host_another_spyc_forgot_keeps_its_open_tabs_marked() {
         assert!(said.contains("no longer a production host"), "{said}");
         assert!(!divider(t, 160).0.contains("PROD["), "it can't be cleared");
     });
+}
+
+/// The host another spyc forgot is added again on a disk that fails: the tab keeps its
+/// mark, whichever write failed.
+#[test]
+fn a_host_added_again_on_a_failing_disk_keeps_its_mark() {
+    use crate::state::remote_hosts::tests::with_writes_left;
+    for writes in [0, 1] {
+        with_marked(|t| {
+            says(t, "remote add gpu gpu.example");
+            says(t, "remote production gpu");
+            on_host(t, 0, "gpu");
+            assert!(
+                crate::state::remote_hosts::forget("gpu").unwrap(),
+                "premise"
+            );
+            t.app.read_added_hosts();
+            with_writes_left(writes, || says(t, "remote add gpu gpu.example"));
+            t.app.read_added_hosts();
+            assert!(divider(t, 160).0.contains("PROD["), "{writes} written");
+        });
+    }
 }
 
 /// `Space b` has the mark on each agent there, at any width and whatever the user

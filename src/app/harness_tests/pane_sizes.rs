@@ -347,6 +347,45 @@ fn an_overlay_in_column_b_is_told_that_columns_size() {
     });
 }
 
+/// #2638: a tab that starts out of view, the window at another size as it
+/// starts than as it lands, has the size it is shown at before any frame draws
+/// it: its jar was asked for the first, and is told the second.
+#[test]
+fn a_tab_started_out_of_view_has_the_windows_size_as_it_lands() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let gate = super::jar_start::gated_jar(dir.path());
+        let mut app = jar_app(dir.path(), gate, crate::pane::jar::place::HOLD);
+        app.view.term_size = (100, 30);
+        assert!(app.open_pane_tab_in("cat", dir.path()));
+        eventually("the jar to be asked for", || {
+            dir.path().join("began").exists()
+        });
+        app.toggle_pane();
+        assert!(
+            app.state.active_project().pane.pane_hidden,
+            "premise: out of view"
+        );
+        app.handle_resize(120, 40);
+        std::fs::write(dir.path().join("go"), "").unwrap();
+        land(&mut app);
+        let socket = tabs(&mut app).active().jar_socket().unwrap().to_path_buf();
+        app.toggle_pane();
+        let (rows, cols) = shown(&app);
+        let has = || {
+            let says = spyc_jar::client::describe(&socket).unwrap_or_default();
+            says.into_iter().find(|(k, _)| k == "size").map(|(_, v)| v)
+        };
+        crate::patience::until_seen(
+            "the jar to have the size the tab is shown at",
+            Duration::from_millis(20),
+            || has() == Some(format!("{rows}x{cols}")),
+            || format!("it has {:?}, not {rows}x{cols}", has()),
+        );
+        super::jar_start::end(&mut app);
+    });
+}
+
 /// With a real jar: what the program itself reads at each `SIGWINCH`.
 #[test]
 fn a_jarred_program_reads_one_size_for_each_resize() {

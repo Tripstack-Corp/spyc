@@ -60,6 +60,21 @@ pub(super) fn starts_one_copy(app: &mut App, dir: &Path, first: i32) {
     assert_eq!(all[0], first);
 }
 
+/// Have `app`'s place for its jars need a folder made in the one given here,
+/// in `dir`: once that has gone, a start that was let begin finds no place.
+pub(super) fn place_that_can_go(app: &mut App, dir: &Path) -> PathBuf {
+    let gate = dir.join("gate");
+    std::fs::create_dir(&gate).unwrap();
+    let place = app.runtime.jar_place.as_mut().unwrap();
+    place.dirs.insert(0, gate.join("spyc"));
+    gate
+}
+
+/// `app`'s place as it was before [`place_that_can_go`].
+pub(super) fn place_is_back(app: &mut App) {
+    app.runtime.jar_place.as_mut().unwrap().dirs.remove(0);
+}
+
 /// `^a R` on the active tab starts nothing while `first` runs.
 pub(super) fn refuses_beside(app: &mut App, dir: &Path, first: i32) -> String {
     let shown = restart_shows(app, dir, 1);
@@ -104,12 +119,14 @@ pub(super) fn outlived_its_spyc_and_jar(
     eventually("its program started", || !starts(dir).is_empty());
     let first = starts(dir)[0];
     let socket = tabs(app).active().jar_socket().unwrap().to_path_buf();
-    let jar: i32 = jar_says(&socket, "pid").unwrap().parse().unwrap();
     let saved = saved_now(app);
     assert!(
         saved.jar_program.is_some(),
         "premise: the save names the program"
     );
+    // Not asked of the jar, which may stand still past a lookup's bound.
+    let jar = saved.jar_process.expect("premise: the save names the jar");
+    let jar = i32::try_from(jar.pid).unwrap();
     crash_away(app, &socket);
     killed(&socket, rustix::process::Pid::from_raw(jar).unwrap());
     eventually("the jar to have gone", || {
@@ -117,6 +134,28 @@ pub(super) fn outlived_its_spyc_and_jar(
     });
     assert!(runs(first), "premise: the program outlived its jar");
     (first, saved)
+}
+
+/// A jar that stands still answers nobody, and a save taken meanwhile still
+/// names it and its program, as a restore needs to start neither again.
+#[test]
+fn a_save_names_a_jar_that_stands_still_and_its_program() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let (first, socket, jar) = hup_tab(&mut app, dir.path());
+        let _ends = Ends(vec![first]);
+        stop(jar);
+        let said = jar_says(&socket, "pid");
+        let saved = saved_now(&mut app);
+        rustix::process::kill_process(jar, rustix::process::Signal::CONT).unwrap();
+        assert_eq!(said, None, "premise: it answers nobody");
+        let pid = |of: Option<crate::state::sessions::JarProcess>| {
+            of.map(|p| i32::try_from(p.pid).unwrap())
+        };
+        assert_eq!(pid(saved.jar_process), Some(jar.as_raw_nonzero().get()));
+        assert_eq!(pid(saved.jar_program), Some(first));
+    });
 }
 
 /// A crash of spyc's with the active tab's program running nowhere of its:

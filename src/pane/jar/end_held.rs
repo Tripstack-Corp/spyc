@@ -532,14 +532,18 @@ fn end_through(mut client: Client, ending: &mut Ending<'_>) -> anyhow::Result<bo
 pub struct OwnLink {
     link: Arc<Link>,
     handed: bool,
+    /// What the program is asked to end with before it is killed, while it is
+    /// a shell itself in front; empty for any other.
+    at_prompt: &'static [JarSignal],
 }
 
 impl OwnLink {
     /// The connection `signals` is, while no exit or loss has come over it.
-    pub fn of(signals: &super::Signals) -> Option<Self> {
+    pub fn of(signals: &super::Signals, at_prompt: &'static [JarSignal]) -> Option<Self> {
         let own = Self {
             link: Arc::clone(&signals.0),
             handed: false,
+            at_prompt,
         };
         own.exit().is_none().then_some(own)
     }
@@ -627,23 +631,36 @@ impl OwnLink {
         if !self.answers(ending)? {
             return Ok(false);
         }
+        let asks = !self.at_prompt.is_empty() && self.link.program_is_in_front(HUNG_UP_WAIT);
         crate::pause::at("restart.before-kill");
         // A tab closed, or a spyc ended as a crash, since the jar answered.
         ending.wanted()?;
         // SPYC-TRAP(restart-refuses-before-kill): every check that can
         // refuse the restart is behind it, and the jar has just answered on
-        // this connection; only now does the kill go.
-        if self.link.signal(JarSignal::Kill).is_err() {
-            return Ok(false);
-        }
-        ending.told_to_end();
-        #[cfg(test)]
-        stop_once_told(ending.socket);
-        let status = loop {
-            ending.wanted()?;
-            if let Some(status) = self.exit_within(ENDING_POLL, false) {
-                break status;
+        // this connection; only now does the hangup or the kill go.
+        let hung_up = if asks {
+            let went = self
+                .at_prompt
+                .iter()
+                .take_while(|signal| self.link.signal(**signal).is_ok())
+                .count();
+            if went == 0 {
+                return Ok(false);
             }
+            ending.told_to_end();
+            // Nothing leaves this before the kill has gone to a shell that is
+            // still there. None goes to one that ended: its jar would give it
+            // to what the shell left on its terminal, a disowned job's too.
+            self.exit_within(HUNG_UP_WAIT, false)
+        } else {
+            None
+        };
+        let status = match hung_up {
+            Some(status) => status,
+            None => match self.killed(ending)? {
+                Some(status) => status,
+                None => return Ok(false),
+            },
         };
         if lost(&status) {
             return Err(ToldToEnd(ending.socket.to_path_buf()).into());
@@ -651,7 +668,29 @@ impl OwnLink {
         ending.see_jar_go()?;
         Ok(true)
     }
+
+    /// Kill the program, and wait for its exit or the connection's loss.
+    /// `None` when the kill couldn't be sent.
+    fn killed(&self, ending: &mut Ending<'_>) -> anyhow::Result<Option<ExitStatus>> {
+        if self.link.signal(JarSignal::Kill).is_err() {
+            return Ok(None);
+        }
+        ending.told_to_end();
+        #[cfg(test)]
+        stop_once_told(ending.socket);
+        loop {
+            ending.wanted()?;
+            if let Some(status) = self.exit_within(ENDING_POLL, false) {
+                return Ok(Some(status));
+            }
+        }
+    }
 }
+
+/// How long a restart gives a shell it hung up on to end before it kills it,
+/// as a close does, and its jar to say first whether the shell is in front. A
+/// test's machine may be loaded.
+const HUNG_UP_WAIT: Duration = Duration::from_millis(if cfg!(test) { 20_000 } else { 250 });
 
 /// A test's fault: the restart's worker ending the jar at a socket listed
 /// here stops once its kill has gone, as a panic stops it.

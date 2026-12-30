@@ -34,6 +34,8 @@ symlinks and files each have a colour. `hjkl` or the arrows move the cursor.
   removes the entry under the cursor and the two below it, picks or no picks. What you
   remove goes to the [graveyard](#graveyard--soft-delete-recovery). Another key after the
   first `d` cancels. If the files to remove change after the first `d`, nothing is removed.
+  Your `y` is for the files you saw. If another file or a folder has come to the path of one
+  since, spyc leaves it there and says so. A file that was only written to is removed.
 
 The cursor stays on its file when the list changes around it: an agent writes a file
 above it, one is deleted, or you `:sort`. If its own file goes, it stays on its row.
@@ -53,6 +55,9 @@ and copies, the right way up.
 | `o` | Opens it in your system's viewer |
 | `s` | Says where the file is, since it is on your disk already |
 | `q` | Closes it |
+
+A large photo takes a moment to copy. The keys work meanwhile, and spyc says
+`image copied to clipboard` once it is there.
 
 This needs a terminal that can show images. Another shows the picture in coarse blocks of
 colour, and `o` is the way to see it properly. `o` does that only in this view: in the list
@@ -186,6 +191,7 @@ second file list. The left side is called `a` and the right side `b`.
 | Key | What it does |
 |---|---|
 | `^s \|` or `^a \|` | Opens a preview of the file under the cursor. With a preview open, it shows the file you have moved to, or closes if that is the same one or a directory |
+| `^s r` | Opens what you closed last on the right again, as it was: a preview or a second list |
 | `^s n` | Opens a second file list on the right |
 | `^s x` | Closes the second list |
 | `^s f` or `^a f` | Switches the split between full height and the top only |
@@ -212,10 +218,26 @@ go straight to `b`, and `^a a` or `^a h` then takes you back to the pane.
 ### Preview a file
 
 The preview opens at half the width, with Markdown rendered. When the file is saved, in
-any editor or by an agent, the preview shows the new text and keeps your place. A Markdown, JSON
-or CSV file that you turned to its source with `m` stays that way. After you change its width, rendered Markdown wraps to the new width at the next save.
+any editor or by an agent, the preview shows the new text and keeps your place,
+your search and your folds. A Markdown, JSON or CSV file that you turned to its source with `m`
+stays that way. After you change its width, rendered Markdown wraps to the new width at the
+next save.
 
 A directory has no preview. On one, `^s |` warns you, or closes an open preview.
+
+If you close a preview by accident, press **`^s r`** in the file list. It opens again as it
+was: the file, your place in it, the side `m` chose, the search, the folds, and the split's
+width and height. The side that had the keyboard has it again. This works however the preview
+closed.
+
+- If the file has changed since, you see the new text. If it is gone, you see the text it
+  had, and the title says why. The text of a large file is read again, so there spyc can only
+  say that it is gone.
+- spyc keeps only what you closed last on the right in each project, a preview or a
+  [second list](#a-second-file-list), until you quit or run `:upgrade`. So if you open a second
+  list over a preview and then close it, `^s r` opens the list.
+- To show another file in the preview doesn't close it, so `^s r` doesn't bring back the file
+  before.
 
 ### A second file list
 
@@ -234,6 +256,21 @@ Commands act on the column you are in:
 `gw` takes the column to the top of its worktree, and `Space p` to `PROJECT_HOME`. To close
 `b` use `^s x`, not `^d`. `^d` [detaches](projects.md#detaching-and-attaching), and the
 split comes back with the session.
+
+**`^s r`** opens a second list you closed again as it was: its directory, the file the cursor
+was on, the picks that are still there, the filter, the sort order, what it hides, and the
+split's width and height. The side that had the keyboard has it again. A pager or an editor
+that was open in the list doesn't come back.
+
+- If the directory is gone, spyc says so and opens nothing. Press `^s r` again once it is back.
+- If the list was inside an archive, it opens in the directory that holds the archive, with the
+  cursor on it.
+- A pick stays out if its file has gone, or if another file has its name by now. spyc says how
+  many stayed out. Some editors make a new file each time they save, so a file saved in one
+  is no longer picked.
+- You can type for the list while it opens. If a pick or the file under the cursor isn't there
+  any more, or the list opens beside its archive, what you typed is dropped, so that a `dd`
+  is never of another file.
 
 ### Switch to another worktree
 
@@ -300,7 +337,7 @@ Picks end when you leave the directory. File operations act on them, and in a sh
 - **`yy`** copies the picked files, or the one under the cursor, into the inventory. It
   takes files only, not directories.
 - **`p`** puts them all in the current directory, or only those you tagged, and takes them
-  out of the inventory.
+  out of the inventory. If you press it while `yy` still copies, it waits for that.
 - **`Y`** takes the file under the cursor out of the inventory.
 - **`z`** empties the inventory into the graveyard, without asking.
 - **`i`** shows the inventory in place of the list, or goes back.
@@ -389,9 +426,8 @@ add a line such as `map f command filetype` to `keymap`, as above.
 
 `R` asks first, and counts the files in the directories you picked:
 `remove 2 file(s) + 1 dir(s) (recursive, 40 file(s))? (y/N):`. While it counts a large
-directory it says `counting its files…`. `y` removes the same files, counted or not. When
-many earlier counts still wait on a disk that doesn't answer, it says
-`its files not counted`.
+directory it says `counting its files…`. `y` removes the same files, counted or not. On a
+disk that doesn't answer it says so until the disk does. The count stops when you answer.
 
 What you remove goes to the [graveyard](#graveyard--soft-delete-recovery). `:undo` and
 `:graveyard` bring it back. A read-only folder of yours goes too, and comes back read-only. What
@@ -480,6 +516,14 @@ meant for the list. After a `y` the pause is a little longer, as a `y` may be he
 left as it is, and what was to go there is skipped: `1 not copied: src/a.txt (one came there
 since spyc looked)`. The next `c` asks about it.
 
+It is for the files you picked too. If another file or a folder has come to the path of one of
+them since, spyc copies or moves nothing: `nothing moved: src/a.txt: another file is there now
+than the one you were asked about`. `M` looks at this from when its prompt opened, also where it
+would replace nothing. Press the key again to take what is there now.
+
+In the inventory and the graveyard spyc doesn't look which file is at the path. On a FAT or
+exFAT disk it knows a file only by when it was made.
+
 A new folder that `c` makes has the mode of the one you copied, less your umask, as `cp -R`
 gives it: the copy of a folder that only you can list is yours alone, from the start. One out
 of an archive has the mode the archive gives it, and you can always write to it. A folder that
@@ -535,7 +579,6 @@ lists them all.
 **Pipes, sockets and devices.** A named pipe is made anew, and spyc never reads it. A socket
 or a device can't be copied: `not copied: 'run/app.sock' (a socket)`. The same goes for a
 pipe on a disk that holds none, such as exFAT.
-
 ### What a move does
 
 On the same disk, `M` is a rename. It replaces a file of the same name there even if that is
@@ -559,6 +602,10 @@ before it removes any here, so that it waits for the disk once and not for each.
   far as the other disk can hold them and you may set them. On macOS, a folder's ACL entries
   and flags aren't kept. A folder that was there already keeps what it has, also when you
   make a failed `M` again.
+- **A group or attributes that couldn't be kept** don't stop the move. spyc says so once at
+  its end, with the first file and how many more there are:
+  `moved 3 item(s) to /media/usb; not kept: the group of src/a.txt and 11 more`. `c` says it
+  too, for a file it replaced whose group you may not give.
 - **What was left out stays here,** and so does all of the folder it is in:
   `all of src is kept`. The rest of that folder is on the other disk too.
 - **An exFAT disk,** as many USB sticks are, may refuse to remove a file with an accent in
@@ -589,6 +636,9 @@ restore of a file into the same directory removes it, except:
   next copy there and no spyc is running, you can delete it.
 - one that another spyc is still copying into
 - one you copy a file out of
+
+On Linux, moving an entry of the [graveyard](#graveyard--soft-delete-recovery) to the system
+trash also removes those in your home folder and the others that the trash is in.
 
 One that can't be removed doesn't stop the copy. `:events` names it, and the next copy there
 tries again.
@@ -631,6 +681,10 @@ When spyc starts and the graveyard is over 500 MB, the oldest entries go to the 
 trash until it is under that. spyc says how many. They are uncompressed there, so you can
 look through them in Finder or your file manager.
 
+An entry leaves the graveyard only once what the trash has is written to its disk, so a
+power cut doesn't lose it. If the disk can't write it, the entry stays and spyc says why. The
+trash may have it too then.
+
 On macOS, spyc asks Finder to move them. If Finder refuses, as when your terminal has no
 permission to control it, spyc moves them itself. Finder may then have no "Put Back" for
 them. If neither works, the entry stays in the graveyard and spyc shows Finder's reason.
@@ -654,14 +708,24 @@ Extended attributes, ACLs and macOS resource forks don't, and the file belongs t
 restores it. A link comes back as a link. A folder that has the graveyard itself in it, such
 as `~/.local`, is not removed.
 
-A restore brings all of a file or a folder back, or none of it. One that fails, as on a
-full disk, or is cut short, as when the terminal closes, leaves nothing, and the entry stays
-in the graveyard. spyc unpacks it in a hidden `.spyc-copy-` folder, as with
-[`c`](#file-operations). When spyc ends it waits a second at most for that folder to go, so
-a large one may stay until the next restore, `c` or `p` there.
+Where nothing of its name is, a restore brings all of a file or a folder back, or none of it.
+One that fails, as on a full disk, or is cut short, as when the terminal closes, leaves
+nothing, and the entry stays in the graveyard. spyc unpacks it in a hidden `.spyc-copy-`
+folder, as with [`c`](#file-operations). When spyc ends it waits a second at most for that
+folder to go, so a large one may stay until the next restore, `c` or `p` there.
+
+The keys work while `p`, `P` or `:undo` restores, and the entry's row stays until it is
+back. `:q` and the first `^d` ask first, as they do while a removal runs.
 
 If a folder of the same name is there, it takes what it hasn't got. But if a file is in
-both, nothing is restored.
+both, nothing is restored, unless the two are the same: bytes, permissions and time. Then the
+one that is there stays.
+
+Into such a folder the parts go one by one. One that can't go in takes the others out again.
+But if spyc ends in the middle, those that are in stay. The entry is still in the graveyard,
+so the next `:undo` brings the rest. If you changed one of them meanwhile, that is a file in
+both: spyc names it, and `p` restores the entry somewhere else. A quit asks first while an
+`:undo` runs.
 
 ## Marks
 
@@ -745,6 +809,11 @@ on the folder you are in, and after a moment the prompt row says `opening`.
   can't be opened, or you go to the pane, the other column or another project first, those
   keys are dropped. A file reached by a link then stays closed, so no editor takes the
   keyboard from you.
+- **If one of those keys removes files** or brings some back, those after it wait until
+  that is done, so `j` starts from the rows that are left. The prompt row says so for as
+  long as it takes, and `Esc` drops what waits. So does going to the pane, the other column
+  or another project, which take your keys at once, and moving the cursor with the mouse.
+  None of these stops the removal.
 - **`Esc`** gives up and stays where you are. It drops the keys you typed since. If
   you [started spyc with commands](shell.md#command-line), and one of them
   asked for the folder, those after it are dropped too.
@@ -783,6 +852,47 @@ it opens. spyc says `<Empty>` only of a folder it has read that holds nothing.
   What one that failed or was refused left undone is picked again, unless you have picked
   other files or left the folder by then.
 
+### Files that aren't on your Mac
+
+macOS can keep a file in iCloud, or in a service like it, and leave only its name on your
+Mac. The list shows a dim `⇣` right after such a name, as in `report.pdf⇣`. A directory
+can be like that too. The mark never moves the list.
+
+- **To open it downloads it.** So does anything else that reads it. `L` on the file says
+  `(not on this Mac)`, and `:filetype` how much there is to download.
+- **The mark goes** once the file is there: when you open it, or when the list next looks,
+  as it does at `^L`.
+- **Searches pass over it.** `:grep` and the agents' searches don't read such a file or go
+  into such a directory. `F` lists the file, but doesn't go into the directory. If something
+  was passed over, the search says so: `3 files not on this Mac weren't searched`.
+- **The [tree that `L` shows](#see-sizes-and-details)** does go into such a directory. That
+  fetches the names in it, but no file.
+- **Git may download it.** The list shows no Git marker for such a file, so as not to
+  download it. `gd`, and an agent's `git_status` or `git_diff`, read a file that may have
+  changed, and so can download it.
+
+A link to such a file has no mark. On Linux there are none.
+
+### When a file is slow to come
+
+A file in iCloud that isn't on your Mac is downloaded when you open it. That can take
+minutes, and nothing else waits for it. The prompt row says `downloading` with the file's
+size, or `reading` for a file on a slow disk, and the file opens once it is all there.
+
+- **`Esc`** gives up at once, and the file then stays closed. macOS may still finish the
+  download.
+- **What you type meanwhile** is for the file: `Enter` and then `G` goes to its end. An image
+  takes no keys until it shows. If you go to the pane, the other column or another project
+  first, the file stays closed.
+- **`^s |`** leaves the list's keys to the list. The split opens once its file is there, and
+  the same key on the same file gives up too. `^s f`, `^a +` and `^a l` work on the split
+  before it opens. What you type after `^a l` waits for it.
+- **`m`** in a table keeps the table until its text is there. A second `m` gives up.
+
+This goes for `Enter`, `D`, `gF`, `^s |`, `m` in a table and the way back from your editor.
+An archive says `reading` and leaves the list its keys, but `Esc` doesn't give it up: you go
+into it once it is there.
+
 ### On a disk that stops answering
 
 The markers and the branch stay as they were until it answers again. The panes, `Esc` and a
@@ -791,7 +901,6 @@ few seconds, without what is said of its own tab.
 
 Some things do wait for the disk, and all of spyc with them:
 
-- `Enter` on a file there, `D`, `gb` (Git blame) and `^s |`
 - a start in a folder there, before spyc has drawn anything
 - restoring a session with a folder or a tab there
 

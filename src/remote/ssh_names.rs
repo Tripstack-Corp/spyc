@@ -117,19 +117,35 @@ fn directive(line: &str) -> Option<(&str, Vec<String>)> {
     Some((keyword, words(rest)))
 }
 
-/// `text` in words, one in double quotes whole, up to a comment.
+/// `text` in words up to a comment, as `ssh` splits a line: quotes of either sort
+/// hold spaces, in a part of a word too, and after a backslash a quote, a backslash
+/// or, outside quotes, a space stands for itself. A word whose quote isn't closed is
+/// none.
 fn words(text: &str) -> Vec<String> {
     let mut words = Vec::new();
-    let mut rest = text.trim_start();
-    while !rest.is_empty() && !rest.starts_with('#') {
-        let (word, after) = match rest.strip_prefix('"') {
-            Some(quoted) => quoted.split_once('"').unwrap_or((quoted, "")),
-            None => rest.split_at(rest.find(char::is_whitespace).unwrap_or(rest.len())),
-        };
-        words.push(word.to_string());
-        rest = after.trim_start();
+    let mut chars = text.chars().peekable();
+    loop {
+        while chars.next_if(|c| c.is_whitespace()).is_some() {}
+        if matches!(chars.peek(), None | Some('#')) {
+            return words;
+        }
+        let (mut word, mut quote) = (String::new(), None);
+        while let Some(c) = chars.next_if(|c| quote.is_some() || !c.is_whitespace()) {
+            match c {
+                '\\' => {
+                    let itself =
+                        |c: &char| matches!(c, '\'' | '"' | '\\') || (*c == ' ' && quote.is_none());
+                    word.push(chars.next_if(itself).unwrap_or(c));
+                }
+                '\'' | '"' if quote.is_none() => quote = Some(c),
+                _ if quote == Some(c) => quote = None,
+                _ => word.push(c),
+            }
+        }
+        if quote.is_none() {
+            words.push(word);
+        }
     }
-    words
 }
 
 /// Whether `word` is one host's name that can be shown and handed to `ssh` as
@@ -170,6 +186,21 @@ mod tests {
                       Host \u{202e}odd ten\n";
         let names = named(&[("config", config)]);
         assert_eq!(names, ["five", "four", "one", "ten", "two"]);
+    }
+
+    /// Quotes of either sort, a whole word or a part of one, and a backslash are read
+    /// as `ssh` reads them, in an `Include` too.
+    #[test]
+    fn quoted_words_are_read_as_ssh_reads_them() {
+        let config = "Host 'one' t'w'o th\"re\"e 'fo\"ur' f#ive '#six' \\\"seven # eight\n\
+                      Include 'my conf/a' my\\ conf/b\nHost nine 'ten\n";
+        let names = named(&[
+            ("config", config),
+            ("my conf/a", "Host a\n"),
+            ("my conf/b", "Host b\n"),
+        ]);
+        let read = ["\"seven", "#six", "a", "b", "f#ive", "fo\"ur", "nine"];
+        assert_eq!(names, [&read[..], &["one", "three", "two"]].concat());
     }
 
     /// An `Include` goes from `~/.ssh`, by a pattern, from the home and into

@@ -1,4 +1,4 @@
-//! The `R`-delete archive, `:undo` restore, and the graveyard's `dd`, `x` and
+//! The `R`-delete archive, the `:undo`, `p` and `P` restores, and the graveyard's `dd`, `x` and
 //! `Z` purges run their tar+zstd / trash IO OFF the input thread.
 //!
 //! `handle_remove_confirm_key` / `undo_last_remove` /
@@ -18,6 +18,7 @@ mod counts;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use self::counts::{Begun, Counts};
 use super::landing::{Landing, spawn_worker};
@@ -25,6 +26,7 @@ use super::state::removal::Removal;
 use super::state::worked_on::WorkedOn;
 use super::state::{ProjectId, Side};
 use super::{App, View, Wake};
+use crate::fs::entry::{AsSeen, Seen};
 use crate::state::graveyard::{Entry, Graveyard, Purge};
 
 /// The graveyard's work off the loop.
@@ -35,8 +37,16 @@ pub(super) struct GraveyardWork {
     /// `Message::Wake(Wake::Graveyard)`; `apply_graveyard_outcomes` drains it
     /// every pre-recv scan. Concurrent ops each land their own.
     pub(super) results: Landing<(ProjectId, GraveyardOutcome)>,
-    /// The counts for a delete's question that haven't landed.
+    /// The counts for a delete's question.
     counts: Counts,
+}
+
+impl GraveyardWork {
+    /// Whether a worker changes files or the graveyard: every one does but
+    /// those that count for a question.
+    pub(super) const fn changes_files(&self) -> bool {
+        self.results.awaited() > self.counts.out()
+    }
 }
 
 /// A graveyard mutation to run off-thread, or the count its question names. The cheap parts (picking the latest
@@ -52,9 +62,14 @@ pub enum GraveyardOp {
     /// per-path archive failure leaves that file in place (the user expects
     /// undo); per-path failures don't stop the batch.
     Archive { paths: Vec<PathBuf> },
-    /// `:undo`: un-tar `entry` back to `dest`, then drop the entry on success.
-    /// `Entry` is boxed so it isn't the enum's large variant.
-    Restore { entry: Box<Entry>, dest: PathBuf },
+    /// `:undo`, and the graveyard's `p` and `P`: un-tar `entry` back to `dest`,
+    /// then drop the entry on success. `Entry` is boxed so it isn't the enum's
+    /// large variant.
+    Restore {
+        entry: Box<Entry>,
+        dest: PathBuf,
+        by: RestoredBy,
+    },
     /// graveyard `dd` and `x`: `entry` to the system trash.
     Purge { entry: Box<Entry> },
     /// graveyard `Z`: cascade every entry to the system trash.
@@ -69,10 +84,40 @@ pub enum GraveyardOp {
     CascadeToCap { cap: u64 },
 }
 
+/// What the user restored an entry with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RestoredBy {
+    Undo,
+    /// The graveyard's `p`, to the column's directory.
+    ToCwd,
+    /// The graveyard's `P`, to where it was.
+    ToOriginal,
+}
+
+impl RestoredBy {
+    /// What is said of `filename`, back in `dest`, the user being in `cwd` by now.
+    fn done(self, filename: &str, dest: &Path, cwd: &Path) -> String {
+        match self {
+            Self::Undo => format!("undo: restored {filename} → {}", dest.display()),
+            Self::ToCwd if dest != cwd => format!("restored {filename} → {}", dest.display()),
+            Self::ToCwd => format!("restored {filename} (cwd)"),
+            Self::ToOriginal => format!("restored {filename} (original)"),
+        }
+    }
+
+    /// What is said of one that isn't back, and `why`.
+    fn failed(self, why: &str) -> String {
+        match self {
+            Self::Undo => format!("undo: {why} — try `:graveyard` then `p` to restore to cwd"),
+            Self::ToCwd | Self::ToOriginal => format!("restore failed: {why}"),
+        }
+    }
+}
+
 /// The result of a [`GraveyardOp`], applied by [`App::apply_graveyard_outcomes`].
 #[derive(Debug)]
 pub enum GraveyardOutcome {
-    /// `None` when the count stopped on a panic.
+    /// `None` when the count stopped, its question closed or on a panic.
     Counted { ask: u64, removal: Option<Removal> },
     Archived {
         archived: usize,
@@ -81,6 +126,7 @@ pub enum GraveyardOutcome {
     Restored {
         filename: String,
         dest: PathBuf,
+        by: RestoredBy,
         result: Result<(), String>,
     },
     PurgedOne {
@@ -116,15 +162,15 @@ impl GraveyardOutcome {
     }
 }
 
-/// Remove `paths` for [`GraveyardOp::Archive`]: what came of it, and those that aren't
-/// removed, or not whole.
-fn remove_each(paths: &[PathBuf]) -> (GraveyardOutcome, Vec<PathBuf>) {
+/// Remove `paths` for [`GraveyardOp::Archive`], each only while it is what was `seen` there:
+/// what came of it, and those that aren't removed, or not whole.
+fn remove_each(paths: &[PathBuf], seen: &Seen) -> (GraveyardOutcome, Vec<PathBuf>) {
     let mut left = Vec::new();
     let mut failures = Vec::new();
     for p in paths {
         let done = match left_alone(p) {
             Some(why) => Err(format!("{}: {why} — NOT removed", p.display())),
-            None => bury(p),
+            None => bury(p, seen.get(p)),
         };
         if let Err(said) = done {
             // On one row, whatever the names in it hold.
@@ -136,14 +182,15 @@ fn remove_each(paths: &[PathBuf]) -> (GraveyardOutcome, Vec<PathBuf>) {
     (GraveyardOutcome::Archived { archived, failures }, left)
 }
 
-/// [`run_graveyard_op`], of `picks` when it is a removal: those it leaves are picked again.
-fn run_for(op: GraveyardOp, picks: Option<WorkedOn>) -> GraveyardOutcome {
-    match (op, picks) {
-        (GraveyardOp::Archive { paths }, Some(picks)) => {
-            let (outcome, left) = remove_each(&paths);
-            outcome.of(picks.left_by_removal(&left))
+/// [`run_graveyard_op`], of `picks` and of what was `seen` when it is a removal: the picks
+/// it leaves are picked again.
+fn run_for(op: GraveyardOp, picks: Option<WorkedOn>, seen: &Seen) -> GraveyardOutcome {
+    match op {
+        GraveyardOp::Archive { paths } => {
+            let (outcome, left) = remove_each(&paths, seen);
+            outcome.of(picks.and_then(|picks| picks.left_by_removal(&left)))
         }
-        (op, _) => run_graveyard_op(op),
+        op => run_graveyard_op(op),
     }
 }
 
@@ -153,20 +200,15 @@ pub fn run_graveyard_op(op: GraveyardOp) -> GraveyardOutcome {
     match op {
         GraveyardOp::Count { ask, paths } => GraveyardOutcome::Counted {
             ask,
-            removal: Some(Removal::count(&paths)),
+            removal: Removal::count(&paths, &AtomicBool::new(false)),
         },
-        GraveyardOp::Archive { paths } => remove_each(&paths).0,
-        GraveyardOp::Restore { entry, dest } => {
-            let result = Graveyard::restore(&entry, &dest).map_err(|e| e.to_string());
-            if result.is_ok() {
-                Graveyard::delete_entry(&entry);
-            }
-            GraveyardOutcome::Restored {
-                filename: entry.filename.clone(),
-                dest,
-                result,
-            }
-        }
+        GraveyardOp::Archive { paths } => remove_each(&paths, &Seen::new()).0,
+        GraveyardOp::Restore { entry, dest, by } => GraveyardOutcome::Restored {
+            result: Graveyard::take_back(&entry, &dest).map_err(|e| format!("{e:#}")),
+            filename: entry.filename,
+            dest,
+            by,
+        },
         GraveyardOp::Purge { entry } => GraveyardOutcome::PurgedOne {
             result: Graveyard::cascade_entry_to_trash(&entry).map_err(|e| format!("{e:#}")),
             filename: entry.filename,
@@ -177,7 +219,7 @@ pub fn run_graveyard_op(op: GraveyardOp) -> GraveyardOutcome {
             for entry in &entries {
                 match Graveyard::cascade_entry_to_trash(entry) {
                     Ok(Purge::Moved) => trashed += 1,
-                    Ok(Purge::Underway) => underway += 1,
+                    Ok(Purge::Underway | Purge::Restoring) => underway += 1,
                     Ok(Purge::Gone) => {}
                     Err(e) => {
                         errors += 1;
@@ -211,12 +253,35 @@ fn left_alone(path: &std::path::Path) -> Option<String> {
     too_deep_to_remove(path).then(|| "too many read-only folders, one in another".into())
 }
 
-/// Put `path` in the graveyard and remove it, or what is said when either fails.
-fn bury(path: &std::path::Path) -> Result<(), String> {
-    Graveyard::write_entry(path).map_err(|e| {
+/// Put `path` in the graveyard and remove it, or what is said when either fails, or when it
+/// isn't what was `seen` there. That is asked again before the removal: a large folder is
+/// long on its way to the graveyard.
+fn bury(path: &Path, seen: Option<&AsSeen>) -> Result<(), String> {
+    bury_by(path, seen, |path| Graveyard::write_entry(path).map(drop))
+}
+
+/// [`bury`], where `keep` puts it in the graveyard.
+fn bury_by(
+    path: &Path,
+    seen: Option<&AsSeen>,
+    keep: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> Result<(), String> {
+    let another = || seen.and_then(|seen| seen.another_at(path));
+    // What was not done comes first, where a long path can't push it off the row.
+    let not_removed = |why: String| {
+        let at = spyc_jar::clean::shown_path(&path.to_string_lossy(), 40);
+        format!("NOT removed: {at}: {why}")
+    };
+    if let Some(why) = another() {
+        return Err(not_removed(why));
+    }
+    keep(path).map_err(|e| {
         let at = path.display();
         format!("{at}: graveyard archive failed: {e} — file NOT removed")
     })?;
+    if let Some(why) = another() {
+        return Err(not_removed(format!("{why}; a copy is in the graveyard")));
+    }
     crate::fs::ops::remove_tree(path).map_err(|e| half_done(path, &e))
 }
 
@@ -244,28 +309,21 @@ fn items(count: usize) -> String {
 impl App {
     /// Run `op` on a detached worker. Its outcome lands on `graveyard.results`
     /// and wakes the loop; `apply_graveyard_outcomes` (pre-recv scan) does the
-    /// flash + refresh. A count may be another's to make, or not be made
+    /// flash + refresh. A count may have to wait for its turn
     /// ([`Counts::begin`]).
     pub(crate) fn spawn_graveyard_op(&mut self, op: GraveyardOp) {
-        let counts = match &op {
-            GraveyardOp::Count { ask, paths } => {
-                match self.runtime.graveyard.counts.begin(*ask, paths) {
-                    Begun::Counts => Some(*ask),
-                    Begun::Shares => return,
-                    Begun::Refused => {
-                        self.state.show_uncounted(*ask);
-                        return;
-                    }
-                }
-            }
-            _ => None,
-        };
+        if let GraveyardOp::Count { ask, paths } = op {
+            let disks = self.state.disks_of(&paths);
+            self.runtime.graveyard.counts.want(ask, paths, disks);
+            self.begin_count();
+            return;
+        }
         let origin = self.state.active;
         let results = self
             .runtime
             .graveyard
             .results
-            .sender(self.runtime.pane_wake_tx.clone(), Wake::Graveyard);
+            .sender_awaited(self.loop_waker(Wake::Graveyard));
         let what = match &op {
             GraveyardOp::Archive { paths } => {
                 Some(format!("the removal of {}", items(paths.len())))
@@ -279,39 +337,61 @@ impl App {
                 Some(format!("the move of {name} to the system trash"))
             }
             GraveyardOp::PurgeAll { .. } => Some("the emptying of the graveyard".to_string()),
-            // A count only reads. The trimming is spyc's own, at its start: the
-            // next one goes on with it.
+            // A count only reads, and has gone its own way. The trimming is spyc's
+            // own, at its start: the next one goes on with it.
             GraveyardOp::Count { .. } | GraveyardOp::CascadeToCap { .. } => None,
         };
         let cooking = what.map_or_else(|| self.start_cooking(), |what| self.start_file_work(what));
         let asked = match &op {
             GraveyardOp::Archive { .. } => "R",
-            GraveyardOp::Restore { .. } => "undo",
+            GraveyardOp::Restore {
+                by: RestoredBy::Undo,
+                ..
+            } => "undo",
+            GraveyardOp::Restore { .. } => "restore",
             _ => "graveyard",
         };
-        let (picks, removes) = match &op {
+        let (picks, seen, removes) = match &op {
             GraveyardOp::Archive { paths } => {
                 let removes: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
-                (self.state.folders.work.take(&removes), paths.clone())
+                let work = &mut self.state.folders.work;
+                let seen = work.take_seen(removes.iter().copied());
+                (work.take(&removes), seen, paths.clone())
             }
-            _ => (None, Vec::new()),
+            _ => (None, Seen::new(), Vec::new()),
         };
         let at_a_stop = picks.clone();
-        let work = move || {
+        let work = crate::state::on_this_root(move || {
             let _cooking = cooking;
-            (origin, run_for(op, picks))
+            (origin, run_for(op, picks, &seen))
+        });
+        spawn_worker(results, work, move |why| {
+            let picks = at_a_stop.and_then(|picks| picks.left_by_removal(&removes));
+            let failed = GraveyardOutcome::Failed(format!("{asked}: {why}"));
+            (origin, failed.of(picks))
+        });
+    }
+
+    /// Start the count that a delete's question wants, if it can be started
+    /// now.
+    fn begin_count(&mut self) {
+        let Some(Begun { ask, paths, stop }) = self.runtime.graveyard.counts.begin() else {
+            return;
         };
-        if let Some(ask) = counts {
-            // One that panics, or gets no thread, lands too, or it would keep its place.
-            let stopped = GraveyardOutcome::Counted { ask, removal: None };
-            spawn_worker(results, work, move |_| (origin, stopped));
-        } else {
-            spawn_worker(results, work, move |why| {
-                let picks = at_a_stop.and_then(|picks| picks.left_by_removal(&removes));
-                let failed = GraveyardOutcome::Failed(format!("{asked}: {why}"));
-                (origin, failed.of(picks))
-            });
-        }
+        let origin = self.state.active;
+        let results = self
+            .runtime
+            .graveyard
+            .results
+            .sender_awaited(self.loop_waker(Wake::Graveyard));
+        let cooking = self.start_cooking();
+        let counted = move |removal| (origin, GraveyardOutcome::Counted { ask, removal });
+        let work = crate::state::on_this_root(move || {
+            let _cooking = cooking;
+            counted(Removal::count(&paths, &stop))
+        });
+        // One that panics, or gets no thread, lands too, or it would keep its place.
+        spawn_worker(results, work, move |_| counted(None));
     }
 
     /// Drain + apply every landed graveyard outcome (flash + listing / graveyard
@@ -322,10 +402,12 @@ impl App {
     /// was kicked.
     pub(crate) fn apply_graveyard_outcomes(&mut self) -> bool {
         let mut applied = false;
+        let up = self.state.removal_up();
+        self.runtime.graveyard.counts.only_for(up);
         for (origin, outcome) in self.runtime.graveyard.results.drain() {
             // The question is the user's, whichever project is in view.
             if let GraveyardOutcome::Counted { ask, removal } = outcome {
-                let ask = self.runtime.graveyard.counts.landed(ask);
+                self.runtime.graveyard.counts.landed(ask);
                 applied |= match removal {
                     Some(removal) => self.state.show_removal(ask, removal),
                     None => self.state.show_uncounted(ask),
@@ -345,6 +427,7 @@ impl App {
                 self.reload_graveyard_rows();
             }
         }
+        self.begin_count();
         applied
     }
 
@@ -369,17 +452,20 @@ impl App {
             GraveyardOutcome::Restored {
                 filename,
                 dest,
+                by,
                 result,
             } => match result {
                 Ok(()) => {
-                    self.state
-                        .flash_info(format!("undo: restored {filename} → {}", dest.display()));
+                    let said = by.done(&filename, &dest, &self.state.cur().listing.dir);
+                    self.state.flash_info(said);
                     self.reload_graveyard_rows();
                     self.state.refresh_listing();
                 }
-                Err(e) => self.state.flash_error(format!(
-                    "undo: {e:#} — try `:graveyard` then `p` to restore to cwd"
-                )),
+                Err(e) => {
+                    self.state.flash_error(by.failed(&e));
+                    // Another spyc may have taken the entry.
+                    self.reload_graveyard_rows();
+                }
             },
             GraveyardOutcome::PurgedOne { filename, result } => {
                 match result {
@@ -389,6 +475,9 @@ impl App {
                     Ok(Purge::Underway) => self.state.flash_info(format!(
                         "{filename} is on its way to the system trash already"
                     )),
+                    Ok(Purge::Restoring) => self
+                        .state
+                        .flash_info(format!("{filename} is being restored")),
                     Ok(Purge::Gone) => self
                         .state
                         .flash_info(format!("{filename} has left the graveyard already")),
@@ -474,7 +563,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use super::{App, GraveyardOp, GraveyardOutcome, run_graveyard_op};
+    use super::{App, GraveyardOp, GraveyardOutcome, RestoredBy, run_graveyard_op};
     use crate::state::graveyard::Graveyard;
     use std::io::Write;
     use tempfile::tempdir;
@@ -508,6 +597,7 @@ mod tests {
             let out = run_graveyard_op(GraveyardOp::Restore {
                 entry: Box::new(entry),
                 dest: dest.path().to_path_buf(),
+                by: RestoredBy::Undo,
             });
             let GraveyardOutcome::Restored {
                 result, filename, ..
@@ -572,6 +662,50 @@ mod tests {
         }
     }
 
+    /// Something else is at `at` now. The old one is kept, so that no disk gives its number
+    /// again.
+    #[cfg(unix)]
+    fn another_comes(at: &std::path::Path, folder: bool) {
+        std::fs::rename(at, at.with_extension("was")).unwrap();
+        if folder {
+            std::fs::create_dir(at).unwrap();
+        }
+        let file = if folder { at.join("in") } else { at.into() };
+        std::fs::write(file, "theirs").unwrap();
+    }
+
+    /// Before the graveyard has a copy, none is made. Once it has one, as a large folder is
+    /// long on its way there, what came meanwhile stays too, and the copy is named.
+    #[cfg(unix)]
+    #[test]
+    fn what_comes_to_the_path_on_the_way_to_the_graveyard_is_not_removed() {
+        use crate::fs::entry::AsSeen;
+        for (folder, while_kept) in [(true, true), (false, true), (true, false), (false, false)] {
+            let tmp = tempdir().unwrap();
+            let at = tmp.path().join("y");
+            std::fs::write(&at, "mine").unwrap();
+            let seen = AsSeen::now(&at);
+            let (said, kept) = crate::state::with_state_root(&tmp.path().join("state"), || {
+                if !while_kept {
+                    another_comes(&at, folder);
+                }
+                let done = super::bury_by(&at, seen.as_ref(), |path| {
+                    Graveyard::write_entry(path)?;
+                    if while_kept {
+                        another_comes(path, folder);
+                    }
+                    Ok(())
+                });
+                (done.unwrap_err(), Graveyard::load().entries.len())
+            });
+            let theirs = if folder { at.join("in") } else { at };
+            assert_eq!(std::fs::read_to_string(theirs).unwrap(), "theirs", "{said}");
+            assert_eq!(kept, usize::from(while_kept), "{said}");
+            assert_eq!(said.contains("a copy is in the graveyard"), while_kept);
+            assert!(said.starts_with("NOT removed: "), "{said}");
+        }
+    }
+
     /// In a folder that lets nothing go any more once it was asked, a folder is emptied and
     /// stays, and a file stays.
     #[cfg(unix)]
@@ -586,7 +720,7 @@ mod tests {
         }
         set_mode(&closed, 0o555);
         let (done, kept) = crate::state::with_state_root(&tmp.path().join("state"), || {
-            let done = [&folder, &file].map(|at| super::bury(at));
+            let done = [&folder, &file].map(|at| super::bury(at, None));
             (done, Graveyard::load().entries.len())
         });
         set_mode(&closed, 0o755);
@@ -803,7 +937,7 @@ mod tests {
             let op = GraveyardOp::Archive {
                 paths: paths.clone(),
             };
-            app.file_graveyard_outcome(super::run_for(op, picks));
+            app.file_graveyard_outcome(super::run_for(op, picks, &super::Seen::new()));
             app.apply_graveyard_outcomes();
             let there: Vec<_> = paths.iter().map(|path| path.exists()).collect();
             assert_eq!(there, [false, true, false], "{:?}", app.flash_text());

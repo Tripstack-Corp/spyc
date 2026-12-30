@@ -208,7 +208,7 @@ fn classify(
             copy_out(paths, mounts)
         }
 
-        Effect::FileOp(FileOp::OpenSpecialFile { path, .. }) => {
+        Effect::FileOp(FileOp::PageFile { path, .. }) => {
             need(std::slice::from_ref(path), mounts, is_staged)
         }
 
@@ -931,17 +931,9 @@ pub fn rewrite_paths(effect: Effect, staged: &HashMap<PathBuf, PathBuf>) -> Effe
         Effect::FileOp(FileOp::FileType { paths }) => Effect::FileOp(FileOp::FileType {
             paths: map_all(&paths),
         }),
-        Effect::FileOp(FileOp::OpenSpecialFile {
-            path,
-            theme,
-            open_as_rendered,
-            wrap,
-            dest,
-        }) => Effect::FileOp(FileOp::OpenSpecialFile {
+        Effect::FileOp(FileOp::PageFile { path, seek, dest }) => Effect::FileOp(FileOp::PageFile {
             path: map(&path),
-            theme,
-            open_as_rendered,
-            wrap,
+            seek,
             dest,
         }),
         // Only the effects `route_archive_effect` can hold back need rewriting;
@@ -1440,16 +1432,13 @@ mod tests {
     fn rewriting_leaves_an_unrelated_effect_alone() {
         let staged = HashMap::new();
         let rewritten = rewrite_paths(
-            Effect::FileOp(FileOp::OpenSpecialFile {
-                path: PathBuf::from("/dev/zero"),
-                theme: crate::ui::theme::Theme::default(),
-                open_as_rendered: false,
-                wrap: None,
-                dest: PagerDest::Overlay { scroll: None },
-            }),
+            Effect::FileOp(
+                crate::app::App::test_app(PathBuf::from("/"))
+                    .page_file(Path::new("/dev/zero"), PagerDest::Overlay { scroll: None }),
+            ),
             &staged,
         );
-        let Effect::FileOp(FileOp::OpenSpecialFile { path, .. }) = rewritten else {
+        let Effect::FileOp(FileOp::PageFile { path, .. }) = rewritten else {
             panic!("shape preserved");
         };
         assert_eq!(path, PathBuf::from("/dev/zero"));
@@ -1592,5 +1581,35 @@ mod tests {
             archive_ancestor(Path::new("/src/pkg.zip/../escape"), &is_container),
             None
         );
+    }
+
+    /// `p` in an archive has no folder on the disk to restore to. `P` goes to the disk
+    /// from there too.
+    #[test]
+    fn a_restore_into_an_archive_is_refused_and_one_out_of_it_isnt() {
+        use crate::app::graveyard_ops::{GraveyardOp, RestoredBy};
+        let mounts = mounts_with(&["a.txt"]);
+        let to = |dest: &str, by| {
+            let entry = Box::new(crate::state::graveyard::Entry {
+                id: "id".into(),
+                orig_path: PathBuf::from("/real/x.txt"),
+                filename: "x.txt".into(),
+                kind: crate::state::graveyard::EntryKind::File,
+                file_count: 1,
+                uncompressed_size: 1,
+                compressed_size: 1,
+                timestamp: 1,
+            });
+            let dest = PathBuf::from(dest);
+            let effect = Effect::Graveyard(GraveyardOp::Restore { entry, dest, by });
+            route_archive_effect(effect, &mounts, &nothing_staged, &no_names, &no_dirs)
+        };
+        let into = to("/src/pkg.zip", RestoredBy::ToCwd);
+        assert!(
+            matches!(&into, ArchiveSink::Refuse(why) if why.contains("outside the archive")),
+            "{into:?}"
+        );
+        let out = to("/real", RestoredBy::ToOriginal);
+        assert!(matches!(out, ArchiveSink::PassThrough(_)), "{out:?}");
     }
 }

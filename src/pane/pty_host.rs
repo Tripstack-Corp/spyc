@@ -50,11 +50,12 @@ mod reap_tests;
 mod shell_tests;
 #[cfg(test)]
 mod stray_tests;
+pub(super) use ending::asks_at_prompt;
 pub use exit::ExitOutcome;
 use exit::digest_exit;
 use input_writer::InputWriter;
 pub use input_writer::MAX_BYTES as MAX_INPUT_BYTES;
-pub use input_writer::{ReplyWriter, never_went};
+pub use input_writer::{NOT_SENT, ReplyWriter, never_went};
 #[cfg(test)]
 pub use native::for_a_test as pty_for_a_test;
 pub use program_end::{ProgramEnd, Verdict};
@@ -199,6 +200,8 @@ pub struct PtyHost {
     /// ([`Self::found_suspended`]).
     suspended: Option<super::jar::SuspendedAnswer>,
     adopted: bool,
+    /// Its program had ended before this spyc took it back, and its screen says so.
+    ended_away: bool,
     /// Taken back from its jar by a start not finished yet (`finish_start`):
     /// one that panics leaves the program there.
     taking_back: bool,
@@ -225,6 +228,13 @@ pub struct PtyHost {
     /// The host is being ended and nobody takes its output: the reader reads
     /// on all the same (`ending.rs`).
     untaken: Arc<AtomicBool>,
+    /// What asks its program to end while that is a shell itself in front of
+    /// its terminal; empty for any other program (`ending.rs`).
+    pub(super) at_prompt: &'static [JarSignal],
+    /// How long a test gives the program to end once asked, in place of the
+    /// grace its caller gives.
+    #[cfg(test)]
+    pub end_grace: Option<std::time::Duration>,
     pub closed: bool,
     pub exit_status: Option<portable_pty::ExitStatus>,
     pub last_size: (u16, u16),
@@ -324,6 +334,9 @@ impl PtyHost {
         let mut host = Self::running(Some(reads), spawned, size, spec.debug_dump);
         host.launch_env = launch_env;
         host.forget = spec.forget.clone();
+        if spec.exec_replace {
+            host.at_prompt = ending::asks_at_prompt(spec.command);
+        }
         if let Some(jar) = jar {
             host.set_jar(jar);
         } else {
@@ -357,6 +370,7 @@ impl PtyHost {
         self.jar_facts = jar.facts;
         self.start = jar.start;
         self.adopted = jar.adoption.is_some();
+        self.ended_away = jar.adoption.as_ref().is_some_and(|a| a.ended_away);
         self.taking_back = self.adopted;
         self.adoption = jar.adoption;
         self.suspended = (self.adoption.as_mut()).and_then(|a| a.suspended.take());
@@ -430,6 +444,7 @@ impl PtyHost {
             adoption: None,
             suspended: None,
             adopted: false,
+            ended_away: false,
             taking_back: false,
             unfinished: super::jar::start_mark::Unfinished::NONE,
             wake,
@@ -440,6 +455,9 @@ impl PtyHost {
             bell,
             closed_atomic,
             untaken,
+            at_prompt: &[],
+            #[cfg(test)]
+            end_grace: None,
             closed: false,
             exit_status: None,
             last_size: size,
@@ -724,7 +742,37 @@ impl PtyHost {
         let pid = self
             .process_id()
             .ok_or_else(|| anyhow::anyhow!("no process to signal"))?;
-        kill_group_checked(pid, local_signal(signal))
+        match signal {
+            JarSignal::Stop | JarSignal::Continue => self.stop_or_continue(pid, signal),
+            _ => kill_group_checked(pid, local_signal(signal)),
+        }
+    }
+
+    /// Stop the group `program` leads and then the one in front of its
+    /// terminal, or continue them the other way round, as a jar does for its
+    /// own program (`spyc_jar`'s `life::deliver`, which says why). It went if
+    /// it reached the one in front.
+    #[cfg(unix)]
+    fn stop_or_continue(&self, program: u32, signal: JarSignal) -> anyhow::Result<()> {
+        let send = |group| kill_group_checked(group, local_signal(signal));
+        let front = || self.foreground_pgrp().filter(|group| *group != program);
+        let (own, other) = if signal == JarSignal::Continue {
+            let other = front().map(send);
+            (send(program), other)
+        } else {
+            let own = send(program);
+            if let Some(pid) = i32::try_from(program)
+                .ok()
+                .and_then(rustix::process::Pid::from_raw)
+            {
+                spyc_jar::child_end::see_stopped(pid);
+            }
+            (own, front().map(send))
+        };
+        if matches!(other, Some(Ok(()))) {
+            return Ok(());
+        }
+        own
     }
 
     /// Signal the job in the PTY's foreground, as a capture's `^C` and `^\\`
@@ -745,30 +793,15 @@ impl PtyHost {
         kill_group_checked(pgrp, local_signal(signal))
     }
 
-    /// `^z`: stop the program's job with `SIGSTOP`, or continue it. Locally
-    /// that is the PTY's foreground group, the one a real `^z` signals; a
-    /// jarred program's jar signals its program's group.
+    /// `^z`: stop the program and what it runs in front with `SIGSTOP`, or
+    /// continue them.
     #[cfg(unix)]
     pub fn suspend(&self, resume: bool) -> anyhow::Result<()> {
-        if let Some(jar) = &self.jar {
-            return Ok(jar.send(if resume {
-                JarSignal::Continue
-            } else {
-                JarSignal::Stop
-            })?);
-        }
-        let pgrp = self
-            .foreground_pgrp()
-            .or_else(|| self.process_id())
-            .and_then(|p| rustix::process::Pid::from_raw(i32::try_from(p).ok()?))
-            .ok_or_else(|| anyhow::anyhow!("no process group to signal"))?;
-        let sig = if resume {
-            rustix::process::Signal::CONT
+        self.signal(if resume {
+            JarSignal::Continue
         } else {
-            rustix::process::Signal::STOP
-        };
-        rustix::process::kill_process_group(pgrp, sig)?;
-        Ok(())
+            JarSignal::Stop
+        })
     }
 
     /// Whether the program runs in a jar.

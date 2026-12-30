@@ -82,6 +82,7 @@ fn a_users_b_over_an_agents_brings_no_preview_back() {
         on.on(&z);
         on.ctrl('s');
         on.keys("|");
+        on.land();
         assert!(on.app.view.project().right_pager.is_some(), "premise");
         let slow = ReadWatch::holding(&other);
         serve(on, worktree(&other), None);

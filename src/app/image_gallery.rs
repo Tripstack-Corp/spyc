@@ -220,14 +220,7 @@ impl App {
                 .pending_images
                 .get(&g.tab_id)
                 .and_then(|ring| ring.get(n))
-                .map(|p| {
-                    vec![Effect::ShowImageBytes(image_ops::ImageBytesOp {
-                        bytes: p.encoded.clone(),
-                        origin: image_ops::ImageOrigin::Pending { seq: p.seq },
-                        cols,
-                        rows,
-                    })]
-                }),
+                .map(|p| vec![self.show_unsent_image(p)]),
             Some(GalleryRow::Received(n)) => match (g.received.get(n), g.transcript_path.clone()) {
                 (Some(entry), Some(path)) => Some(vec![Effect::OpenTranscriptImage(
                     image_ops::TranscriptImageOpenOp {
@@ -248,6 +241,17 @@ impl App {
             self.state.flash_error("no image under cursor");
             Vec::new()
         }
+    }
+
+    /// Show an unsent image full-screen, over all but the row its keys are on.
+    pub(super) fn show_unsent_image(&self, image: &crate::app::state::PendingImage) -> Effect {
+        let (cols, rows) = self.view.term_size;
+        Effect::ShowImageBytes(image_ops::ImageBytesOp {
+            bytes: image.encoded.to_vec(),
+            origin: image_ops::ImageOrigin::Pending { seq: image.seq },
+            cols,
+            rows: rows.saturating_sub(1),
+        })
     }
 
     /// Plan a transcript read for this pane without resolving its path on the
