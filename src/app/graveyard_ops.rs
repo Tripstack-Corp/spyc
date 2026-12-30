@@ -236,18 +236,20 @@ fn bury_by(
     keep: impl FnOnce(&Path) -> std::io::Result<()>,
 ) -> Result<(), String> {
     let another = || seen.and_then(|seen| seen.another_at(path));
+    // What was not done comes first, where a long path can't push it off the row.
+    let not_removed = |why: String| {
+        let at = spyc_jar::clean::shown_path(&path.to_string_lossy(), 40);
+        format!("NOT removed: {at}: {why}")
+    };
     if let Some(why) = another() {
-        return Err(format!("{}: {why} — NOT removed", path.display()));
+        return Err(not_removed(why));
     }
     keep(path).map_err(|e| {
         let at = path.display();
         format!("{at}: graveyard archive failed: {e} — file NOT removed")
     })?;
     if let Some(why) = another() {
-        let at = path.display();
-        return Err(format!(
-            "{at}: {why} — NOT removed; a copy is in the graveyard"
-        ));
+        return Err(not_removed(format!("{why}; a copy is in the graveyard")));
     }
     crate::fs::ops::remove_tree(path).map_err(|e| half_done(path, &e))
 }
@@ -658,7 +660,7 @@ mod tests {
             assert_eq!(std::fs::read_to_string(theirs).unwrap(), "theirs", "{said}");
             assert_eq!(kept, usize::from(while_kept), "{said}");
             assert_eq!(said.contains("a copy is in the graveyard"), while_kept);
-            assert!(said.contains("NOT removed"), "{said}");
+            assert!(said.starts_with("NOT removed: "), "{said}");
         }
     }
 
