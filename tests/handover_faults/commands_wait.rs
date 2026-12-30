@@ -161,7 +161,12 @@ fn after_the_machine_went_down_only_the_command_waits() {
                 t["program_state"] == "ended"
                     || (t["program_state"] == "running" && t["jar_program"].is_object())
             };
-            tabs.len() == KINDS.len() && tabs.iter().all(settled)
+            // A jar names its program before that has noted its run.
+            let running = |t: &&serde_json::Value| t["program_state"] == "running";
+            let noted: usize = KINDS.iter().map(|name| count(name) - 1).sum();
+            tabs.len() == KINDS.len()
+                && tabs.iter().all(settled)
+                && noted == tabs.iter().filter(running).count()
         },
         || r.tail(),
     );
@@ -471,7 +476,11 @@ fn two_restores_at_once_start_one_shell_and_no_command() {
             std::thread::sleep(Duration::from_millis(ms));
             y.type_keys(&[second]);
             let when = format!("{ms} ms apart, jars gone {jars_too}");
-            let tails = || format!("{when}: {}\n---\n{}", x.tail(), y.tail());
+            let tails = || {
+                let saved = tabs_in_the_save(&world);
+                let (x, y) = (drawn(&x), drawn(&y));
+                format!("{when}: {saved:#?}\n{x}\n---\n{y}")
+            };
             eventually("a shell runs", || runs(&world, "shell").len() > 1, tails);
             std::thread::sleep(Duration::from_secs(2));
             assert_eq!(runs(&world, "shell").len(), 2, "{}", tails());
