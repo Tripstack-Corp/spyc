@@ -316,7 +316,7 @@ fn a_list_that_is_not_whole_does_not_say_that_a_pick_is_gone() {
             let col = on.app.state.cur_mut();
             col.listing.entries.retain(|entry| entry.path != y);
             cut(col);
-            let seen = on.app.state.seen_at([y.as_path()].into_iter());
+            let seen = on.app.state.seen_at(std::iter::once(y.as_path()));
             assert_eq!(seen.contains_key(&y), says);
         });
     }
