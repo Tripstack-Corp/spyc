@@ -701,6 +701,7 @@ mod second_commander;
 mod send_selection;
 mod sessions_elsewhere;
 mod setenv;
+mod shell_ends;
 mod slow_clipboard;
 mod ssh_agent_links;
 mod ssh_names;

@@ -39,6 +39,7 @@ mod pressed;
 mod prompts;
 mod refused;
 mod reopened;
+mod shells;
 mod stall;
 mod tools;
 mod typing;

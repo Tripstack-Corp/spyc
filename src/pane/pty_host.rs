@@ -225,6 +225,10 @@ pub struct PtyHost {
     /// The host is being ended and nobody takes its output: the reader reads
     /// on all the same (`ending.rs`).
     untaken: Arc<AtomicBool>,
+    /// How long a test gives the program to end once asked, in place of the
+    /// grace its caller gives.
+    #[cfg(test)]
+    pub end_grace: Option<std::time::Duration>,
     pub closed: bool,
     pub exit_status: Option<portable_pty::ExitStatus>,
     pub last_size: (u16, u16),
@@ -440,6 +444,8 @@ impl PtyHost {
             bell,
             closed_atomic,
             untaken,
+            #[cfg(test)]
+            end_grace: None,
             closed: false,
             exit_status: None,
             last_size: size,

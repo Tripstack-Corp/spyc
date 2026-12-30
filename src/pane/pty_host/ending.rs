@@ -133,6 +133,8 @@ impl PtyHost {
         } else {
             (JarSignal::Terminate, killed_wait)
         };
+        #[cfg(test)]
+        let grace = self.end_grace.unwrap_or(grace);
         let pid = self.child.process_id();
         // A program on another host has no pid here: its jar signals it, and
         // says when it has ended.
