@@ -121,8 +121,25 @@ pub fn run(socket: &Path, token: &[u8]) -> anyhow::Result<()> {
 /// this drops: on the way out, or as a panic unwinds.
 struct GiveBack(termios::Termios, Shown);
 
-/// What the output shown so far left on the terminal's stacks.
-type Shown = Arc<Mutex<Entries>>;
+/// What the output shown so far left on the terminal's stacks, and whether more of it
+/// is to be shown.
+#[derive(Default)]
+struct Showing {
+    entries: Mutex<Entries>,
+    over: AtomicBool,
+}
+
+type Shown = Arc<Showing>;
+
+impl Showing {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Entries> {
+        self.entries.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn is_over(&self) -> bool {
+        self.over.load(Ordering::SeqCst)
+    }
+}
 
 impl Drop for GiveBack {
     fn drop(&mut self) {
@@ -132,13 +149,16 @@ impl Drop for GiveBack {
 }
 
 /// Write [`RESET`] to the terminal, for what is on its stacks, once it has taken the
-/// frame under way. Nothing is shown after it.
-fn reset(mut out: impl Write, entries: &Shown) {
-    let mut entries = entries.lock().unwrap_or_else(PoisonError::into_inner);
+/// frame under way. Nothing is shown after it. A terminal that takes nothing holds this
+/// where the write of it would wait too, and not where that says so at once.
+fn reset(mut out: impl Write, shown: &Shown) {
+    // First, so that the relay, with frame after frame to show, doesn't keep the lock.
+    shown.over.store(true, Ordering::SeqCst);
+    let mut entries = shown.lock();
     let _ = out.write_all(entries.taken_off_by(RESET).as_bytes());
     let _ = out.flush();
     // A signal from here on finds the stacks the shell's.
-    entries.give_back();
+    *entries = Entries::default();
     entries.tell();
 }
 
@@ -383,17 +403,16 @@ fn relay_output(
 /// Write `bytes` of the program's output to the terminal, and count what each part
 /// leaves there as it is taken: a signal may cut off the rest. The lock is held to
 /// the end of it, so a reset comes after the whole frame, and nothing after a reset.
-fn show(out: impl AsFd, entries: &Shown, bytes: &[u8]) -> std::io::Result<()> {
-    let mut entries = entries.lock().unwrap_or_else(PoisonError::into_inner);
-    if entries.given_back() {
+fn show(out: impl AsFd, shown: &Shown, bytes: &[u8]) -> std::io::Result<()> {
+    let mut entries = shown.lock();
+    if shown.is_over() {
         return Err(std::io::ErrorKind::BrokenPipe.into());
     }
-    let went = crate::last_word::write_told(out, bytes, |taken| {
+    let told = |taken: &[u8]| {
         entries.shown(taken);
         entries.tell();
-    });
-    drop(entries);
-    went
+    };
+    crate::last_word::write_told(out, bytes, told, || shown.is_over())
 }
 
 /// Write `bytes` as the output relay does, for a test of a signal that comes then.
@@ -758,6 +777,30 @@ mod shown_tests {
         half.terminal.read_to_end(&mut Vec::new()).unwrap();
         half.writer.join().unwrap().unwrap();
         assert_eq!((left().keyboard, left().title), (1, 3), "all of it");
+    }
+
+    /// A client detaches at a terminal that takes nothing, on a descriptor that another
+    /// program left non-blocking: a write there says so at once, and the frame under way
+    /// keeps the client no longer than it takes to see that nothing is taken.
+    #[test]
+    fn a_detach_leaves_a_terminal_that_takes_nothing() {
+        let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+        let (terminal, out) = std::io::pipe().unwrap();
+        rustix::io::ioctl_fionbio(&out, true).unwrap();
+        let entries = Shown::default();
+        let (to, shown) = (out.try_clone().unwrap(), Arc::clone(&entries));
+        let writer = std::thread::spawn(move || show(to, &shown, &[b'x'; FRAME]));
+        crate::patience::until(
+            "the terminal to be full",
+            Duration::from_millis(1),
+            || matches!((&out).write(b"x"), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock),
+        );
+        let resets = std::thread::spawn(move || reset(&out, &entries));
+        crate::patience::until("the client to leave", Duration::from_millis(1), || {
+            resets.is_finished()
+        });
+        assert!(writer.join().unwrap().is_err(), "the rest isn't shown");
+        drop(terminal);
     }
 
     /// A client detaches as the terminal takes a frame: the reset comes after all of it,

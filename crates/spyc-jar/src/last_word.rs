@@ -26,6 +26,12 @@ static CUT: AtomicBool = AtomicBool::new(false);
 /// that much was taken, and a cut comes between two.
 const PIECE: usize = 4096;
 
+/// How long a descriptor that doesn't block is waited for at a time.
+const NO_ROOM: rustix::event::Timespec = rustix::event::Timespec {
+    tv_sec: 1,
+    tv_nsec: 0,
+};
+
 /// One of them at it, until dropped.
 struct Begun(&'static AtomicBool);
 
@@ -66,23 +72,30 @@ pub fn stop_for_good() -> ! {
 ///
 /// The terminal's.
 pub fn write(out: impl AsFd, bytes: &[u8]) -> io::Result<()> {
-    write_told(out, bytes, |_| ())
+    write_told(out, bytes, |_| (), || false)
 }
 
 /// [`write`], with each part of `bytes` `told` once the terminal has taken it: the
-/// handler has the last word after both, also where the rest is cut.
+/// handler has the last word after both, also where the rest is cut. Once it is
+/// `leaving`, a descriptor that doesn't block is waited for no longer than
+/// [`NO_ROOM`] with nothing taken.
 ///
 /// # Errors
 ///
 /// The terminal's.
-pub fn write_told(out: impl AsFd, bytes: &[u8], mut told: impl FnMut(&[u8])) -> io::Result<()> {
+pub fn write_told(
+    out: impl AsFd,
+    bytes: &[u8],
+    mut told: impl FnMut(&[u8]),
+    leaving: impl Fn() -> bool,
+) -> io::Result<()> {
     let begun = Begun::now(&WRITING);
     for piece in bytes.chunks(PIECE) {
         if CUT.load(Ordering::SeqCst) {
             drop(begun);
             stop_for_good();
         }
-        write_whole(&out, piece, &mut told)?;
+        write_whole(&out, piece, &mut told, &leaving)?;
     }
     Ok(())
 }
@@ -94,7 +107,12 @@ pub fn set_modes<T>(set: impl FnOnce() -> T) -> T {
     set()
 }
 
-fn write_whole(out: impl AsFd, mut bytes: &[u8], told: &mut impl FnMut(&[u8])) -> io::Result<()> {
+fn write_whole(
+    out: impl AsFd,
+    mut bytes: &[u8],
+    told: &mut impl FnMut(&[u8]),
+    leaving: &impl Fn() -> bool,
+) -> io::Result<()> {
     use rustix::event::{PollFd, PollFlags, poll};
     while !bytes.is_empty() {
         match rustix::io::write(&out, bytes) {
@@ -109,7 +127,9 @@ fn write_whole(out: impl AsFd, mut bytes: &[u8], told: &mut impl FnMut(&[u8])) -
             // takes more.
             Err(rustix::io::Errno::AGAIN) => {
                 let mut fds = [PollFd::new(&out, PollFlags::OUT)];
-                let _ = poll(&mut fds, None);
+                if poll(&mut fds, Some(&NO_ROOM)) == Ok(0) && leaving() {
+                    return Err(rustix::io::Errno::AGAIN.into());
+                }
             }
             Err(e) => return Err(e.into()),
         }
