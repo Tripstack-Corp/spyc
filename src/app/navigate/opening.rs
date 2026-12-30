@@ -826,15 +826,16 @@ impl App {
         }
         let sink = self.keys_go_to();
         let still_there = sink == ahead.to && self.is_where_typed(&ahead);
-        if still_there && ahead.after_a_removal && self.runtime.graveyard.changes_files() {
+        let moves_on = still_there && self.folder_is_opening(ahead.side);
+        // A chord, or a script during a removal, that opens something else isn't
+        // what the keys before it were for. An effect that came with this one is.
+        let left = !still_there || (moves_on && (ahead.after_a_chord || ahead.after_a_removal));
+        if !left && ahead.after_a_removal && self.runtime.graveyard.changes_files() {
             self.state.folders.typed_ahead = Some(ahead);
             return;
         }
         ctx.draw.mark(2);
-        let moves_on = still_there && self.folder_is_opening(ahead.side);
-        // A chord that opens another folder isn't what the keys before it were
-        // for. An effect that came with this one is.
-        if !still_there || (moves_on && ahead.after_a_chord) {
+        if left {
             self.worktrees_have_been_typed_at();
             if ahead.after_a_removal {
                 self.state.flash_info(LEFT_FILES);
