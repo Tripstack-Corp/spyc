@@ -62,6 +62,54 @@ fn a_quit_in_a_stall_ends_its_wait_at_its_bound() {
     });
 }
 
+/// The host answers once spyc has gone, what spyc sent it as it left arriving late: the
+/// next spyc goes by the quit's save, and never has two of the tab's program run.
+#[test]
+fn a_host_that_answers_after_the_quit_runs_one_program() {
+    let Some(mut scene) = Scene::new("rt-late") else {
+        return;
+    };
+    scene.keepalive = 60;
+    scene.run(|scene| {
+        let mut app = scene.app();
+        let pid = scene.tab(&mut app);
+        app.state.session_id = Some(crate::state::sessions::new_id());
+        app.save_session();
+        let id = app.state.session_id.expect("a session");
+        let link = scene.ssh.stall_link();
+        app.runtime.handover_state.far_wait = Some(Duration::from_millis(200));
+        app.run_teardown();
+        assert!(events(&app).contains(&unavailable("rt-late")));
+        let mut manifests = crate::state::sessions::load_manifests().into_iter();
+        let mut manifest = manifests.find(|m| m.id == id).expect("the quit's save");
+        let remote = manifest.projects[0].tabs[0].remote.as_ref();
+        assert_ne!(
+            remote.expect("a remote tab").socket,
+            "",
+            "the save says that a program nobody saw end has ended"
+        );
+        // The quit's process would be gone by now, and its connection with it.
+        scene.unreachable();
+        drop(link);
+        eventually("the ask to come to nothing", || {
+            !app.closes().wait().is_empty()
+        });
+        drop(app);
+        left_by_a_gone_spyc(&mut manifest);
+        let mut next = scene.app();
+        next.restore_session(&manifest);
+        lands_jarred(&mut next);
+        eventually("the tab's program to run", || {
+            scene.starts().iter().any(|(pid, ..)| alive(*pid))
+        });
+        let starts = scene.starts();
+        assert_eq!(starts[0].0, pid);
+        let run = starts.iter().filter(|(pid, ..)| alive(*pid)).count();
+        assert_eq!(run, 1, "{starts:?}");
+        scene.close(&mut next);
+    });
+}
+
 /// After a crash spyc waits for a tab closed just before it (#2559), and `^c`
 /// leaves that wait as it does a quit's.
 #[test]

@@ -137,7 +137,8 @@ fn runs_on(commands: &[String]) -> Option<String> {
         0 => String::new(),
         more => format!(" and {more} more"),
     };
-    let first = spyc_jar::clean::shown(first, COMMAND_AT_MOST);
+    let first = crate::shell::assignments::without_values(first);
+    let first = spyc_jar::clean::shown(&first, COMMAND_AT_MOST);
     Some(format!("what it started may run on: `{first}`{more}"))
 }
 
@@ -284,6 +285,15 @@ mod tests {
         assert_eq!(app.files_cut_short().as_deref(), Some(is));
         drop(put);
         assert_eq!(app.files_cut_short(), None);
+    }
+
+    /// What a question or a refusal says may reach a log or another spyc.
+    #[test]
+    fn a_scripts_command_is_said_without_the_values_it_sets() {
+        let said = runs_on(&["API_TOKEN=private curl example.org".to_string()]);
+        let said = said.unwrap_or_default();
+        assert!(!said.contains("private"), "{said}");
+        assert!(said.contains("curl example.org"), "{said}");
     }
 
     /// The loop simmers the pepper only while a worker cooks past the grace,

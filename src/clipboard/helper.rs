@@ -139,14 +139,16 @@ impl Copies {
 
     /// spyc ends: give a helper that reads the time to get all of its text, and
     /// end one that hasn't been sent it all, lest it takes the part it has for
-    /// the whole. Then give a command of the user's the time to end. Whether a
-    /// helper hasn't read its text.
+    /// the whole. Then give a command of the user's the time to end. Whether the
+    /// newest copy may be lost: an older one is given up, however long it takes.
     pub fn end(&self) -> bool {
         let wait = |waits: fn(&mut State) -> bool| {
             let waited = (self.changed).wait_timeout_while(self.lock(), AT_THE_END, waits);
             waited.unwrap_or_else(PoisonError::into_inner).0
         };
-        let lost = wait(|state| state.unread > 0).unread > 0;
+        let newest_waits =
+            |state: &mut State| state.unread > 0 && state.on_the_clipboard < state.newest;
+        let lost = newest_waits(&mut wait(newest_waits));
         self.note(|state| state.ending = true);
         // One stopped for a copy that is lost goes on first.
         drop(wait(|state| !state.under_way.is_empty()));
@@ -509,6 +511,61 @@ mod tests {
             crate::patience::until("the wait to end", Duration::from_millis(1), || {
                 waits.is_finished()
             });
+        }
+    }
+
+    /// Else the end of spyc says that a copy is lost which the terminal has.
+    #[test]
+    fn an_older_copy_still_made_as_spyc_ends_is_no_loss() {
+        let copies = Arc::<Copies>::default();
+        let _image = copies.begin();
+        assert!(copies.end(), "premise: the newest copy isn't done");
+        let copies = Arc::<Copies>::default();
+        let _image = copies.begin();
+        copies.overtake();
+        assert!(!copies.end(), "the newest copy is on the clipboard");
+    }
+
+    #[test]
+    fn a_copy_that_a_newer_one_overtakes_as_it_is_made_isnt_put_there() {
+        for sent in [true, false] {
+            let copies = Arc::<Copies>::default();
+            let (mut image, mut newer) = (copies.begin(), None);
+            let make = || {
+                if sent {
+                    copies.overtake();
+                } else {
+                    newer = Some(copies.begin());
+                }
+                Ok(())
+            };
+            let put = |()| panic!("the older copy came after the newer one");
+            let copied = image.without_a_helper(make, put);
+            assert_eq!(copied.unwrap(), Copied::GivenUp);
+        }
+    }
+
+    /// The helper that serves an earlier text ends once an image is on the clipboard, and
+    /// goes on when the image can't be put there.
+    #[test]
+    fn a_text_goes_on_unless_the_image_after_it_is_on_the_clipboard() {
+        for is_put in [true, false] {
+            let copies = Arc::<Copies>::default();
+            let mut text = copies.begin();
+            assert!(text.take_a_turn());
+            text.is_read();
+            let mut image = copies.begin();
+            let stands = std::thread::spawn(move || text.stands_aside());
+            let put = |()| {
+                if is_put {
+                    Ok(())
+                } else {
+                    Err(io::Error::other("no clipboard"))
+                }
+            };
+            assert_eq!(image.without_a_helper(|| Ok(()), put).is_ok(), is_put);
+            drop(image);
+            assert_eq!(stands.join().unwrap(), !is_put);
         }
     }
 }

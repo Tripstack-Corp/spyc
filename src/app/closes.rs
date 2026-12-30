@@ -44,6 +44,7 @@ impl App {
 
     fn see_closes_out_within(&mut self, leaving: &str, bound: Option<std::time::Duration>) {
         self.finish_skill_work(leaving);
+        self.finish_codex_homes(leaving);
         let going = self.closes().going();
         if !going.is_empty() {
             let going = going.join(", ");

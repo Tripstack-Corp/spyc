@@ -120,3 +120,33 @@ fn a_tab_on_another_host_with_no_thread_to_ask_there_is_named() {
         "{named:?}"
     );
 }
+
+/// A quit's bound on another host begins once nothing of this machine is left, and leaves
+/// only the host that is slow.
+#[test]
+fn the_bound_on_a_slow_host_begins_once_only_far_programs_are_left() {
+    let bound = Duration::from_millis(300);
+    let closes = Closes::default();
+    let here = closes.begin("tab here".into(), None);
+    let quick = closes.begin("tab quick".into(), Some("quick"));
+    let slow = closes.begin("tab slow".into(), Some("slow"));
+    let ends = std::thread::spawn(move || {
+        std::thread::sleep(bound * 2);
+        drop(quick);
+        let now = std::time::Instant::now();
+        drop(here);
+        now
+    });
+    let left = closes.wait_within(|| false, Some(bound));
+    let waited = ends.join().unwrap().elapsed();
+    assert!(waited >= bound, "the slow host had {waited:?}");
+    assert_eq!(
+        left,
+        [Unseen {
+            what: "tab slow (not waited for after 300ms)".into(),
+            unsent: String::new(),
+            unavailable: Some("slow".into()),
+        }]
+    );
+    drop(slow);
+}

@@ -430,7 +430,7 @@ delete (`INSTALL.md`).
 A codex tab whose `CODEX_HOME` isn't spyc's gets the hooks in that home too, once
 spyc has learned it from the tab. That codex has read its hooks already, so spyc
 asks for its restart once the files are written. They are written on a worker, as
-each is synced to the disk (#2552).
+each is synced to the disk (#2552), and spyc's end waits for them, 10 seconds at most.
 
 Codex identifies an owned handler by a direct `spyc` invocation (or the
 currently resolved reporter executable), a known wire status and the generated

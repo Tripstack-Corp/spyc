@@ -94,10 +94,11 @@ pub enum RestoredBy {
 }
 
 impl RestoredBy {
-    /// What is said of `filename`, back in `dest`.
-    fn done(self, filename: &str, dest: &Path) -> String {
+    /// What is said of `filename`, back in `dest`, the user being in `cwd` by now.
+    fn done(self, filename: &str, dest: &Path, cwd: &Path) -> String {
         match self {
             Self::Undo => format!("undo: restored {filename} → {}", dest.display()),
+            Self::ToCwd if dest != cwd => format!("restored {filename} → {}", dest.display()),
             Self::ToCwd => format!("restored {filename} (cwd)"),
             Self::ToOriginal => format!("restored {filename} (original)"),
         }
@@ -428,11 +429,16 @@ impl App {
                 result,
             } => match result {
                 Ok(()) => {
-                    self.state.flash_info(by.done(&filename, &dest));
+                    let said = by.done(&filename, &dest, &self.state.cur().listing.dir);
+                    self.state.flash_info(said);
                     self.reload_graveyard_rows();
                     self.state.refresh_listing();
                 }
-                Err(e) => self.state.flash_error(by.failed(&e)),
+                Err(e) => {
+                    self.state.flash_error(by.failed(&e));
+                    // Another spyc may have taken the entry.
+                    self.reload_graveyard_rows();
+                }
             },
             GraveyardOutcome::PurgedOne { filename, result } => {
                 match result {

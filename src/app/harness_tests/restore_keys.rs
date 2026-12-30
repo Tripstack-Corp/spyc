@@ -126,3 +126,36 @@ fn a_restore_that_cant_be_made_says_why_and_keeps_the_entry() {
         assert_eq!(app.state.cur().rows.len(), 1);
     });
 }
+
+/// Another spyc took the entry: the row goes, as there is nothing behind it.
+#[test]
+fn a_row_whose_entry_another_spyc_took_goes_once_p_finds_out() {
+    with_an_entry(|app, _root| {
+        Graveyard::delete_entry(&Graveyard::load().entries[0]);
+        assert_eq!(app.state.cur().rows.len(), 1, "premise: it is still shown");
+        assert_eq!(press(app, 'p'), 1);
+        until_landed(app, 1);
+        let said = app.flash_text().unwrap_or_default();
+        assert!(said.contains("has left the graveyard already"), "{said}");
+        assert!(app.state.cur().rows.is_empty(), "its row stays");
+    });
+}
+
+/// The user may be elsewhere by the time the file is back: its folder is named then.
+#[test]
+fn a_restore_that_lands_once_the_user_has_left_names_its_folder() {
+    with_an_entry(|app, root| {
+        let held = graveyard::none_begins();
+        assert_eq!(press(app, 'p'), 1);
+        app.toggle_graveyard_view();
+        let elsewhere = root.join("elsewhere");
+        std::fs::create_dir(&elsewhere).unwrap();
+        app.state.cur_mut().listing.dir = elsewhere;
+        drop(held);
+        until_landed(app, 1);
+        let here = root.join("here");
+        assert!(here.join("a.txt").exists());
+        let said = format!("restored a.txt → {}", here.display());
+        assert_eq!(app.flash_text(), Some(said.as_str()));
+    });
+}
