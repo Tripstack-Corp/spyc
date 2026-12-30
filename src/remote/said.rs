@@ -35,6 +35,14 @@ pub(super) fn parsed(text: &str) -> Option<IpAddr> {
     address.parse().ok().map(|at: IpAddr| at.to_canonical())
 }
 
+/// What an `ssh` that `said` this wrote after it had logged in: a host's banner is
+/// before that, and is never why a connection went.
+pub(super) fn after_login(said: &str) -> &str {
+    let note = said.rsplit_once(LOGGED_IN).map(|(_, note)| note);
+    let after = note.and_then(|note| note.split_once('\n'));
+    after.map_or("", |(_, after)| after)
+}
+
 /// How the other lines begin that `ssh` says only as [`WITH_ITS_ADDRESS`] has it:
 /// what the connection carried, and the host's keys it has kept
 /// (`UpdateHostKeys`), which come after the login and may name the address.
@@ -98,6 +106,7 @@ pub(super) fn why_ended(said: &str) -> String {
         l.contains("UNKNOWN port")
             || l.starts_with("kex_exchange_")
             || l == "stdio forwarding failed"
+            || l.starts_with("client_loop: send disconnect: ")
             || l.starts_with("Disconnected from ")
     };
     let mut last = None;
@@ -136,6 +145,24 @@ mod tests {
         assert_eq!(at(&real).as_deref(), Some("192.0.2.14"));
         assert_eq!(at(&format!("{forged}{}", note("via proxy"))), None);
         assert_eq!(at(""), None);
+    }
+
+    /// A connection that went after its login has no banner for its reason.
+    #[test]
+    fn a_banner_is_never_why_a_connection_went() {
+        let up = "Welcome\r\nAuthenticated to box ([192.0.2.14]:22) using \"publickey\".\r\n";
+        let why = |said: &str| why_ended(after_login(said));
+        assert_eq!(why(up), "");
+        let reason = "Timeout, server box not responding.";
+        assert_eq!(why(&format!("{up}{reason}\r\n")), reason);
+        assert_eq!(why("Welcome\r\n"), "", "no login");
+        // Then ssh can't say goodbye either.
+        let reset = "Read from remote host 192.0.2.14: Connection reset by peer";
+        let goodbye = "client_loop: send disconnect: Broken pipe";
+        assert_eq!(
+            why(&format!("{up}{reset}\r\n{goodbye}\r\n")),
+            reset.replace("192.0.2.14", "(address)")
+        );
     }
 
     /// What `ssh` notes of the connection is never why it ended, so no address

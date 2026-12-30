@@ -1098,7 +1098,10 @@ Otherwise it says one of these:
 - **`can't connect: no answer within 60 s`** and what ssh said last. If the login waits
   for you to approve it in a browser, the address is there. Run `ssh buildbox` once
   yourself to approve it, then connect again.
-- **`the connection was lost while …`**. Try again.
+- **`the connection was lost while …`** and what ssh said, if it said why: the host
+  stopped answering, say, or closed the connection. Try again.
+- **`the host ended spyc's command while …`**. The connection is up, but the host stopped
+  what spyc ran there, as one short of memory may. Try again.
 - **`it runs <system>, and spyc has no build for it`** or
   **`this spyc carries no build for …`**. spyc has builds for Linux on x86_64 and ARM64
   and for macOS on Apple silicon. Homebrew and the release tarballs install all of them,

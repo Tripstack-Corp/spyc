@@ -30,6 +30,7 @@ pub mod far_jar;
 pub mod files;
 pub mod given_up;
 pub mod images;
+mod lost;
 mod may_know;
 pub mod own_session;
 pub mod programs;
@@ -92,6 +93,9 @@ pub enum Failure {
     CutOff,
     /// The connection went while spyc was doing `step`.
     Lost { step: &'static str, said: String },
+    /// The host ended the command that did `step` before it answered, and the
+    /// connection stands.
+    Ended { step: &'static str },
     /// The far side runs `uname`, a target spyc ships no build for.
     NoBuild { uname: String },
     /// This spyc carries no build for the far side's target.
@@ -144,6 +148,10 @@ impl fmt::Display for Failure {
         match self {
             Self::CantConnect(said) => write!(f, "can't connect: {}", clean(said)),
             Self::CutOff => f.write_str("you disconnected it"),
+            Self::Ended { step } => write!(
+                f,
+                "the host ended spyc's command while {step}, though the connection stands"
+            ),
             Self::Lost { step, said } if said.is_empty() => {
                 write!(f, "the connection was lost while {step}")
             }

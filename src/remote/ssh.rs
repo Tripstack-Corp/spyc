@@ -563,7 +563,7 @@ impl Master {
     }
 
     /// All that the `ssh` of the master has said.
-    fn said(&self) -> String {
+    pub(super) fn said(&self) -> String {
         let text = crate::child_io::written(
             &mut self.said.lock().unwrap_or_else(PoisonError::into_inner),
             OUTPUT_MAX,
@@ -599,7 +599,7 @@ impl Master {
     ) -> Result<Ran, Failure> {
         self.link(ssh)
             .script_with(script, input, step)
-            .map_err(Unrun::into_failure)
+            .map_err(|unrun| self.with_its_reason(unrun.into_failure()))
     }
 }
 
@@ -702,7 +702,7 @@ impl Link {
         if ran.code == Some(255) || ran.code.is_none() {
             return Err(Unrun::Cut(Failure::Lost {
                 step,
-                said: last_line(&ran.err),
+                said: super::lost::words(status, &ran.err),
             }));
         }
         Ok(ran)

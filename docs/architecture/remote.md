@@ -148,7 +148,10 @@ worker → landing → `Wake` template). The masters sit in a registry the loop 
 the workers share, one per host: a connect that finds the host's master still
 logging in, another project's say, waits for the answer of the connect that
 started it and shares it, never using a master before it answers. A stalled link
-is ended by ssh's own keepalive, not by a clock of spyc's.
+is ended by ssh's own keepalive, not by a clock of spyc's. A helper says nothing of its
+own when the master goes, so what a user reads is the master's last word since its login
+(`remote/lost.rs`). Where the master stands, only the command there was ended, and spyc
+says that instead.
 
 A master leads the one process group of its session, and spyc ends that group,
 so a jump host's `ssh` goes with it. The group's number is the master's pid, which
