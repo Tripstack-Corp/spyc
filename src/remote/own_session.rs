@@ -461,21 +461,30 @@ mod tests {
         use std::os::unix::process::ExitStatusExt as _;
         static LEADERS: Places = [const { AtomicI32::new(0) }; MOST];
         let noted = shared();
-        let start = || {
+        let (up, both) = std::sync::mpsc::channel();
+        // Each on its own thread, as a place takes the signals from the one it is on.
+        let start = |up: std::sync::mpsc::Sender<()>| {
             let place = Place::take_from(&LEADERS, noted, &AtomicBool::new(false))
                 .unwrap_or_else(|_| panic!("a place"));
             let mut command = Command::new("sleep");
-            apart(command.arg("600"));
+            // One that isn't signalled ends by itself, which fails this test.
+            apart(command.arg("60"));
             place.starts(&mut command);
-            (place, command.fork_spawn().expect("sleep"))
-        };
-        let both = [start(), start()];
-        assert!(!signal_all(&LEADERS, noted), "still waited for");
-        for (place, mut child) in both {
+            let mut child = command.fork_spawn().expect("sleep");
+            up.send(()).expect("told");
             let ended = child.wait().expect("its end");
-            assert_eq!(ended.signal(), Some(libc::SIGTERM));
             drop(place);
-        }
+            ended.signal()
+        };
+        std::thread::scope(|s| {
+            let started = [up.clone(), up].map(|up| s.spawn(move || start(up)));
+            both.recv().expect("one is up");
+            both.recv().expect("the other is up");
+            assert!(!signal_all(&LEADERS, noted), "still waited for");
+            for one in started {
+                assert_eq!(one.join().expect("it ran"), Some(libc::SIGTERM));
+            }
+        });
     }
 
     /// The handler gives no place once it has begun, and waits for a start that had one
