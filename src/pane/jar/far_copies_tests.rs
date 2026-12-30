@@ -2,7 +2,7 @@
 //! log keeps (#2834).
 
 use super::*;
-use crate::pane::jar::fake::{FakeJar, host_in_fake_jar, host_in_far_jar};
+use crate::pane::jar::fake::{FakeJar, Heard, host_in_fake_jar, host_in_far_jar};
 use crate::pane::pty_host::{PtyEvent, PtyHost};
 
 /// The log of a jar this spyc starts on another host.
@@ -187,4 +187,62 @@ fn a_far_tab_resized_has_a_snapshot_due_for_a_byte_more() {
     }
     tab.takes_one("the snapshot of a tab that has its old size again");
     tab.jar.vanish();
+}
+
+/// A resize makes a far tab's snapshot due with nothing more printed. The
+/// tab's worker, which a quiet tab's output alone wakes, takes it all the
+/// same: else what was printed since the last stays in the jar's log for a
+/// take-back to replay at another size.
+#[test]
+fn a_far_tab_resized_in_a_silence_has_its_snapshot() {
+    let (mut jar, host) = host_in_far_jar(0);
+    let sink = host.snapshot_sink().expect("a host around a jar has one");
+    sink.0.copies.ring.described(&log_of(FAR_RING));
+    let engine = <PaneEngine as Engine>::new(24, 80, SCROLLBACK_ROWS);
+    let mut pane = crate::pane::Pane::adopt(host, engine, Arc::new(|| {}));
+    let mut printed = 0;
+    let mut prints = |jar: &mut FakeJar, bytes: &[u8]| {
+        jar.send(&Msg::Output {
+            offset: printed,
+            bytes: bytes.to_vec(),
+        });
+        printed += bytes.len() as u64;
+        printed
+    };
+    let to = prints(&mut jar, "a line of output\r\n".repeat(500).as_bytes());
+    let stored = |jar: &FakeJar, what: &str| loop {
+        match jar.heard_for(what) {
+            Heard::Frame(Msg::StoreSnapshot(s)) => break s,
+            Heard::Frame(_) => {}
+            Heard::Closed => panic!("the connection closed before {what}"),
+        }
+    };
+    for form in ["binary", "portable"] {
+        assert_eq!(stored(&jar, form).offset, to, "the first snapshot's {form} form");
+    }
+    // Waits for output alone once the snapshot is taken, and again once the
+    // byte is parsed: before it, each wait was the snapshot's.
+    let waits = Arc::clone(&pane.worker.waits);
+    let idle = |more_than: usize| {
+        let w = waits.lock().unwrap_or_else(PoisonError::into_inner);
+        (w.len() > more_than && w.last() == Some(&None)).then_some(w.len())
+    };
+    crate::patience::until("the worker to wait for output alone", QUIET / 100, || {
+        idle(0).is_some()
+    });
+    let before = idle(0).expect("waits for output alone");
+    let to = prints(&mut jar, b"x");
+    crate::patience::until("the byte parsed, no snapshot due", QUIET / 100, || {
+        idle(before).is_some()
+    });
+    pane.resize(30, 100).expect("the jar takes a size");
+    let s = loop {
+        let s = stored(&jar, "the resized tab's snapshot");
+        if s.offset == to {
+            break s;
+        }
+    };
+    assert_eq!((s.rows, s.cols), (30, 100));
+    jar.vanish();
+    drop(pane);
 }
