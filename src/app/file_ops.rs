@@ -1,6 +1,6 @@
 //! File operations that touch the disk, run on a detached worker: copy, move
 //! and per-file rename, piping file contents to a pane, restoring from git, the
-//! `:longlist` / `:filetype` reports, opening a special file into a pager, and
+//! `:longlist` / `:filetype` reports, reading an archive's member for a pager, and
 //! re-reading listings. A result lands on its Runtime slot and wakes the loop.
 
 use std::fmt::Write;
@@ -9,13 +9,14 @@ use std::time::SystemTime;
 
 use super::archive::CopyOut;
 use super::navigate::Reread;
+use super::pager_handler::{FileSeek, FoundFile};
 use super::state::folder::{FolderOpen, Found};
 use super::state::worked_on::WorkedOn;
 use super::state::{PagerRequest, ProjectId, Side};
-use super::{App, Effect, PaneInput, PaneTarget, Wake, pager_handler};
+use super::{App, Effect, PaneInput, PaneTarget, Wake};
+use crate::fs::entry::Seen;
 use crate::fs::listing::Listing;
 use crate::state::inventory::Inventory;
-use crate::ui::pager::PagerView;
 
 mod asks;
 pub mod copying;
@@ -31,9 +32,7 @@ use moved::Moves;
 pub use skips::Skips;
 
 /// Where an opened file's pager view should be installed — carried from the
-/// open site, through the (possibly off-thread) build, to the install. `Copy`
-/// so it rides a [`FileOp::OpenSpecialFile`] out to the worker and back without
-/// ceremony.
+/// open site, past the worker that reads it, to the install.
 #[derive(Debug, Clone, Copy)]
 pub enum PagerDest {
     /// Centred overlay (Enter / `gF`). `scroll`, when set, overrides the
@@ -43,6 +42,13 @@ pub enum PagerDest {
     /// Top-pane mount (`D`): the bottom pane stays visible. Installed with
     /// `no_history` (a fresh open, not a navigation the user might revisit).
     TopPane,
+    /// Where its view was before `$EDITOR` took the terminal.
+    Back {
+        scroll: usize,
+        mount: crate::ui::pager::Mount,
+        /// It is the pane's scrollback.
+        pane_scroll: bool,
+    },
 }
 
 #[derive(Debug)]
@@ -94,21 +100,11 @@ pub enum FileOp {
     FileType {
         paths: Vec<PathBuf>,
     },
-    /// Read + render a **non-regular** file (char/block device, etc.) into a
-    /// `PagerView` on the worker. The read this performs (`FileParts`,
-    /// `read_hex_window`) is byte-capped, but on an exotic
-    /// blocking-read device (`/dev/input/*`) it can block forever — so it must
-    /// not run on the input thread. A *readable* device (`/dev/zero`,
-    /// `/dev/urandom`) samples and lands a pager; a truly-blocking one parks
-    /// this worker, never the UI. Regular files never reach here (the open
-    /// sites build them inline — no thread/flicker for the common case). The
-    /// builder inputs are captured on the main thread (the tty-size query
-    /// behind `wrap`, the theme); `dest` rides back out to the install.
-    OpenSpecialFile {
+    /// Read an extracted archive member, or a file whose name alone was an
+    /// archive's, and show it at `dest` (`App::page_file`).
+    PageFile {
         path: PathBuf,
-        theme: crate::ui::theme::Theme,
-        open_as_rendered: bool,
-        wrap: Option<u16>,
+        seek: Box<FileSeek>,
         dest: PagerDest,
     },
     /// Read a directory listing off the input thread for the WATCHER-driven
@@ -176,7 +172,7 @@ impl Look {
     }
 }
 
-// No `derive(Debug)`: `SpecialFileOpened` carries a `PagerView`, which isn't
+// No `derive(Debug)`: `FilePaged` carries a `PagerView`, which isn't
 // `Debug` (it holds styled `ratatui::text::Line`s). Same call as
 // `preview_ops::PreviewOutcome`, the other off-thread carrier of a built view.
 pub enum FileOutcome {
@@ -228,14 +224,15 @@ pub enum FileOutcome {
         flash: Option<String>,
         pager_lines: Vec<String>,
     },
-    /// Result of a [`FileOp::OpenSpecialFile`] build. `Ok` carries the built
-    /// view (boxed — `PagerView` is large) to install at `dest`; `Err` is the
-    /// builder's reason string (the refusal for a tty/FIFO/socket, or a read
-    /// error), flashed on the status bar.
-    SpecialFileOpened {
-        result: Result<Box<PagerView>, String>,
+    /// What a [`FileOp::PageFile`] found at `path`, or why it couldn't.
+    FilePaged {
+        path: PathBuf,
+        result: Result<Box<FoundFile>, String>,
         dest: PagerDest,
     },
+    /// The file that opening `number` reads isn't on this Mac: its `size` is to
+    /// be downloaded first. The read goes on.
+    NotHere { number: u64, size: u64 },
     /// A watcher-driven listing read ([`FileOp::RefreshListing`]). `side`/`gen`
     /// are the staleness tag carried from the spawn; `result` is the read (`Err`
     /// is logged and dropped). Applied by `apply_one_file_outcome`.
@@ -276,7 +273,7 @@ impl FileOutcome {
         match self {
             Self::FoundGone(look) => look.found_nothing(),
             Self::Relisted { read, .. } => read.is_none(),
-            Self::NotBegun => true,
+            Self::NotBegun | Self::NotHere { .. } => true,
             _ => false,
         }
     }
@@ -400,7 +397,7 @@ pub fn run_file_op(op: FileOp) -> FileOutcome {
         | FileOp::CopyOut(_)
         | FileOp::Move { .. }
         | FileOp::RenameEach { .. }
-        | FileOp::Allowed(_) => asks::run(op, &Count::default()),
+        | FileOp::Allowed(_) => asks::run(op, &Count::default(), Seen::new()),
         FileOp::GitRestore {
             repo_root,
             rela_path,
@@ -440,22 +437,11 @@ pub fn run_file_op(op: FileOp) -> FileOutcome {
                 }
             }
         }
-        FileOp::OpenSpecialFile {
+        FileOp::PageFile { path, seek, dest } => FileOutcome::FilePaged {
+            result: seek.read(&path).map(Box::new),
             path,
-            theme,
-            open_as_rendered,
-            wrap,
             dest,
-        } => {
-            // The blocking read lives here, off the input thread. Reuse the
-            // exact pure builder the inline path uses, so a device's pager
-            // (sample, hex-dump, line numbers) is byte-identical to a regular
-            // file's. Scroll-position restore is the `&mut self` wrapper's job
-            // and is skipped here — a device has no meaningful saved offset.
-            let result = pager_handler::build_pager_view(&path, &theme, open_as_rendered, wrap)
-                .map(Box::new);
-            FileOutcome::SpecialFileOpened { result, dest }
-        }
+        },
         FileOp::RefreshListing {
             side,
             dir,
@@ -542,8 +528,16 @@ impl App {
         if landed.is_empty() {
             return (false, Vec::new());
         }
+        #[cfg(test)]
+        {
+            let paged = |landed: &&Landed| matches!(landed.1, FileOutcome::FilePaged { .. });
+            let paged = landed.iter().filter(paged).count();
+            let paging = &mut self.runtime.listing_refresh.paging;
+            *paging = paging.saturating_sub(paged);
+        }
         let changed = !(landed.iter()).all(|(_, outcome)| outcome.changes_nothing());
         self.settle_copies_in();
+        let shown = self.notice_shown();
         let mut effects = Vec::new();
         for (origin, outcome) in landed {
             let mut outcome = self.for_its_opening(outcome);
@@ -554,7 +548,7 @@ impl App {
                 self.apply_file_outcome_elsewhere(origin, outcome);
             }
         }
-        (changed, effects)
+        (changed || self.notice_shown() != shown, effects)
     }
 
     fn show_file_types(&mut self, flash: Option<String>, pager_lines: Vec<String>) {
@@ -689,10 +683,11 @@ impl App {
             FileOutcome::FileTypeReady { flash, pager_lines } => {
                 self.show_file_types(flash, pager_lines);
             }
-            FileOutcome::SpecialFileOpened { result, dest } => match result {
-                Ok(view) => self.install_pager_at_dest(*view, dest),
+            FileOutcome::FilePaged { path, result, dest } => match result {
+                Ok(found) => effects.extend(self.show_file(&path, *found, dest)),
                 Err(e) => self.state.flash_error(e),
             },
+            FileOutcome::NotHere { number, size } => self.heard_not_here(number, size),
             FileOutcome::ListingRefreshed {
                 side,
                 generation,
@@ -869,7 +864,7 @@ impl App {
             FileOp::PipeContent { .. }
             | FileOp::LongList { .. }
             | FileOp::FileType { .. }
-            | FileOp::OpenSpecialFile { .. }
+            | FileOp::PageFile { .. }
             | FileOp::RefreshListing { .. }
             | FileOp::Relist { .. }
             | FileOp::OpenFolder(_)
@@ -927,7 +922,7 @@ impl App {
     pub(crate) fn spawn_file_op(&mut self, op: FileOp) {
         let op = match op {
             FileOp::OpenFolder(open) => match self.let_out(open) {
-                Some(op) => op,
+                Some(open) => self.telling(open),
                 None => return,
             },
             op => op,
@@ -949,9 +944,12 @@ impl App {
         impl FnOnce() -> Landed + Send + use<>,
         impl FnOnce(String) -> Landed + Send + use<>,
     ) {
-        let work = op
-            .reads()
-            .and_then(|reads| self.state.folders.work.take(&reads));
+        let mut seen = Seen::new();
+        let work = op.reads().and_then(|reads| {
+            let work = &mut self.state.folders.work;
+            seen = work.take_seen(reads.iter().copied());
+            work.take(&reads)
+        });
         let picks = work.and_then(|on| self.state.unpick_worked_on(on));
         let at_a_stop = picks.clone();
         let origin = self.state.active;
@@ -976,7 +974,7 @@ impl App {
         let work = move || {
             let outcome = match copy_in {
                 Some(copy_in) => run_copy_in(&op, &copy_in),
-                None if op.reads().is_some() => asks::run(op, &held.0),
+                None if op.reads().is_some() => asks::run(op, &held.0, seen),
                 None => run_file_op(op),
             };
             (origin, outcome.of(picks))
@@ -996,8 +994,6 @@ mod own_source_tests;
 mod tests {
     use super::super::state::Side;
     use super::{App, Effect, FileOp, FileOutcome, PagerDest, asks, run_file_op};
-    use crate::ui::pager::PagerView;
-    use crate::ui::theme::Theme;
     use std::path::PathBuf;
     use tempfile::tempdir;
 
@@ -1523,133 +1519,54 @@ mod tests {
         assert!(pager.fit_to_content, "L pager is fit-to-content");
     }
 
-    #[test]
-    fn open_special_file_op_builds_a_view_off_thread() {
-        // The worker reuses the regular open path's builder, so a *readable*
-        // special file (here a plain file standing in for `/dev/zero`) yields a
-        // pager view titled by the file name — the sample the user wants.
-        let work = tempdir().unwrap();
-        let a = write_file(work.path(), "sample.bin", "zeros\n");
-        let out = run_file_op(FileOp::OpenSpecialFile {
-            path: a,
-            theme: Theme::default(),
-            open_as_rendered: false,
-            wrap: None,
-            dest: PagerDest::Overlay { scroll: Some(0) },
-        });
-        let FileOutcome::SpecialFileOpened { result, dest } = out else {
-            panic!("expected SpecialFileOpened");
-        };
-        assert!(matches!(dest, PagerDest::Overlay { scroll: Some(0) }));
-        let view = result.expect("a readable file builds a view");
-        assert_eq!(view.title, "sample.bin");
+    /// What the worker finds at `path`, for `dest`.
+    fn paged(app: &App, path: &std::path::Path, dest: PagerDest) -> FileOutcome {
+        run_file_op(app.page_file(path, dest))
     }
 
-    /// The worker carries the build *failure* back as `Err` (instead of
-    /// blocking or panicking): a socket is refused by `build_pager_view`'s
-    /// special-file guard. A unix socket is a portable non-regular stand-in.
-    #[cfg(unix)]
-    #[test]
-    fn open_special_file_op_refuses_a_socket() {
-        let work = tempdir().unwrap();
-        let sock = work.path().join("s.sock");
-        let _listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
-        let out = run_file_op(FileOp::OpenSpecialFile {
-            path: sock,
-            theme: Theme::default(),
-            open_as_rendered: false,
-            wrap: None,
-            dest: PagerDest::Overlay { scroll: None },
-        });
-        let FileOutcome::SpecialFileOpened { result, .. } = out else {
-            panic!("expected SpecialFileOpened");
-        };
-        let err = result.err().expect("a socket is refused, not paged");
-        assert!(err.contains("not a readable file"), "got {err}");
-    }
-
-    #[test]
-    fn special_file_outcome_installs_overlay_pager_at_scroll() {
-        let work = tempdir().unwrap();
-        let mut app = App::test_app(work.path().to_path_buf());
-        let view = PagerView::new_plain(
-            "dev".to_string(),
-            vec!["a".to_string(), "b".to_string(), "c".to_string()],
-        );
-        app.runtime.file_results.land((
-            app.state.active,
-            FileOutcome::SpecialFileOpened {
-                result: Ok(Box::new(view)),
-                dest: PagerDest::Overlay { scroll: Some(2) },
-            },
-        ));
+    /// Show what the worker found.
+    fn landed(app: &mut App, outcome: FileOutcome) {
+        app.runtime.file_results.land((app.state.active, outcome));
         let (drew, fx) = app.apply_file_outcomes();
         assert!(drew);
-        assert!(
-            fx.is_empty(),
-            "installing a pager emits no follow-on effect"
-        );
-        let pager = app
-            .view
-            .project()
-            .pager
-            .as_ref()
-            .expect("overlay pager installed");
-        assert_eq!(
-            pager.scroll, 2,
-            "the dest's scroll override (gF line) applied"
-        );
+        assert!(fx.is_empty(), "a pager emits no follow-on effect");
     }
 
     #[test]
-    fn special_file_outcome_installs_top_pane_pager() {
+    fn a_paged_file_is_shown_at_its_line() {
         let work = tempdir().unwrap();
+        let a = write_file(work.path(), "sample.bin", "a\nb\nc\n");
         let mut app = App::test_app(work.path().to_path_buf());
-        let view = PagerView::new_plain("dev".to_string(), vec!["x".to_string()]);
-        app.runtime.file_results.land((
-            app.state.active,
-            FileOutcome::SpecialFileOpened {
-                result: Ok(Box::new(view)),
-                dest: PagerDest::TopPane,
-            },
-        ));
-        let (drew, _) = app.apply_file_outcomes();
-        assert!(drew);
-        let pager = app
-            .view
-            .project()
-            .pager
-            .as_ref()
-            .expect("top-pane pager installed");
+        let found = paged(&app, &a, PagerDest::Overlay { scroll: Some(2) });
+        landed(&mut app, found);
+        let pager = app.view.project().pager.as_ref().expect("a pager");
+        assert_eq!((&*pager.title, pager.scroll), ("sample.bin", 2));
+    }
+
+    #[test]
+    fn a_file_paged_in_the_top_pane_keeps_out_of_the_history() {
+        let work = tempdir().unwrap();
+        let a = write_file(work.path(), "a", "x\n");
+        let mut app = App::test_app(work.path().to_path_buf());
+        let found = paged(&app, &a, PagerDest::TopPane);
+        landed(&mut app, found);
+        let pager = app.view.project().pager.as_ref().expect("a pager");
         assert!(matches!(pager.mount, crate::ui::pager::Mount::TopPane));
         assert!(pager.no_history, "D opens are not pushed to buffer history");
     }
 
+    /// A socket is refused, not waited on: it stands in for a device.
+    #[cfg(unix)]
     #[test]
-    fn special_file_outcome_flashes_on_build_error() {
+    fn a_socket_is_refused_and_leaves_no_pager() {
         let work = tempdir().unwrap();
+        let sock = work.path().join("s.sock");
+        let _listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
         let mut app = App::test_app(work.path().to_path_buf());
-        app.runtime.file_results.land((
-            app.state.active,
-            FileOutcome::SpecialFileOpened {
-                result: Err("s.sock: not a readable file".to_string()),
-                dest: PagerDest::Overlay { scroll: None },
-            },
-        ));
-        let (drew, fx) = app.apply_file_outcomes();
-        assert!(drew);
-        assert!(fx.is_empty());
-        assert!(
-            app.view.project().pager.is_none(),
-            "a refused open leaves no pager"
-        );
-        assert!(
-            app.state
-                .flash
-                .as_ref()
-                .is_some_and(|f| f.text.contains("not a readable file")),
-            "the refusal is flashed, got {:?}",
-            app.state.flash
-        );
+        let found = paged(&app, &sock, PagerDest::Overlay { scroll: None });
+        landed(&mut app, found);
+        assert!(app.view.project().pager.is_none());
+        let said = app.flash_text().unwrap_or_default();
+        assert!(said.contains("not a readable file"), "{said}");
     }
 }

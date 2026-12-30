@@ -342,7 +342,7 @@ fn the_hunk_keys_do_nothing_elsewhere() {
             let path = root.join(name);
             std::fs::write(&path, &text).unwrap();
             let dest = PagerDest::Overlay { scroll: None };
-            assert!(app.plan_pager_open(&path, None, dest).is_none());
+            app.open_file_now(&path, None, dest);
             app.recompute_focus();
             settle(app);
             press(app, "jjj");

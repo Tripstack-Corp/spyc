@@ -275,6 +275,8 @@ answer holds for every project.
 - **Any other key, or a paste,** puts the question off until the next launch, and goes on
   to the agent. The pane already has the keyboard when the question shows, so what you
   type to the agent must not answer it.
+- **A key you typed before the question showed,** a `y` or an `n` too, goes to the agent and
+  answers nothing.
 
 A `y` or `n` you hold down answers this question only, not the next one. If your terminal
 can't tell a held key from one pressed again, a few letters may land in the agent's prompt.

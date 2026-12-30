@@ -1354,6 +1354,9 @@ fn first_codex_consent_explains_restart_and_review_without_authorizing_hooks() {
                 panic!("first launch should ask for consent")
             };
             assert!(prompt.prefix.contains("/hooks"));
+            // Its answer is input read after a frame has shown it.
+            super::jar_orphans::drawn(&mut app);
+            app.runtime.inputs_handled += 1;
             app.handle_key(key('y')).unwrap();
             assert!(app.apply_wiring_outcomes());
             let flash = app.flash_text().unwrap();

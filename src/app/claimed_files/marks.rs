@@ -385,6 +385,7 @@ mod tests {
                 display: name,
                 kind: EntryKind::File,
                 deleted: false,
+                away: false,
                 entry_id: None,
             }
         };
@@ -520,6 +521,7 @@ mod tests {
             display: String::new(),
             kind: EntryKind::Symlink,
             deleted: false,
+            away: false,
             entry_id: None,
         };
         marks(&[("a", &src), ("b", &all_in_it)], dir, elsewhere, &[row])

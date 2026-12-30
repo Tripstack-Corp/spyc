@@ -227,6 +227,10 @@ pub(super) struct ProjectView {
     /// `None` until the vsplit keys open a split; it is re-read + re-rendered
     /// off-thread when its `source_path` changes.
     pub(super) right_pager: Option<PagerView>,
+    /// A file being read for the split.
+    pub(super) beside: Option<super::pager_handler::Beside>,
+    /// A file being read for a table that is to be text, or the other way round.
+    pub(super) turning: Option<super::pager_handler::Beside>,
     /// A preview an **agent** displaced: `create_worktree(open:true)` /
     /// `open_worktree` put a commander in the right column while the user was
     /// reading there. The right column hosts one thing, so the preview has to
@@ -303,6 +307,8 @@ impl ProjectView {
             scroll_pager: None,
             pager_right: None,
             right_pager: None,
+            beside: None,
+            turning: None,
             displaced_preview: None,
             before_b: None,
             pager_history: PagerHistory::new(),
@@ -913,6 +919,11 @@ impl ViewState {
     }
 
     /// The view of project `id`, in view or not, while it's open.
+    pub(super) fn project_by_id(&self, id: super::state::ProjectId) -> Option<&ProjectView> {
+        self.projects.get(&id)
+    }
+
+    /// Mutable twin of [`Self::project_by_id`].
     pub(super) fn project_by_id_mut(
         &mut self,
         id: super::state::ProjectId,

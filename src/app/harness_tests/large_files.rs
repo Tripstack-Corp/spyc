@@ -24,8 +24,20 @@ fn with_file(name: &str, bytes: &[u8], test: impl FnOnce(&mut App, &Path)) {
 
 fn open(app: &mut App, path: &Path) {
     let dest = PagerDest::Overlay { scroll: None };
-    assert!(app.plan_pager_open(path, None, dest).is_none());
+    app.open_file_now(path, None, dest);
     draw(app);
+}
+
+/// The view of the file at `path`, whose start was read and whose disk then
+/// stops: it is held at the read of the whole.
+fn open_held(app: &mut App, path: &Path) -> ReadWatch {
+    let found = app.file_seek(path, None).read(path).expect("its start");
+    let watch = ReadWatch::holding(path);
+    let dest = PagerDest::Overlay { scroll: None };
+    assert!(app.show_file(path, found, dest).is_none());
+    draw(app);
+    watch.until_held();
+    watch
 }
 
 fn draw(app: &mut App) -> String {
@@ -126,7 +138,11 @@ fn the_loop_never_reads_a_large_file() {
     for name in ["big.log", "big.rs", "big.md", "big.json"] {
         with_file(name, numbered(10_000).as_bytes(), |app, path| {
             let watch = ReadWatch::counting(path);
-            open(app, path);
+            let seek = app.file_seek(path, None);
+            let dest = PagerDest::Overlay { scroll: None };
+            let op = app.open_file(path, seek, dest, None).expect("a read");
+            app.spawn_file_op(op);
+            app.land_open_folders();
             land(app);
             assert!(watch.reads() > 0, "{name} is read");
             assert_eq!(watch.reads_on_this_thread(), 0, "{name}");
@@ -140,9 +156,7 @@ fn the_loop_never_reads_a_large_file() {
 #[test]
 fn a_large_file_on_a_disk_that_does_not_answer_is_up_and_closes() {
     with_file("slow.log", numbered(20_000).as_bytes(), |app, path| {
-        let watch = ReadWatch::holding(path);
-        open(app, path);
-        watch.until_held();
+        let watch = open_held(app, path);
         assert_eq!(pager(app).title, "slow.log");
         press(app, "y");
         assert_eq!(flash(app), "y waits: the rest is still loading");
@@ -156,9 +170,7 @@ fn a_large_file_on_a_disk_that_does_not_answer_is_up_and_closes() {
         );
 
         press(app, "q");
-        let watch = ReadWatch::holding(path);
-        open(app, path);
-        watch.until_held();
+        let watch = open_held(app, path);
         press(app, "q");
         assert!(app.view.project().pager.is_none());
         watch.let_go();
@@ -171,9 +183,7 @@ fn a_large_file_on_a_disk_that_does_not_answer_is_up_and_closes() {
 #[test]
 fn a_log_that_is_being_written_to_shows_what_it_held() {
     with_file("live.log", numbered(20_000).as_bytes(), |app, path| {
-        let watch = ReadWatch::holding(path);
-        open(app, path);
-        watch.until_held();
+        let watch = open_held(app, path);
         let more = |text: &str| {
             use std::io::Write as _;
             let mut file = std::fs::OpenOptions::new().append(true).open(path).unwrap();
@@ -205,7 +215,7 @@ fn a_large_file_opens_where_the_reader_was() {
         let dest = PagerDest::Overlay {
             scroll: Some(14_999),
         };
-        assert!(app.plan_pager_open(path, None, dest).is_none());
+        app.open_file_now(path, None, dest);
         land(app);
         assert_eq!(pager(app).scroll, 14_999);
     });
@@ -255,9 +265,7 @@ fn a_large_source_file_gets_its_colours() {
 #[test]
 fn a_file_closed_while_it_loads_is_whole_when_it_is_shown_again() {
     with_file("slow.log", numbered(20_000).as_bytes(), |app, path| {
-        let watch = ReadWatch::holding(path);
-        open(app, path);
-        watch.until_held();
+        let watch = open_held(app, path);
         press(app, "q");
         assert!(app.view.project().pager.is_none());
         watch.let_go();
@@ -273,9 +281,7 @@ fn a_file_closed_while_it_loads_is_whole_when_it_is_shown_again() {
 #[test]
 fn a_file_that_loads_under_its_help_is_whole_once_the_help_closes() {
     with_file("slow.log", numbered(20_000).as_bytes(), |app, path| {
-        let watch = ReadWatch::holding(path);
-        open(app, path);
-        watch.until_held();
+        let watch = open_held(app, path);
         press(app, "H");
         assert!(pager(app).is_help());
         watch.let_go();
@@ -296,9 +302,7 @@ fn a_file_that_loads_behind_an_older_view_is_whole_on_the_way_back() {
     with_file("slow.log", numbered(20_000).as_bytes(), |app, path| {
         let older = PagerView::new_plain("older", vec!["a".to_owned()]);
         app.view.project_mut().pager_history.push(older);
-        let watch = ReadWatch::holding(path);
-        open(app, path);
-        watch.until_held();
+        let watch = open_held(app, path);
         press(app, "[b");
         assert_eq!(pager(app).title, "older");
         watch.let_go();
@@ -516,11 +520,12 @@ fn a_closed_file_of_a_host_says_how_to_read_it_again() {
 fn a_file_that_outgrows_the_limit_once_closed_is_let_go_of() {
     with_file("slow.log", numbered(40_000).as_bytes(), |app, path| {
         with_room(ROOM, || {
+            let found = app.file_seek(path, None).read(path).unwrap();
             let watch = ReadWatch::holding(path);
             let dest = PagerDest::Overlay {
                 scroll: Some(29_999),
             };
-            assert!(app.plan_pager_open(path, None, dest).is_none());
+            assert!(app.show_file(path, found, dest).is_none());
             draw(app);
             watch.until_held();
             press(app, "q");
@@ -587,7 +592,7 @@ fn unreadable(path: &Path) -> PathBuf {
 fn a_file_that_is_gone_leaves_no_pager() {
     with_file("big.log", b"x", |app, path| {
         let dest = PagerDest::Overlay { scroll: None };
-        app.plan_pager_open(&unreadable(path), None, dest);
+        app.open_file_now(&unreadable(path), None, dest);
         land(app);
         assert!(app.view.project().pager.is_none());
         assert!(app.flash_text().is_some());

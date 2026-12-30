@@ -95,7 +95,7 @@ impl App {
             side: self.state.focused_side(),
             dir: self.state.cur().listing.dir.clone(),
             events: typed,
-            to_pager: false,
+            to: InputSink::Resolver,
             after_a_chord: false,
             after_a_removal: false,
         });

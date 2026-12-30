@@ -27,6 +27,8 @@ pub struct GrepStream {
     pattern: String,
     /// Display root (project home or listing dir) for title context.
     root: PathBuf,
+    /// What isn't on this Mac, and so wasn't read.
+    passed: crate::fs::Tally,
 }
 
 impl PagerStream for GrepStream {
@@ -65,7 +67,7 @@ impl PagerStream for GrepStream {
             return DrainOutcome::Idle;
         }
         // Refresh the title with the running count + status.
-        let suffix = if complete {
+        let mut suffix = if complete {
             if self.capped {
                 format!(" — {} matches (cap; refine pattern)", self.count)
             } else {
@@ -74,6 +76,11 @@ impl PagerStream for GrepStream {
         } else {
             format!(" — {} matches — scanning…", self.count)
         };
+        // The title may be cut, and the last line be out of sight.
+        if let Some(words) = self.passed.so_far().words().filter(|_| complete) {
+            suffix = format!("{suffix} — {words}");
+            view.lines.push_back(Line::raw(words));
+        }
         let root_label = crate::paths::display_tilde(&self.root);
         view.title = format!("grep — \"{}\" — {root_label}{suffix}", self.pattern);
         if complete {
@@ -105,6 +112,8 @@ impl App {
         let pat = pattern.to_string();
         let walk_root = root.clone();
         let pat_for_thread = pat.clone();
+        let passed = crate::fs::Tally::default();
+        let passed_by = passed.clone();
         self.spawn_pager_stream(
             PagerStreamMount::Overlay {
                 title: format!("grep — \"{pat}\" — scanning…"),
@@ -121,6 +130,7 @@ impl App {
                     as_filed,
                     tx,
                     crate::fs::GitFolders::Searched,
+                    &passed_by,
                 );
             },
             move |id, rx| {
@@ -131,6 +141,7 @@ impl App {
                     capped: false,
                     pattern: pat,
                     root,
+                    passed,
                 })
             },
         );

@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use crate::app::state::{AppState, Side};
 use crate::app::{Mode, Prompt, RowData};
 use crate::fs::EntryKind;
+use crate::fs::entry::Seen;
 use crate::shell::PanePath;
 
 /// The focused column as a prompt was opened on it.
@@ -18,6 +19,8 @@ pub struct AskedOn {
     side: Side,
     dir: PathBuf,
     selection: Vec<PanePath>,
+    /// What the list showed at the paths of the selection.
+    seen: Seen,
     row: Option<AskedRow>,
     repo_root: Option<PathBuf>,
     /// The id of the tab a question is about.
@@ -36,6 +39,10 @@ pub struct AskedRow {
 impl AskedOn {
     pub fn dir(&self) -> &Path {
         &self.dir
+    }
+
+    pub const fn seen(&self) -> &Seen {
+        &self.seen
     }
 
     pub fn of_tab(&self) -> Option<&str> {
@@ -66,6 +73,7 @@ impl AppState {
             side: self.asked_side(),
             dir: self.asked_dir().to_path_buf(),
             selection: self.selection_pane_paths(),
+            seen: self.seen_at(self.selection_paths().into_iter()),
             row: self.asked_row(),
             repo_root: self.asked_repo_root(),
             of_tab: None,

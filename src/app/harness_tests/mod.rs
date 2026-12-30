@@ -417,6 +417,7 @@ fn paste_into_open_finder_filters_not_pane() {
             limit: 200,
             walk_rx: None,
             walk_complete: true,
+            passed: crate::fs::Tally::default(),
             top: crate::fs::finder::TopK::default(),
         });
         app.handle_paste("foo\n".to_string());

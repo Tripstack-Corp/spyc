@@ -193,12 +193,14 @@ impl App {
         } else {
             ""
         };
-        self.state.mode = Mode::Prompting(Prompt::simple(
+        let question = Prompt::simple(
             PromptKind::HookConsent { agent: kind },
             format!(
                 "Show {name}'s live status on its tab, and give it spyc's tools? spyc adds its hooks to {file} and its MCP entry to {name}'s own settings, once, for every project.{restart}"
             ),
-        ));
+        );
+        // The agent has the keys, and what is typed for it may begin with a `y`.
+        self.state.mode = Mode::Prompting(question.answered_once_drawn());
         true
     }
 

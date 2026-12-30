@@ -20,12 +20,15 @@ fn vsplit_toggle_opens_and_closes() {
         assert!(app.state.active_project().vsplit.is_none());
 
         app.apply(&Action::VsplitToggle).unwrap();
+
+        app.land_open_folders();
         assert_eq!(
             app.state.active_project().vsplit.map(|v| v.mode),
             Some(state::VsplitMode::FullHeight),
             "^s | opens at the configured default (full-height), pane or not"
         );
         app.apply(&Action::VsplitToggle).unwrap();
+        app.land_open_folders();
         assert!(
             app.state.active_project().vsplit.is_none(),
             "a second ^s | on the same file closes it — no mode step between"
@@ -52,6 +55,8 @@ fn vsplit_open_honors_the_top_only_config() {
         app.seed_rows(&["a.md"]);
 
         app.apply(&Action::VsplitToggle).unwrap();
+
+        app.land_open_folders();
         assert_eq!(
             app.state.active_project().vsplit.map(|v| v.mode),
             Some(state::VsplitMode::TopOnly),
@@ -80,6 +85,8 @@ fn vsplit_height_toggle_flips_and_carries_shape() {
         );
 
         app.apply(&Action::VsplitToggle).unwrap(); // full-height by default
+
+        app.land_open_folders();
         if let Some(v) = app.state.active_project_mut().vsplit.as_mut() {
             v.width_pct = 60;
             v.focus = state::Side::Right;
@@ -119,6 +126,8 @@ fn vsplit_focus_toggles_the_active_column() {
         assert!(!app.right_column_focused());
 
         app.apply(&Action::VsplitToggle).unwrap(); // open (focus defaults to left)
+
+        app.land_open_folders();
         assert!(
             !app.right_column_focused(),
             "opens with the left column active"
@@ -152,6 +161,8 @@ fn vsplit_toggle_swaps_preview_keeping_shape() {
         app.seed_rows(&["a.md", "b.md"]);
 
         app.apply(&Action::VsplitToggle).unwrap(); // open on a.md (top-only)
+
+        app.land_open_folders();
         assert_eq!(
             app.state.active_project().vsplit.map(|v| v.mode),
             Some(state::VsplitMode::TopOnly)
@@ -168,6 +179,7 @@ fn vsplit_toggle_swaps_preview_keeping_shape() {
 
         app.state.active_project_mut().left.cursor.index = 1; // move to b.md
         app.apply(&Action::VsplitToggle).unwrap();
+        app.land_open_folders();
         assert_eq!(
             app.state.active_project().vsplit.map(|v| v.mode),
             Some(state::VsplitMode::TopOnly),
@@ -309,6 +321,7 @@ fn vsplit_opens_full_height_without_a_pane() {
         let mut app = App::test_app(dir);
         app.seed_rows(&["a.md"]); // no pane open
         app.apply(&Action::VsplitToggle).unwrap();
+        app.land_open_folders();
         assert_eq!(
             app.state.active_project().vsplit.map(|v| v.mode),
             Some(state::VsplitMode::FullHeight),
@@ -401,6 +414,8 @@ fn q_on_focused_preview_closes_the_split() {
         app.seed_rows(&["a.md"]);
 
         app.apply(&Action::VsplitToggle).unwrap(); // open
+
+        app.land_open_folders();
         app.apply(&Action::VsplitFocusRight).unwrap(); // focus the preview
         assert!(app.right_column_focused());
 
@@ -426,11 +441,14 @@ fn vsplit_toggle_on_directory_warns_and_stays_closed() {
             display: "sub".to_string(),
             kind: EntryKind::Dir,
             deleted: false,
+            away: false,
             entry_id: None,
         }];
         app.state.active_project_mut().left.cursor.index = 0;
 
         app.apply(&Action::VsplitToggle).unwrap();
+
+        app.land_open_folders();
         assert!(
             app.state.active_project().vsplit.is_none(),
             "^s | on a directory stays closed"

@@ -11,11 +11,11 @@ use crate::app::inventory_ops::{InventoryOp, YankSource, run_inventory_op};
 use crate::app::state::Side;
 use crate::fs::WakingSender;
 
-type Removal = WakingSender<(crate::app::state::ProjectId, GraveyardOutcome)>;
+pub(super) type Removal = WakingSender<(crate::app::state::ProjectId, GraveyardOutcome)>;
 
 /// `Enter ddy` and `then`, typed before the folder is open, with one more
 /// removal under way, which ends once the test sends its outcome.
-fn removes_and(on: &mut Loop, then: &str) -> Removal {
+pub(super) fn removes_and(on: &mut Loop, then: &str) -> Removal {
     for name in ["a.txt", "b.txt", "c.txt", "d.txt"] {
         std::fs::write(on.sub.join(name), "").unwrap();
     }
@@ -35,7 +35,7 @@ fn removes_and(on: &mut Loop, then: &str) -> Removal {
     other
 }
 
-fn ends(on: &mut Loop, removal: &Removal) {
+pub(super) fn ends(on: &mut Loop, removal: &Removal) {
     let failed = GraveyardOutcome::Failed("R: no".to_owned());
     assert!(removal.send((on.app.state.active, failed)).is_ok());
     on.pass();

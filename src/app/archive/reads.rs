@@ -10,7 +10,7 @@ use super::display_name;
 use crate::app::archive_ops::ArchiveOutcome;
 use crate::app::archive_route::shown_kind;
 use crate::app::state::ProjectId;
-use crate::app::{App, Effect};
+use crate::app::{App, Effect, Mode, Prompt, PromptKind};
 use crate::fs::EntryKind;
 
 /// A request that joined a read in flight (`Runtime::archive_reads`): the
@@ -22,7 +22,99 @@ pub(in crate::app) struct Joined {
     then: Option<Box<Effect>>,
 }
 
+/// An archive's question before it opens, until it is asked. It waits for the list to have the
+/// keys, as `Enter` is a yes and what is typed in a pane may hold one.
+#[derive(Debug)]
+pub(in crate::app) struct WaitsToAsk {
+    project: ProjectId,
+    path: PathBuf,
+    question: String,
+    /// What waits on the mount.
+    then: Option<Box<Effect>>,
+}
+
+fn waits_to_ask(archive: &Path) -> String {
+    format!("{} waits to ask before it opens", display_name(archive))
+}
+
 impl App {
+    /// The archive at `path` asks `question` before it opens, in the project in view, once
+    /// its turn comes ([`Self::offer_waiting_mount`]). One opened again meanwhile asks once,
+    /// for what was wanted of it last, and so does one whose question is up.
+    pub(super) fn hold_mount_question(
+        &mut self,
+        path: PathBuf,
+        question: String,
+        then: Option<Box<Effect>>,
+    ) {
+        if let Mode::Prompting(up) = &self.state.mode
+            && matches!(&up.kind, PromptKind::ArchiveMountConfirm { path: asked } if *asked == path)
+        {
+            self.runtime.archive_mount_then = then.map(|effect| (path, effect));
+            return;
+        }
+        let project = self.state.active;
+        if !self.list_has_the_keys() {
+            self.state.flash_info(waits_to_ask(&path));
+        }
+        let asks = WaitsToAsk {
+            project,
+            path,
+            question,
+            then,
+        };
+        let waiting = &mut self.runtime.archive_asks;
+        match (waiting.iter_mut()).find(|w| w.project == project && w.path == asks.path) {
+            Some(same) => *same = asks,
+            None => waiting.push(asks),
+        }
+    }
+
+    /// The prompt row's line for a question that waits in this project.
+    pub(in crate::app) fn mount_notice(&self) -> Option<String> {
+        let mut waiting = self.runtime.archive_asks.iter();
+        let asks = waiting.find(|asks| asks.project == self.state.active)?;
+        Some(waits_to_ask(&asks.path))
+    }
+
+    /// Ask the first question that waits in this project, once the list has the keys.
+    /// Whether it asked. Those of a project that closed are dropped, and said to be.
+    pub(super) fn offer_waiting_mount(&mut self) -> bool {
+        let closed = |app: &Self| {
+            let mut waiting = app.runtime.archive_asks.iter();
+            waiting.position(|asks| !app.state.has_project(asks.project))
+        };
+        while let Some(n) = closed(self) {
+            let WaitsToAsk { project, path, .. } = self.runtime.archive_asks.remove(n);
+            let name = display_name(&path);
+            self.land_closed(project, |app| {
+                app.state
+                    .flash_error(format!("{name} wasn't opened: its project closed"));
+            });
+        }
+        if self.state.in_background || !self.list_has_the_keys() {
+            return false;
+        }
+        let active = self.state.active;
+        let waiting = &mut self.runtime.archive_asks;
+        let Some(n) = waiting.iter().position(|asks| asks.project == active) else {
+            return false;
+        };
+        let WaitsToAsk {
+            path,
+            question,
+            then,
+            ..
+        } = waiting.remove(n);
+        // A `PromptKind` is plain data, so what waits on the mount waits here until the
+        // answer comes back.
+        self.runtime.archive_mount_then = then.map(|effect| (path.clone(), effect));
+        let question = format!("{}: {question} [Y/n] ", display_name(&path));
+        let kind = PromptKind::ArchiveMountConfirm { path };
+        self.state.mode = Mode::Prompting(Prompt::simple(kind, question));
+        true
+    }
+
     /// Whether a read of `read`, the path an archive's bytes come from, is in
     /// flight.
     pub(super) fn is_reading(&self, read: &Path) -> bool {
