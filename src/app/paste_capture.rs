@@ -64,14 +64,34 @@ impl App {
         if !should_capture(snap, key) {
             return Vec::new();
         }
-        let epochs = &self.state.active_project().pane.image_capture_epochs;
-        let op = image_ops::ClipboardCaptureOp {
-            tab_id: info.id.clone(),
-            epoch: epochs.get(&info.id).copied().unwrap_or(0),
-            others: self.typed_image_labels(),
-        };
+        let tab_id = info.id.clone();
+        let others = self.typed_image_labels();
         self.settle_images_before_paste();
+        let pane = &mut self.state.active_project_mut().pane;
+        pane.image_pastes += 1;
+        let paste = pane.image_pastes;
+        let reads = pane.image_reads.entry(tab_id.clone()).or_default();
+        reads.insert(paste);
+        let op = image_ops::ClipboardCaptureOp {
+            epoch: (pane.image_capture_epochs.get(&tab_id))
+                .copied()
+                .unwrap_or(0),
+            tab_id,
+            paste,
+            others,
+        };
         vec![Effect::CaptureClipboardImage(op)]
+    }
+
+    /// The clipboard was read for a paste into the tab `id`.
+    pub(super) fn note_paste_read(&mut self, id: &str, paste: u64) {
+        let reads = &mut self.state.active_project_mut().pane.image_reads;
+        if let Some(pastes) = reads.get_mut(id) {
+            pastes.remove(&paste);
+            if pastes.is_empty() {
+                reads.remove(id);
+            }
+        }
     }
 
     /// Forget the unsent images of the tab `id`, which is gone.
@@ -79,6 +99,7 @@ impl App {
         let pane = &mut self.state.active_project_mut().pane;
         pane.pending_images.remove(id);
         pane.image_capture_epochs.remove(id);
+        pane.image_reads.remove(id);
     }
 
     /// Drop the focused tab's uncommitted images — its prompt was submitted, so
@@ -93,18 +114,10 @@ impl App {
         else {
             return;
         };
-        self.state
-            .active_project_mut()
-            .pane
-            .pending_images
-            .remove(&id);
-        let epoch = self
-            .state
-            .active_project_mut()
-            .pane
-            .image_capture_epochs
-            .entry(id)
-            .or_default();
+        let pane = &mut self.state.active_project_mut().pane;
+        pane.pending_images.remove(&id);
+        pane.image_reads.remove(&id);
+        let epoch = pane.image_capture_epochs.entry(id).or_default();
         *epoch = epoch.wrapping_add(1);
     }
 }

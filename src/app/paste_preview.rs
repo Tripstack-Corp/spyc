@@ -231,8 +231,10 @@ impl App {
         };
         let info = tabs.active_info();
         let pane = &mut self.state.active_project_mut().pane;
+        let being_read = pane.image_reads.contains_key(&info.id);
         if let Some(images) = pane.pending_images.get_mut(&info.id) {
-            super::state::settle_labels(images, &seen, info.agent().renumbers_images());
+            let renumbers = info.agent().renumbers_images();
+            super::state::settle_labels(images, &seen, being_read, renumbers);
         }
     }
 

@@ -285,6 +285,7 @@ impl Spyc {
         self.app.file_image_outcome(ImageOutcome::Captured {
             tab_id: asked.tab_id,
             epoch: asked.epoch,
+            paste: asked.paste,
             others: asked.others,
             encoded: clipboard,
             dims: (read.width(), read.height()),
@@ -527,6 +528,7 @@ fn only_the_frame_that_sends_iterm2_the_image_has_no_sync_wrap() {
         spyc.app.file_image_outcome(ImageOutcome::Captured {
             tab_id,
             epoch: 0,
+            paste: 0,
             others: None,
             encoded: png(800, 400),
             dims: (800, 400),
@@ -911,5 +913,46 @@ fn a_label_that_may_only_be_out_of_sight_keeps_the_preview() {
         assert!(spyc.preview().is_some(), "another's:\n{}", spyc.screen());
         spyc.says(&["[Image #4]"]);
         assert!(spyc.preview().is_none(), "its own:\n{}", spyc.screen());
+    });
+}
+
+/// A large image takes longer to read than the one pasted after it, which is
+/// the newest all the same.
+#[test]
+fn a_paste_read_after_the_next_one_stays_before_it() {
+    if ran_on_its_own_terminal("a_paste_read_after_the_next_one_stays_before_it") {
+        return;
+    }
+    with_spyc(ProtocolType::Kitty, WIDE, |spyc| {
+        let first = spyc.press_paste();
+        spyc.says(&["[Image #1]"]);
+        let second = spyc.press_paste();
+        spyc.says(&["[Image #1] [Image #2]"]);
+        spyc.land(second, png(300, 600));
+        spyc.land(first, png(800, 400));
+        assert!(spyc.screen().contains("2 of 2"), "{}", spyc.screen());
+        assert_eq!(spyc.previewed(), (300, 600));
+        spyc.says(&["[Image #1]"]);
+        assert_eq!(spyc.previewed(), (800, 400));
+    });
+}
+
+/// The agent names the first of two quick pastes while spyc has only read the
+/// second.
+#[test]
+fn a_label_is_not_the_next_images_while_its_own_is_being_read() {
+    if ran_on_its_own_terminal("a_label_is_not_the_next_images_while_its_own_is_being_read") {
+        return;
+    }
+    with_spyc(ProtocolType::Kitty, WIDE, |spyc| {
+        let first = spyc.press_paste();
+        let second = spyc.press_paste();
+        spyc.land(second, png(300, 600));
+        spyc.says(&["[Image #1]"]);
+        spyc.land(first, png(800, 400));
+        spyc.says(&["[Image #1] [Image #2]"]);
+        assert_eq!(spyc.previewed(), (300, 600));
+        spyc.says(&["[Image #1]"]);
+        assert_eq!(spyc.previewed(), (800, 400));
     });
 }

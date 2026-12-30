@@ -170,6 +170,8 @@ pub struct ImageBytesOp {
 pub struct ClipboardCaptureOp {
     pub tab_id: String,
     pub epoch: u64,
+    /// [`PendingImage::paste`](super::state::PendingImage::paste).
+    pub paste: u64,
     /// [`PendingImage::others`](super::state::PendingImage::others).
     pub others: Option<std::collections::BTreeSet<u32>>,
 }
@@ -207,6 +209,7 @@ pub enum ImageOutcome {
     Captured {
         tab_id: String,
         epoch: u64,
+        paste: u64,
         others: Option<std::collections::BTreeSet<u32>>,
         encoded: Vec<u8>,
         dims: (u32, u32),
@@ -214,7 +217,7 @@ pub enum ImageOutcome {
     /// The paste carried no image. The overwhelmingly common outcome of a
     /// capture — a distinct variant so the drain can stay completely silent
     /// (and skip the redraw) rather than flashing a non-event on every paste.
-    NothingCaptured,
+    NothingCaptured { tab_id: String, paste: u64 },
     /// The small preview of an unsent image (`paste_preview`).
     Previewed(super::paste_preview::BuiltPreview),
     /// Handed to the OS viewer (mermaid's `o`); nothing to install.
@@ -291,6 +294,7 @@ pub fn capture_clipboard_image(op: ClipboardCaptureOp) -> ImageOutcome {
         Ok(Some((encoded, dims))) => ImageOutcome::Captured {
             tab_id: op.tab_id,
             epoch: op.epoch,
+            paste: op.paste,
             others: op.others,
             encoded,
             dims,
@@ -298,7 +302,10 @@ pub fn capture_clipboard_image(op: ClipboardCaptureOp) -> ImageOutcome {
         // Nothing there, or the read itself failed — both are the same
         // non-event to the user, who pressed paste, not "spyc, read my
         // clipboard". Neither is worth a flash.
-        Ok(None) | Err(_) => ImageOutcome::NothingCaptured,
+        Ok(None) | Err(_) => ImageOutcome::NothingCaptured {
+            tab_id: op.tab_id,
+            paste: op.paste,
+        },
     }
 }
 
@@ -548,7 +555,7 @@ impl super::App {
             // Per-outcome, not blanket: an empty clipboard capture must not
             // force a frame (see `NothingCaptured`), and it can share a batch
             // with outcomes that do.
-            redraw |= !matches!(outcome, ImageOutcome::NothingCaptured);
+            redraw |= !matches!(outcome, ImageOutcome::NothingCaptured { .. });
             if origin == self.state.active {
                 self.apply_one_image_outcome(outcome);
             } else {
@@ -575,15 +582,19 @@ impl super::App {
             ImageOutcome::Captured {
                 tab_id,
                 epoch,
+                paste,
                 others,
                 encoded,
                 dims,
             } => {
                 self.land_in(origin, |app| {
-                    app.stash_pending_image(tab_id, epoch, others, encoded, dims);
+                    app.note_paste_read(&tab_id, paste);
+                    app.stash_pending_image(tab_id, epoch, paste, others, encoded, dims);
                 });
             }
-            ImageOutcome::NothingCaptured => {}
+            ImageOutcome::NothingCaptured { tab_id, paste } => {
+                self.land_in(origin, |app| app.note_paste_read(&tab_id, paste));
+            }
             ImageOutcome::Previewed(built) => self.apply_built_preview(built),
             ImageOutcome::Opened => {
                 self.land_in(origin, |app| {
@@ -622,15 +633,19 @@ impl super::App {
             ImageOutcome::Captured {
                 tab_id,
                 epoch,
+                paste,
                 others,
                 encoded,
                 dims,
-            } => self.stash_pending_image(tab_id, epoch, others, encoded, dims),
+            } => {
+                self.note_paste_read(&tab_id, paste);
+                self.stash_pending_image(tab_id, epoch, paste, others, encoded, dims);
+            }
             // Nothing on the clipboard: stay silent. The redraw is already
             // suppressed by the drain — this fires on every paste keystroke, so a
             // frame per press would be a self-inflicted repaint storm at
             // the exact moment the user is typing.
-            ImageOutcome::NothingCaptured => {}
+            ImageOutcome::NothingCaptured { tab_id, paste } => self.note_paste_read(&tab_id, paste),
             ImageOutcome::Previewed(built) => self.apply_built_preview(built),
             ImageOutcome::Opened => self.flash_image_status("opened in external viewer"),
             ImageOutcome::Failed(reason) => self.flash_image_status(&reason),
@@ -647,6 +662,7 @@ impl super::App {
         &mut self,
         tab_id: String,
         epoch: u64,
+        paste: u64,
         others: Option<std::collections::BTreeSet<u32>>,
         encoded: Vec<u8>,
         dims: (u32, u32),
@@ -675,16 +691,19 @@ impl super::App {
             .pending_images
             .entry(tab_id)
             .or_default();
-        let seq = ring.last().map_or(1, |p| p.seq + 1);
-        ring.push(crate::app::state::PendingImage {
+        let seq = ring.iter().map(|p| p.seq).max().map_or(1, |last| last + 1);
+        let at = ring.partition_point(|p| p.paste <= paste);
+        let image = crate::app::state::PendingImage {
             seq,
             encoded: std::sync::Arc::new(encoded),
             dims,
             captured_at: crate::sysinfo::epoch_secs(),
+            paste,
             others,
             label: None,
             taken_out: false,
-        });
+        };
+        ring.insert(at, image);
         // Drop the oldest past the cap; the sequence keeps counting so the
         // numbers the user was shown stay meaningful.
         let over = ring

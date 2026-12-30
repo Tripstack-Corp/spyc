@@ -17,6 +17,9 @@ pub struct PendingImage {
     pub encoded: std::sync::Arc<Vec<u8>>,
     pub dims: (u32, u32),
     pub captured_at: u64,
+    /// Which press of a paste key it is of, counting up. A large image can be
+    /// read after one pasted later.
+    pub paste: u64,
     /// The images the message named as this one was pasted, none of them this
     /// one. `None` if the message couldn't be read.
     pub others: Option<BTreeSet<u32>>,
@@ -33,9 +36,17 @@ pub struct PendingImage {
 /// their numbers, so the new numbers go to the images without one when there
 /// are as many. Otherwise nothing is known, and an image without one stays in.
 ///
+/// While an image is still `being_read`, a new number may be that one's, and
+/// goes to none.
+///
 /// With `renumbers`, a number that has gone doesn't say which image has, so
 /// only a message that names none has lost any.
-pub fn settle_labels(images: &mut [PendingImage], seen: &BTreeSet<u32>, renumbers: bool) {
+pub fn settle_labels(
+    images: &mut [PendingImage],
+    seen: &BTreeSet<u32>,
+    being_read: bool,
+    renumbers: bool,
+) {
     let known: BTreeSet<u32> = images.iter().filter_map(|image| image.label).collect();
     let mut unnamed: Vec<_> = (images.iter_mut())
         .filter(|image| image.label.is_none() && !image.taken_out)
@@ -48,7 +59,7 @@ pub fn settle_labels(images: &mut [PendingImage], seen: &BTreeSet<u32>, renumber
     let fits = |(image, n): (&&mut PendingImage, &u32)| {
         (image.others.as_ref()).is_some_and(|others| !others.contains(n))
     };
-    if unnamed.len() == new.len() && unnamed.iter().zip(&new).all(fits) {
+    if !being_read && unnamed.len() == new.len() && unnamed.iter().zip(&new).all(fits) {
         for (image, number) in unnamed.iter_mut().zip(new) {
             image.label = Some(number);
         }
