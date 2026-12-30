@@ -21,7 +21,8 @@ fn what_is_typed_in_the_wait_follows_the_paste() {
     waits(&p);
     let at = p.seen();
     p.a.type_keys(b"\x01j");
-    p.says(at, "you're at work, so spyc stays");
+    // The part no cell of which the row had already.
+    p.says(at, "work, so spyc stays");
     p.a.type_keys(b"after");
     p.lets_it_read();
     eventually(
