@@ -29,7 +29,7 @@ impl super::super::App {
         };
         self.view.tab_drag = Some(TabDrag {
             id: tabs.active_info().id.clone(),
-            left: self.tab_ids().take(index).map(str::to_owned).collect(),
+            order: self.tab_ids().map(str::to_owned).collect(),
             col: ev.column,
         });
         self.view.mouse_selection = Some(MouseDragTarget::Tab);
@@ -82,23 +82,25 @@ impl super::super::App {
     }
 
     /// Let go: the tab stays where the divider shows it, and the message says
-    /// where that is, as `:tab-order` does, when it moved. One that closed
-    /// beside it is no move.
+    /// where that is, as `:tab-order` does, when it moved. Another that closed,
+    /// opened or restarted beside it is no move.
     pub(super) fn finish_tab_drag(&mut self) -> Vec<Effect> {
         self.view.mouse_selection = None;
         let Some(drag) = self.view.tab_drag.take() else {
             return Vec::new();
         };
-        if let Some(at) = self.held_tab_at(&drag.id) {
-            let open: Vec<&str> = self.tab_ids().collect();
-            let left = drag.left.iter().map(String::as_str);
-            if !left
-                .filter(|id| open.contains(id))
-                .eq(open[..at].iter().copied())
-            {
-                self.say_tab_place(at);
-            }
+        let now: Vec<String> = self.tab_ids().map(str::to_owned).collect();
+        if let Some(at) = self.held_tab_at(&drag.id)
+            && !in_one_order(&drag.order, &now)
+        {
+            self.say_tab_place(at);
         }
         Vec::new()
     }
+}
+
+/// Whether those in both lists come in the same order in each.
+pub(super) fn in_one_order<T: PartialEq>(was: &[T], now: &[T]) -> bool {
+    let was_still = was.iter().filter(|id| now.contains(id));
+    was_still.eq(now.iter().filter(|id| was.contains(id)))
 }
