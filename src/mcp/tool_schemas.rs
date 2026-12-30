@@ -45,6 +45,35 @@ macro_rules! line_preview {
     };
 }
 
+/// What a search tool's description says of what isn't on the Mac yet (#2837),
+/// which there is none of elsewhere.
+#[cfg(any(test, target_os = "macos"))]
+macro_rules! not_on_this_mac {
+    () => {
+        " What is on this Mac in name only, as a file or folder in iCloud can be, isn't searched, as that would download it: the array then ends with `{not_on_this_mac: {files, folders}}`, how many were passed by."
+    };
+}
+#[cfg(not(any(test, target_os = "macos")))]
+macro_rules! not_on_this_mac {
+    () => {
+        ""
+    };
+}
+
+/// And `get_file_content`'s, which is asked for a file by its name.
+#[cfg(any(test, target_os = "macos"))]
+macro_rules! downloads_it {
+    () => {
+        " A file that isn't on this Mac yet, as one in iCloud may be, is downloaded first, which can take a while."
+    };
+}
+#[cfg(not(any(test, target_os = "macos")))]
+macro_rules! downloads_it {
+    () => {
+        ""
+    };
+}
+
 /// What `wait_for_scope_clear`'s description says of its connection, which is
 /// read on as the call waits (#817).
 macro_rules! read_on {
@@ -263,7 +292,7 @@ pub fn tools() -> Value {
             },
             {
                 "name": "get_file_content",
-                "description": concat!("Read the text contents of a file (up to 100KB). Binary files are rejected. Relative paths resolved against the project root (the focused commander's worktree root, else PROJECT_HOME, else cwd) — the same scope as search_paths/search_content, so their results can be read back. Pass `root` to resolve against a different worktree you're working in.", file_bytes!()),
+                "description": concat!("Read the text contents of a file (up to 100KB). Binary files are rejected. Relative paths resolved against the project root (the focused commander's worktree root, else PROJECT_HOME, else cwd) — the same scope as search_paths/search_content, so their results can be read back. Pass `root` to resolve against a different worktree you're working in.", downloads_it!(), file_bytes!()),
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -281,7 +310,7 @@ pub fn tools() -> Value {
             },
             {
                 "name": "search_paths",
-                "description": concat!("Project-wide fuzzy filename search. Walks the focused commander's worktree root (its repo root, else PROJECT_HOME, else cwd) honoring .gitignore, scores candidates against the query with fzf-style ranking (basename hits beat parent-dir hits). Returns a JSON array of repo-relative paths, best match first. Empty query returns paths in walk order, truncated. Pass `root` to walk a different worktree you're working in.", others_text!()),
+                "description": concat!("Project-wide fuzzy filename search. Walks the focused commander's worktree root (its repo root, else PROJECT_HOME, else cwd) honoring .gitignore, scores candidates against the query with fzf-style ranking (basename hits beat parent-dir hits). Returns a JSON array of repo-relative paths, best match first. Empty query returns paths in walk order, truncated. Pass `root` to walk a different worktree you're working in.", not_on_this_mac!(), others_text!()),
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -304,7 +333,7 @@ pub fn tools() -> Value {
             },
             {
                 "name": "search_content",
-                "description": concat!("Project-wide content search using ripgrep's matcher (gitignore-aware, smart-case, binary files skipped). Walks the focused commander's worktree root (its repo root, else PROJECT_HOME, else cwd). Returns a JSON array of {path, line, col, text, cut} match objects. Pass `root` to search a different worktree you're working in.", line_preview!(), others_text!()),
+                "description": concat!("Project-wide content search using ripgrep's matcher (gitignore-aware, smart-case, binary files skipped). Walks the focused commander's worktree root (its repo root, else PROJECT_HOME, else cwd). Returns a JSON array of {path, line, col, text, cut} match objects. Pass `root` to search a different worktree you're working in.", line_preview!(), not_on_this_mac!(), others_text!()),
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -327,7 +356,7 @@ pub fn tools() -> Value {
             },
             {
                 "name": "search_picks",
-                "description": concat!("Search content within ONLY the user's currently-picked files (multi-select state). Picks are spyc UI state Claude can't see directly, so this is the only way to grep the user's intended subset. Returns a JSON array of {path, line, col, text, cut} match objects.", line_preview!(), others_text!()),
+                "description": concat!("Search content within ONLY the user's currently-picked files (multi-select state). Picks are spyc UI state Claude can't see directly, so this is the only way to grep the user's intended subset. Returns a JSON array of {path, line, col, text, cut} match objects.", line_preview!(), not_on_this_mac!(), others_text!()),
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -346,7 +375,7 @@ pub fn tools() -> Value {
             },
             {
                 "name": "search_inventory",
-                "description": concat!("Search content within the user's persistent inventory cache (yanked-into-cache files that survive across sessions). Like search_picks but spans sessions, so it's the way to grep accumulated 'interesting files'. Returns a JSON array of {path, line, col, text, cut} match objects.", line_preview!(), others_text!()),
+                "description": concat!("Search content within the user's persistent inventory cache (yanked-into-cache files that survive across sessions). Like search_picks but spans sessions, so it's the way to grep accumulated 'interesting files'. Returns a JSON array of {path, line, col, text, cut} match objects.", line_preview!(), not_on_this_mac!(), others_text!()),
                 "inputSchema": {
                     "type": "object",
                     "properties": {

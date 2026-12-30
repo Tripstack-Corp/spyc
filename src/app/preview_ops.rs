@@ -4,7 +4,7 @@
 //! the fs-event ingest), the file is re-read and re-rendered. Markdown render
 //! and syntect highlight scale with file size, so that work must never run on
 //! the event loop (render-purity / no-blocking-IO-on-the-loop). The pure
-//! builder is `pager_handler::build_pager_view`; this module wraps it in a
+//! builder is `pager_handler::build_pager_view_on`; this module wraps it in a
 //! detached worker.
 //!
 //! Shape mirrors `agent_status` (and the graveyard/mermaid ops): a landing
@@ -56,7 +56,14 @@ pub fn reload(req: PreviewReloadReq) -> PreviewOutcome {
         wrap_width,
         outline,
     } = req;
-    match pager_handler::build_pager_view_on(&path, &theme, other_side, Some(wrap_width), outline) {
+    // Reading it would bring it back, and nobody asked for that: only the file's
+    // place on this Mac was given up.
+    let md = std::fs::metadata(&path);
+    if md.is_ok_and(|md| crate::fs::not_here::size_to_download(&path, &md).is_some()) {
+        let error = "not on this Mac any more: shown as it was read".to_owned();
+        return PreviewOutcome::Failed { path, error };
+    }
+    match pager_handler::build_pager_view_on(&path, &theme, other_side, wrap_width, outline) {
         Ok(mut view) => {
             // The preview always rides the right column without a history entry;
             // stamp those here so the apply can install the view verbatim.
@@ -339,7 +346,7 @@ mod tests {
                     std::fs::write(&path, text).unwrap();
                     let config = &mut app.state.active_project_mut().config;
                     config.markdown.open_as_rendered = rendered;
-                    assert!(app.load_right_preview(&path));
+                    app.show_preview_now(&path);
                     assert!(!turned || preview(app).toggle_markdown());
                     let side = preview(app).markdown_rendered;
                     saved(app, &path, &format!("{text}{more}"));
@@ -357,7 +364,7 @@ mod tests {
         in_a_folder(|app, dir| {
             let path = dir.join("a.json");
             std::fs::write(&path, "{\"a\":[1,").unwrap();
-            assert!(app.load_right_preview(&path));
+            app.show_preview_now(&path);
             assert!(!preview(app).markdown_rendered);
             saved(app, &path, "{\"a\":[1,2]}");
             assert!(preview(app).markdown_rendered);

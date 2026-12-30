@@ -287,7 +287,7 @@ impl App {
                         .flash_error("archive: the added file's staged copy is gone");
                     return Vec::new();
                 }
-                return self.do_after_materialize(then, &staged);
+                return self.do_with_staged(then, &staged);
             }
             None => {
                 self.state.flash_error("archive: no such member");
@@ -299,7 +299,7 @@ impl App {
         }
         let staged = mount.staging_path(&entry);
         if crate::state::private::look(&staged).is_ok() {
-            return self.do_after_materialize(then, &staged);
+            return self.do_with_staged(then, &staged);
         }
         if !entry.readable {
             self.state.flash_error(format!(

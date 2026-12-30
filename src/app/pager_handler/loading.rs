@@ -19,7 +19,7 @@ use std::sync::{Arc, Weak};
 use ratatui::text::Line;
 
 use super::closed::{back_to_a_row, found_again, look_again};
-use super::file_view::{TAB_STOPS, hex_view, json_laid_out, markdown_side, plain_lines};
+use super::file_view::{TAB_STOPS, hex_view, json_laid_out, markdown_side, name_of, plain_lines};
 use crate::app::App;
 use crate::fs::WakingSender;
 use crate::fs::file_parts::{FileParts, Stamp};
@@ -32,8 +32,8 @@ use crate::ui::room::{Room, Stop};
 use crate::ui::syntax::Highlighter;
 use crate::ui::theme::Theme;
 
-/// A file larger than this is read behind its pager. A smaller one is read as
-/// it opens: that takes a millisecond or two and shows no half-filled view.
+/// A file larger than this is read behind its pager. A smaller one is read
+/// before it opens: that takes a millisecond or two and shows no half-filled view.
 pub(super) const READ_BEHIND: u64 = 256 * 1024;
 
 /// The largest file that gets colours, or its markdown or JSON laid out. Each
@@ -227,14 +227,8 @@ pub(super) fn opens_on_its_other_side(path: &Path, open_as_rendered: bool) -> bo
 
 /// Whether the pager shows all of the file at `path`, `size` bytes long. The
 /// start of one too long for text is looked at, as a table has more room.
-pub(super) fn has_room_for(path: &Path, size: u64) -> bool {
-    let limits = Limits::current();
+pub(super) fn has_room_for(path: &Path, size: u64, limits: Limits) -> bool {
     size <= limits.bytes || (size <= limits.table && is_table_path(path) && table::is_one(path))
-}
-
-fn name_of(path: &Path) -> String {
-    let name = path.file_name().unwrap_or_default();
-    name.to_string_lossy().into_owned()
 }
 
 /// An empty view of the file at `path` that load `id` is to fill.

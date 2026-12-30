@@ -450,7 +450,8 @@ fn hints_lists_a_faded_pager_row() {
         let mut app = app_over_entries(tmp);
         for _ in 0..3 {
             cursor_on(&mut app, "notes.txt");
-            key(&mut app, 'D');
+            let fx = key(&mut app, 'D');
+            app.open_folders(fx);
             assert!(app.view.project().pager.is_some(), "premise: `D` opened it");
             key(&mut app, 'q');
         }

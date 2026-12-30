@@ -68,6 +68,7 @@ fn a_save_while_b_opens_keeps_what_it_covers() {
         on.on(&z);
         on.ctrl('s');
         on.keys("|");
+        on.land();
         assert!(on.app.view.project().right_pager.is_some(), "premise");
         let other = on.other();
         let slow = ReadWatch::holding(&other);

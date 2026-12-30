@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
+use crate::fs::not_here::PassedBy;
 use crate::git::model::{DiffKind, DiffModel, FileStatus, Hunk, LineOrigin, NO_NEWLINE};
 
 /// The context file's text: read only when it is this user's own file that no
@@ -368,20 +369,27 @@ pub(super) fn read_inventory_from_context(ctx_path: &Path) -> Vec<PathBuf> {
 /// `{path, line, col, text, cut}` shape: `text` is the line and
 /// `cut` says it was cut at 400 characters. Used by all three content-search
 /// tools so the response shape is uniform.
-pub(super) fn grep_matches_to_json(hits: &[crate::fs::grep::GrepMatch]) -> Value {
-    let arr: Vec<Value> = hits
-        .iter()
-        .map(|m| {
-            json!({
-                "path": m.path.to_string_lossy(),
-                "line": m.line,
-                "col": m.col,
-                "text": m.text,
-                "cut": m.cut,
-            })
+pub(super) fn grep_matches_to_json(hits: &[crate::fs::grep::GrepMatch], passed: PassedBy) -> Value {
+    let hits = hits.iter().map(|m| {
+        json!({
+            "path": m.path.to_string_lossy(),
+            "line": m.line,
+            "col": m.col,
+            "text": m.text,
+            "cut": m.cut,
         })
-        .collect();
-    Value::Array(arr)
+    });
+    found_to_json(hits, passed)
+}
+
+/// A search's answer: what it found, then how much it passed by, as that isn't
+/// on this Mac (#2837). That is an element of its own, and none where all was
+/// searched.
+pub(super) fn found_to_json(found: impl Iterator<Item = Value>, passed: PassedBy) -> Value {
+    let PassedBy { files, folders } = passed;
+    let last = json!({"not_on_this_mac": {"files": files, "folders": folders}});
+    let last = (passed != PassedBy::default()).then_some(last);
+    Value::Array(found.chain(last).collect())
 }
 
 /// Read the cwd from the context file (for resolving relative paths).

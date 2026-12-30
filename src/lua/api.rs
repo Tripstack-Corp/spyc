@@ -16,7 +16,9 @@ use serde_json::Value as JsonValue;
 use super::bridge::{
     LuaRequest, MAX_REGISTRATIONS, MAX_REQUESTS, RegKind, Registration, SharedBridge,
 };
+use crate::fs::Tally;
 use crate::fs::grep::{self, Lines};
+use crate::fs::not_here::PassedBy;
 
 /// Cap on results a single live read returns to Lua, mirroring the MCP read
 /// tools' defaults (`search_paths` 100, `search_content` 200, `git_log` 20).
@@ -189,8 +191,9 @@ pub fn install(lua: &Lua, bridge: &SharedBridge, fnreg: &SharedFnRegistry) -> ml
         "search_paths",
         lua.create_function(move |lua, query: String| {
             let root = read_root(&b)?;
-            let paths = crate::fs::finder::find_paths(&root, &query, SEARCH_PATHS_LIMIT);
-            let t = lua.create_table()?;
+            let passed = Tally::default();
+            let paths = crate::fs::finder::find_paths(&root, &query, SEARCH_PATHS_LIMIT, &passed);
+            let t = found_table(lua, &passed)?;
             for (i, p) in paths.iter().enumerate() {
                 t.set(i + 1, p.to_string_lossy().into_owned())?;
             }
@@ -201,20 +204,7 @@ pub fn install(lua: &Lua, bridge: &SharedBridge, fnreg: &SharedFnRegistry) -> ml
     let b = Rc::clone(bridge);
     spyc.set(
         "search_content",
-        lua.create_function(move |lua, regex: String| {
-            let root = read_root(&b)?;
-            let hits = grep::search_to_vec(&root, &regex, Lines::Drawn, SEARCH_CONTENT_LIMIT)
-                .map_err(mlua::Error::runtime)?;
-            let t = lua.create_table()?;
-            for (i, m) in hits.iter().enumerate() {
-                let row = lua.create_table()?;
-                row.set("file", m.path.to_string_lossy().into_owned())?;
-                row.set("line", m.line)?;
-                row.set("text", m.text.clone())?;
-                t.set(i + 1, row)?;
-            }
-            Ok(t)
-        })?,
+        lua.create_function(move |lua, regex: String| found_lines(lua, &read_root(&b)?, &regex))?,
     )?;
 
     // ---- mutations / actions (enqueue a request) ----
@@ -310,6 +300,37 @@ pub fn install(lua: &Lua, bridge: &SharedBridge, fnreg: &SharedFnRegistry) -> ml
 
     lua.globals().set("spyc", spyc)?;
     Ok(())
+}
+
+/// `spyc.search_content`'s rows, from `root`.
+fn found_lines(lua: &Lua, root: &Path, regex: &str) -> mlua::Result<Table> {
+    let (lines, passed) = (Lines::Drawn, Tally::default());
+    let hits = grep::search_to_vec(root, regex, lines, SEARCH_CONTENT_LIMIT, &passed)
+        .map_err(mlua::Error::runtime)?;
+    let t = found_table(lua, &passed)?;
+    for (i, m) in hits.iter().enumerate() {
+        let row = lua.create_table()?;
+        row.set("file", m.path.to_string_lossy().into_owned())?;
+        row.set("line", m.line)?;
+        row.set("text", m.text.clone())?;
+        t.set(i + 1, row)?;
+    }
+    Ok(t)
+}
+
+/// The table for what a search found. Its `not_on_this_mac` field, beside the
+/// numbered ones, says how much was passed by; there is none where all was
+/// searched.
+fn found_table(lua: &Lua, passed: &Tally) -> mlua::Result<Table> {
+    let found = lua.create_table()?;
+    let passed = passed.so_far();
+    if passed != PassedBy::default() {
+        let away = lua.create_table()?;
+        away.set("files", passed.files)?;
+        away.set("folders", passed.folders)?;
+        found.set("not_on_this_mac", away)?;
+    }
+    Ok(found)
 }
 
 /// The root a live read scopes to: the snapshot's `search_root` (the focused

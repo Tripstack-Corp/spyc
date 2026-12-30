@@ -218,6 +218,9 @@ pub(super) struct ListingRefresh {
     /// The folder reads that haven't landed, over every project
     /// (`App::let_out`), oldest first.
     pub(super) out: Vec<super::navigate::ReadOut>,
+    /// How many `FileOp::PageFile`s are out, for a test that waits for them.
+    #[cfg(test)]
+    pub(super) paging: usize,
 }
 
 /// The two channels to the background git worker; neither end in the test

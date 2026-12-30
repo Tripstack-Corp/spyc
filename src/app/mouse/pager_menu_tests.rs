@@ -64,6 +64,12 @@ fn key(app: &mut App, code: KeyCode) -> Vec<Effect> {
         .unwrap()
 }
 
+/// `D` on the row under the cursor, once the file is read.
+fn page_it(app: &mut App) {
+    let fx = key(app, KeyCode::Char('D'));
+    app.open_folders(fx);
+}
+
 /// The drawn text of row `y` from column `x` to `right`, exclusive.
 fn text(buf: &ratatui::buffer::Buffer, y: u16, x: u16, right: u16) -> String {
     (x..right).map(|c| buf[(c, y)].symbol()).collect()
@@ -519,7 +525,7 @@ fn a_file_pagers_menu_closes_it() {
     with_mouse(|tmp| {
         let mut app = app_over_entries(tmp);
         cursor_on(&mut app, "notes.txt");
-        press(&mut app, 'D');
+        page_it(&mut app);
         assert!(
             app.view.project().pager.is_some(),
             "premise: `D` opened the file in a pager"
@@ -586,7 +592,7 @@ fn a_click_on_close_names_its_key() {
     with_mouse(|tmp| {
         let mut app = app_over_entries(tmp);
         cursor_on(&mut app, "notes.txt");
-        press(&mut app, 'D');
+        page_it(&mut app);
         let list = app.frame_layout(FRAME).list;
         drawn(&mut app);
         right_click(&mut app, centre(list));
@@ -735,7 +741,7 @@ fn q_closing_a_pager_counts_as_pager_close() {
     with_mouse(|tmp| {
         let mut app = app_over_entries(tmp);
         cursor_on(&mut app, "notes.txt");
-        press(&mut app, 'D');
+        page_it(&mut app);
         assert!(
             app.view.project().pager.is_some(),
             "premise: `D` opened the file in a pager"

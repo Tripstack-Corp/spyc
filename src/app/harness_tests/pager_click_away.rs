@@ -2,13 +2,14 @@
 //! opened with a double-click is put away with the mouse too. The click
 //! closes the pager and does nothing else.
 
-use super::clicks::{click, double_click, drawn_at, listing, paged};
+use super::clicks::{change_dirs, click, double_click, drawn_at, listing, paged};
 use super::*;
 
 /// Open `notes.txt` with a double-click, and draw the pager over the list.
 fn viewing_notes(app: &mut App, work: &std::path::Path) {
     let notes = drawn_at(app, "notes.txt");
-    double_click(app, notes);
+    let effects = double_click(app, notes);
+    change_dirs(app, effects);
     assert_eq!(paged(app), Some(work.join("notes.txt")), "the pager opened");
     drawn_at(app, "second line");
 }

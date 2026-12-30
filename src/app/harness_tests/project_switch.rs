@@ -503,9 +503,10 @@ fn a_large_file_left_loading_in_x_is_whole_on_return() {
             let path = t.x_home.join("big.log");
             let lines: Vec<String> = (0..40_000).map(|i| format!("x's line {i}")).collect();
             std::fs::write(&path, lines.join("\n")).unwrap();
+            let found = app.file_seek(&path, None).read(&path).unwrap();
             let watch = crate::fs::read_watch::ReadWatch::holding(&path);
             let dest = crate::app::file_ops::PagerDest::Overlay { scroll: None };
-            assert!(app.plan_pager_open(&path, None, dest).is_none());
+            assert!(app.show_file(&path, found, dest).is_none());
             watch.until_held();
             app.switch_project(t.y);
             if lands_in_y {

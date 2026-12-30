@@ -40,6 +40,10 @@ impl App {
             scenario("wake_agent_strip", 2_000, wake_agent_strip),
             scenario("key_to_pane", 1_000, key_to_pane),
             scenario("app_frame_200x60", 300, app_frame),
+            Scenario {
+                files: small_file,
+                ..scenario("small_file_enter_to_frame", 2_000, enter_to_frame)
+            },
             scenario("diff_open_500_files", 30, open_500_files),
             scenario("diff_scroll_500_files", 300, scroll_500_files),
         ]
@@ -156,6 +160,41 @@ fn app_frame(dir: &Path) -> Box<dyn FnMut()> {
     })
 }
 
+fn small_file() -> Vec<(String, String)> {
+    let text = "/// Adds one.\nfn next(n: u32) -> u32 {\n    n + 1 // a comment\n}\n\n";
+    vec![("small.rs".to_owned(), text.repeat(40))]
+}
+
+/// `Enter` on a file of 200 lines, up to the first frame that shows it, and `q`.
+fn enter_to_frame(dir: &Path) -> Box<dyn FnMut()> {
+    let mut app = App::perf_app(dir);
+    app.state.chdir(dir).expect("the folder is read");
+    app.state.focus_on_path(&dir.join("small.rs"));
+    let (wake, woken) = std::sync::mpsc::channel();
+    app.runtime.pane_wake_tx = Some(wake);
+    let mut terminal = test_terminal();
+    let press = |app: &mut App, code| {
+        let key = KeyEvent::new(code, KeyModifiers::NONE);
+        app.handle_key(key).expect("a key is taken")
+    };
+    Box::new(move || {
+        for effect in press(&mut app, KeyCode::Enter) {
+            if let Effect::FileOp(op) = effect {
+                app.spawn_file_op(op);
+            }
+        }
+        while app.view.project().pager.is_none() {
+            woken.recv().expect("the worker wakes the loop");
+            app.apply_file_outcomes();
+        }
+        terminal
+            .draw(|frame| app.render(frame))
+            .expect("a test backend never fails");
+        press(&mut app, KeyCode::Char('q'));
+        assert!(app.view.project().pager.is_none(), "`q` closes it");
+    })
+}
+
 fn many_files() -> Vec<(String, String)> {
     (0..10_000)
         .map(|i| (format!("file_{i:05}.txt"), String::new()))
@@ -194,6 +233,7 @@ fn stream_paths() -> Box<dyn FnMut()> {
             limit: 200,
             walk_rx: None,
             walk_complete: false,
+            passed: crate::fs::Tally::default(),
             top: crate::fs::finder::TopK::default(),
         };
         for batch in paths.chunks(256) {

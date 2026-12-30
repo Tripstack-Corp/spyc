@@ -24,7 +24,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::fs::{GitFolders, WakingSender};
+use crate::fs::{GitFolders, Tally, WakingSender};
 use grep_matcher::Matcher;
 use grep_regex::RegexMatcherBuilder;
 use grep_searcher::{BinaryDetection, Searcher, SearcherBuilder, Sink, SinkError, SinkMatch};
@@ -90,22 +90,31 @@ impl GrepMatch {
 ///
 /// Returns `Err` only if the regex itself failed to compile -- per-
 /// file errors (binary files, permissions) are silently skipped
-/// like ripgrep's defaults.
+/// like ripgrep's defaults. A file or a folder that isn't on this Mac is
+/// passed by, since to read it is to download it, and `passed` counts it.
 pub fn search_streaming(
     root: &Path,
     pattern: &str,
     lines: Lines,
     tx: WakingSender<Vec<GrepMatch>>,
     git: GitFolders,
+    passed: &Tally,
 ) -> Result<(), String> {
     let matcher = RegexMatcherBuilder::new()
         .case_smart(true)
         .build(pattern)
         .map_err(|e| format!("invalid regex: {e}"))?;
 
-    let mut count = 0usize;
-
-    if !search_one(root, root, &matcher, lines, &tx, &mut count, git) {
+    let mut search = Search {
+        root,
+        matcher,
+        lines,
+        tx,
+        count: 0,
+        git,
+        passed,
+    };
+    if !search.walk(root) {
         return Ok(());
     }
 
@@ -113,8 +122,9 @@ pub fn search_streaming(
     // `.git` as a gitdir-pointer file, but is still a repo root whose
     // pass-2 nested-clone scan should run. Mirrors finder.rs.
     if root.join(".git").exists() {
-        for extra in git.outside(root, crate::fs::finder::find_nested_git_repos(root)) {
-            if !search_one(&extra, root, &matcher, lines, &tx, &mut count, git) {
+        let nested = crate::fs::finder::find_nested_git_repos(root, passed);
+        for extra in git.outside(root, nested) {
+            if !search.walk(&extra) {
                 return Ok(());
             }
         }
@@ -122,64 +132,68 @@ pub fn search_streaming(
     Ok(())
 }
 
-/// One gitignore-rooted walk + per-file searcher pass. Returns
-/// false when the cap is hit or the receiver disconnects so the
-/// caller can bail out of the multi-repo loop.
-fn search_one(
-    walk_root: &Path,
-    display_root: &Path,
-    matcher: &grep_regex::RegexMatcher,
+/// A search on its way through the repositories under `root`.
+struct Search<'a> {
+    /// What each path is shown under.
+    root: &'a Path,
+    matcher: grep_regex::RegexMatcher,
     lines: Lines,
-    tx: &WakingSender<Vec<GrepMatch>>,
-    count: &mut usize,
+    tx: WakingSender<Vec<GrepMatch>>,
+    count: usize,
     git: GitFolders,
-) -> bool {
-    let walker = git.walk(walk_root);
-    // Match ripgrep: stop on the first NUL byte, so tracked binaries
-    // (.pdf, .jar, …) don't emit raw bytes that wreck the terminal.
-    let mut searcher = SearcherBuilder::new()
-        .binary_detection(BinaryDetection::quit(0))
-        .line_number(true)
-        .build();
-    let mut batch: Vec<GrepMatch> = Vec::with_capacity(STREAM_BATCH);
-    for entry in walker {
-        let Ok(entry) = entry else { continue };
-        if !entry.file_type().is_some_and(|t| t.is_file()) {
-            continue;
-        }
-        let abs_path = entry.path();
-        let rel = abs_path
-            .strip_prefix(display_root)
-            .unwrap_or(abs_path)
-            .to_path_buf();
+    passed: &'a Tally,
+}
+
+impl Search<'_> {
+    /// One gitignore-rooted walk + per-file searcher pass. Returns
+    /// false when the cap is hit or the receiver disconnects so the
+    /// caller can bail out of the multi-repo loop.
+    fn walk(&mut self, walk_root: &Path) -> bool {
+        let (git, passed) = (self.git, self.passed);
+        // Match ripgrep: stop on the first NUL byte, so tracked binaries
+        // (.pdf, .jar, …) don't emit raw bytes that wreck the terminal.
+        let mut searcher = SearcherBuilder::new()
+            .binary_detection(BinaryDetection::quit(0))
+            .line_number(true)
+            .build();
+        let mut batch: Vec<GrepMatch> = Vec::with_capacity(STREAM_BATCH);
+        let mut goes_on = true;
+        git.walk(walk_root, true, passed, |entry| {
+            if entry.file_type().is_some_and(|t| t.is_file()) {
+                goes_on = self.file(entry.path(), &mut searcher, &mut batch);
+            }
+            goes_on
+        });
+        (batch.is_empty() || self.tx.send(batch).is_ok()) && goes_on
+    }
+
+    /// Search one file, its matches into `batch`, which is sent once it is
+    /// full. Returns whether to go on.
+    fn file(&mut self, path: &Path, searcher: &mut Searcher, batch: &mut Vec<GrepMatch>) -> bool {
+        let rel = path.strip_prefix(self.root).unwrap_or(path);
         let mut sink = BatchSink {
-            path: &rel,
-            matcher,
-            lines,
-            batch: &mut batch,
-            tx,
-            count,
+            path: rel,
+            matcher: &self.matcher,
+            lines: self.lines,
+            batch,
+            tx: &self.tx,
+            count: &mut self.count,
             cap_hit: false,
             disconnected: false,
         };
         // Per-file errors (binary, permission, IO) are intentionally
         // dropped -- ripgrep does the same; we want grep to keep
         // making progress on a broken file.
-        let _ = searcher.search_path(matcher, abs_path, &mut sink);
+        let _ = searcher.search_path(&self.matcher, path, &mut sink);
         if sink.disconnected || sink.cap_hit {
-            if !batch.is_empty() {
-                let _ = tx.send(batch);
-            }
             return false;
         }
-        if batch.len() >= STREAM_BATCH {
-            if tx.send(std::mem::take(&mut batch)).is_err() {
-                return false;
-            }
-            batch = Vec::with_capacity(STREAM_BATCH);
+        if batch.len() < STREAM_BATCH {
+            return true;
         }
+        let full = std::mem::replace(batch, Vec::with_capacity(STREAM_BATCH));
+        self.tx.send(full).is_ok()
     }
-    batch.is_empty() || tx.send(batch).is_ok()
 }
 
 /// Sink that pushes each match into a shared batch buffer. The
@@ -340,8 +354,9 @@ pub fn search_to_vec(
     pattern: &str,
     lines: Lines,
     limit: usize,
+    passed: &Tally,
 ) -> Result<Vec<GrepMatch>, String> {
-    search_to_vec_in(root, pattern, lines, limit, GitFolders::Searched)
+    search_to_vec_in(root, pattern, lines, limit, GitFolders::Searched, passed)
 }
 
 /// [`search_to_vec`], going into git folders or not.
@@ -351,6 +366,7 @@ pub fn search_to_vec_in(
     lines: Lines,
     limit: usize,
     git: GitFolders,
+    passed: &Tally,
 ) -> Result<Vec<GrepMatch>, String> {
     let (tx, rx) = std::sync::mpsc::channel();
     let r = root.to_path_buf();
@@ -358,7 +374,8 @@ pub fn search_to_vec_in(
     // Synchronous collector — no event loop to wake (rx is drained right
     // here), so a no-op wake.
     let tx = WakingSender::new(tx, Arc::new(|| {}));
-    let handle = std::thread::spawn(move || search_streaming(&r, &p, lines, tx, git));
+    let passed = passed.clone();
+    let handle = std::thread::spawn(move || search_streaming(&r, &p, lines, tx, git, &passed));
     let mut out = Vec::new();
     while let Ok(batch) = rx.recv() {
         for m in batch {
@@ -397,6 +414,7 @@ pub fn search_files(
     pattern: &str,
     display_root: Option<&Path>,
     limit: usize,
+    passed: &Tally,
 ) -> Result<Vec<GrepMatch>, String> {
     let matcher = RegexMatcherBuilder::new()
         .case_smart(true)
@@ -411,7 +429,8 @@ pub fn search_files(
         if out.len() >= limit {
             break;
         }
-        if !path.is_file() {
+        let to_read = |md: std::fs::Metadata| md.is_file() && !passed.passes(path, &md);
+        if !std::fs::metadata(path).is_ok_and(to_read) {
             continue;
         }
         let rel = display_root
@@ -464,7 +483,14 @@ fn search(root: &Path, pattern: &str) -> Vec<GrepMatch> {
     let r = root.to_path_buf();
     let p = pattern.to_string();
     std::thread::spawn(move || {
-        let _ = search_streaming(&r, &p, Lines::Drawn, tx, GitFolders::Searched);
+        let _ = search_streaming(
+            &r,
+            &p,
+            Lines::Drawn,
+            tx,
+            GitFolders::Searched,
+            &Tally::default(),
+        );
     });
     let mut out = Vec::new();
     while let Ok(batch) = rx.recv() {
@@ -658,7 +684,7 @@ mod tests {
         for _ in 0..50 {
             writeln!(f, "needle").unwrap();
         }
-        let hits = search_to_vec(root, "needle", Lines::Drawn, 10).unwrap();
+        let hits = search_to_vec(root, "needle", Lines::Drawn, 10, &Tally::default()).unwrap();
         assert_eq!(hits.len(), 10);
     }
 
@@ -675,7 +701,7 @@ mod tests {
             let mut f = File::create(root.join(format!("f{i:03}.txt"))).unwrap();
             writeln!(f, "needle in file {i}").unwrap();
         }
-        let hits = search_to_vec(root, "needle", Lines::Drawn, 5).unwrap();
+        let hits = search_to_vec(root, "needle", Lines::Drawn, 5, &Tally::default()).unwrap();
         assert_eq!(hits.len(), 5, "cap is honored across a multi-file walk");
         assert!(
             hits.iter().all(|m| m.text.contains("needle")),
@@ -697,14 +723,14 @@ mod tests {
             .unwrap();
         // Restrict to a.txt; b.txt should not appear.
         let only = vec![root.join("a.txt")];
-        let hits = search_files(&only, "NEEDLE", Some(root), 100).unwrap();
+        let hits = search_files(&only, "NEEDLE", Some(root), 100, &Tally::default()).unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].path, PathBuf::from("a.txt"));
     }
 
     #[test]
     fn search_files_invalid_regex_errors() {
-        let result = search_files(&[], "[unterminated", None, 10);
+        let result = search_files(&[], "[unterminated", None, 10, &Tally::default());
         assert!(result.is_err());
     }
 
@@ -719,6 +745,7 @@ mod tests {
             Lines::Drawn,
             tx,
             GitFolders::Searched,
+            &Tally::default(),
         );
         assert!(result.is_err());
     }
@@ -739,7 +766,14 @@ mod tests {
         let tx = WakingSender::new(tx, Arc::new(|| {}));
         let (done_tx, done_rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let _ = search_streaming(&root, "needle", Lines::Drawn, tx, GitFolders::Searched);
+            let _ = search_streaming(
+                &root,
+                "needle",
+                Lines::Drawn,
+                tx,
+                GitFolders::Searched,
+                &Tally::default(),
+            );
             let _ = done_tx.send(());
         });
         drop(rx);

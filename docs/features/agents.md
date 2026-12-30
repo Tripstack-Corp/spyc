@@ -284,6 +284,10 @@ The first two look in the worktree of the column you are in. If that isn't in a 
 they look in `PROJECT_HOME`, or else in the column's directory. They leave out what
 `.gitignore` names. The other two read just the files listed, ignored or not.
 
+None of them downloads what [isn't on your Mac](browsing.md#files-that-arent-on-your-mac). If
+something was passed over, the answer ends with `{not_on_this_mac: {files, folders}}`, how
+many. `get_file_content` is asked for one file by name, so it does download that one.
+
 ### Git
 
 - **`git_status`** gives `{path, staged, unstaged, untracked}` for each changed file.

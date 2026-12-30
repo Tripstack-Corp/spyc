@@ -208,7 +208,7 @@ fn classify(
             copy_out(paths, mounts)
         }
 
-        Effect::FileOp(FileOp::OpenSpecialFile { path, .. }) => {
+        Effect::FileOp(FileOp::PageFile { path, .. }) => {
             need(std::slice::from_ref(path), mounts, is_staged)
         }
 
@@ -931,17 +931,9 @@ pub fn rewrite_paths(effect: Effect, staged: &HashMap<PathBuf, PathBuf>) -> Effe
         Effect::FileOp(FileOp::FileType { paths }) => Effect::FileOp(FileOp::FileType {
             paths: map_all(&paths),
         }),
-        Effect::FileOp(FileOp::OpenSpecialFile {
-            path,
-            theme,
-            open_as_rendered,
-            wrap,
-            dest,
-        }) => Effect::FileOp(FileOp::OpenSpecialFile {
+        Effect::FileOp(FileOp::PageFile { path, seek, dest }) => Effect::FileOp(FileOp::PageFile {
             path: map(&path),
-            theme,
-            open_as_rendered,
-            wrap,
+            seek,
             dest,
         }),
         // Only the effects `route_archive_effect` can hold back need rewriting;
@@ -1440,16 +1432,13 @@ mod tests {
     fn rewriting_leaves_an_unrelated_effect_alone() {
         let staged = HashMap::new();
         let rewritten = rewrite_paths(
-            Effect::FileOp(FileOp::OpenSpecialFile {
-                path: PathBuf::from("/dev/zero"),
-                theme: crate::ui::theme::Theme::default(),
-                open_as_rendered: false,
-                wrap: None,
-                dest: PagerDest::Overlay { scroll: None },
-            }),
+            Effect::FileOp(
+                crate::app::App::test_app(PathBuf::from("/"))
+                    .page_file(Path::new("/dev/zero"), PagerDest::Overlay { scroll: None }),
+            ),
             &staged,
         );
-        let Effect::FileOp(FileOp::OpenSpecialFile { path, .. }) = rewritten else {
+        let Effect::FileOp(FileOp::PageFile { path, .. }) = rewritten else {
             panic!("shape preserved");
         };
         assert_eq!(path, PathBuf::from("/dev/zero"));
