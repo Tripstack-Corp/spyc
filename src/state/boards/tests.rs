@@ -303,9 +303,10 @@ fn spycs_that_change_a_board_at_once_lose_nothing() {
         .collect();
     place.holds(21, &old);
     let mut kept: Vec<(u64, String)> = std::thread::scope(|threads| {
-        let spycs = (0..4_i64).map(|spyc| {
+        let mut spycs = Vec::new();
+        for spyc in 0..4_i64 {
             let place = &place;
-            threads.spawn(move || {
+            spycs.push(threads.spawn(move || {
                 let mut board = place.board();
                 let (mut tab, mut posts) = (format!("{spyc}"), Vec::new());
                 for n in 0..15 {
@@ -333,9 +334,8 @@ fn spycs_that_change_a_board_at_once_lose_nothing() {
                     .into_iter()
                     .map(|n| (n, tab.clone()))
                     .collect::<Vec<_>>()
-            })
-        });
-        let spycs: Vec<_> = spycs.collect();
+            }));
+        }
         spycs.into_iter().flat_map(|t| t.join().unwrap()).collect()
     });
     kept.sort_unstable();
