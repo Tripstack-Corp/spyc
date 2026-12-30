@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use crate::fs::entry::Seen;
+use crate::fs::entry::{AsSeen, Seen};
 use crate::keymap::{Action, ResolverOutcome};
 use crate::state::{Cursor, Mark};
 
@@ -81,9 +81,13 @@ impl AppState {
             return Seen::new();
         }
         let paths: HashSet<&Path> = paths.collect();
+        let gone = (self.cur().rows.iter())
+            .filter(|row| row.deleted && paths.contains(row.path.as_path()))
+            .map(|row| (row.path.clone(), AsSeen::NOTHING));
         (self.cur().listing.entries.iter())
             .filter(|entry| paths.contains(entry.path.as_path()))
             .map(|entry| (entry.path.clone(), entry.into()))
+            .chain(gone)
             .collect()
     }
 

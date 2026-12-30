@@ -63,7 +63,7 @@ impl WorkedOn {
 #[derive(Debug, Default)]
 pub struct Work {
     begins: Vec<(Vec<PathBuf>, WorkedOn)>,
-    /// What the user was asked about at each path that the last move or removal takes.
+    /// What the user was asked about at each path that a move or a removal takes.
     seen: Seen,
 }
 
@@ -80,9 +80,11 @@ impl Work {
         Some(self.begins.remove(n).1)
     }
 
-    /// The next move or removal is of what was `seen`.
-    pub fn was_seen(&mut self, seen: Seen) {
-        self.seen = seen;
+    /// The move or removal of `paths` is of what was `seen` there. Those asked for before it
+    /// may not have begun: a Lua script can ask for several at once.
+    pub fn was_seen<'a>(&mut self, paths: impl IntoIterator<Item = &'a Path>, seen: Seen) {
+        self.take_seen(paths);
+        self.seen.extend(seen);
     }
 
     /// What was seen at `paths`, for the move or the removal that takes them.
@@ -180,5 +182,25 @@ impl AppState {
         }
         col.list_generation = col.list_generation.wrapping_add(1);
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fs::entry::AsSeen;
+
+    /// A Lua script's removals are all asked for before the first begins.
+    #[test]
+    fn each_of_two_removals_asked_for_at_once_keeps_what_was_seen() {
+        let (a, b) = (Path::new("a"), Path::new("b"));
+        let of = |path: &Path| Seen::from([(path.to_path_buf(), AsSeen::NOTHING)]);
+        let mut work = Work::default();
+        work.was_seen([a], of(a));
+        work.was_seen([b], of(b));
+        assert_eq!(work.take_seen([a]), of(a));
+        // Asked for again where the list doesn't say: what it said before counts no more.
+        work.was_seen([b], Seen::new());
+        assert_eq!(work.take_seen([b]), Seen::new());
     }
 }

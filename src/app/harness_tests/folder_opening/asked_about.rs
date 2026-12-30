@@ -124,6 +124,52 @@ fn a_dd_removes_nothing_that_came_between_its_two_keys() {
     }
 }
 
+/// The row of a file that git knows and that is gone: a yes to it isn't one to what came
+/// back at its path.
+#[test]
+fn a_yes_to_the_row_of_a_gone_file_removes_nothing_that_came() {
+    for since in SINCE {
+        with_loop(|on| {
+            let y = on_y(on);
+            let kept = y.with_extension("kept");
+            std::fs::rename(&y, &kept).unwrap();
+            on.app.state.cur_mut().pending_ghosts.insert("y.txt".into());
+            on.app.state.refresh_listing();
+            on.on(&y);
+            let at = on.app.state.cur().cursor.index;
+            assert!(on.app.state.cur().rows[at].deleted, "premise");
+            on.keys("R");
+            assert!(question(on).is_some_and(|asks| asks.starts_with("remove ")));
+            std::fs::rename(&kept, &y).unwrap();
+            since.comes_to(&y);
+            answer(on, KeyCode::Char('y'));
+            crate::patience::until("the removal's end", Duration::from_millis(2), || {
+                on.pass();
+                !on.said().starts_with("removing ")
+            });
+            let said = on.said().to_owned();
+            assert!(since.is_whole(&y), "{since:?}: it went: {said:?}");
+            assert!(said.contains("nothing was"), "{since:?}: {said:?}");
+        });
+    }
+}
+
+/// macOS moves the time a file was made back with the time it is given.
+#[test]
+fn a_file_given_an_older_time_is_still_the_one_asked_about() {
+    with_loop(|on| {
+        let y = on_y(on);
+        on.keys("M");
+        let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+        let file = std::fs::File::options().write(true).open(&y).unwrap();
+        file.set_modified(old).unwrap();
+        on.keys("../other\n");
+        let said = said(on);
+        assert!(!y.exists(), "{said:?}");
+        assert_eq!(read(on.other().join("y.txt")), "mine");
+    });
+}
+
 fn an_archive_asks(on: &mut Loop, name: &str) {
     on.app.file_archive_outcome(ArchiveOutcome::NeedsConfirm {
         path: on.here.join(name),
