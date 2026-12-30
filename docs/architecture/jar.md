@@ -273,6 +273,27 @@ gives the rest of a frame up too, and the connection with it, once its tab has
 closed (`client/rest.rs`): a jar that stopped partway through one held the
 quit that waits for the start.
 
+## A full jar drops only what its owner has read
+
+<!-- SPYC-TRAP: jar-drops-only-the-read-part -->
+The jar of a `!` command holds its program, with no owner there, once 4 MB
+wait to be read. What waits is counted from the byte the last owner
+acknowledged. The log is a list of events, and output read in small pieces
+joins the event before it, up to 8 KiB, so that byte can be inside an event:
+the owner acknowledged the event as it was then. Dropping that event whole to
+make room took its unread end too, up to 8 KiB, and the next owner resumed past
+a hole that nothing on the screen showed.
+
+So before it adds output the jar drops, of that event, only the part the owner
+has read. The log then starts at the acknowledged byte, which may be inside a
+character or an escape sequence. The owner that acknowledged it has the first
+half, and the next owner asks from there. The log starts no later than it did
+when whole events went, so every other reader, and a snapshot older than the
+log, finds no more missing than before. An upgrade carries such a log as it
+carries any other: its first event starts at its base. At most one event is
+moved for a read, and only when the owner has acknowledged more since the last
+time.
+
 ## A pane in a jar
 
 <!-- SPYC-TRAP: jar-end-holds-its-address -->
