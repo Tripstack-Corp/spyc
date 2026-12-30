@@ -52,7 +52,7 @@ fn each_projects_image_is_kept_till_its_own_message_goes() {
         let x = spyc.app.state.active;
         spyc.paste(png(800, 400));
         let xs = data_of(&spyc.sent());
-        let home = tempfile::tempdir().unwrap();
+        let home = a_folder();
         let y = spyc.app.add_test_project(home.path());
         spyc.app.make_active(y);
         spyc.app.state.active_project_mut().pane.pane_height_pct = 60;

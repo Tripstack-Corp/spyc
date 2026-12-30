@@ -85,6 +85,10 @@ fn codex_screen(rows: u16, prompt: &[&str]) -> String {
 /// Set in the copy of this test binary that has a terminal of its own.
 const CHILD: &str = "SPYC_TEST_PREVIEW_TERMINAL";
 
+fn a_folder() -> tempfile::TempDir {
+    tempfile::tempdir().unwrap()
+}
+
 /// Run `test` in a copy of this binary on a terminal of its own, or, in that
 /// copy, say `false`: a repaint asks the terminal for its size, and a test
 /// binary may have none.
@@ -1006,7 +1010,7 @@ fn two_projects_have_their_own_previews() {
     with_spyc(ProtocolType::Kitty, WIDE, |spyc| {
         let x = spyc.app.state.active;
         spyc.paste(png(800, 400));
-        let home = tempfile::tempdir().unwrap();
+        let home = a_folder();
         let y = spyc.app.add_test_project(home.path());
         spyc.app.make_active(y);
         spyc.app.state.active_project_mut().pane.pane_height_pct = 60;
