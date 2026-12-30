@@ -4,7 +4,31 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{OWNER_MCP, place};
+use spyc_jar::client::Outbox;
+use spyc_jar::proto::Msg;
+
+use super::{OWNER_MCP, place, take};
+
+/// Tell the jar at the end of `out` which spyc owns it now; it forgets both
+/// when this connection goes.
+///
+/// It names its owner's MCP socket to the pane's proxy and hooks, which follow
+/// it to this spyc after a crash, a handover or an upgrade: not from another
+/// host, so only when the jar is `here`. And it has the owner's own word
+/// (#2182).
+pub(super) fn name_owner(out: &Outbox, here: bool) -> anyhow::Result<()> {
+    if let Some(mcp) = crate::mcp::socket_path().filter(|_| here) {
+        out.send(&Msg::SetInfo {
+            key: OWNER_MCP.into(),
+            value: mcp.display().to_string(),
+        })?;
+    }
+    out.send(&Msg::SetInfo {
+        key: take::OWNER_SPYC.into(),
+        value: take::own_spyc().into(),
+    })?;
+    Ok(())
+}
 
 /// What the jar at a proxy's `SPYC_JAR_SOCKET` says of itself.
 pub struct Whose {

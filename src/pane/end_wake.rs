@@ -13,7 +13,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use rustix::process::Pid;
 use spyc_jar::child_end;
 
-use super::PaneWake;
+use super::{Pane, PaneWake};
+
+impl Pane {
+    /// Whether the terminal has closed and the program runs on past it, as far
+    /// as spyc has seen: closing the tab ends it. A look, which takes its exit
+    /// if that has come.
+    pub fn outlived_its_terminal(&mut self) -> bool {
+        self.host.closed && self.host.outlived_its_terminal()
+    }
+}
 
 /// Wake with `wake` once `pid`, a child of this process, has ended, unless
 /// `stop` is set by then. A program that has ended already, or is no child

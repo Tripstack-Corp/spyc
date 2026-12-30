@@ -939,20 +939,7 @@ fn connect(
             offset: from.replay,
         })?;
     }
-    // The jar names its owner's MCP socket to the pane's proxy and hooks, which
-    // follow it to this spyc after a crash, a handover or an upgrade. The jar
-    // forgets it when this connection goes.
-    if let Some(mcp) = crate::mcp::socket_path().filter(|_| here) {
-        out.send(&Msg::SetInfo {
-            key: OWNER_MCP.into(),
-            value: mcp.display().to_string(),
-        })?;
-    }
-    // #2182: which spyc owns the jar, in its own word; the jar forgets it too.
-    out.send(&Msg::SetInfo {
-        key: take::OWNER_SPYC.into(),
-        value: take::own_spyc().into(),
-    })?;
+    whose::name_owner(&out, here)?;
     let link = Arc::new(Link {
         out,
         pid: if here { from.pid } else { 0 },
