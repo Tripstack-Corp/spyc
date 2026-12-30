@@ -218,7 +218,11 @@ fn a_far_tab_resized_in_a_silence_has_its_snapshot() {
         }
     };
     for form in ["binary", "portable"] {
-        assert_eq!(stored(&jar, form).offset, to, "the first snapshot's {form} form");
+        assert_eq!(
+            stored(&jar, form).offset,
+            to,
+            "the first snapshot's {form} form"
+        );
     }
     // Waits for output alone once the snapshot is taken, and again once the
     // byte is parsed: before it, each wait was the snapshot's.
