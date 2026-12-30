@@ -198,9 +198,10 @@ impl App {
         if let Some(said) = on_ok {
             self.state.flash_info(said);
         }
-        // A selection is of row numbers, which now name other files.
+        // A selection is of places on the screen, which now show other files and another path.
         if !self.state.in_background {
             self.view.list_selection = None;
+            self.view.chrome_selection = None;
         }
         self.reconcile_harpoon();
         self.view.project_mut().context_dirty = true;
