@@ -502,9 +502,10 @@ pub(super) fn trim(text: &str, now: i64, most: u64) -> Trimmed {
         }
     }
     let stay = together.iter().filter(|t| t.stays && !t.renames);
+    let text = left(&lines, |place, _| together[of_line[place]].stays, now);
     Trimmed {
-        less: together.iter().any(|t| !t.stays),
+        less: !text.lines().eq(lines.iter().map(|(line, _)| *line)),
         oldest: stay.filter_map(|t| t.last).min(),
-        text: left(&lines, |place, _| together[of_line[place]].stays, now),
+        text,
     }
 }

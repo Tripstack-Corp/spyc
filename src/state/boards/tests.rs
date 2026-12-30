@@ -775,6 +775,27 @@ fn a_post_from_a_clock_set_back_outlives_the_ones_before_it() {
     }
 }
 
+/// A line that says the time of others goes with them only where nothing needs it: a
+/// board that stays as it is isn't written again at each start.
+#[test]
+fn a_board_with_nothing_to_take_off_is_not_written() {
+    let place = Place::new();
+    let mut answer = line(4, NOW);
+    answer["answers"] = json!(3);
+    let old = [line(1, NOW - 31 * DAY), line(3, NOW - 50 * DAY), answer];
+    place.holds(1, &old);
+    assert_eq!(found(&place, NOW), [3, 4]);
+    let written = |place: &Place| {
+        use std::os::unix::fs::MetadataExt as _;
+        let file = fs::metadata(place.path()).unwrap();
+        (file.ino(), file.mtime(), file.mtime_nsec())
+    };
+    let (was, text) = (written(&place), place.text());
+    assert_eq!(found(&place, NOW), [3, 4]);
+    assert_eq!(place.text(), text, "premise");
+    assert_eq!(written(&place), was);
+}
+
 /// A clock a year ahead for one post keeps that one alone for longer.
 #[test]
 fn a_post_from_a_clock_ahead_keeps_no_other() {
