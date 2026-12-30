@@ -592,6 +592,9 @@ restore of a file into the same directory removes it, except:
 - one that another spyc is still copying into
 - one you copy a file out of
 
+On Linux, moving an entry of the [graveyard](#graveyard--soft-delete-recovery) to the system
+trash also removes those in your home folder and the others that the trash is in.
+
 One that can't be removed doesn't stop the copy. `:events` names it, and the next copy there
 tries again.
 
