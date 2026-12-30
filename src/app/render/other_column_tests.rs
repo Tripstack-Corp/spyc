@@ -307,3 +307,242 @@ fn what_doesnt_show_in_it_is_escaped() {
         assert!(top.contains("buildbox:/a\\u{1b}[2Jb"), "{top:?}");
     });
 }
+
+/// What the other column's host adds to a frame, in which only that column's
+/// folder differs: the row and the columns, and its text.
+fn name_in(app: &mut App, far: Side, folder: &str, width: u16, beside: &str) -> Option<Named> {
+    app.view.term_size = (width, 12);
+    go(app, far, "/here");
+    let plain = draw(app, width);
+    go(app, far, folder);
+    let buf = draw(app, width);
+    let area = ratatui::layout::Rect::new(0, 0, width, 12);
+    let layout = app.frame_layout(area);
+    let cells = (0..12).flat_map(|y| (0..width).map(move |x| (x, y)));
+    let new: Vec<(u16, u16)> = cells.filter(|&at| buf[at] != plain[at]).collect();
+    let (&(first, y), &(last, _)) = (new.first()?, new.last()?);
+    let text: String = new.iter().map(|&at| buf[at].symbol()).collect();
+    let end = last + u16::try_from(crate::ui::display_width(buf[(last, y)].symbol())).unwrap();
+    let at = format!("{beside}, {far:?} at {width}: {text:?} in {first}..{end}");
+    let divider = layout
+        .vdivider
+        .unwrap_or_else(|| panic!("{at}: one column"));
+    for &(x, row) in &new {
+        assert_eq!(row, layout.status.y, "{at}: off the bar");
+        assert_eq!(plain[(x, row)].symbol(), " ", "{at}: over the bar's own");
+    }
+    match far {
+        Side::Left => assert!(end < divider.x, "{at}: past the divider {}", divider.x),
+        Side::Right => assert!(first > divider.x && end < width, "{at}: {}", divider.x),
+    }
+    Some(Named {
+        text,
+        first,
+        before: plain[(first - 1, y)].symbol().to_string() + plain[(first - 2, y)].symbol(),
+    })
+}
+
+struct Named {
+    text: String,
+    first: u16,
+    /// The two cells before it.
+    before: String,
+}
+
+/// Whether `text` is `folder`, `host:/path`, as `fitted` cuts it.
+fn is_cut_of(text: &str, folder: &str) -> bool {
+    let (host, path) = folder.split_once(":/").unwrap();
+    let host = spyc_jar::clean::seen(host);
+    let tail = text.strip_prefix(&host).and_then(|t| t.strip_prefix(':'));
+    tail.is_some_and(|tail| {
+        let path = format!("/{path}");
+        tail == path || tail.strip_prefix('…').is_some_and(|t| path.ends_with(t))
+    })
+}
+
+/// Beside everything else the bar and the screen can show, at every width: the
+/// frame is the one without the name but for the name's own cells, which were
+/// blank, on the bar and over its own column.
+#[test]
+fn nothing_else_changes_whatever_is_on_the_screen() {
+    let press = |app: &mut App, c: char, held: crossterm::event::KeyModifiers| {
+        let key = crossterm::event::KeyEvent::new(crossterm::event::KeyCode::Char(c), held);
+        app.handle_key(key).unwrap();
+    };
+    let bare = crossterm::event::KeyModifiers::NONE;
+    let there = "buildbox:/srv/app/releases/2026-12-29";
+    type Dress<'a> = &'a dyn Fn(&mut App);
+    // Each, and whether it is drawn over the bar and so may cover the name.
+    let cases: [(&str, bool, Dress); 15] = [
+        ("a long branch", false, &|app| {
+            app.state.cur_mut().git.info = Some("feature/".repeat(6) + "*");
+        }),
+        ("a long session name", false, &|app| {
+            app.state.session_name = Some("SAFFRON_CUMIN_".repeat(3));
+        }),
+        ("a filter", false, &|app| {
+            app.state.cur_mut().temp_filter = Some("*.rs, *.toml".into());
+        }),
+        ("the keys on another host", false, &|app| {
+            let side = app.state.focused_side();
+            go(app, side, "gpu:/data/runs/17");
+        }),
+        ("a pending chord", false, &|app| {
+            press(app, 'a', crossterm::event::KeyModifiers::CONTROL);
+            let pending = app.state.resolver.pending_display();
+            assert!(pending.is_some(), "premise: a chord is pending");
+        }),
+        ("an error", false, &|app| {
+            app.state.flash_error("no such folder: ".repeat(9));
+        }),
+        ("the command line", false, &|app| {
+            press(app, ':', bare);
+            let asks = matches!(app.state.mode, crate::app::Mode::Prompting(_));
+            assert!(asks, "premise: the command line is open");
+        }),
+        ("the bar at the bottom", false, &|app| {
+            let layout = &mut app.state.active_project_mut().config.layout;
+            layout.status_position = crate::config::StatusPosition::Bottom;
+        }),
+        ("dim columns", false, &|app| app.view.dim_inactive = true),
+        ("the lesson of the menu", false, &|app| {
+            app.state.learned.menu_seen = false;
+        }),
+        ("the overlay", false, &|app| app.view.show_activity = true),
+        ("help", true, &|app| {
+            press(app, '?', bare);
+            assert!(app.view.project().pager.is_some(), "premise: help is open");
+        }),
+        ("a question", true, &|app| {
+            let kind = crate::app::PromptKind::DisconnectHost("gpu".into());
+            let asks = crate::app::Prompt::simple(kind, "Disconnect gpu?");
+            app.state.mode = crate::app::Mode::Prompting(asks);
+        }),
+        ("a zoom", false, &|app| {
+            app.state.active_project_mut().pane.zoom = state::ZoomTarget::TopList;
+        }),
+        ("a full height", false, &|app| {
+            let split = app.state.active_project_mut().vsplit.as_mut().unwrap();
+            split.mode = state::VsplitMode::FullHeight;
+        }),
+    ];
+    for (beside, covers, dress) in cases {
+        for far in [Side::Left, Side::Right] {
+            let (left, right) = match far {
+                Side::Left => (there, HERE),
+                Side::Right => (HERE, there),
+            };
+            columns(left, right, far.other(), |app| {
+                dressed(app);
+                dress(app);
+                let mut seen = 0;
+                for width in 20..=240 {
+                    let Some(named) = name_in(app, far, there, width, beside) else {
+                        continue;
+                    };
+                    seen += 1;
+                    let Named {
+                        text,
+                        first,
+                        before,
+                    } = named;
+                    if !covers {
+                        let at = format!("{beside}, {far:?} at {width}, {first}: {text:?}");
+                        assert!(is_cut_of(&text, there), "{at}");
+                        assert_eq!(before, "  ", "{at}: it touches what is before it");
+                    }
+                }
+                let none = beside == "a zoom" || beside == "a full height" && far == Side::Right;
+                // Help is over the whole screen.
+                let right = covers || (seen == 0) == none;
+                assert!(right, "{beside}, {far:?}: named {seen} times");
+            });
+        }
+    }
+}
+
+/// A host's name is whole or not there, whatever is in it, and what doesn't show
+/// in it is escaped: a cut or a hidden part could make it another host's.
+#[test]
+fn a_hosts_name_is_whole_whatever_it_holds() {
+    let long = "a-host-with-a-name-of-sixty-letters-that-ends-in-its-number1";
+    assert_eq!(long.len(), 60);
+    for host in [long, "日本語の機械", "box\u{202e}nib", "box\u{1b}[31m", "b"] {
+        for far in [Side::Left, Side::Right] {
+            let there = format!("{host}:/srv/資料/app");
+            let (left, right) = match far {
+                Side::Left => (&*there, HERE),
+                Side::Right => (HERE, &*there),
+            };
+            columns(left, right, far.other(), |app| {
+                let mut seen = 0;
+                for width in 20..=240 {
+                    if let Some(named) = name_in(app, far, &there, width, host) {
+                        seen += 1;
+                        let text = named.text;
+                        assert!(is_cut_of(&text, &there), "{far:?} at {width}: {text:?}");
+                    }
+                }
+                assert!(seen > 0, "{host:?} is never named");
+            });
+        }
+    }
+}
+
+/// It is the other column's host as that is now: with two hosts, the keys gone
+/// across, a column that comes back here, one that closes and another project.
+#[test]
+fn it_names_the_other_columns_host_as_the_columns_change() {
+    let named = |app: &mut App| {
+        let buf = draw(app, 240);
+        let text = added(app, &buf);
+        text.iter()
+            .map(|&x| buf[(x, 0)].symbol())
+            .collect::<String>()
+    };
+    let keys = |app: &mut App, side| {
+        let split = app.state.active_project_mut().vsplit.as_mut();
+        split.unwrap().focus = side;
+    };
+    columns("gpu:/a", "buildbox:/b", Side::Left, |app| {
+        assert_eq!(named(app), "buildbox:/b");
+        keys(app, Side::Right);
+        assert_eq!(named(app), "gpu:/a");
+        go(app, Side::Left, "buildbox:/a");
+        assert_eq!(named(app), "buildbox:/a", "one host in both");
+        go(app, Side::Left, HERE);
+        assert_eq!(named(app), "", "the other one came back here");
+        keys(app, Side::Left);
+        assert_eq!(named(app), "buildbox:/b");
+
+        let home = tempfile::tempdir().unwrap();
+        let first = app.state.active;
+        let second = app.add_test_project(home.path());
+        app.make_active(second);
+        assert_eq!(named(app), "", "it is another project's");
+        app.make_active(first);
+        assert_eq!(named(app), "buildbox:/b");
+
+        go(app, Side::Left, "gpu:/a");
+        app.close_second_commander();
+        assert_eq!(named(app), "", "the column is closed");
+    });
+}
+
+/// The `A` overlay is over the screen's first rows: a bar at the bottom has its
+/// whole row for the name.
+#[test]
+fn the_overlay_takes_no_room_from_a_bar_it_isnt_over() {
+    let there = "buildbox:/srv/app/releases/2026-12-29";
+    columns(HERE, there, Side::Left, |app| {
+        let layout = &mut app.state.active_project_mut().config.layout;
+        layout.status_position = crate::config::StatusPosition::Bottom;
+        app.view.show_activity = true;
+        let named = name_in(app, Side::Right, there, 100, "the overlay").unwrap();
+        let area = ratatui::layout::Rect::new(0, 0, 100, 12);
+        let (from, _) = app.activity_hud_span(area, 0).expect("it is drawn");
+        let end = usize::from(named.first) + there.len();
+        assert!(usize::from(from) < end, "premise: it is over that column");
+        assert_eq!(named.text, there);
+    });
+}

@@ -99,6 +99,24 @@ fn a_disconnect_names_the_file_lists_there() {
     });
 }
 
+/// The second column's list counts as the first one's does, and a host known only
+/// by a list is no unknown one.
+#[test]
+fn a_disconnect_counts_the_second_columns_list() {
+    with_marked(|t| {
+        let dir = crate::remote::far_path::held("listed-only", std::path::Path::new("/srv"));
+        let home = t.home(0);
+        t.app.open_second_commander_at(&home);
+        t.app.state.col_mut(state::Side::Right).listing.dir = dir.unwrap();
+        let said = says(t, "remote disconnect listed-only");
+        assert_eq!(said, "remote listed-only: not connected");
+        on_host(t, 1, "listed-only");
+        t.app.dispatch_command("remote disconnect listed-only");
+        let said = asked(t).expect("a question");
+        assert!(said.contains("Its 1 tab and a file list stay"), "{said}");
+    });
+}
+
 /// The question on screen, and the prompt closed as `n` closes it.
 fn asked(t: &mut Many) -> Option<String> {
     let Mode::Prompting(prompt) = &mut t.app.state.mode else {
