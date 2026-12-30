@@ -248,10 +248,10 @@ fn a_claim_renewed_with_less_moves_no_name() {
     }
 }
 
-/// A click copies the name clicked, and that alone, though a first claim lands
-/// before the button is let go.
+/// A click goes to the name clicked and copies nothing, though a first claim
+/// lands before the button is let go: the name stays under the pointer.
 #[test]
-fn a_click_copies_its_own_name_as_a_claim_lands() {
+fn a_click_is_on_its_own_name_as_a_claim_lands() {
     let _lock = crate::mouse_test_lock();
     crate::set_mouse_capture_for_test(true);
     for whose in [ANOTHERS, OWN] {
@@ -262,12 +262,15 @@ fn a_click_copies_its_own_name_as_a_claim_lands() {
                 mouse(&mut t.app, MouseEventKind::Down(MouseButton::Left), at);
                 let held = claim(t, whose, &["row000"]);
                 list(t);
+                assert_eq!(drawn_at(&mut t.app, name), at, "under the pointer");
                 let up = mouse(&mut t.app, MouseEventKind::Up(MouseButton::Left), at);
                 let copied = up.iter().find_map(|effect| match effect {
                     Effect::CopyToClipboard { text, .. } => Some(text.as_str()),
                     _ => None,
                 });
-                assert_eq!(copied, Some(name));
+                assert_eq!(copied, None);
+                let c = t.app.state.cur();
+                assert_eq!(c.rows[c.cursor.index].display, name);
                 release(t, held);
                 list(t);
                 t.app.view.last_list_click = None;

@@ -121,6 +121,8 @@ impl App {
             Err(Unread { why, asks_again }) => {
                 let turned_on = asks_again && !project.config.delete.confirm;
                 project.config.delete.confirm |= asks_again;
+                // The file may say that they don't.
+                project.config.board.agents_read = false;
                 let home = Config::agent_hud_of_home();
                 if project.config.pane.agent_hud_unread(home) {
                     self.home_agent_hud_edited();
