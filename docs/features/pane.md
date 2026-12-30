@@ -271,6 +271,8 @@ answer holds for every project.
 - **Any other key, or a paste,** puts the question off until the next launch, and goes on
   to the agent. The pane already has the keyboard when the question shows, so what you
   type to the agent must not answer it.
+- **A key you typed before the question showed,** a `y` or an `n` too, goes to the agent and
+  answers nothing.
 
 An agent finds new tools only when it starts, and Codex and Antigravity their hooks too.
 So if one was already running when you connected it, spyc says to restart it, once for
