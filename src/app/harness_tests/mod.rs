@@ -709,6 +709,7 @@ mod startup_commands;
 pub(super) mod stuck_start;
 mod tab_completion;
 mod tab_cwd;
+pub(super) mod tab_order;
 mod task_tab_ids;
 mod thinking_history;
 mod tiny_terminal_input;

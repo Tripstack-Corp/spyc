@@ -55,6 +55,9 @@ mod scroll;
 mod selection;
 #[cfg(test)]
 mod status_menu_tests;
+mod tab_drag;
+#[cfg(test)]
+mod tab_drag_tests;
 pub(super) mod tab_hit;
 #[cfg(test)]
 mod task_indicator_tests;
@@ -132,6 +135,8 @@ pub enum MouseDragTarget {
     Chrome,
     /// A project's label dragged along the status bar ([`ProjectDrag`]).
     Project,
+    /// A pane tab's label dragged along the divider ([`TabDrag`]).
+    Tab,
     /// The edge between a pager's text and its outline, in this slot.
     OutlineEdge(crate::app::pager_handler::PagerSlot),
 }
@@ -143,6 +148,16 @@ pub enum MouseDragTarget {
 pub struct ProjectDrag {
     pub id: crate::project_id::ProjectId,
     pub from: usize,
+    pub col: u16,
+}
+
+/// A pane tab's label held down on the divider: the tab, those left of it when
+/// it was pressed, and the last column the pointer was on a label in, whose
+/// direction decides which labels it may pass.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TabDrag {
+    pub id: String,
+    pub left: Vec<String>,
     pub col: u16,
 }
 
@@ -537,7 +552,7 @@ impl super::App {
                 Vec::new()
             }
             MouseSink::NameSession => self.open_command_line_holding(self.session_name_line()),
-            MouseSink::PaneTab(index) => self.switch_to_clicked_tab(index),
+            MouseSink::PaneTab(index) => self.press_tab_label(ev, index),
             MouseSink::Paste => vec![Effect::PasteFromClipboard],
             MouseSink::ChordRow(index) => self.fire_chord_row(index),
             MouseSink::DismissChord => {

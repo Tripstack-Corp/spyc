@@ -47,6 +47,7 @@ impl Action {
             Self::TogglePaneZoom | Self::PaneScrollEnter | Self::PaneScrollSave => false,
             Self::PaneNewTab | Self::PaneNewTabAskCwd | Self::PaneTabByIndex(_) => false,
             Self::PaneNextTab | Self::PanePrevTab | Self::PaneLastTab => false,
+            Self::PaneTabMoveLeft | Self::PaneTabMoveRight => false,
             Self::PaneRenameTab | Self::PaneForkTab | Self::PaneToggleSuspend => false,
             Self::PaneToTask | Self::PaneInfo | Self::PaneStartHeld => false,
             Self::PanePipeContent | Self::PanePipeInventory | Self::PaneSendHeld => false,

@@ -49,6 +49,22 @@ then press the next key. `^w` works in its place.
 The keyboard stays where it was, and `^a j` and `^a k` do nothing while you are zoomed.
 `^a z` again brings back the split you had. Hiding the pane ends the zoom too.
 
+### Put the tabs in order
+
+**`:tab-order N`** moves the tab you are in to place `N`, and the tabs between move up or
+down one. `:tab-order` alone shows the order.
+
+With the mouse, drag the tab's label along the divider ([Mouse](mouse.md)).
+
+The actions `pane_tab_move_left` and `pane_tab_move_right` move it one place, and have no
+key until you give them one with a [`map` line](../config/keymap.md#action-names).
+
+A tab's number is its place, so `^a 1` goes to whichever tab is first now. The files an
+agent claimed show its new number at once, and so do the agents on the agent board and
+the question about held tabs. A post on the board keeps the number its tab had when it
+was written. The programs run on meanwhile. The saved session keeps the order, and a tab
+stays in its project.
+
 ### Send a key that spyc uses
 
 spyc keeps `^a` and `^w` for itself, so a program in the pane doesn't get them as you

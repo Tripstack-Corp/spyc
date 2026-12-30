@@ -120,7 +120,7 @@ impl App {
         if self.runtime.lua.as_ref().is_some_and(LuaWorker::is_busy) {
             return;
         }
-        let snapshot = self.snapshot_context();
+        let snapshot = self.lua_snapshot();
         // One job per handler. Serial worker → they run back-to-back; each
         // finished run drains through `handle_lua_done` like any trigger.
         for (event, fn_ids, payload) in handled {

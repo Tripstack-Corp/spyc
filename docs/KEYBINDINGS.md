@@ -201,6 +201,7 @@ You can keep Ctrl down for the second key if it is a small letter. The exception
 | `^z` | Suspend the tab's program (💤), or go on. In a shell, `^z` is the shell's |
 | `^a .` | Menu for the tab, with why its agent needs you. Works as `.` does |
 | `^a !` | Go to the agent that needs you, in any project (as `Space !`) |
+| `:tab-order [N]` | Move the tab to place N. Alone, show the order. To move it one place, give `pane_tab_move_left` and `pane_tab_move_right` [keys of your own](config/keymap.md#action-names) |
 | `:pane-info` | What the tab runs: the command, its jar and the process in front now |
 | `:start-held` | Start this project's held tabs; asks first. A tab is held when you restored [a copy of another machine's session](features/projects.md#a-session-saved-on-another-machine), or when starting it would [send its prompt again](features/projects.md#tabs-that-were-given-a-prompt) |
 
@@ -642,6 +643,7 @@ For more, see [Mouse](features/mouse.md).
 | `Ctrl` + left drag (list) | Copy full paths instead of names |
 | `Ctrl` + left drag (pane) | Select in a program that uses the mouse itself. The pane holds still until you let go. Your terminal must pass it on: see [Selecting text](config/mouse.md#selecting-text) |
 | Drag a project's name along the status bar | Move that project, as `:order` does |
+| Drag a tab's label along the divider | Move that tab, as `:tab-order` does |
 | `Shift` + drag | Your terminal's own selection, without spyc (Option or Fn in iTerm2) |
 
 ### Right click

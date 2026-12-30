@@ -151,6 +151,8 @@ pub enum Action {
     PaneNextTab,        // ^W ] — next tab
     PanePrevTab,        // ^W [ — previous tab
     PaneLastTab,        // ^a ^a — jump to the previously-active tab (screen/tmux last-window)
+    PaneTabMoveLeft,    // no default key — the active tab moves one place left
+    PaneTabMoveRight,   // no default key — the active tab moves one place right
     PaneRenameTab,      // ^W r — rename the active tab
     PaneRestartTab,     // ^W R — restart the active tab's command
     PaneForkTab,        // ^W F — fork the active tab's conversation into a new tab
@@ -341,6 +343,8 @@ impl Action {
             | Self::PaneNextTab
             | Self::PanePrevTab
             | Self::PaneLastTab
+            | Self::PaneTabMoveLeft
+            | Self::PaneTabMoveRight
             | Self::PaneRenameTab
             | Self::PaneRestartTab
             | Self::PaneForkTab
@@ -446,8 +450,7 @@ impl Action {
             Self::PaneFocusUp => "focus list (up)",
             Self::PaneSendSelection => "send selection to pane",
             Self::PaneSendPrefix | Self::PaneSendEsc | Self::PaneSendCtrlW => self.describe_send(),
-            Self::PaneGrow => "grow pane",
-            Self::PaneShrink => "shrink pane",
+            Self::PaneGrow | Self::PaneShrink => self.describe_resize(),
             Self::TogglePaneZoom => "zoom pane (toggle fullscreen)",
             Self::PaneScrollEnter => "scroll pane history",
             Self::PaneScrollSave => "save pane scrollback",
@@ -455,6 +458,7 @@ impl Action {
             Self::PaneCloseTab => "close pane tab",
             Self::PaneTabByIndex(_) => "switch pane tab",
             Self::PaneNextTab | Self::PanePrevTab | Self::PaneLastTab => self.describe_tab_step(),
+            Self::PaneTabMoveLeft | Self::PaneTabMoveRight => self.describe_tab_move(),
             Self::PaneRenameTab => "rename pane tab",
             Self::PaneRestartTab | Self::PaneStartHeld => self.describe_start_again(),
             Self::PaneForkTab => "fork pane tab's conversation",
@@ -612,8 +616,7 @@ impl Action {
             Self::PaneFocusUp => "pane_focus_up",
             Self::PaneSendSelection => "pane_send_selection",
             Self::PaneSendPrefix | Self::PaneSendEsc | Self::PaneSendCtrlW => self.pane_send_name(),
-            Self::PaneGrow => "pane_grow",
-            Self::PaneShrink => "pane_shrink",
+            Self::PaneGrow | Self::PaneShrink => self.resize_name(),
             Self::TogglePaneZoom => "toggle_pane_zoom",
             Self::PaneScrollEnter => "pane_scroll_enter",
             Self::PaneScrollSave => "pane_scroll_save",
@@ -621,6 +624,7 @@ impl Action {
             Self::PaneCloseTab => "pane_close_tab",
             Self::PaneTabByIndex(_) => "pane_tab_by_index",
             Self::PaneNextTab | Self::PanePrevTab | Self::PaneLastTab => self.tab_step_name(),
+            Self::PaneTabMoveLeft | Self::PaneTabMoveRight => self.tab_move_name(),
             Self::PaneRenameTab => "pane_rename_tab",
             Self::PaneRestartTab | Self::PaneStartHeld => self.start_again_name(),
             Self::PaneForkTab => "pane_fork_tab",

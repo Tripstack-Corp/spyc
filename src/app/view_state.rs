@@ -609,6 +609,9 @@ pub struct ViewState {
     /// The project label held down while `mouse_selection` is
     /// [`mouse::MouseDragTarget::Project`].
     pub(super) project_drag: Option<mouse::ProjectDrag>,
+    /// The tab label held down while `mouse_selection` is
+    /// [`mouse::MouseDragTarget::Tab`].
+    pub(super) tab_drag: Option<mouse::TabDrag>,
     /// A file-list row selection, kept after the drag ends so the highlight
     /// persists and a follow-up yank can still find it (same contract as the
     /// pager's charwise selection).
@@ -847,6 +850,7 @@ impl ViewState {
             mouse_press_forwarded: None,
             mouse_selection: None,
             project_drag: None,
+            tab_drag: None,
             list_selection: None,
             pane_selection: None,
             pane_selection_snapshot: None,

@@ -17,10 +17,8 @@ use std::time::{Duration, Instant};
 
 use mlua::{Function, HookTriggers, Lua, VmState};
 
-use crate::context::SpycContext;
-
 use super::api::{self, FnRegistry, SharedFnRegistry};
-use super::bridge::{Bridge, LuaRequest, Registration, SharedBridge};
+use super::bridge::{Bridge, LuaRequest, Registration, SharedBridge, Snapshot};
 
 /// VM instructions between hook checks: small enough to interrupt a tight
 /// `while true do end` promptly, large enough not to tax normal scripts.
@@ -39,20 +37,20 @@ pub enum LuaJob {
     RunFile {
         name: String,
         lua_dir: PathBuf,
-        snapshot: SpycContext,
+        snapshot: Snapshot,
     },
     /// Run `init.lua`, collecting the `spyc.map` / `spyc.command` / `spyc.on`
     /// registrations it makes into the outcome (and storing each callback in
     /// the persistent [`FnRegistry`]).
     Load {
         init_path: PathBuf,
-        snapshot: SpycContext,
+        snapshot: Snapshot,
     },
     /// Drop the interpreter + every stored callback, build a fresh one, then
     /// re-run `init.lua` — the live-reload path. Yields fresh registrations.
     Reload {
         init_path: PathBuf,
-        snapshot: SpycContext,
+        snapshot: Snapshot,
     },
     /// Invoke a previously-registered callback by its `fn_id` (a `spyc.map`
     /// key, a `spyc.command`, or a `spyc.on` event hook), collecting its
@@ -62,7 +60,7 @@ pub enum LuaJob {
     /// passed as the single `ev` argument.
     RunRegistered {
         fn_id: u64,
-        snapshot: SpycContext,
+        snapshot: Snapshot,
         event: Option<serde_json::Value>,
     },
     /// Stop the worker thread.
@@ -303,12 +301,14 @@ fn install_hook(
 }
 
 /// Reset the bridge for a new run: drop the prior run's requests/registrations
-/// and install the snapshot the script will read via `spyc.context()`.
-fn reset_bridge(bridge: &SharedBridge, snapshot: SpycContext) {
+/// and install the snapshot the script will read via `spyc.context()` and
+/// `spyc.tabs()`.
+fn reset_bridge(bridge: &SharedBridge, snapshot: Snapshot) {
     let mut b = bridge.borrow_mut();
     b.requests.clear();
     b.registrations.clear();
-    b.snapshot = Some(snapshot);
+    b.snapshot = Some(snapshot.context);
+    b.tabs = snapshot.tabs;
 }
 
 fn run_file(
@@ -316,7 +316,7 @@ fn run_file(
     bridge: &SharedBridge,
     name: &str,
     lua_dir: &Path,
-    snapshot: SpycContext,
+    snapshot: Snapshot,
 ) -> LuaOutcome {
     reset_bridge(bridge, snapshot);
     let path = lua_dir.join(format!("{name}.lua"));
@@ -353,12 +353,7 @@ fn run_file(
 /// Run `init.lua`, returning the registrations it made. Each `spyc.map` /
 /// `spyc.command` / `spyc.on` call stored its `Function` in the [`FnRegistry`]
 /// and pushed a [`Registration`] onto the bridge during the run.
-fn run_load(
-    lua: &Lua,
-    bridge: &SharedBridge,
-    init_path: &Path,
-    snapshot: SpycContext,
-) -> LuaOutcome {
+fn run_load(lua: &Lua, bridge: &SharedBridge, init_path: &Path, snapshot: Snapshot) -> LuaOutcome {
     reset_bridge(bridge, snapshot);
     let code = match std::fs::read_to_string(init_path) {
         Ok(c) => c,
@@ -400,7 +395,7 @@ fn run_registered(
     bridge: &SharedBridge,
     fnreg: &SharedFnRegistry,
     fn_id: u64,
-    snapshot: SpycContext,
+    snapshot: Snapshot,
     event: Option<serde_json::Value>,
 ) -> LuaOutcome {
     reset_bridge(bridge, snapshot);
@@ -466,10 +461,11 @@ fn report_setup_failure<W: Fn()>(
 mod tests {
     use super::super::bridge::RegKind;
     use super::*;
+    use crate::context::SpycContext;
     use crate::git::test_support::run_git;
 
-    fn dummy_snapshot() -> SpycContext {
-        SpycContext {
+    fn dummy_snapshot() -> Snapshot {
+        let context = SpycContext {
             root: PathBuf::from("/tmp"),
             cwd: PathBuf::from("/tmp"),
             cursor_file: None,
@@ -483,17 +479,20 @@ mod tests {
             pid: 0,
             version: String::new(),
             archive_mounts: Vec::new(),
+        };
+        Snapshot {
+            context,
+            tabs: Vec::new(),
         }
     }
 
     /// A snapshot rooted at `dir` (both `cwd` and `search_root`), so the live
     /// reads scope to a real temp dir / git repo the test just built.
-    fn snapshot_at(dir: &Path) -> SpycContext {
-        SpycContext {
-            cwd: dir.to_path_buf(),
-            search_root: Some(dir.to_path_buf()),
-            ..dummy_snapshot()
-        }
+    fn snapshot_at(dir: &Path) -> Snapshot {
+        let mut snapshot = dummy_snapshot();
+        snapshot.context.cwd = dir.to_path_buf();
+        snapshot.context.search_root = Some(dir.to_path_buf());
+        snapshot
     }
 
     /// The single request a live-read test produces: the script computed a read

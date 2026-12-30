@@ -52,6 +52,9 @@ To move a project, drag its label along the status bar, as `:order` does. The
 press goes to that project, and the other labels make room as you drag. Let go
 where you want it. Drag it back to undo. You can't drag the count.
 
+To move a tab, drag its label along the divider in the same way, as
+[`:tab-order`](pane.md#put-the-tabs-in-order) does. It stays in its project.
+
 ## Scroll
 
 Over a file list the wheel moves the cursor, and over a pager it scrolls the
@@ -90,9 +93,9 @@ Drag to select, and let go to copy.
 - **On a line of spyc's own,** you copy the part you drag over, such as a branch
   name. This works on the status bar, the divider, the prompt row, the activity
   monitor and the agent strip. Start on text that a click does nothing with. A
-  drag from a tab's label or a folder in the path does what a click there does,
-  and one from a project moves the project. A click copies nothing, and a message
-  stays up after you copy part of it.
+  drag from a folder in the path does what a click there does, and one from a
+  project or a tab's label moves the project or the tab. A click copies nothing,
+  and a message stays up after you copy part of it.
 - **In a pager,** you copy the text alone, never the line numbers, times, marks
   or border. If you let go over the line numbers, the selection goes to the
   start of that row. The title says how many lines you copied. In a Markdown

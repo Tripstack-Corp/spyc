@@ -122,6 +122,30 @@ impl App {
         started
     }
 
+    /// Number the question's rows again, in the tabs' order: a tab has moved
+    /// while it is up.
+    pub(in crate::app) fn renumber_held_question(&mut self) {
+        let is_held = |mode: &Mode| matches!(mode, Mode::Prompting(p) if matches!(p.kind, PromptKind::StartHeld { .. }));
+        if !is_held(&self.state.mode) {
+            return;
+        }
+        let (now, here) = (self.held_to_start(), self.state.active);
+        if let Mode::Prompting(Prompt {
+            kind: PromptKind::StartHeld { project, tabs },
+            ..
+        }) = &mut self.state.mode
+            && *project == here
+        {
+            let place = |tab: &HeldTab| now.iter().position(|t| t.id == tab.id);
+            tabs.sort_by_key(|tab| place(tab).unwrap_or(now.len()));
+            for tab in tabs {
+                if let Some(at) = place(tab) {
+                    tab.row.clone_from(&now[at].row);
+                }
+            }
+        }
+    }
+
     /// Where the tab `id` is in the project in view; `None` once the start of
     /// one that runs here has replaced it.
     fn tab_position(&self, id: &str) -> Option<usize> {
