@@ -39,20 +39,26 @@ fn an_undo_cut_short_goes_on_with_the_next_one() {
     assert!(!big.exists(), "premise");
     std::fs::create_dir(&big).unwrap();
     std::fs::write(big.join("mine"), "new").unwrap();
-    a.type_keys(b":undo\r");
-    let gate = hold(&fifo, "spyc stands with a part of the folder in");
-    // SAFETY: a plain call, to the spyc this test started and hasn't waited for.
-    assert_eq!(unsafe { libc::kill(a.pid(), libc::SIGKILL) }, 0);
-    a.exit();
-    drop(gate);
-    let part = (0..FILES).filter(|n| file(*n).exists()).count();
-    assert!(0 < part && part < FILES, "premise: a part is in: {part}");
-    assert_eq!(names(&graveyard).len(), 2, "premise: the entry stays");
+    // The second goes on from what the first brought, and is cut short too.
+    let mut before = 0;
+    for _ in 0..2 {
+        a.type_keys(b":undo\r");
+        let gate = hold(&fifo, "spyc stands with a part of the folder in");
+        // SAFETY: a plain call, to the spyc this test started and hasn't waited for.
+        assert_eq!(unsafe { libc::kill(a.pid(), libc::SIGKILL) }, 0);
+        a.exit();
+        drop(gate);
+        let part = (0..FILES).filter(|n| file(*n).exists()).count();
+        assert!(before < part && part < FILES, "premise: {before}, {part}");
+        assert_eq!(names(&graveyard).len(), 2, "premise: the entry stays");
+        before = part;
+        a = Spyc::start(&world, spyc, (&home, &project), &[], None);
+        a.wait_drawn("big");
+    }
 
     // What reaches the point from now on goes on.
     std::fs::remove_file(&fifo).unwrap();
-    let b = Spyc::start(&world, spyc, (&home, &project), &[], None);
-    b.wait_drawn("big");
+    let b = a;
     b.type_keys(b":undo\r");
     let done = || names(&graveyard).is_empty();
     eventually(

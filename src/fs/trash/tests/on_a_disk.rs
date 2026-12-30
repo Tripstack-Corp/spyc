@@ -259,6 +259,41 @@ fn a_restore_goes_on_from_one_cut_short_on_a_disk_with_no_attributes() {
     assert_eq!(fs::read_to_string(last).unwrap(), "alpha");
 }
 
+/// The next one after one that was cut short may find the disk full: it leaves what is
+/// there as it was, and one after that brings the rest.
+#[test]
+fn a_restore_that_goes_on_on_a_full_disk_changes_nothing() {
+    let disk = Disk::new("APFS");
+    let mut tar = tar::Builder::new(Vec::new());
+    let big = "b".repeat(8 << 20);
+    for (name, text) in [("d/a", "alpha"), ("d/b", &big), ("d/sub/c", "gamma")] {
+        let packed = disk.place.file("packed", text);
+        tar.append_path_with_name(&packed, name).unwrap();
+    }
+    let tar = tar.into_inner().unwrap();
+    ops::unpack_new(&tar[..], "d", &disk.at).unwrap();
+    for name in ["d/b", "d/sub/c"] {
+        fs::remove_file(disk.at.join(name)).unwrap();
+    }
+    disk.file("d/mine", "new");
+    let filler = disk.at.join("filler");
+    let mut fills = fs::File::create(&filler).unwrap();
+    let mebibyte = vec![7; 1 << 20];
+    while std::io::Write::write_all(&mut fills, &mebibyte).is_ok() {}
+    drop(fills);
+
+    let full = ops::unpack_new(&tar[..], "d", &disk.at);
+    assert!(full.is_err(), "premise: it is full");
+    assert_eq!(disk.place.names_in("disk/d"), ["a", "mine", "sub"]);
+    assert_eq!(disk.place.names_in("disk/d/sub"), [] as [&str; 0]);
+
+    fs::remove_file(filler).unwrap();
+    ops::unpack_new(&tar[..], "d", &disk.at).unwrap();
+    assert_eq!(disk.place.names_in("disk/d"), ["a", "b", "mine", "sub"]);
+    assert_eq!(disk.place.read("disk/d/sub/c"), "gamma");
+    assert_eq!(disk.place.read("disk/d/mine"), "new");
+}
+
 #[test]
 fn a_file_on_another_disk_goes_to_a_trash_there_or_home_as_a_copy() {
     let disk = Disk::new("APFS");

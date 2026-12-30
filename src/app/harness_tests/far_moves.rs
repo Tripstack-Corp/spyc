@@ -123,6 +123,52 @@ fn a_move_says_what_it_couldnt_give_in_one_line() {
     }
 }
 
+/// The error has the flash to itself, and the event log what wasn't kept.
+#[test]
+fn a_move_that_fails_has_what_it_couldnt_give_in_the_event_log() {
+    let tmp = tempfile::tempdir_in("/var/tmp").unwrap();
+    let elsewhere = Elsewhere::new();
+    with_an_attribute(tmp.path());
+    // No copy can be made of a socket.
+    let _socket = std::os::unix::net::UnixListener::bind(tmp.path().join("d/s")).unwrap();
+    let mut app = App::test_app(tmp.path().to_path_buf());
+    let op = asked(&mut app, 'M', "d", &elsewhere.at);
+    let done = nothing_is_given(|| run_file_op(op));
+    let said = said(&mut app, done);
+    assert!(said.contains("a socket"), "premise: {said}");
+    assert!(!said.contains("not kept: "), "{said}");
+    app.settle_events();
+    let events: Vec<_> = app.state.events.iter().map(|e| e.text.clone()).collect();
+    let noted = |event: &String| event.starts_with("not kept: the group of ");
+    assert!(events.iter().any(noted), "{events:?}");
+}
+
+/// A thousand picked files, each of them without its group, make one line that is no
+/// longer.
+#[test]
+fn a_move_of_a_thousand_says_it_as_briefly() {
+    let tmp = tempfile::tempdir_in("/var/tmp").unwrap();
+    let elsewhere = Elsewhere::new();
+    let long = "n".repeat(200);
+    let sources: Vec<_> = (0..1000)
+        .map(|n| tmp.path().join(format!("{long}{n}")))
+        .collect();
+    for at in &sources {
+        std::fs::write(at, "").unwrap();
+    }
+    let mut app = App::test_app(tmp.path().to_path_buf());
+    let mut op = asked(&mut app, 'M', &format!("{long}0"), &elsewhere.at);
+    let FileOp::Move { paths, .. } = &mut op else {
+        panic!("{op:?}");
+    };
+    *paths = sources;
+    let done = nothing_is_given(|| run_file_op(op));
+    let said = said(&mut app, done);
+    let (_, without) = said.split_once("; not kept: ").expect(&said);
+    assert!(without.ends_with("0 and 999 more"), "{said}");
+    assert!(without.len() < 80, "{said}");
+}
+
 /// With all of it given nothing more is said.
 #[test]
 fn a_move_that_keeps_all_says_no_more() {

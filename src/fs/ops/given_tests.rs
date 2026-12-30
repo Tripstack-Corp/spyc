@@ -69,6 +69,38 @@ fn a_move_made_again_says_what_the_first_couldnt_give() {
     assert!(said.starts_with("not kept: the group of "), "{said:?}");
 }
 
+/// Refused by the system itself: what is made in `/private/tmp` has its group, which only
+/// an administrator may give. A copy is to have the group of the file it replaces, and a
+/// move that of its source.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_group_the_system_lets_no_one_give_is_missed() {
+    use std::os::unix::fs::{MetadataExt as _, chown};
+    let tmp = tempfile::tempdir_in("/private/tmp").unwrap();
+    let (from, to) = (tmp.path().join("from.txt"), tmp.path().join("to"));
+    fs::create_dir(&to).unwrap();
+    let at = to.join("at.txt");
+    fs::write(&from, NEW).unwrap();
+    fs::write(&at, OLD).unwrap();
+    let gid = |at: &Path| fs::metadata(at).unwrap().gid();
+    let refused = gid(&from);
+    chown(&to, None, Some(rustix::process::getegid().as_raw())).unwrap();
+    assert_ne!(gid(&to), refused, "premise");
+
+    let mut copies = Copies::of(&[&from], Apart::default(), "copy");
+    copy_tree_by(&from, &at, &mut copies).unwrap();
+    assert_ne!(gid(&at), refused, "premise: it couldn't be given");
+    let said = copies.take_not_kept().in_words().unwrap_or_default();
+    assert!(said.starts_with("not kept: the group of "), "{said:?}");
+    assert!(said.ends_with("to/at.txt"), "{said:?}");
+
+    let mut copies = Copies::of(&[&from], Apart::default(), "move");
+    move_by_copying(&from, &to.join("moved.txt"), &mut copies).unwrap();
+    let said = copies.take_not_kept().in_words().unwrap_or_default();
+    assert!(said.starts_with("not kept: the group of "), "{said:?}");
+    assert!(said.ends_with("from.txt"), "{said:?}");
+}
+
 /// A folder closed to writing in the middle of a copy keeps the copy's folder, which
 /// keeps its mark.
 #[test]

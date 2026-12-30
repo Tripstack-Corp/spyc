@@ -72,6 +72,48 @@ fn what_a_killed_first_purge_left_above_the_trash_goes() {
     }
 }
 
+/// Another purge that runs, a folder of the user's with such a name, one with a file of
+/// theirs in it, another machine's and what a link leads to all stay.
+#[test]
+fn a_purge_takes_only_what_a_killed_one_left() {
+    let tmp = tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let folder = |at: &Path, says: Option<&[u8]>| {
+        fs::create_dir_all(at.join("tree")).unwrap();
+        fs::write(at.join("tree/a.txt"), NEW).unwrap();
+        if let Some(says) = says {
+            fs::write(at.join("spyc-copies-here"), says).unwrap();
+        }
+    };
+    let ours = apart::what_a_mark_says();
+    let named = |name: &str| home.join(name);
+    folder(&named(".spyc-copy-noMark"), None);
+    folder(&named(".spyc-copy-theirs"), Some(&ours));
+    fs::write(named(".spyc-copy-theirs").join("notes.txt"), NEW).unwrap();
+    folder(
+        &named(".spyc-copy-farOff"),
+        Some(b"spyc on another-machine\n"),
+    );
+    folder(&tmp.path().join("led-to"), Some(&ours));
+    std::os::unix::fs::symlink(tmp.path().join("led-to"), named(".spyc-copy-a1Link")).unwrap();
+    let elsewhere = crate::signals_elsewhere::SignalsElsewhere::now();
+    let mut runs = Apart::default();
+    let tree = runs.for_a_tree(&home, &elsewhere).unwrap();
+    fs::write(tree.join("half.txt"), NEW).unwrap();
+    let before = names(&home);
+    assert_eq!(before.len(), 5, "premise: {before:?}");
+    folder(&named(".spyc-copy-killed"), Some(&ours));
+
+    take_what_purges_left(&home.join("Trash"));
+    assert_eq!(names(&home), before);
+    assert!(tree.join("half.txt").exists());
+    assert!(tmp.path().join("led-to/tree/a.txt").exists());
+    for name in ["noMark", "theirs", "farOff"] {
+        let at = named(&format!(".spyc-copy-{name}/tree/a.txt"));
+        assert!(at.exists(), "{name}");
+    }
+}
+
 /// Left in a folder within the one copied to, where the same copy goes again.
 #[test]
 fn what_a_killed_spyc_left_further_down_goes_with_the_next_copy_there() {
