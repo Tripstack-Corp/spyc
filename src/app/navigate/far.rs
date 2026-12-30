@@ -127,6 +127,15 @@ pub(in crate::app) struct FarWant {
     _wanted: Arc<()>,
 }
 
+impl FarWant {
+    pub(super) const fn new(shown: String, wanted: Arc<()>) -> Self {
+        Self {
+            shown,
+            _wanted: wanted,
+        }
+    }
+}
+
 /// A file read on a host, to show at `line`.
 pub(in crate::app) struct FarFile {
     pub view: PagerView,
@@ -238,7 +247,7 @@ impl FarSeek {
     ) -> anyhow::Error {
         let host = &self.host;
         let found = match *answer {
-            Answer::Folder(at) => Some((at, "is a folder: on another host spyc opens only files")),
+            Answer::Folder(at) => Some((at, "is a folder: `:cd` with that shows it in the list")),
             Answer::Other(at) => Some((
                 at,
                 "is a device, a pipe or a socket, so spyc doesn't read it",
@@ -389,14 +398,19 @@ impl App {
         Some(self.far_seek_on(host, folder, sought))
     }
 
-    fn far_seek_on(&self, host: String, folder: FarFolder, sought: Sought) -> (FarSeek, Arc<()>) {
-        let wanted = Arc::new(());
-        let look = FarLook {
-            production: self.is_production(&host),
+    /// How a file of `host`'s is to look in the pager.
+    pub(super) fn far_look(&self, host: &str) -> FarLook {
+        FarLook {
+            production: self.is_production(host),
             theme: self.view.theme.clone(),
             rendered: self.state.active_project().config.markdown.open_as_rendered,
             wrap: crate::ui::pager::centered_body_width(self.view.term_size.0),
-        };
+        }
+    }
+
+    fn far_seek_on(&self, host: String, folder: FarFolder, sought: Sought) -> (FarSeek, Arc<()>) {
+        let wanted = Arc::new(());
+        let look = self.far_look(&host);
         let seek = FarSeek {
             map: self.far_map(&host),
             host,
@@ -428,10 +442,7 @@ impl App {
         };
         Want {
             after,
-            far: Some(FarWant {
-                shown,
-                _wanted: wanted,
-            }),
+            far: Some(FarWant::new(shown, wanted)),
             ..Want::new(PathBuf::new(), Seek::Far(Box::new(seek)), err_prefix)
         }
     }

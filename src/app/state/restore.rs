@@ -14,6 +14,10 @@ impl Commander {
     /// under its cursor and its filter, and beside them its picks, which the
     /// save has yet to sort into it. `None` when there is nothing to keep.
     pub fn draft(&self) -> Option<(SavedColumn, Picks)> {
+        // It comes back in a folder here, which has none of that.
+        if self.is_far() {
+            return None;
+        }
         let cursor = (self.view == View::Dir)
             .then(|| self.rows.get(self.cursor.index))
             .flatten()
@@ -102,7 +106,7 @@ impl AppState {
     /// What of column `side` a save keeps that the autosave watches for: its
     /// picks and filter. Not its cursor, which moves with every key.
     pub fn hash_column(&self, side: Side, hasher: &mut impl Hasher) {
-        if let Some(col) = self.get_col(side) {
+        if let Some(col) = self.get_col(side).filter(|col| !col.is_far()) {
             col.picks.fingerprint().hash(hasher);
             col.temp_filter.hash(hasher);
         }

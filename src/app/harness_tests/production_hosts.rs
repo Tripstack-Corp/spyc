@@ -67,6 +67,38 @@ fn divider(t: &mut Many, width: u16) -> (String, Buffer, u16) {
     (text, buf, y)
 }
 
+/// Columns on a host are named in the question before a disconnect, in every
+/// project and of that host alone (#2182).
+#[test]
+fn a_disconnect_names_the_file_lists_there() {
+    with_marked(|t| {
+        on_host(t, 0, "lab");
+        let go = |t: &mut Many, i: usize, host: &str| {
+            let dir = crate::remote::far_path::held(host, std::path::Path::new("/srv"));
+            t.app.as_project(t.ids[i], |app| {
+                app.state.cur_mut().listing.dir = dir.unwrap();
+            });
+        };
+        let question = |t: &mut Many| {
+            let fx = t.app.dispatch_command("remote disconnect lab");
+            assert!(fx.is_empty(), "it was cut unasked: {fx:?}");
+            asked(t).unwrap_or_else(|| panic!("not asked: {:?}", t.app.flash_text()))
+        };
+        assert!(question(t).contains("Its 1 tab stays and"), "none is there");
+        go(t, 0, "box");
+        assert!(question(t).contains("Its 1 tab stays and"), "it is on box");
+        go(t, 0, "lab");
+        let said = question(t);
+        assert!(
+            said.contains("Its 1 tab and a file list stay and its program runs on there."),
+            "{said}"
+        );
+        go(t, 1, "lab");
+        let said = question(t);
+        assert!(said.contains("Its 1 tab and 2 file lists stay"), "{said}");
+    });
+}
+
 /// The question on screen, and the prompt closed as `n` closes it.
 fn asked(t: &mut Many) -> Option<String> {
     let Mode::Prompting(prompt) = &mut t.app.state.mode else {

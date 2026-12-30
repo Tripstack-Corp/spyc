@@ -155,7 +155,7 @@ impl App {
             .active_project()
             .home
             .clone()
-            .unwrap_or_else(|| self.state.cur().listing.dir.clone());
+            .unwrap_or_else(|| self.state.cur().local_dir().to_path_buf());
         let mut open = OpenB::new(dir, "open");
         open.want.on_ok = Some(USERS_B.into());
         self.open_b(open);

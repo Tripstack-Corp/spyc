@@ -57,10 +57,12 @@ impl App {
             Action::PaneFocusDown => open && !pane.pane_hidden && !zoomed,
             Action::PaneFocusUp => !zoomed,
             Action::TogglePane => open && pane.pane_hidden,
-            Action::PaneNewTab => view == KeyView::Pane || !open,
+            Action::PaneNewTab => {
+                (view == KeyView::Pane || !open) && self.state.place_refusal(action).is_none()
+            }
             Action::PaneScrollEnter => self.pane_has_a_history(),
             Action::PaneNextTab => tabs.is_some_and(|tabs| tabs.len() > 1),
-            _ => self.state.mount_refusal(action).is_none(),
+            _ => self.state.place_refusal(action).is_none(),
         }
     }
 

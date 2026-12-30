@@ -25,6 +25,7 @@ pub(super) fn context_beside(tmp: &Path) -> PathBuf {
         git_branch: None,
         project_home: Some(focused.clone()),
         search_root: Some(focused),
+        on_another_host: None,
         session_name: String::new(),
         pid: 0,
         version: String::new(),

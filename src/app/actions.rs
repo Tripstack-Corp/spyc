@@ -142,7 +142,7 @@ impl App {
         // Inside a mounted archive, refuse the handful of actions whose meaning
         // depends on the rows being real files, and a read-only mount's edits —
         // before dispatch, so no handler has to know about mounts.
-        if let Some(why) = self.state.mount_refusal(action) {
+        if let Some(why) = self.state.place_refusal(action) {
             self.state.flash_error(why);
             return Ok(Vec::new());
         }

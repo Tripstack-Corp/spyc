@@ -237,6 +237,23 @@ store entry first, checks the directory it is in and the file there by
 `./spyc-jar`, and runs that name (`bootstrap::in_its_entry`): the entry it
 checked is the one it stands in, whatever its path names by then.
 
+## A folder there, in a column
+
+`:cd host:/dir` shows a folder of a host's in a column, read only. The host's own `spyc`, the
+build the connection put there, lists it (`remote::far_list`, `spyc --far-list`), so no shell
+there reads a name. The answer ends with its count of names: one cut short is no answer, and never
+a short or an empty folder. It runs ahead of the state directory's own check, which closes that
+directory to other users: a listing changes nothing on the host. `navigate::far_folder` asks on a worker, as any folder that opens.
+
+<!-- SPYC-TRAP: far-path-root -->
+**A far path is held as one that can't be here.** The column's folder and its rows are paths
+under `/dev/null/spyc-remote/<host>/`, and `/dev/null` is no folder: whatever takes such a path
+for one of this machine's finds nothing and changes nothing. Held as `/srv/app`, a key that
+forgot where the column is would delete the `/srv/app/a.rs` that is here. The user is told
+before that: `state::far` decides each key, command and binding by name, and `app::effect::far_route`
+looks at each effect before it runs. What needs a folder of this machine, the process, a save, a
+new tab, takes `Commander::local_dir`.
+
 ## A tab there, started once
 
 A remote tab's program runs in a `spyc-jar` on the host, started detached over

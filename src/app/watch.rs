@@ -145,13 +145,13 @@ impl App {
             .right_pager
             .as_ref()
             .and_then(|v| v.source_path.clone());
-        let dir = self.state.active_project().left.listing.dir.clone();
+        let dir = self.state.active_project().left.local_dir().to_path_buf();
         let dir_right = self
             .state
             .active_project()
             .right
             .as_ref()
-            .map(|c| c.listing.dir.clone());
+            .map(|c| c.local_dir().to_path_buf());
         let unchanged = ctx.watched_listing.as_ref() == Some(&dir)
             && ctx.watched_preview == preview
             && ctx.watched_listing_right == dir_right;

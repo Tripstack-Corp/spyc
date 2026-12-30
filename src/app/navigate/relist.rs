@@ -46,6 +46,9 @@ impl App {
     /// Read the folder `side` shows again.
     pub(in crate::app) fn reread(&mut self, side: Side, which: Reread) {
         let col = self.state.col(side);
+        if col.is_far() {
+            return;
+        }
         let dir = col.listing.dir.clone();
         let (installs, as_of) = (col.installs, col.listing.as_of);
         let relists = &mut self.runtime.project_mut().relists;

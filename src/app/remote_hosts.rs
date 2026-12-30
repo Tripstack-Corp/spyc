@@ -93,6 +93,27 @@ fn counted(tabs: usize) -> String {
     format!("{tabs} tab{}", if tabs == 1 { "" } else { "s" })
 }
 
+/// What a disconnect's question says of the `tabs` it cuts off and the `lists` of
+/// columns there, after its first sentence; nothing with neither.
+fn what_stays(tabs: usize, lists: usize) -> String {
+    let and_lists = match lists {
+        0 => String::new(),
+        1 => " and a file list".into(),
+        n => format!(" and {n} file lists"),
+    };
+    let stay = if tabs + lists == 1 { "stays" } else { "stay" };
+    match (tabs, lists) {
+        (0, 0) => String::new(),
+        (0, 1) => " Its file list stays as it is.".into(),
+        (0, n) => format!(" Its {n} file lists stay as they are."),
+        (1, _) => format!(" Its 1 tab{and_lists} {stay} and its program runs on there."),
+        (n, _) => format!(
+            " Its {}{and_lists} {stay} and their programs run on there.",
+            counted(n)
+        ),
+    }
+}
+
 /// Whether a disconnect cuts `entry`: its program runs on its host, or may.
 const fn is_cut(entry: &TabEntry) -> bool {
     entry.pane.starting() || !entry.pane.is_closed()
@@ -262,10 +283,12 @@ impl App {
     }
 
     /// `:remote disconnect <name>` and `D`: end the connection, asked first when
-    /// that cuts a tab off, or when `name` is a production host.
+    /// that cuts a tab off, or when `name` is a production host. A column there
+    /// alone asks nothing: it keeps its list, and `:cd` connects again.
     fn disconnect_host(&mut self, name: &str) -> Vec<Effect> {
         let on = self.tabs_by_host().remove(name).unwrap_or_default();
-        let any = on.here > 0 || !on.elsewhere.is_empty();
+        let lists = self.state.columns_on(name);
+        let any = on.here > 0 || !on.elsewhere.is_empty() || lists > 0;
         if !any && self.alias_of(name).is_none() {
             self.no_such_host(name);
             return Vec::new();
@@ -283,22 +306,9 @@ impl App {
             return vec![self.disconnects(name)];
         }
         let which = if production { "production host " } else { "" };
-        let (tabs, stay, run) = if on.cut == 1 {
-            ("Its 1 tab".into(), "stays", "its program runs")
-        } else {
-            (
-                format!("Its {}", counted(on.cut)),
-                "stay",
-                "their programs run",
-            )
-        };
-        let tabs = if cut {
-            format!(" {tabs} {stay} and {run} on there.")
-        } else {
-            String::new()
-        };
+        let stays = what_stays(if cut { on.cut } else { 0 }, lists);
         let question =
-            format!("Disconnect {which}{said}?{tabs} Nothing connects {said} again until you do.");
+            format!("Disconnect {which}{said}?{stays} Nothing connects {said} again until you do.");
         let kind = PromptKind::DisconnectHost(name.to_string());
         self.state.mode = Mode::Prompting(Prompt::simple(kind, question).answered_once_drawn());
         Vec::new()
@@ -748,4 +758,32 @@ struct Stands {
     /// Its connection's.
     address: Option<String>,
     next: Option<Instant>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::what_stays;
+
+    #[test]
+    fn a_disconnect_says_what_stays() {
+        for (tabs, lists, want) in [
+            (0, 0, ""),
+            (1, 0, " Its 1 tab stays and its program runs on there."),
+            (2, 0, " Its 2 tabs stay and their programs run on there."),
+            (
+                1,
+                1,
+                " Its 1 tab and a file list stay and its program runs on there.",
+            ),
+            (
+                2,
+                2,
+                " Its 2 tabs and 2 file lists stay and their programs run on there.",
+            ),
+            (0, 1, " Its file list stays as it is."),
+            (0, 2, " Its 2 file lists stay as they are."),
+        ] {
+            assert_eq!(what_stays(tabs, lists), want, "{tabs} tabs, {lists} lists");
+        }
+    }
 }

@@ -223,7 +223,8 @@ prompt](#edit-a-line) does, with a history of its own: `Up` and `Down` step thro
 **Go somewhere and arrange the list**
 
 - **`:cd <path>`** changes directory. `~` and `$VAR` work, and a relative path starts from
-  the column's directory. `:cd` alone goes home.
+  the column's directory. `:cd` alone goes home. `:cd <host>:<path>` shows a folder
+  [on another host](pane.md#folders-on-a-host).
 - **`:sort <mode>`** sorts by `name`, `size`, `mtime` or `ext`. The order stays when you
   change directory, and the cursor stays on its file. **`:sort reverse`** turns it round, or
   back.

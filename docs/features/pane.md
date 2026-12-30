@@ -1184,12 +1184,12 @@ you added it in spyc. It doesn't change your `.spycrc.toml`, and a host with a t
 project stays in view.
 
 **When you disconnect a host**, its tabs stay and their programs run on. spyc asks first,
-and says how many tabs that cuts off. Each then says that you disconnected the host, and its
-label says `[disconnected]`. Nothing connects the host again until you do, with `c`,
-`:remote connect`, `^a R` on one of its tabs or a new tab there. Then each tab has its
-program back. If you close such a tab meanwhile, spyc can't end its program and says so.
-A disconnect lasts as long as this spyc: after `:upgrade`, or `spyc -r`, the tabs connect
-to their hosts again.
+and says how many tabs that cuts off, and whether a [file list](#folders-on-a-host) of the
+host stays open too. Each tab then says that you disconnected the host, and its label says
+`[disconnected]`. Nothing connects the host again until you do, with `c`, `:remote connect`,
+`^a R` on one of its tabs or a new tab there. Then each tab has its program back.
+If you close such a tab meanwhile, spyc can't end its program and says so. A disconnect lasts as
+long as this spyc: after `:upgrade`, or `spyc -r`, the tabs connect to their hosts again.
 
 **`Enter` on a connected host lists the programs spyc started there**, each with who has it.
 `q` goes back to the hosts. spyc asks each connected host once when you open the list. A
@@ -1383,7 +1383,7 @@ there:
   in the pager as `buildbox:/srv/app/src/a.rs`, at the line printed with it. A relative path
   starts from the folder the tab's program is in, and from no other: when that can't be told, as
   once the program has ended, only a path from `/` or `~/` can be read. `gf` and `gF` do the same
-  here, as the list can't show a folder on a host, and take the newest path that is a file, so
+  here, and take the newest path that is a file, so
   the folder in a shell's prompt doesn't get in the way. When a newer file there can't be read
   by your user, they open the older one and say which they passed by. They say so too when
   they pass by a newer relative path whose folder can't be told, or one with characters that
@@ -1456,6 +1456,46 @@ it: paste the image again. Until then they take up room on the host, often in it
 go first.
 
 The setting `preview_pasted_images` has no say in this: it is about the copies that `^a g` shows.
+
+### Folders on a host
+
+`:cd buildbox:/srv/app` shows that folder in the column you work in, and `:cd buildbox:` your home
+there. The top line then says `buildbox:/srv/app`, and `[read only]` beside it: spyc looks at
+files there and changes nothing. A [production host](#production-hosts) says `PRODUCTION host` too.
+
+With two columns the top line is about the one you work in. If the other one is on a host, that
+stands dimly over it: `buildbox:/srv/app`. With less room the path is cut from its start
+(`buildbox:…/app`), and with too little nothing is shown, as what the line says of your own column
+comes first. Over the left column there is seldom room, as the line starts there. A second column
+at full height has no top line. Go to the other column to see where it is.
+
+The host is one of [yours](#your-hosts-space-h). When it isn't connected, a `:cd` that names it
+connects it, as `c` in `Space h` does. An unknown name is refused with the `:remote add` that adds
+it. A file or folder here that is really named `buildbox:` comes first, and `:cd ./buildbox:`
+always means that one. A relative path (`:cd buildbox:src`) starts from your home there.
+
+- **What works:** moving the cursor, `/`, `=`, the masks and sorting, going into folders and up
+  again, and `''` to go back. `Enter`, `e` or `v` on a file shows it in the pager,
+  [read only](#files-on-a-host). `:cd` to a folder here, or a mark, leaves the host.
+- **What is refused:** each key and command that would write, delete, copy, pick, run a program,
+  use git, open a tab or give a path away. It says so in one sentence and does nothing, also not
+  to a file here that has the same path. So does `s` in a pager, as it saves beside the list.
+- **What goes by a folder here** goes by the last one the column was in: what your
+  [session](projects.md) keeps, the folder of a tab an agent opens, and the second column's.
+  A session that you leave on a host opens again in that folder, and connects nothing.
+- **When you disconnect the host**, the column keeps the list it has. Its folders open again once
+  you connect the host, or `:cd` there by its name. If spyc asks before it disconnects, it names
+  the file lists that stay open.
+- **An agent's tools** don't read the host. `get_spyc_context` says which folder you look at, and
+  a search needs a `root` of its own.
+
+The list is read when you go to a folder and never by itself. `:cd .` reads it again. While a
+folder is on its way the old one stays in the list, the prompt row says what it waits for and
+`Esc` gives up. After 30 seconds spyc stops by itself. A folder that is gone, that your user
+there can't read, that isn't one, or whose link leads round in a circle is named as that, and so
+is a lost connection: none of them shows as an empty folder. Of a folder with more than 50,000
+names the first 50,000 are listed, and a message says so. A name with characters that don't show
+is written with escapes, such as `\u{1b}`. Its folder still opens, but such a file isn't asked for.
 
 ### spyc's tools for an agent on a host
 
