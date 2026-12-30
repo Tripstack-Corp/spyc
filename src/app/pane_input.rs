@@ -257,7 +257,11 @@ impl App {
                         self.state.active_project_mut().pane.last_pane_prompt = Some(trimmed);
                     }
                     self.state.active_project_mut().pane.pane_prompt_buf.clear();
-                    self.clear_pending_images_for_active_tab();
+                    // With a modifier it is a new line (`encode_key`), which
+                    // sends nothing.
+                    if key.modifiers.is_empty() {
+                        self.clear_pending_images_for_active_tab();
+                    }
                 }
                 KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                     self.state.active_project_mut().pane.pane_prompt_buf.clear();

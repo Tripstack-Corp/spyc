@@ -126,6 +126,8 @@ fn land_capture(app: &mut App, tab_id: &str, epoch: u64) {
     app.file_image_outcome(image_ops::ImageOutcome::Captured {
         tab_id: tab_id.into(),
         epoch,
+        paste: 0,
+        others: None,
         encoded: vec![1, 2, 3],
         dims: (1, 1),
     });

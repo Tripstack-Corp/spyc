@@ -16,6 +16,11 @@ pub struct PaneLayout {
     /// Accepted submission invalidates clipboard reads still running for that
     /// draft. A late result must not become an unsent image in the next prompt.
     pub image_capture_epochs: std::collections::HashMap<String, u64>,
+    /// How many image pastes were pressed, which numbers each
+    /// ([`PendingImage::paste`]).
+    pub image_pastes: u64,
+    /// The pastes into each tab's draft whose image is still being read.
+    pub image_reads: std::collections::HashMap<String, std::collections::BTreeSet<u64>>,
     /// Active-pane routing flags, refreshed at loop-top (see [`PaneSnapshot`]).
     /// Read by `route_snapshot` so routing reads the Model, not the live pane
     /// host.

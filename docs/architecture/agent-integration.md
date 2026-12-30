@@ -142,6 +142,11 @@ Clipboard capture carries the tab id and draft epoch alongside the forwarded
 paste key. Accepted Enter advances that epoch, and late results for submitted or
 closed tabs are discarded. Pending image bytes remain in memory only.
 
+The newest unsent image has a small preview in the pane (`app::paste_preview`),
+built on the same worker as the cells it takes. ratatui's diff sends them once,
+again after a clear, and writes over each when the preview goes. The one frame
+that sends iTerm2 its image has no synchronized update.
+
 ## Native agent HUD
 
 The strip is a visible consumer of `codex_metrics` for a Codex tab,

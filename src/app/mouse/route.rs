@@ -159,6 +159,9 @@ pub enum MouseSink {
     /// release where it began hands the press and release to the child as a
     /// click. For an agent that leaves its drags to spyc (#1098).
     FocusAndHoldPress,
+    /// Open the image whose preview the pointer is on (`app::paste_preview`),
+    /// as `Enter` in the gallery does.
+    PastedImage,
     /// Paste the system clipboard wherever a paste would land.
     Paste,
     /// Open the leader menu: a right-click on no object.
@@ -295,6 +298,8 @@ pub struct MouseSnapshot {
     /// The pointer is on the background tasks' indicator, as drawn
     /// ([`super::TasksIndicator`]).
     pub over_tasks: bool,
+    /// The pointer is on the preview of an unsent image, as drawn.
+    pub over_paste_preview: bool,
     /// The status-bar segment the pointer is on, from the spans the renderer
     /// recorded with the bar ([`super::StatusRow`]): a project's label rather
     /// than the segment holding it. `None` off the bar.
@@ -727,6 +732,9 @@ pub const fn route_mouse(snap: MouseSnapshot, gesture: Gesture) -> MouseSink {
             if let Some(slot) = snap.covering_pager {
                 return MouseSink::FocusAndSelect(slot);
             }
+            if snap.over_paste_preview {
+                return MouseSink::PastedImage;
+            }
             // A tab label means "activate me", and it has to be tested BEFORE
             // recorded chrome: the divider is itself drawn through the chrome
             // funnel, so over a tab both flags are true and chrome-first would
@@ -997,6 +1005,7 @@ mod tests {
             over_stderr_notice: false,
             held_chord: None,
             over_tasks: false,
+            over_paste_preview: false,
             status_segment: None,
             chord_armed: false,
             menu_open: false,

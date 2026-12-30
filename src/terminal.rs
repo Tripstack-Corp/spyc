@@ -6,6 +6,7 @@
 mod ask;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub mod close_watch;
+pub mod held_images;
 mod image_probe;
 pub mod looks;
 pub mod named;
@@ -436,6 +437,7 @@ pub fn detach_reset(terminal: &mut Tui) -> Result<()> {
     record_mouse_capture(false);
     KEY_EVENT_TYPES_ON.store(false, Ordering::Relaxed);
     let out = terminal.backend_mut();
+    out.write_all(held_images::delete_all().as_bytes())?;
     out.write_all(terminal_restore_seq().as_bytes())?;
     out.flush()?;
     // In the terminal before the jar ends its client.
@@ -510,6 +512,7 @@ pub fn continued(terminal: &mut Tui) -> Result<()> {
     crate::pause::at_once_made("continued.modes");
     record_mouse_capture(false);
     KEY_EVENT_TYPES_ON.store(false, Ordering::Relaxed);
+    held_images::may_be_lost();
     let _ = execute!(terminal.backend_mut(), PopKeyboardEnhancementFlags);
     execute!(
         terminal.backend_mut(),
@@ -552,6 +555,7 @@ pub fn reattach(
     stash_restore();
     record_mouse_capture(false);
     KEY_EVENT_TYPES_ON.store(false, Ordering::Relaxed);
+    held_images::another_terminal();
     set_modes(enable_raw_mode)?;
     // The terminal may hold spyc's keyboard entry on its alternate screen: one that a
     // program just gave back (`resume_tui`), or one whose client came back to the jar
@@ -589,6 +593,7 @@ pub fn restore_screen(terminal: &mut Tui) -> Result<()> {
     // TUI started in the same shell session.
     use std::io::Write as _;
     let out = terminal.backend_mut();
+    out.write_all(held_images::delete_all().as_bytes())?;
     out.write_all(terminal_restore_seq().as_bytes())?;
     out.flush()?;
     // A terminal that has gone refuses it: known here, not by whichever write
@@ -654,7 +659,9 @@ pub fn restore_on_panic() {
     // still on. Both of those silently corrupt the next TUI / scroll-wheel
     // behaviour in the *same shell session*, long after the panic.
     let _ = disable_raw_mode();
-    crate::term_out::last(terminal_restore_seq().as_bytes());
+    let mut last = held_images::delete_all();
+    last.push_str(&terminal_restore_seq());
+    crate::term_out::last(last.as_bytes());
     // The flags follow the terminal, as `restore_terminal`'s do.
     record_mouse_capture(false);
     KEY_EVENT_TYPES_ON.store(false, Ordering::Relaxed);
@@ -740,6 +747,8 @@ pub fn suspend_tui(terminal: &mut Tui) -> Result<()> {
     // The pop took key repeats and releases with it; the reconcile asks again
     // once spyc is back.
     KEY_EVENT_TYPES_ON.store(false, Ordering::Relaxed);
+    let images = held_images::delete_all();
+    io::Write::write_all(terminal.backend_mut(), images.as_bytes())?;
     execute!(
         terminal.backend_mut(),
         Clear(ClearType::All),

@@ -538,6 +538,7 @@ impl super::App {
             }
             MouseSink::NameSession => self.open_command_line_holding(self.session_name_line()),
             MouseSink::PaneTab(index) => self.switch_to_clicked_tab(index),
+            MouseSink::PastedImage => self.open_shown_preview(),
             MouseSink::Paste => vec![Effect::PasteFromClipboard],
             MouseSink::ChordRow(index) => self.fire_chord_row(index),
             MouseSink::DismissChord => {
@@ -578,6 +579,19 @@ impl super::App {
         }
     }
 
+    /// Which transient modal owns the input, if any.
+    pub(super) fn modal_now(&self) -> Option<super::modal::Modal> {
+        active_modal(ModalSnapshot {
+            has_find_picker: self.runtime.find_picker.is_some(),
+            has_capture: self.runtime.pending_capture.is_some(),
+            overlay_awaiting_dismiss: self.view.project().overlay_awaiting_dismiss,
+            has_quick_select: self.view.quick_select.is_some(),
+            has_harpoon: self.view.harpoon_menu.is_some(),
+            has_image_gallery: self.view.image_gallery.is_some(),
+            has_image_view: self.view.image_view.is_some(),
+        })
+    }
+
     /// What [`route_mouse`] decides from, for `ev` over `region` of `layout`.
     fn mouse_snapshot(
         &self,
@@ -591,15 +605,7 @@ impl super::App {
         MouseSnapshot {
             // Same precedence the keyboard uses — one owner for "which modal
             // wins", so mouse and keys can't disagree about it.
-            modal: active_modal(ModalSnapshot {
-                has_find_picker: self.runtime.find_picker.is_some(),
-                has_capture: self.runtime.pending_capture.is_some(),
-                overlay_awaiting_dismiss: self.view.project().overlay_awaiting_dismiss,
-                has_quick_select: self.view.quick_select.is_some(),
-                has_harpoon: self.view.harpoon_menu.is_some(),
-                has_image_gallery: self.view.image_gallery.is_some(),
-                has_image_view: self.view.image_view.is_some(),
-            }),
+            modal: self.modal_now(),
             region,
             pager_mount: self.focused_top_pager_mount(),
             covering_pager: self.pager_slot_at(ev.column, ev.row),
@@ -632,6 +638,7 @@ impl super::App {
             over_stderr_notice: self.stderr_notice_under(ev),
             held_chord: self.held_chord_at(ev.column, ev.row),
             over_tasks: self.tasks_indicator_under(ev),
+            over_paste_preview: self.paste_preview_at(ev.column, ev.row),
             status_segment: self.status_segment_under(ev),
             // The renderer records every selectable chrome row each frame, so
             // this is a lookup rather than a second hit-test — one source for

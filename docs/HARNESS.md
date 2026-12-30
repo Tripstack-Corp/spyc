@@ -284,7 +284,9 @@ that forward them (`agy` `1.4.7`'s composer image-paste binding is `Ctrl+V`, wit
 intercepted, which spyc honours on macOS and Linux as well). The
 original key reaches the agent. Pending captures appear before submission and
 clear on accepted Enter; a slow clipboard result from that draft cannot reappear
-afterwards. The setting `[pane] preview_pasted_images = false` disables capture.
+afterwards. The newest shows as a small preview above the agent's prompt, which
+`output_len` finds; where it can't, the pane's lowest eight rows stay free. The
+setting `[pane] preview_pasted_images = false` disables capture and preview.
 
 In a tab on another host the key would have the agent read that host's clipboard.
 So spyc holds the key back, sends the image there and pastes the file's path, as a

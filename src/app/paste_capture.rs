@@ -45,8 +45,9 @@ pub fn should_capture(snap: PasteSnapshot, key: KeyEvent) -> bool {
 impl App {
     /// The capture effect for `key`, if it's the focused agent's paste key.
     /// Empty otherwise — the common case, and cheap: no clipboard access
-    /// happens here, only on the worker the effect spawns.
-    pub(crate) fn plan_clipboard_capture(&self, key: KeyEvent) -> Vec<Effect> {
+    /// happens here, only on the worker the effect spawns. The images before
+    /// this one are settled first, while the message is still without it.
+    pub(crate) fn plan_clipboard_capture(&mut self, key: KeyEvent) -> Vec<Effect> {
         let Some(tabs) = self.runtime.project().pane_tabs.as_ref() else {
             return Vec::new();
         };
@@ -63,19 +64,42 @@ impl App {
         if !should_capture(snap, key) {
             return Vec::new();
         }
-        vec![Effect::CaptureClipboardImage(
-            image_ops::ClipboardCaptureOp {
-                tab_id: info.id.clone(),
-                epoch: self
-                    .state
-                    .active_project()
-                    .pane
-                    .image_capture_epochs
-                    .get(&info.id)
-                    .copied()
-                    .unwrap_or(0),
-            },
-        )]
+        let tab_id = info.id.clone();
+        let others = self.typed_image_labels();
+        self.settle_images_before_paste();
+        let pane = &mut self.state.active_project_mut().pane;
+        pane.image_pastes += 1;
+        let paste = pane.image_pastes;
+        let reads = pane.image_reads.entry(tab_id.clone()).or_default();
+        reads.insert(paste);
+        let op = image_ops::ClipboardCaptureOp {
+            epoch: (pane.image_capture_epochs.get(&tab_id))
+                .copied()
+                .unwrap_or(0),
+            tab_id,
+            paste,
+            others,
+        };
+        vec![Effect::CaptureClipboardImage(op)]
+    }
+
+    /// The clipboard was read for a paste into the tab `id`.
+    pub(super) fn note_paste_read(&mut self, id: &str, paste: u64) {
+        let reads = &mut self.state.active_project_mut().pane.image_reads;
+        if let Some(pastes) = reads.get_mut(id) {
+            pastes.remove(&paste);
+            if pastes.is_empty() {
+                reads.remove(id);
+            }
+        }
+    }
+
+    /// Forget the unsent images of the tab `id`, which is gone.
+    pub(super) fn forget_unsent_images(&mut self, id: &str) {
+        let pane = &mut self.state.active_project_mut().pane;
+        pane.pending_images.remove(id);
+        pane.image_capture_epochs.remove(id);
+        pane.image_reads.remove(id);
     }
 
     /// Drop the focused tab's uncommitted images — its prompt was submitted, so
@@ -90,18 +114,10 @@ impl App {
         else {
             return;
         };
-        self.state
-            .active_project_mut()
-            .pane
-            .pending_images
-            .remove(&id);
-        let epoch = self
-            .state
-            .active_project_mut()
-            .pane
-            .image_capture_epochs
-            .entry(id)
-            .or_default();
+        let pane = &mut self.state.active_project_mut().pane;
+        pane.pending_images.remove(&id);
+        pane.image_reads.remove(&id);
+        let epoch = pane.image_capture_epochs.entry(id).or_default();
         *epoch = epoch.wrapping_add(1);
     }
 }

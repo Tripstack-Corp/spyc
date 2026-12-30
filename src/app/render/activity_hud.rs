@@ -39,6 +39,14 @@ impl App {
             .map(|(rect, _)| (rect.x, rect.x + rect.width))
     }
 
+    /// Whether the overlay paints on any of `rect`.
+    pub(in crate::app) fn activity_hud_covers(&self, rect: Rect) -> bool {
+        let (width, height) = self.view.term_size;
+        self.activity_hud_lines(Rect::new(0, 0, width, height))
+            .iter()
+            .any(|(row, _)| row.intersects(rect))
+    }
+
     /// The overlay's rows as drawn in `frame_area`, each in its rect: none
     /// unless the monitor is toggled on and its whole block fits.
     fn activity_hud_lines(&self, frame_area: Rect) -> Vec<(Rect, HudLine<'static>)> {

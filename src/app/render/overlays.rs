@@ -718,6 +718,42 @@ impl App {
     }
 }
 
+impl App {
+    /// Draw the preview of an image pasted and not sent, where
+    /// `settle_paste_preview` put it (`app::paste_preview`). No-op with none.
+    pub(super) fn render_paste_preview(&self, frame: &mut Frame) {
+        use ratatui::style::Style;
+        use ratatui::widgets::Block;
+        let previews = &self.view.paste_previews;
+        let Some(shown) = previews.shown() else {
+            return;
+        };
+        let Some(image) = previews.cells(shown) else {
+            return;
+        };
+        let rect = shown.rect;
+        if rect.intersection(frame.area()) != rect {
+            return;
+        }
+        clear_box(frame, rect);
+        let mut block =
+            Block::bordered().border_style(Style::default().fg(self.view.theme.popup_border));
+        if shown.of > 1 {
+            block = block.title(format!(" {0} of {0} ", shown.of));
+        }
+        let inner = block.inner(rect);
+        frame.render_widget(block, rect);
+        let left = inner.x + inner.width.saturating_sub(image.area.width) / 2;
+        let top = inner.y + inner.height.saturating_sub(image.area.height) / 2;
+        let buf = frame.buffer_mut();
+        for at in image.area.positions() {
+            if let Some(cell) = buf.cell_mut((left + at.x, top + at.y)) {
+                *cell = image[at].clone();
+            }
+        }
+    }
+}
+
 /// Clear the cells of a box about to be drawn at `rect`. A wide character that
 /// reaches into them from the left goes too, as a terminal would draw it over
 /// the box's edge.
