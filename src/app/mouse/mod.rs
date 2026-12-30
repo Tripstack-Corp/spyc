@@ -55,6 +55,8 @@ mod scroll;
 mod selection;
 #[cfg(test)]
 mod status_menu_tests;
+#[cfg(test)]
+mod tab_drag_tests;
 pub(super) mod tab_hit;
 #[cfg(test)]
 mod task_indicator_tests;
