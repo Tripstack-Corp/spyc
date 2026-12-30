@@ -168,7 +168,7 @@ mod checks {
     fn read_up_to(pane: &Pane, from: usize, printed: usize) {
         let sink = pane.host.snapshot_sink().unwrap();
         waited_for("the tab to read what was printed", || {
-            let mut offsets = (sink.0.offsets.lock()).unwrap_or_else(PoisonError::into_inner);
+            let offsets = (sink.0.offsets.lock()).unwrap_or_else(PoisonError::into_inner);
             offsets.read() == (printed - from) as u64
         });
     }

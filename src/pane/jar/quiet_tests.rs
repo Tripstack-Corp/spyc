@@ -88,14 +88,10 @@ fn a_connection_let_go_answers_what_it_read() {
     }
     // The reader is past the second piece once it has the foreground after it.
     jar.send(&Msg::Foreground { pgid: 77 });
-    crate::patience::until(
-        "the reader to pass the second piece",
-        LOOK_EVERY,
-        || {
-            host.jar_signals()
-                .is_some_and(|s| s.0.fg.load(std::sync::atomic::Ordering::Relaxed) == 77)
-        },
-    );
+    crate::patience::until("the reader to pass the second piece", LOOK_EVERY, || {
+        host.jar_signals()
+            .is_some_and(|s| s.0.fg.load(std::sync::atomic::Ordering::Relaxed) == 77)
+    });
     host.jar_signals()
         .expect("a tab in a jar")
         .0
