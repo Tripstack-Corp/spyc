@@ -3,6 +3,7 @@
 //! Once the folder can be written, the same keys end the program and start one
 //! copy.
 
+use super::saved::saved_now;
 use super::survivors::starts_one_copy;
 use super::*;
 use std::fs::{Permissions, set_permissions};
@@ -26,13 +27,29 @@ fn restart_by_keys(app: &mut App) {
     app.handle_key(key('y')).unwrap();
 }
 
-/// What the active tab is to the user, and what it holds of its program.
+/// What spyc keeps in `dir` of its tabs' starts: each file, and what it says.
+fn kept_in(dir: &Path) -> Vec<String> {
+    let mut kept: Vec<String> = ["tokens", "jar-token-owners"]
+        .iter()
+        .flat_map(|folder| std::fs::read_dir(dir.join(folder)).into_iter().flatten())
+        .map(|file| {
+            let path = file.unwrap().path();
+            format!("{} {:?}", path.display(), std::fs::read_to_string(&path))
+        })
+        .collect();
+    kept.sort();
+    kept
+}
+
+/// What the active tab is to the user, what it holds of its program and what
+/// a save says of it.
 fn as_it_is(app: &mut App) -> String {
     app.apply_pane_starts();
+    let saved = saved_now(app);
     let tabs = tabs(app);
     let (label, pane) = (tabs.active_info().shown_label(), tabs.active());
     format!(
-        "{label} starting {} detached {} closed {} pid {:?} jar {:?} connected {}",
+        "{label} starting {} detached {} closed {} pid {:?} jar {:?} connected {} saved {saved:?}",
         pane.starting(),
         pane.detached(),
         pane.is_closed(),
@@ -57,6 +74,7 @@ fn refused_until_mended<T>(
         let (first, _, _) = hup_tab(&mut app, dir.path());
         let _ends = Ends(vec![first]);
         let before = as_it_is(&mut app);
+        let kept = kept_in(dir.path());
         let (folder, was) = spoil(&mut app, dir.path());
         for _ in 0..2 {
             app.state.flash = None;
@@ -69,6 +87,7 @@ fn refused_until_mended<T>(
             assert!(said.contains(&folder.display().to_string()), "{said}");
         }
         mend(&mut app, dir.path(), was);
+        assert_eq!(kept_in(dir.path()), kept, "its token or its mark changed");
         starts_one_copy(&mut app, dir.path(), first);
         assert!(!runs(first), "two copies run");
     });
@@ -104,6 +123,50 @@ fn a_restart_ends_nothing_where_the_tokens_folder_cant_be_made() {
             app.runtime.jar_place.as_mut().unwrap().tokens = tokens;
         },
     );
+}
+
+/// A link where a folder of spyc's was: a start writes through none, though a
+/// file can be made where it leads.
+#[test]
+fn a_restart_ends_nothing_where_a_folder_is_a_link() {
+    for folder in ["tokens", "jar-token-owners"] {
+        refused_until_mended(
+            |_, dir| {
+                let (at, moved) = (dir.join(folder), dir.join("moved"));
+                std::fs::rename(&at, &moved).unwrap();
+                std::os::unix::fs::symlink(&moved, &at).unwrap();
+                (at, moved)
+            },
+            |_, dir, moved| {
+                std::fs::remove_file(dir.join(folder)).unwrap();
+                std::fs::rename(moved, dir.join(folder)).unwrap();
+            },
+        );
+    }
+}
+
+/// A start closes a folder of this user's that others can read, which gives
+/// the user the right to write there too: that folder refuses no restart.
+#[test]
+fn a_restart_goes_on_where_its_start_would_mend_the_folder() {
+    for folder in ["tokens", "jar-token-owners"] {
+        let dir = short_dir();
+        crate::state::with_state_root(dir.path(), || {
+            let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+            let (first, _, _) = hup_tab(&mut app, dir.path());
+            let _ends = Ends(vec![first]);
+            mode(&dir.path().join(folder), 0o555);
+            restart_by_keys(&mut app);
+            let said = app.flash_text().unwrap_or_default().to_owned();
+            assert!(!said.contains("runs on"), "{folder} refused it: {said}");
+            eventually("the tab to start again", || {
+                app.apply_pane_starts();
+                starts(dir.path()).len() > 1
+            });
+            let _started = Ends(starts(dir.path()));
+            assert!(!runs(first), "two copies run");
+        });
+    }
 }
 
 /// A folder that stops taking files once the start has the tab: its worker

@@ -41,44 +41,25 @@ pub fn takes_a_socket(place: &Place) -> anyhow::Result<()> {
     }
 }
 
-/// Refused, naming the folder, where a start couldn't write its token or who
+/// Refused, naming the folder, where a start couldn't keep its token or who
 /// keeps it. Asked before a restart ends the program it replaces, in `place`,
-/// or this user's when `None`. It only looks: nothing is made or written.
+/// or this user's when `None`. A file is put in each folder and taken away, as
+/// only that tells what a start will meet.
 pub fn takes_a_token(place: Option<&Place>) -> anyhow::Result<()> {
     let tokens = match place {
         Some(place) => place.tokens.clone(),
         None => tokens_dir()?,
     };
-    let owners = super::tokens::owners_beside(&tokens);
-    for dir in [tokens, owners] {
-        let made_in = dir.ancestors().find(|dir| !missing(dir)).unwrap_or(&dir);
-        takes_files(made_in).map_err(|e| {
-            anyhow::anyhow!(
-                "{} can't be written: {e}. Mend that, or set $XDG_STATE_HOME to a directory of \
-                 yours and start spyc again",
-                dir.display()
-            )
-        })?;
-    }
-    Ok(())
+    super::tokens::takes_one(&tokens).map_err(|(dir, e)| takes_nothing(&dir, &e))
 }
 
-/// Whether nothing is at `dir`, not even a link that leads nowhere.
-fn missing(dir: &Path) -> bool {
-    dir.symlink_metadata()
-        .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
-}
-
-/// Why no file can be made in `dir`, when none can.
-fn takes_files(dir: &Path) -> io::Result<()> {
-    use rustix::fs::{Access, access};
-    if !dir.metadata()?.is_dir() {
-        return Err(io::ErrorKind::NotADirectory.into());
-    }
-    Ok(access(
-        dir,
-        Access::READ_OK | Access::WRITE_OK | Access::EXEC_OK,
-    )?)
+/// `dir`, in spyc's state directory, takes no file, as `e` says.
+pub(super) fn takes_nothing(dir: &Path, e: &anyhow::Error) -> anyhow::Error {
+    anyhow::anyhow!(
+        "{} can't be written: {e:#}. Mend that, or set $XDG_STATE_HOME to a directory of yours \
+         and start spyc again",
+        dir.display()
+    )
 }
 
 /// The error of the OS under `e`, when one is.

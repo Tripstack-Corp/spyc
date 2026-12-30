@@ -818,8 +818,9 @@ long as that takes. No message says that a tab has started before its program ha
 - this spyc has no token for the jar
 - the jar doesn't answer
 - nothing can tell whether the jar runs
-- spyc can't write in the folder where it keeps the jars' tokens. A message names the
-  folder, and the tab stays as it was. Once spyc can write there, `^a R` works.
+- spyc can't write in the folders where it notes a tab's start, or the disk is full. A
+  message names the folder, and the tab stays as it was. Once spyc can write there,
+  `^a R` works.
 
 If the jar's connection closes before spyc sees the program end, nothing starts, and the
 tab says so. What you can do depends on the jar:

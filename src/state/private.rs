@@ -31,6 +31,7 @@ mod settle;
 mod stored;
 #[cfg(test)]
 mod tests;
+mod trial;
 pub use held_folder::{HeldFolder, MAX_READ_BACK, edit_folder, note_beside};
 use if_none::rename_if_none;
 pub use if_none::write_new_telling;
@@ -41,6 +42,7 @@ pub use settle::settle_root;
 #[cfg(test)]
 pub use settle::{settle_root_at, settle_root_in};
 pub use stored::{open_stored, say_refused, stored_refused};
+pub use trial::takes_a_file;
 
 #[cfg(test)]
 thread_local! {
