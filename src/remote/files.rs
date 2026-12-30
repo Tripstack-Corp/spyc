@@ -45,7 +45,7 @@ pub const LOOK_WAIT: Duration = Duration::from_secs(5);
 const LOOK_AGAIN: Duration = Duration::from_millis(20);
 
 /// What a login there may print around the answer.
-const NOISE: u64 = 64 * 1024;
+pub(super) const NOISE: u64 = 64 * 1024;
 
 /// The most paths one question holds.
 pub const MOST_PATHS: usize = 1000;
@@ -193,7 +193,7 @@ pub fn ask(link: &Link, host: &str, paths: &[&Path], ask: Ask, wanted: &Weak<()>
         wait: Some(ask.wait()),
     };
     let ran = run(link, &script(ask, &mark), asked.as_bytes(), limits, wanted)
-        .map_err(|ended| unanswered(ended, host, ask))?;
+        .map_err(|ended| unanswered(ended, host, ask.wait()))?;
     match read_reply(&ran.out, paths.len(), ask, &mark) {
         Ok(Reply {
             answer: Answer::File { at, .. },
@@ -217,8 +217,8 @@ pub fn ask(link: &Link, host: &str, paths: &[&Path], ask: Ask, wanted: &Weak<()>
     }
 }
 
-/// Why `ask` got no answer from `host`.
-fn unanswered(ended: Ended, host: &str, ask: Ask) -> anyhow::Error {
+/// Why `host`, given `wait` to answer, left nothing to read.
+pub(super) fn unanswered(ended: Ended, host: &str, wait: Duration) -> anyhow::Error {
     match ended {
         Ended::NotWanted => anyhow!("given up"),
         Ended::TooMuch => {
@@ -226,10 +226,10 @@ fn unanswered(ended: Ended, host: &str, ask: Ask) -> anyhow::Error {
         }
         Ended::TooLong => anyhow!(
             "{host} hasn't answered within {} s, so spyc stopped waiting",
-            ask.wait().as_secs()
+            wait.as_secs()
         ),
         Ended::Lost => {
-            anyhow!("the link to {host} was lost while it answered: try again once the tab is back")
+            anyhow!("the link to {host} was lost while it answered: try again once it is back")
         }
         Ended::Failed(why) => why,
     }
@@ -336,11 +336,17 @@ fn next_line<'a>(rest: &mut &'a [u8]) -> Option<&'a [u8]> {
     Some(line)
 }
 
+/// What of `out` follows the line [`ANSWER`], before which a login may greet.
+pub(super) fn after_the_mark(out: &[u8]) -> Option<&[u8]> {
+    let mut rest = out;
+    while next_line(&mut rest)? != ANSWER.as_bytes() {}
+    Some(rest)
+}
+
 /// `out` read as the script's answer to the question of `mark` about `count`
 /// paths.
 fn read_reply(out: &[u8], count: usize, ask: Ask, mark: &str) -> Result<Reply, NoReply> {
-    let mut rest = out;
-    while next_line(&mut rest).ok_or(NoReply::Unusable)? != ANSWER.as_bytes() {}
+    let mut rest = after_the_mark(out).ok_or(NoReply::Unusable)?;
     match next_line(&mut rest) {
         Some(line) if line == mark.as_bytes() => {}
         Some(line) if line == UNASKED.as_bytes() => return Err(NoReply::Unasked),

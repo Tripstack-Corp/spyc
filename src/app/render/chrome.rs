@@ -600,7 +600,7 @@ impl App {
 
     /// Status-bar header: the left (path / view name) and right
     /// (status tags) halves of the top line, per current view.
-    pub(super) fn header_parts(&self) -> (String, status_flags::Suffix) {
+    pub(in crate::app) fn header_parts(&self) -> (String, status_flags::Suffix) {
         self.header_parts_with(true, true)
     }
 
@@ -687,6 +687,17 @@ impl App {
                 };
                 format!("{}{ro}{pending}", mount.format().label())
             });
+        // Nor does a host's name say that nothing can be changed there.
+        let far_tag = || {
+            let (host, _) = crate::remote::far_path::split(&col.listing.dir)?;
+            let mark = if self.is_production(host) {
+                "PRODUCTION host, "
+            } else {
+                ""
+            };
+            Some(format!("{mark}read only"))
+        };
+        let archive_tag = archive_tag.or_else(far_tag);
         let claimed = self.claimed_field().filter(|_| claimed);
         let ignore = &self.state.active_project().config.ignore_masks;
         let mask = |on, group| status_flags::MaskFlag {

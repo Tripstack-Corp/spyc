@@ -49,6 +49,12 @@ pub struct Allowed {
     may: May,
 }
 
+impl Allowed {
+    pub(in crate::app) const fn op(&self) -> &FileOp {
+        &self.op
+    }
+}
+
 /// A copy or a move that isn't begun, as it would replace files.
 #[derive(Debug)]
 pub struct Asks {

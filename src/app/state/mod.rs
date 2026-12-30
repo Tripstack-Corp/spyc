@@ -33,6 +33,7 @@ mod commander;
 pub use commander::Commander;
 mod dispatch;
 pub mod events;
+pub mod far;
 pub use events::{Event, EventKind, EventLog, Origin};
 mod flash;
 pub mod folder;
@@ -902,6 +903,7 @@ impl AppState {
             harpoon_filter_set: std::collections::HashSet::new(),
             pending_ghosts: std::collections::HashSet::new(),
             restored_cursor: None,
+            last_local: None,
             unread: false,
             unwatched: false,
             heard: false,

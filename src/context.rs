@@ -39,6 +39,11 @@ pub struct SpycContext {
     /// focused worktree the same way grep `F` / find / harpoon do. `None` when
     /// no better root than `cwd` is known.
     pub search_root: Option<PathBuf>,
+    /// The folder the user's list shows when it is on another host,
+    /// `<host>:<path>`. `cwd` is then no path of this machine, so that no tool
+    /// takes it for one, and a read needs a `root` of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_another_host: Option<String>,
     /// Spice-pair session name (e.g. `SAFFRON_CUMIN`).
     pub session_name: String,
     /// PID of the running spyc TUI that wrote this context. Surfaced so an MCP
@@ -213,6 +218,7 @@ mod tests {
             git_branch: None,
             project_home: None,
             search_root: None,
+            on_another_host: None,
             session_name: "S".into(),
             pid: std::process::id(),
             version: String::new(),
@@ -241,6 +247,7 @@ mod tests {
             git_branch: Some("main".into()),
             project_home: Some(PathBuf::from("/home/user/project")),
             search_root: Some(PathBuf::from("/home/user/project")),
+            on_another_host: None,
             session_name: "SAFFRON_CUMIN".into(),
             pid: 4242,
             version: "1.59.0 (deadbee)".into(),
@@ -275,6 +282,7 @@ mod tests {
             git_branch: None,
             project_home: None,
             search_root: None,
+            on_another_host: None,
             session_name: String::new(),
             pid: 0,
             version: String::new(),
@@ -358,6 +366,7 @@ mod tests {
             git_branch: Some("main".into()),
             project_home: None,
             search_root: None,
+            on_another_host: None,
             session_name: "SAFFRON_CUMIN".into(),
             pid: 4242,
             version: "1.59.0 (deadbee)".into(),

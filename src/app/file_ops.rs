@@ -823,6 +823,7 @@ impl App {
         let dir = self.state.col(side).listing.dir.clone();
         let generation = self.state.col(side).list_generation;
         let unread = self.state.col(side).unread;
+        let far = self.is_far(side);
         let of = Some((self.state.active, side, dir.clone()));
         let refresh = &mut self.runtime.listing_refresh;
         if refresh.inflight {
@@ -833,8 +834,9 @@ impl App {
             }
             return;
         }
-        // One never read is read by its opening, or by the look flagged above.
-        if unread {
+        // One never read is read by its opening, or by the look flagged above,
+        // and one on another host only when the user asks.
+        if unread || far {
             return;
         }
         refresh.inflight = true;

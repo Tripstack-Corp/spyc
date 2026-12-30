@@ -515,6 +515,7 @@ mod tests {
             git_branch: None,
             project_home: None,
             search_root: None,
+            on_another_host: None,
             session_name: String::new(),
             pid: 0,
             version: String::new(),

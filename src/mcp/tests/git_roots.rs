@@ -23,6 +23,7 @@ pub(super) fn context_at(root: &Path) -> PathBuf {
         git_branch: None,
         project_home: Some(root.to_path_buf()),
         search_root: Some(root.to_path_buf()),
+        on_another_host: None,
         session_name: String::new(),
         pid: 0,
         version: String::new(),

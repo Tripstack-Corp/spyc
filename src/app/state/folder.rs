@@ -65,6 +65,8 @@ pub enum FolderRead {
     /// A place in a mounted archive, whose listing is in the Model.
     InMount(PathBuf),
     OnDisk(Box<FolderOnDisk>),
+    /// A folder on another host, as it was listed there.
+    Far(Box<Listing>),
     /// A project to open, not a folder for the column.
     Project(Box<ProjectFound>),
     /// The path leads to no folder, which the request allowed for.

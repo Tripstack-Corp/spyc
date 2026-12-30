@@ -38,6 +38,9 @@ impl App {
         if let Some(refused) = self.no_picks_while_opening() {
             return refused;
         }
+        if let Some(why) = self.state.refused_there("pick files") {
+            return McpResponse::Error { message: why };
+        }
         self.end_chord_of(self.state.focused_side());
         // Collect matches first (immutable borrow of the focused
         // commander's entries), then insert — `cur()`/`cur_mut()` borrow

@@ -54,6 +54,17 @@ pub(super) fn saved_copy_of(info: &TabInfo) -> Option<String> {
     info.copy_of.clone().or_else(own)
 }
 
+/// Note `alias` as the way to `host` for whatever reaches it. A test's own way
+/// stays.
+pub(super) fn note_way(host: &str, alias: &str, compression: bool) {
+    let hosts = crate::remote::ssh::hosts();
+    #[cfg(test)]
+    if hosts.has_way(host) {
+        return;
+    }
+    hosts.note_way(host, crate::remote::Way::system(alias, compression));
+}
+
 impl App {
     /// Open a tab running `command` on `host`, in `cwd` there, else in the
     /// home directory there. Whether one opened.
@@ -126,12 +137,8 @@ impl App {
         } else {
             hosts.hurry(host);
         }
-        #[cfg(test)]
-        if hosts.has_way(host) {
-            return true;
-        }
         let compression = self.state.active_project().config.remote.compresses(host);
-        hosts.note_way(host, crate::remote::Way::system(&alias, compression));
+        note_way(host, &alias, compression);
         true
     }
 

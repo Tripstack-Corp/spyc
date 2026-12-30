@@ -35,9 +35,16 @@ impl AppState {
 
     /// The focused column's directory as a child process can start in it:
     /// inside a mount, the directory holding the outermost archive. A pty
-    /// handed the mount's own path starts its child in `$HOME` instead.
+    /// handed the mount's own path starts its child in `$HOME` instead. On another
+    /// host, the last folder here the column was in.
     pub fn cur_real_dir(&self) -> &std::path::Path {
-        self.mounts.real_dir(self.asked_dir())
+        let dir = self.asked_dir();
+        if crate::remote::far_path::is_far(dir) {
+            return self
+                .mounts
+                .real_dir(self.col(self.asked_side()).local_dir());
+        }
+        self.mounts.real_dir(dir)
     }
 }
 

@@ -342,8 +342,9 @@ impl AppState {
             self.rebuild_rows_keeping_cursor_for(side);
             return;
         }
-        // Never read: its opening does that, or the look flagged above.
-        if self.cur().unread {
+        // Never read: its opening does that, or the look flagged above. One on
+        // another host is read when the user asks, never for a redraw.
+        if self.cur().unread || self.cur().is_far() {
             return;
         }
         match Listing::read(&self.cur().listing.dir) {
@@ -365,6 +366,7 @@ impl AppState {
     /// reverts the user's `sort:mtime` to name while `sort_order` — and the
     /// status bar reading off it — still says mtime.
     pub(super) fn install_listing(&mut self, side: Side, new: Listing) {
+        self.col_mut(side).last_local = self.left_behind(side, &new.dir);
         let col = self.col_mut(side);
         let before = std::mem::replace(&mut col.listing, new);
         col.unwatched |= std::mem::take(&mut col.unread);
@@ -465,7 +467,7 @@ impl AppState {
                 let listing = mount.listing_for(&inner);
                 self.install_listing(side, listing);
                 self.rebuild_rows_keeping_cursor_for(side);
-            } else if !self.col(side).unread {
+            } else if !self.col(side).unread && !self.col(side).is_far() {
                 reads.push(side);
             }
         }
@@ -579,12 +581,13 @@ impl AppState {
 
     /// The folder `side` ought to find on disk. One inside a mounted archive,
     /// or one whose archive is only being read again (#2596), is in none, and
-    /// one that is opening a folder leaves its own whatever became of it.
+    /// one that is opening a folder leaves its own whatever became of it. One on
+    /// another host is on no disk here.
     pub fn dir_on_disk(&self, side: Side) -> Option<PathBuf> {
         let col = self.get_col(side).filter(|col| !col.is_leaving())?;
         let dir = &col.listing.dir;
         let archived = self.mounts.contains(dir) || self.mounts.is_reading_again(dir);
-        (!archived).then(|| dir.clone())
+        (!archived && !col.is_far()).then(|| dir.clone())
     }
 
     /// Do at once what an [`Effect::ChangeDir`] asks for, read and all, for a
@@ -630,7 +633,11 @@ impl AppState {
             self.cur_mut().cursor.clamp(row_count);
             return Vec::new();
         }
-        if let Some(parent) = self.cur().listing.dir.parent().map(Path::to_path_buf) {
+        let dir = &self.cur().listing.dir;
+        let parent = dir
+            .parent()
+            .filter(|_| !crate::remote::far_path::is_top(dir));
+        if let Some(parent) = parent.map(Path::to_path_buf) {
             let old_dir = self.cur().listing.dir.clone();
             return vec![Effect::ChangeDir {
                 path: parent,
@@ -659,6 +666,9 @@ impl AppState {
         } else {
             self.asked_dir().join(&target)
         };
+        if let Some(why) = super::far::refusal(&abs, "have a project's home") {
+            return Err(why);
+        }
         let canon = std::fs::canonicalize(&abs).map_err(|e| e.to_string())?;
         if !canon.is_dir() {
             return Err(format!("not a directory: {}", abs.display()));

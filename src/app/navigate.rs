@@ -19,6 +19,7 @@ use super::{ActivateIntent, App, Effect, EntryKind, View};
 
 mod answers;
 mod far;
+mod far_folder;
 mod gone;
 mod opening;
 mod project;
@@ -28,6 +29,7 @@ mod second;
 mod visits;
 pub(super) use answers::{Asked, FolderAnswer};
 pub(super) use far::{FarFile, FarPlace, FarSeek, FarWant, Sought};
+pub(super) use far_folder::{FarOpen, FarOpened};
 pub(super) use reads::ReadOut;
 pub(super) use relist::{Relist, Reread};
 pub(super) use second::{
@@ -110,8 +112,8 @@ impl App {
         let col = self.state.cur();
         Bases {
             pane_cwd,
-            column_dir: col.listing.dir.clone(),
-            column_shows: !col.unread,
+            column_dir: col.local_dir().to_path_buf(),
+            column_shows: !col.unread && !col.is_far(),
             column_root: col.git_cache.current_repo_root.clone(),
             home: self.state.active_project().home.clone(),
         }
@@ -124,7 +126,7 @@ impl App {
             return;
         }
         let tab_cwd = self.runtime.project().pane_tabs.as_ref().map_or_else(
-            || self.state.cur().listing.dir.clone(),
+            || self.state.cur().local_dir().to_path_buf(),
             |t| t.active_info().cwd.clone(),
         );
         let path = crate::paths::expand_tilde(raw);
@@ -194,6 +196,12 @@ impl App {
                 None if is_dir => Vec::new(),
                 None => self.activate_file(&path, intent),
             };
+        }
+
+        // A folder on another host answers for its links itself.
+        if self.is_far(self.state.focused_side()) && kind != EntryKind::Dir {
+            let op = self.ask_for_folder(Self::far_entry(path));
+            return op.map(Effect::FileOp).into_iter().collect();
         }
 
         // Symlinks are classified by lstat (`DirEntry::metadata`),

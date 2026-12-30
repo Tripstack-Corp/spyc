@@ -22,7 +22,7 @@ impl AppState {
             .current_repo_root
             .clone()
             .or_else(|| self.active_project().home.clone())
-            .unwrap_or_else(|| self.col(side).listing.dir.clone())
+            .unwrap_or_else(|| self.col(side).local_dir().to_path_buf())
     }
 
     /// The anchor a column's **harpoon** list keys off: its worktree root when
@@ -51,6 +51,10 @@ impl AppState {
 /// Filesystem-only (no `git rev-parse` subprocess) — a few `lstat`
 /// calls per ancestor.
 pub(in crate::app) fn find_repo_root(start: &Path) -> Option<std::path::PathBuf> {
+    // A `/.git` here is no repository of a folder on another host.
+    if crate::remote::far_path::is_far(start) {
+        return None;
+    }
     for ancestor in start.ancestors() {
         // Both `.git` directories (normal repo) and `.git` files
         // (worktrees, submodules, gitlink) count.

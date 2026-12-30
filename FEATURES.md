@@ -91,6 +91,7 @@ by printing an escape sequence, [OSC 7501](docs/features/pane.md#activity-dots).
 - `^a F` forks a Claude or Codex conversation into a new tab.
 - `:tab @host` runs a program on another machine, over SSH. There, `gf` shows a file of that
   machine in the pager, to read only.
+- `:cd host:/dir` shows a folder of that machine in the list, to look only.
 
 Programs run on if spyc crashes or you detach, since each has a small process of its own, called
 a jar. `spyc --jars` lists them.
