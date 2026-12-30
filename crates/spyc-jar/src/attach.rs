@@ -149,8 +149,10 @@ impl Drop for GiveBack {
 }
 
 /// Write [`RESET`] to the terminal, for what is on its stacks, once it has taken the
-/// frame under way. Nothing is shown after it. A terminal that takes nothing holds this
-/// where the write of it would wait too, and not where that says so at once.
+/// frame under way. Nothing is shown after it.
+///
+/// A terminal that takes nothing holds this where the write of it would wait too, and
+/// not where that says so at once.
 fn reset(mut out: impl Write, shown: &Shown) {
     // First, so that the relay, with frame after frame to show, doesn't keep the lock.
     shown.over.store(true, Ordering::SeqCst);
@@ -789,7 +791,7 @@ mod shown_tests {
         rustix::io::ioctl_fionbio(&out, true).unwrap();
         let entries = Shown::default();
         let (to, shown) = (out.try_clone().unwrap(), Arc::clone(&entries));
-        let writer = std::thread::spawn(move || show(to, &shown, &[b'x'; FRAME]));
+        let writer = std::thread::spawn(move || show(to, &shown, &vec![b'x'; FRAME]));
         crate::patience::until(
             "the terminal to be full",
             Duration::from_millis(1),

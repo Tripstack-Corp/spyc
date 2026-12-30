@@ -76,8 +76,9 @@ pub fn write(out: impl AsFd, bytes: &[u8]) -> io::Result<()> {
 }
 
 /// [`write`], with each part of `bytes` `told` once the terminal has taken it: the
-/// handler has the last word after both, also where the rest is cut. Once it is
-/// `leaving`, a descriptor that doesn't block is waited for no longer than
+/// handler has the last word after both, also where the rest is cut.
+///
+/// Once it is `leaving`, a descriptor that doesn't block is waited for no longer than
 /// [`NO_ROOM`] with nothing taken.
 ///
 /// # Errors
