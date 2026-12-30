@@ -86,6 +86,41 @@ fn a_long_line_waits_for_a_shell_that_reads_by_the_line() {
     }
 }
 
+/// More keys than a terminal takes by the line, typed into a starting tab, wait
+/// past a plain key's wait while its program, no shell, has yet to set its
+/// terminal: sent sooner, the terminal would drop all past its limit.
+#[test]
+fn more_keys_than_a_line_takes_wait_for_a_program_slow_to_start() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = gated(dir.path());
+        let program = by_the_line(dir.path(), "reader", "\\033[?2004h");
+        assert!(app.open_pane_tab_in(&program, dir.path()));
+        let typed = "0123456789".repeat(500) + ".";
+        types(&mut app, &typed);
+        open_gate(dir.path());
+        all_land(&mut app);
+        is_up(dir.path());
+        // A plain key typed into a tab that lands later goes: that wait is over.
+        assert!(app.open_pane_tab_in("cat", dir.path()));
+        types(&mut app, "x");
+        eventually("a plain key's wait to end", || {
+            pass(&mut app);
+            let later = &tabs(&mut app).tabs()[1].pane;
+            !later.starting() && !later.holds_input()
+        });
+        let held = tabs(&mut app).tabs()[0].pane.held_bytes();
+        go(dir.path(), "a");
+        if held == typed.len() {
+            read_to(&mut app, dir.path(), "a", b".");
+        }
+        let read = std::fs::read_to_string(dir.path().join("a")).unwrap_or_default();
+        end_all(&mut app);
+        assert_eq!(held, typed.len(), "sent by the line");
+        assert!(read == typed, "{} of {} read", read.len(), typed.len());
+    });
+}
+
 /// A shell that always reads by the line (`dash`) gets a long line by the
 /// chord: the tab's line says what waits and why.
 #[test]
