@@ -122,7 +122,7 @@ pub fn search_streaming(
     // `.git` as a gitdir-pointer file, but is still a repo root whose
     // pass-2 nested-clone scan should run. Mirrors finder.rs.
     if root.join(".git").exists() {
-        let nested = crate::fs::finder::find_nested_git_repos(root, passed);
+        let nested = crate::fs::finder::find_nested_git_repos(root);
         for extra in git.outside(root, nested) {
             if !search.walk(&extra) {
                 return Ok(());

@@ -160,7 +160,7 @@ fn what_isnt_here_is_counted_once_and_only_where_it_was_to_be_searched() {
         }
         // What each search meets, all of it here.
         let mut met = plain(&root);
-        for clone in super::finder::find_nested_git_repos(&root, &Tally::default()) {
+        for clone in super::finder::find_nested_git_repos(&root) {
             // An ignored one that isn't here can't be told from another folder.
             met.extend(plain(&clone).into_iter().skip(1));
         }

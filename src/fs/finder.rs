@@ -25,7 +25,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::fs::not_here::LOOKS;
+use crate::fs::not_here::{LOOKS, is_away};
 use crate::fs::{GitFolders, Tally, WakingSender};
 use nucleo_matcher::{Config, Matcher, Utf32Str, pattern::Pattern};
 
@@ -78,7 +78,7 @@ pub fn walk_streaming(
     // pass 1's gitignore masked. `.exists()` not `.is_dir()`, so a worktree/
     // submodule `.git` pointer file still counts as a repo root.
     if root.join(".git").exists() {
-        for extra in git.outside(root, find_nested_git_repos(root, passed)) {
+        for extra in git.outside(root, find_nested_git_repos(root)) {
             if !walk_one(&extra, root, &tx, &mut count, git, passed) {
                 return;
             }
@@ -130,9 +130,10 @@ fn walk_one(
 ///
 /// Shared with `grep` (the `F` finder and `:grep` content search use the
 /// identical sibling-clone descent); kept here as the single definition. A
-/// folder that isn't on this Mac is left to `passed`: to look for a `.git` in
-/// it would fetch its names.
-pub fn find_nested_git_repos(root: &Path, passed: &Tally) -> Vec<PathBuf> {
+/// folder that isn't on this Mac is left alone, as to look for a `.git` in it
+/// would fetch its names. The walk before this one has counted it, unless an
+/// ignore file leaves it out, and then it wasn't to be searched.
+pub fn find_nested_git_repos(root: &Path) -> Vec<PathBuf> {
     const SKIP: &[&str] = &[
         "node_modules",
         "target",
@@ -171,8 +172,8 @@ pub fn find_nested_git_repos(root: &Path, passed: &Tally) -> Vec<PathBuf> {
             if name_str.starts_with('.') || SKIP.contains(&name_str.as_ref()) {
                 continue;
             }
-            let passes = |md: std::fs::Metadata| passed.passes(&entry.path(), &md);
-            if LOOKS && entry.metadata().is_ok_and(passes) {
+            let away = |md: std::fs::Metadata| is_away(&entry.path(), &md);
+            if LOOKS && entry.metadata().is_ok_and(away) {
                 continue;
             }
             stack.push((entry.path(), depth + 1));
