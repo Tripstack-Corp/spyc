@@ -304,6 +304,29 @@ fn a_history_being_opened_follows_its_tab() {
     }
 }
 
+/// The same when the tab that moves is another, the user having gone to it and
+/// back: the history is still that of the tab they asked in.
+#[test]
+fn a_history_being_opened_is_not_the_moved_tabs() {
+    three(|app, _| {
+        ctrl_a(app, key('1'));
+        app.open_pane_scroll_pager();
+        let due = app.runtime.pane_scroll_settle.expect("premise").0;
+        ctrl_a(app, key('3'));
+        command(app, "tab-order 1");
+        assert!(
+            !app.settle_pane_scroll(
+                due - std::time::Duration::from_nanos(1),
+                &mut RunCtx::for_test()
+            ),
+            "premise: it isn't due"
+        );
+        ctrl_a(app, key('2'));
+        assert_eq!(in_view(app), "aa", "premise");
+        assert!(app.settle_pane_scroll(due, &mut RunCtx::for_test()));
+    });
+}
+
 /// Name the tab at `tab` of the first project.
 fn name(t: &mut Many, tab: usize, name: &str) {
     t.edit(0, tab, |info| info.label = TabLabel::new(name.to_owned()));
@@ -594,6 +617,25 @@ fn bound_keys_move_the_tab_one_place() {
     });
 }
 
+/// A move by a key while a tab is being renamed ends that prompt, as going to
+/// another tab does, so the name typed isn't left waiting for an answer.
+#[test]
+fn a_move_ends_the_rename_prompt() {
+    use crate::keymap::Action;
+    three(|app, _| {
+        for (action, expected) in [
+            (Action::PaneTabMoveLeft, ["aa", "cc", "bb"]),
+            (Action::PaneTabMoveRight, ["aa", "bb", "cc"]),
+        ] {
+            app.apply(&Action::PaneRenameTab).unwrap();
+            assert!(matches!(app.state.mode, Mode::Prompting(_)), "premise");
+            app.apply(&action).unwrap();
+            assert!(matches!(app.state.mode, Mode::Normal), "{action:?}");
+            assert_eq!(order(app), expected);
+        }
+    });
+}
+
 /// Run `:mine`, whose body is `body`, to its end.
 fn script(app: &mut App, tmp: &TestDir, body: &str) {
     let (tx, _rx) = std::sync::mpsc::channel();
@@ -652,5 +694,21 @@ fn a_script_reads_the_tabs_in_order() {
              spyc.notify(table.concat(out, ' '))",
         );
         assert_eq!(flash(app), "1cc-* 2aa- 3bbclaude");
+    });
+}
+
+/// The tab in view isn't always the first: `active` is its own.
+#[test]
+fn a_script_is_told_which_tab_is_in_view() {
+    three(|app, tmp| {
+        command(app, "tab-order 2");
+        script(
+            app,
+            tmp,
+            "for _, t in ipairs(spyc.tabs()) do \
+               if t.active then spyc.notify(t.number .. t.name) end \
+             end",
+        );
+        assert_eq!(flash(app), "2cc");
     });
 }
