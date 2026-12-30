@@ -261,13 +261,11 @@ fn each_way_to_close_a_preview_is_undone() {
     }
 }
 
-/// `^s n` takes the preview's place. Once that list is closed, `^s r` has it.
+/// `^s r` is refused while a second list has the preview's place. Closed after
+/// it, that list is what opens again (`folder_opening::reopened`).
 #[test]
-fn a_preview_that_a_second_list_replaced_opens_again() {
+fn a_preview_stays_closed_under_a_second_list() {
     with_preview((140, 40), |app, work| {
-        make_it_ones_own(app);
-        press(app, "^a h");
-        let before = look(app);
         app.open_second_commander_at(work);
         press(app, "^a h ^s r");
         assert_eq!(said(app), "right column has a commander (^s x to close)");
@@ -275,23 +273,26 @@ fn a_preview_that_a_second_list_replaced_opens_again() {
         press(app, "^s x");
         assert!(is_closed(app));
         press(app, "^s r");
-        same(&look(app), &before, "^s n");
+        app.land_open_folders();
+        assert!(app.state.has_col(state::Side::Right), "{}", said(app));
+        assert!(preview(app).is_none());
     });
 }
 
 /// An agent's list over the preview gives it back when closed, but the user's
-/// own list in that one's place doesn't.
+/// own list in that one's place doesn't, and is what opens again.
 #[test]
-fn a_preview_under_an_agents_list_that_the_user_replaced_opens_again() {
+fn a_preview_under_an_agents_list_that_the_user_replaced_stays_closed() {
     with_preview((140, 40), |app, work| {
-        let before = look(app);
         app.open_second_commander_at_background(&work.join("docs"))
             .unwrap();
         app.open_second_commander_at(work);
         press(app, "^s x");
         assert!(is_closed(app));
         press(app, "^s r");
-        same(&look(app), &before, "^s n over an agent's list");
+        app.land_open_folders();
+        assert_eq!(app.state.col(state::Side::Right).listing.dir, work);
+        assert!(preview(app).is_none());
     });
 }
 
@@ -308,7 +309,7 @@ fn nothing_changes_where_there_is_nothing_to_open() {
     });
     listing(|app, _| {
         press(app, "^s r");
-        assert_eq!(said(app), "no preview to open again");
+        assert_eq!(said(app), "nothing to open again");
         assert!(is_closed(app));
     });
 }
@@ -510,7 +511,7 @@ fn each_project_opens_its_own() {
         let second = app.add_test_project(&work.join("docs"));
         app.switch_project(second);
         press(app, "^s r");
-        assert_eq!(said(app), "no preview to open again");
+        assert_eq!(said(app), "nothing to open again");
         app.switch_project(first);
         press(app, "^s r");
         same(&look(app), &before, "the first project's");
