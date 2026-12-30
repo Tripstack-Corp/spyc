@@ -49,6 +49,16 @@ then press the next key. `^w` works in its place.
 The keyboard stays where it was, and `^a j` and `^a k` do nothing while you are zoomed.
 `^a z` again brings back the split you had. Hiding the pane ends the zoom too.
 
+### Put the tabs in order
+
+**`:tab-order N`** moves the tab you are in to place `N`, and the tabs between move up or
+down one. `:tab-order` alone shows the order.
+
+A tab's number is its place, so `^a 1` goes to whichever tab is first now. The files an
+agent claimed show its new number at once, and so do the agent board and the questions
+about tabs. The programs run on meanwhile. The saved session keeps the order, and a tab
+stays in its project.
+
 ### Send a key that spyc uses
 
 spyc keeps `^a` and `^w` for itself, so a program in the pane doesn't get them as you

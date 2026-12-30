@@ -201,6 +201,7 @@ You can keep Ctrl down for the second key if it is a small letter. The exception
 | `^z` | Suspend the tab's program (💤), or go on. In a shell, `^z` is the shell's |
 | `^a .` | Menu for the tab, with why its agent needs you. Works as `.` does |
 | `^a !` | Go to the agent that needs you, in any project (as `Space !`) |
+| `:tab-order [N]` | Move the tab to place N. Alone, show the order |
 | `:pane-info` | What the tab runs: the command, its jar and the process in front now |
 | `:start-held` | Start this project's held tabs; asks first. A tab is held when you restored [a copy of another machine's session](features/projects.md#a-session-saved-on-another-machine), or when starting it would [send its prompt again](features/projects.md#tabs-that-were-given-a-prompt) |
 
