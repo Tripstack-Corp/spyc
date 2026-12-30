@@ -8,6 +8,7 @@ use std::time::Instant;
 
 use crossterm::event::Event;
 
+use super::PagerSlot;
 use super::arriving::{FileSeek, waits_for};
 use crate::app::route::InputSink;
 use crate::app::state::folder::{Found, Seek};
@@ -276,7 +277,12 @@ impl App {
                 Place::Split { opens, restored } => {
                     self.show_preview(view, opens, restored);
                     let typed = std::mem::take(&mut beside.typed);
-                    self.type_ahead(self.state.focused_side(), typed, InputSink::PagerKey);
+                    // The user may be in another pager by now.
+                    if matches!(self.active_pager_slot(), PagerSlot::Right) {
+                        self.type_ahead(self.state.focused_side(), typed, InputSink::PagerKey);
+                    } else if !typed.is_empty() {
+                        self.say_dropped();
+                    }
                 }
                 Place::Turned { .. } => self.show_turned(&beside, view),
             }
