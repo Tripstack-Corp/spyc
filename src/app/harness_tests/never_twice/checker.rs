@@ -176,6 +176,69 @@ fn a_closed_projects_late_start_isnt_taken_for_the_next_ones() {
     });
 }
 
+/// Project `y` closed with two starts of its one tab in flight, the program of
+/// the second begun: the first start, then the second, landed and not taken.
+fn closed_on_two_starts(t: &mut Three, dir: &Path) -> Vec<crate::app::pane_starts::PaneStart> {
+    claude_in_y(t, dir);
+    let app = &mut t.app;
+    let id = tabs(app).active_info().id.clone();
+    close_project(app);
+    let going = reached(&dir.join("files-gone"));
+    let late = hold_next_start(&id);
+    reopen(app);
+    close_project(app);
+    reopen(app);
+    drop(going);
+    eventually("the second start's program", || starts(dir).len() == 2);
+    close_project(app);
+    let next_one = |app: &mut App, what: &str| {
+        let mut landed = Vec::new();
+        eventually(what, || {
+            landed.extend(app.runtime.pane_starts.drain());
+            !landed.is_empty()
+        });
+        landed
+    };
+    let second = next_one(app, "the second start to land");
+    drop(late);
+    let mut landed = next_one(app, "the first start to land");
+    landed.extend(second);
+    assert_eq!(landed.len(), 2, "premise: the first, then the second");
+    landed
+}
+
+/// Whichever of the two lands first, the first says nothing of the tab, whose
+/// save names the second's program: the tab starts again.
+#[test]
+fn a_tab_closed_on_its_second_start_starts_again_whichever_lands_first() {
+    for first_lands_first in [true, false] {
+        with_three(|t| {
+            let dir = short_dir();
+            let mut landed = closed_on_two_starts(t, dir.path());
+            if !first_lands_first {
+                landed.reverse();
+            }
+            let app = &mut t.app;
+            app.runtime.pane_starts.put_back(landed);
+            app.apply_pane_starts();
+            app.closes().wait();
+            let said = reopen(app);
+            assert!(said.contains("reopened"), "{first_lands_first}: {said}");
+            eventually("the tab to land", || {
+                pass(app);
+                !tabs(app).active().starting()
+            });
+            let label = tabs(app).active_info().shown_label();
+            let said = held_text(app);
+            end(app);
+            assert!(
+                !label.ends_with(']'),
+                "{first_lands_first}: {label:?}: {said}"
+            );
+        });
+    }
+}
+
 /// A tab whose lease ended, another spyc owning its jar before this one saw
 /// it: closed here, or its project closed, that spyc's program runs on.
 #[test]
