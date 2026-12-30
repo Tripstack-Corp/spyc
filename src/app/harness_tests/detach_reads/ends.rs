@@ -217,6 +217,10 @@ fn a_start_met_as_the_paste_wait_ends_leaves_the_next_one_to_stop() {
         assert!(app.settle_asked_handover());
         assert!(!begun(app), "it went where ^c can't stop it");
         assert!(app.awaits_reads());
+        assert!(
+            app.runtime.handover_state.read_wait.given_up.is_none(),
+            "what the first wait gave up on would cut the last one short"
+        );
         assert!(app.input_held_for_handover(Some(&ctrl('c'))));
         gets_it_whole(app, dir, "got", &paste);
     });
@@ -276,4 +280,81 @@ fn a_stopped_wait_leaves_the_session_this_spycs() {
         let of: Vec<_> = saved.iter().map(|m| (m.name.as_str(), m.pid)).collect();
         assert_eq!(of, [("ANISE", Some(std::process::id()))]);
     });
+}
+
+/// `^c` held down as the session's own jar starts, the wait over: its repeats
+/// after spyc has stayed are still that one's.
+#[test]
+fn a_held_ctrl_c_that_stops_the_jars_start_goes_no_further() {
+    with_an_unread_paste(|app, _, _| {
+        focus_pane(app, true);
+        let start = now();
+        detaches(app, start);
+        look(app, start + READ_WAIT * 30);
+        assert!(asked(app), "premise: the limit");
+        app.runtime.handover_state.asked = false;
+        app.runtime.handover_state.starting = true;
+        assert!(app.keeps_input(&Event::Key(ctrl('c'))), "premise: it stops");
+        app.runtime.handover_state.starting = false;
+        let mut repeat = ctrl('c');
+        repeat.kind = KeyEventKind::Repeat;
+        assert!(
+            app.input_held_for_handover(Some(&repeat)),
+            "a repeat reached the program"
+        );
+    });
+}
+
+/// A stopped wait takes back the yes: a later end drops nothing on it.
+#[test]
+fn a_stopped_wait_takes_the_yes_back() {
+    for key in [Some(ctrl('c')), Some(super::super::key('j')), None] {
+        with_an_unread_paste(|app, dir, _| {
+            detaches(app, now());
+            app.let_go_of(vec![crate::mcp_cmd::UnwrittenArchive {
+                path: dir.join("a.zip").display().to_string(),
+                state: String::new(),
+            }]);
+            let agreed = |app: &App| format!("{:?}", app.runtime.handover_state.unwritten);
+            assert!(agreed(app).contains("a.zip"), "premise");
+            app.input_held_for_handover(key.as_ref());
+            assert!(!agreed(app).contains("a.zip"), "{key:?}: {}", agreed(app));
+        });
+    }
+}
+
+/// Input that never went before the `^d` was agreed to, and is asked about no
+/// more. What is lost in the wait is, and a key typed ahead of that question
+/// doesn't answer it.
+#[test]
+fn only_what_is_lost_in_the_wait_is_asked_about_again() {
+    for lost_since in [false, true] {
+        with_an_unread_paste(|app, _, _| {
+            tabs(app).active().host.note_lost_input(5);
+            let start = now();
+            detaches(app, start);
+            if lost_since {
+                tabs(app).active().host.note_lost_input(5);
+            }
+            look(app, start + READ_WAIT * 30);
+            assert_eq!(asked(app), !lost_since);
+            let asks = |app: &App| matches!(&app.state.mode, Mode::Prompting(p) if p.prefix.contains("detach anyway?"));
+            assert_eq!(asks(app), lost_since);
+            if !lost_since {
+                return;
+            }
+            let y = |app: &mut App| {
+                app.runtime.inputs_handled += 1;
+                app.handle_input(Event::Key(super::super::key('y')))
+                    .unwrap();
+            };
+            y(app);
+            assert!(asks(app) && !asked(app), "a key typed ahead answered it");
+            app.note_frame_drawn(app.runtime.inputs_handled);
+            y(app);
+            assert!(asked(app), "a y doesn't answer it");
+            assert!(app.settle_asked_handover());
+            assert!(app.awaits_reads() && !begun(app), "^c can't stop it");
+        });
+    }
 }

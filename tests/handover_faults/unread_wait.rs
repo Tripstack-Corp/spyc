@@ -6,6 +6,9 @@
 use super::starting_tab::drawn_since;
 use super::*;
 
+#[path = "unread_wait_ends.rs"]
+mod ends;
+
 /// Far past what a terminal holds.
 const PASTE: usize = 200_000;
 
