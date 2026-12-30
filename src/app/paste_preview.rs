@@ -414,7 +414,9 @@ impl App {
 
     /// The rows of `pane` above the agent's prompt and status lines, or above
     /// its lowest [`PROMPT_ROWS`] where they can't be found. `None` for a tab
-    /// that is scrolled back or has ended.
+    /// that is scrolled back or has ended, and for an agent that asks in the
+    /// prompt's place: its question, a command to allow say, is read to the
+    /// edge of the pane.
     fn rows_above_the_prompt(&self, pane: Rect) -> Option<u16> {
         let tabs = self.runtime.project().pane_tabs.as_ref()?;
         let tab = tabs.active();
@@ -423,11 +425,11 @@ impl App {
         }
         let lines = tab.visible_lines();
         let said = tabs.active_info().agent().output_len(&lines);
-        Some(if said < lines.len() {
-            u16::try_from(said).unwrap_or(u16::MAX)
-        } else {
-            pane.height.saturating_sub(PROMPT_ROWS)
-        })
+        if said < lines.len() {
+            return Some(u16::try_from(said).unwrap_or(u16::MAX));
+        }
+        let asks = tabs.active_info().activity == crate::pane::tabs::AgentActivity::Blocked;
+        (!asks).then(|| pane.height.saturating_sub(PROMPT_ROWS))
     }
 }
 

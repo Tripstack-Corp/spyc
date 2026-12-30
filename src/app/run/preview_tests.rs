@@ -1049,3 +1049,27 @@ fn an_agent_that_ended_in_a_shell_tab_takes_the_preview_along() {
         assert_eq!(spyc.count(KITTY_CELL), 0, "{}", spyc.screen());
     });
 }
+
+/// An agent that asks shows what it would do to the edge of the pane, and the
+/// user answers by what is there.
+#[test]
+fn the_preview_leaves_an_agents_question_whole() {
+    if ran_on_its_own_terminal("the_preview_leaves_an_agents_question_whole") {
+        return;
+    }
+    with_spyc(ProtocolType::Kitty, WIDE, |spyc| {
+        spyc.paste(png(800, 400));
+        assert!(spyc.preview().is_some(), "{}", spyc.screen());
+        let command = format!("{}end", "a long command ".repeat(20));
+        let asks =
+            format!("\x1b[2J\x1b[H{command}\r\nDo you want to proceed?\r\n 1. Yes\r\n 2. No");
+        spyc.print(asks.as_bytes());
+        spyc.until_pane_shows("2. No");
+        spyc.tabs().active_info_mut().activity = crate::pane::tabs::AgentActivity::Blocked;
+        spyc.frame();
+        assert_eq!(spyc.count(KITTY_CELL), 0, "{}", spyc.screen());
+        // One that has its prompt up may have reported that it needs the user.
+        spyc.says(&[""]);
+        assert!(spyc.preview().is_some(), "{}", spyc.screen());
+    });
+}
