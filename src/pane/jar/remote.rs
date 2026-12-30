@@ -56,6 +56,7 @@ pub use doubt::{Doubt, PROGRAM_NOT_TOLD, held_for_its_prompt};
 pub use end::end_there;
 pub use images::GivenUp;
 use pace::{Pace, wanted};
+use tools::far_env;
 
 /// A tab whose program runs on another host.
 #[derive(Debug, Clone)]
@@ -976,20 +977,6 @@ const END_GRACE: Duration = Duration::from_millis(250);
 
 /// The far user's own shell, as a login one.
 const LOGIN_SHELL: &str = "exec \"${SHELL:-/bin/sh}\" -l";
-
-/// The variables a program there gets from here, beside what its host gives
-/// it: what its terminal is, and, when spyc's `tools` have a socket there, that
-/// one and the tab's id. No path of this machine's goes, nor its ssh agent.
-// SPYC-TRAP(remote-env-is-the-hosts): a local path on another host names
-// nothing, or something else.
-fn far_env(tools: Option<&str>, tab: &str) -> Vec<(OsString, OsString)> {
-    let tools = tools.map(|there| [("SPYC_MCP_SOCK", there), ("SPYC_PANE_ID", tab)]);
-    [("TERM", "xterm-256color"), ("COLORTERM", "truecolor")]
-        .into_iter()
-        .chain(tools.into_iter().flatten())
-        .map(|(k, v)| (OsString::from(k), OsString::from(v)))
-        .collect()
-}
 
 /// A start's name: 16 hex digits no other start has, `here`, the boot of the
 /// machine it is sent to (`Ready::here`), first, and then what a program there
