@@ -297,6 +297,20 @@ mod tests {
         assert_eq!(typed.finish(NEVER), 0);
     }
 
+    /// Once anything is held, a key small enough to go at once waits behind it.
+    #[test]
+    fn a_key_that_could_go_at_once_waits_behind_what_is_held() {
+        const NEVER: Duration = Duration::from_secs(3600);
+        let (client, _jar) = pair();
+        let (_rx, tx) = client.split_queued(NEVER, NEVER).unwrap();
+        let typed = Typed::default();
+        typed.lock().sent = NEVER_REFUSED - 2;
+        for keys in [&b"abc"[..], b"d"] {
+            typed.push(&tx, keys);
+        }
+        assert_eq!(typed.lock().held, b"abcd");
+    }
+
     /// A frame both held for its answer and never written is counted once, with
     /// what was typed ahead of it and never written, and what waits behind it.
     #[test]

@@ -1565,6 +1565,74 @@ fn a_paste_a_stopped_jar_never_took_is_said_to_be_left() {
     assert!(!shown.contains("never took typed input"), "{shown:?}");
 }
 
+/// An owner's connection that breaks at each byte of what it sends, time after
+/// time: the program gets each frame that came whole, once and in order, none of
+/// one that didn't, and the end of a paste it was left in before the next owner's
+/// keys.
+#[test]
+fn a_connection_cut_at_any_byte_gives_its_program_whole_frames_alone() {
+    use spyc_jar::proto::{Msg, Role, encode, read_msg};
+    let dir = tempfile::tempdir().unwrap();
+    let (go, out) = (dir.path().join("go"), dir.path().join("read"));
+    std::fs::write(&go, "").unwrap();
+    let jar = Jar::start_running(
+        &[],
+        &test_programs::waits_then_prints_and_copies_to(&go, 0, &out),
+    );
+    patience::until("the program to read", Duration::from_millis(20), || {
+        out.exists()
+    });
+    let mut want: Vec<u8> = Vec::new();
+    for cut in 0.. {
+        let typed = [
+            format!("{cut:03}").into_bytes(),
+            b"\x1b[200~a".to_vec(),
+            b"b\x1b[201~".to_vec(),
+        ];
+        let frames = typed.clone().map(|bytes| encode(&Msg::Input { bytes }));
+        let all = frames.concat();
+        if cut > all.len() {
+            break;
+        }
+        let mut conn = std::os::unix::net::UnixStream::connect(&jar.socket).unwrap();
+        let hello = Msg::Hello {
+            version: spyc_jar::proto::VERSION,
+            role: Role::Owner,
+            token: TOKEN.to_vec(),
+        };
+        conn.write_all(&encode(&hello)).unwrap();
+        let welcome = read_msg(&mut conn).unwrap();
+        assert!(matches!(welcome, Some(Msg::Welcome { .. })), "{welcome:?}");
+        conn.write_all(&all[..cut]).unwrap();
+        conn.shutdown(std::net::Shutdown::Write).unwrap();
+        // The jar ends the connection once it has let its owner go.
+        conn.read_to_end(&mut Vec::new()).unwrap();
+        let whole = frames
+            .iter()
+            .scan(0, |end, frame| {
+                *end += frame.len();
+                Some(*end)
+            })
+            .take_while(|end| *end <= cut)
+            .count();
+        want.extend(typed[..whole].concat());
+        if whole == 2 {
+            want.extend(b"\x1b[201~");
+        }
+    }
+    let read = || std::fs::read(&out).unwrap();
+    patience::until_seen(
+        "the program to read all of it",
+        Duration::from_millis(20),
+        || read().len() >= want.len(),
+        || format!("{} of {} bytes read", read().len(), want.len()),
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&read()),
+        String::from_utf8_lossy(&want)
+    );
+}
+
 /// The first read of a client's input alone may end in the detach key behind
 /// other keys (#2617). A client that attached again reads on as it did: no
 /// second reader of the terminal, whose first read would leave.
