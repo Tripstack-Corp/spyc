@@ -14,7 +14,7 @@ use anyhow::Context as _;
 use serde::{Deserialize, Serialize};
 
 use super::FarTab;
-use crate::pane::jar::{Place, place};
+use crate::pane::jar::{Place, not_started, place};
 use crate::state::sessions::SavedRemote;
 
 /// The marks' directory, in the state directory.
@@ -72,6 +72,17 @@ pub(super) fn keep(place: &Place, mark: &Mark) -> anyhow::Result<()> {
     let path = path(place, &mark.tab).context("no state directory for a remote tab's start")?;
     let said = serde_json::to_vec(mark)?;
     crate::state::private::write(&path, &said).with_context(|| format!("write {}", path.display()))
+}
+
+/// Refused, naming the folder, where nothing could be kept of a start on
+/// another host: its token, who keeps that, or its mark. Asked before a restart
+/// ends the program there, in `place`, or this user's when `None`.
+pub fn takes_a_far_start(place: Option<&Place>) -> anyhow::Result<()> {
+    not_started::takes_a_token(place)?;
+    let tokens = place::tokens_of(place).context("no state directory for a remote tab's start")?;
+    let dir = tokens.with_file_name(DIR);
+    crate::state::private::takes_a_file(&dir)
+        .map_err(|e| not_started::takes_nothing(&dir, &e.into()))
 }
 
 /// What the tab `tab` last started on `host`, if anything is kept of it.

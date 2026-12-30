@@ -47,7 +47,7 @@ pub mod folder;
 mod forwards;
 mod images;
 pub mod kept;
-mod mark;
+pub mod mark;
 mod pace;
 mod tools;
 
@@ -922,6 +922,7 @@ impl Reached<'_> {
 
     /// End the program in the tab's jar there, as its owner, and ask after it.
     fn end_far_program(&self) -> Result<Next, Unsettled> {
+        mark::takes_a_far_start(Some(&self.start.place))?;
         let jarred = match self.take_far_jar(false)? {
             Next::Done(jarred) if jarred.signals.is_some() => jarred,
             other => return Ok(other),
