@@ -322,8 +322,16 @@ mod tests {
         assert_eq!(typed.lock().going, CHUNK, "premise");
         // At this end: macOS leaves a write under way waiting when its peer shuts.
         tx.cut();
-        assert_eq!(typed.finish(NEVER), CHUNK + b"behind".len());
-        tx.close_and_wait(NEVER);
+        assert_eq!(typed.finish(Duration::ZERO), CHUNK + b"behind".len());
+        let closes = {
+            let tx = tx.clone();
+            std::thread::spawn(move || tx.close_and_wait(NEVER))
+        };
+        crate::patience::until(
+            "the writer to end on a connection that is over",
+            Duration::from_millis(5),
+            || closes.is_finished(),
+        );
         assert_eq!(
             typed.left(tx.typed_unsent()),
             ahead.len() + CHUNK + b"behind".len()
