@@ -400,7 +400,7 @@ impl App {
                 self.say_navigated(side);
                 Vec::new()
             }
-            After::Restored(saved) => {
+            After::Restored(saved) | After::Reopened(saved) => {
                 match row {
                     None => self.state.restore_column(side, &saved),
                     Some(archive) => {

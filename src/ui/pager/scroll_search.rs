@@ -6,6 +6,7 @@ use std::borrow::Cow;
 
 use ratatui::text::Line;
 
+use super::held::Searched;
 use super::hits::Hits;
 use super::{Hit, Mount, PagerView, Search, VisualKind};
 
@@ -594,6 +595,34 @@ impl PagerView {
         }
         self.put_search_before_the_reader();
         true
+    }
+
+    /// The search there is, once it is committed.
+    pub(super) fn searched(&self) -> Option<Searched> {
+        let Search::Active {
+            query, backward, ..
+        } = &self.search
+        else {
+            return None;
+        };
+        Some(Searched {
+            query: query.clone(),
+            backward: *backward,
+            hit: self.current_hit(),
+        })
+    }
+
+    /// Take up a search where it was, the view being at its place: on the same
+    /// hit if there are as many, else before the one nearest to the reader.
+    pub(super) fn search_again(&mut self, searched: Searched) {
+        self.search = Search::Active {
+            query: searched.query,
+            matches: Hits::default(),
+            cursor: 0,
+            backward: searched.backward,
+        };
+        self.find_matches_among_folds(self.is_folded());
+        self.stay_on_hit(searched.hit);
     }
 
     /// Step the active-search cursor by one match in match-index order

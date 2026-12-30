@@ -194,6 +194,7 @@ impl Resolver {
             PendingSeq::W(prefix) => pane_rows(prefix),
             PendingSeq::CtrlS => vec![
                 Act("|", A::VsplitToggle),
+                Act("r", A::VsplitReopen),
                 Act("f", A::VsplitToggleHeight),
                 Act("n", A::OpenSecondCommander),
                 Act("x", A::CloseSecondCommander),

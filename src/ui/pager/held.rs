@@ -3,7 +3,7 @@
 
 use ratatui::text::{Line, Span};
 
-use super::{DisplayOnly, OnHost, PagerView, Search};
+use super::{DisplayOnly, OnHost, PagerView, Search, table};
 use crate::ui::markdown::MermaidBlock;
 
 /// What a closed view whose text was let go of needs to be shown again.
@@ -14,6 +14,23 @@ pub struct LetGo {
     pub place: (usize, usize),
     /// Whether it showed its other side (`m`).
     pub other_side: bool,
+}
+
+/// What a row doesn't say of the view it is left of, for one that is to be all
+/// as it was once its file is read again.
+pub struct Kept {
+    search: Option<Searched>,
+    /// Where its other side was (`m`).
+    other_scroll: Option<usize>,
+    table: Option<table::Seen>,
+}
+
+/// A search, to be taken up in the same text read again.
+pub(super) struct Searched {
+    pub query: String,
+    pub backward: bool,
+    /// The hit it was on, and of how many.
+    pub hit: Option<(usize, usize)>,
 }
 
 /// The bytes the heap gives for an allocation of `bytes`: macOS and glibc both
@@ -105,6 +122,61 @@ impl PagerView {
             row.show_only("[this was too large to keep once closed, and its text is gone]".into());
         }
         std::mem::replace(self, row)
+    }
+
+    /// End what goes on only in a view before the user: a copy and keys that
+    /// wait, a prompt half typed and what was said.
+    pub fn put_aside(&mut self) {
+        self.drop_copy();
+        (self.copy_asked, self.held_keys) = (None, None);
+        (self.jump_buf, self.flash) = (None, None);
+        if self.is_typing_search() {
+            self.cancel_search();
+        }
+    }
+
+    /// [`Self::let_go`] of a file's text if it holds more than `most` bytes or
+    /// is still being read. The row keeps all it takes for the view to be as it
+    /// was. A page laid out by its headings is kept whole: its folds are places
+    /// in it, and `ui::room` bounds what it holds.
+    pub fn let_go_if_over(&mut self, most: usize) -> Option<Self> {
+        let large = self.loading.is_some() || self.held() > most;
+        if !large || self.md_fold.is_some() || !self.can_be_read_again() {
+            return None;
+        }
+        let kept = self.kept.take().unwrap_or_else(|| {
+            Box::new(Kept {
+                search: self.searched(),
+                other_scroll: self.saved_alt_scroll,
+                table: self.table.as_ref().map(|table| table.seen()),
+            })
+        });
+        let text = self.let_go();
+        self.kept = Some(kept);
+        Some(text)
+    }
+
+    /// Once all of the text is in again, be as the row says the view was. A
+    /// search the user has begun meanwhile stays.
+    pub fn take_up_what_was_kept(&mut self) {
+        let coming = self.loading.as_ref();
+        let coming = coming.is_some_and(super::below::Loading::has_text_to_come);
+        if coming || self.let_go.is_some() {
+            return;
+        }
+        let Some(kept) = self.kept.take() else {
+            return;
+        };
+        if let Some(table) = &mut self.table {
+            if let Some(seen) = kept.table {
+                table.take_up(seen);
+            }
+            return;
+        }
+        self.saved_alt_scroll = kept.other_scroll;
+        if let Some(searched) = kept.search.filter(|_| matches!(self.search, Search::Off)) {
+            self.search_again(searched);
+        }
     }
 
     /// Show `why`, for display only, and nothing else.

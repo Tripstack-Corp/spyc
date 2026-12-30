@@ -33,6 +33,7 @@ fn goes_to_a_column(request: &LuaRequest) -> bool {
             Action::VsplitFocusLeft
                 | Action::VsplitFocusRight
                 | Action::VsplitToggle
+                | Action::VsplitReopen
                 | Action::OpenSecondCommander
                 | Action::CloseSecondCommander
         )

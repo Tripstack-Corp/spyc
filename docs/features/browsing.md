@@ -186,6 +186,7 @@ second file list. The left side is called `a` and the right side `b`.
 | Key | What it does |
 |---|---|
 | `^s \|` or `^a \|` | Opens a preview of the file under the cursor. With a preview open, it shows the file you have moved to, or closes if that is the same one or a directory |
+| `^s r` | Opens what you closed last on the right again, as it was: a preview or a second list |
 | `^s n` | Opens a second file list on the right |
 | `^s x` | Closes the second list |
 | `^s f` or `^a f` | Switches the split between full height and the top only |
@@ -212,10 +213,24 @@ go straight to `b`, and `^a a` or `^a h` then takes you back to the pane.
 ### Preview a file
 
 The preview opens at half the width, with Markdown rendered. When the file is saved, in
-any editor or by an agent, the preview shows the new text and keeps your place. A Markdown, JSON
-or CSV file that you turned to its source with `m` stays that way. After you change its width, rendered Markdown wraps to the new width at the next save.
+any editor or by an agent, the preview shows the new text and keeps your place,
+your search and your folds. A Markdown, JSON or CSV file that you turned to its source with `m`
+stays that way. After you change its width, rendered Markdown wraps to the new width at the
+next save.
 
 A directory has no preview. On one, `^s |` warns you, or closes an open preview.
+
+If you close a preview by accident, press **`^s r`** in the file list. It opens again as it
+was: the file, your place in it, the side `m` chose, the search, the folds, and the split's
+width and height. The side that had the keyboard has it again. This works however the preview
+closed.
+
+- If the file has changed since, you see the new text. If it is gone, you see the text it
+  had, and the title says why. The text of a large file is read again, so there spyc can only
+  say that it is gone.
+- spyc keeps only what you closed last on the right in each project, a preview or a
+  [second list](#a-second-file-list), until you quit or run `:upgrade`. So if you open a second
+  list over a preview and then close it, `^s r` opens the list.
 
 ### A second file list
 
@@ -234,6 +249,15 @@ Commands act on the column you are in:
 `gw` takes the column to the top of its worktree, and `Space p` to `PROJECT_HOME`. To close
 `b` use `^s x`, not `^d`. `^d` [detaches](projects.md#detaching-and-attaching), and the
 split comes back with the session.
+
+**`^s r`** opens a second list you closed again as it was: its directory, the file the cursor
+was on, the picks that are still there, the filter, the sort order, what it hides, and the
+split's width and height. The side that had the keyboard has it again. A pager or an editor
+that was open in the list doesn't come back.
+
+- If the directory is gone, spyc says so and opens nothing. Press `^s r` again once it is back.
+- If the list was inside an archive, it opens in the directory that holds the archive, with the
+  cursor on it.
 
 ### Switch to another worktree
 

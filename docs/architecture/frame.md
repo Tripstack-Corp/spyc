@@ -176,6 +176,15 @@ an in-flight guard plus a `preview_dirty` flag collapse a save/resize burst to a
 single trailing re-render. A deleted preview file flashes in the footer and keeps
 the last-good render.
 
+**What was closed last on the right waits for `^s r`** in `ProjectView.closed_right`, a preview
+or a second list, one slot a project, with the split's shape (`app/vsplit.rs`). A list is kept as
+its folder and what it showed there, and opens as a session's column does
+(`app/navigate/second.rs`). A closed preview isn't the `displaced_preview` that an agent's
+second commander covers, which comes back by itself. Its text, if over 16 MB, is let go of as
+the pager's history lets go of one, and read again by the same worker
+(`pager_handler/closed.rs`). Any other shows at once, and a worker reads the file again
+only if its size or time has changed. The slot isn't in the saved session.
+
 Stage 1 shipped the preview-on-the-right; Stage 2 — a second *full
 file-commander* on the right — has since landed: a second cwd + per-column git
 (each `Commander` owns its `GitState`/`GitCache`), per-column tools

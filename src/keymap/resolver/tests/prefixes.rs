@@ -192,6 +192,18 @@ fn ctrl_s_x_closes_second_commander() {
     );
 }
 
+#[test]
+fn ctrl_s_r_opens_the_closed_preview_again() {
+    let mut r = Resolver::new();
+    for second in [key('r'), ctrl('r')] {
+        feed(&mut r, ctrl('s'));
+        assert_eq!(
+            feed(&mut r, second),
+            ResolverOutcome::Action(Action::VsplitReopen)
+        );
+    }
+}
+
 /// `^s |` is the split's own open/close key (`^a |` is the alias), and `^s f`
 /// flips its height — the two halves the old single cycling key conflated.
 #[test]
