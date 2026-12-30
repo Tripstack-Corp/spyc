@@ -76,6 +76,13 @@ script is running. Cursor moves and a pane's output have no event.
 
 - **Where you are:** `spyc.context()`, `spyc.cwd()`, `spyc.cursor()`. The
   context has the fields in the first example, and `filter`.
+- **List the pane's tabs:** `spyc.tabs()` gives the project's tabs in their
+  order, as they were when the script or the event began. Each is
+  `{ number, name, agent, active }`. `name` is the tab's label as the divider
+  has it. `agent` is `claude`, `codex`, `agy` or `zot`, also once that agent has
+  ended, and `nil` in any other tab and in one on another host. `active` is true
+  for the tab you are in. To change the order, use
+  [`spyc.cmd("tab-order N")`](../features/pane.md#put-the-tabs-in-order).
 - **Read files and git:** `spyc.worktrees()`, `spyc.git_status()`,
   `spyc.git_log{ limit = N }`, `spyc.read(path)`, `spyc.search_paths(query)` and
   `spyc.search_content(regex)`, which gives rows of `{ file, line, text }`.

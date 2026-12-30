@@ -8,6 +8,7 @@
 
 use super::super::{App, Effect};
 use super::NO_PANE;
+use crate::lua::{Snapshot, TabRow};
 
 impl App {
     /// Move the project's tab at `from` to `to`, and with it whatever is kept
@@ -48,6 +49,24 @@ impl App {
             None => self.state.flash_error(format!("tab-order: {NO_PANE}")),
         }
         None
+    }
+
+    /// What a script that starts now reads: the context, and the project's tabs
+    /// in their order.
+    pub(in crate::app) fn lua_snapshot(&self) -> Snapshot {
+        let tabs = self.runtime.project().pane_tabs.as_ref();
+        let rows = tabs.into_iter().flat_map(|tabs| {
+            let each = tabs.tabs().iter().enumerate();
+            each.map(|(i, tab)| TabRow {
+                name: tab.info.shown_label(),
+                agent: Some(tab.info.agent().name()).filter(|name| !name.is_empty()),
+                active: i == tabs.active_index(),
+            })
+        });
+        Snapshot {
+            context: self.snapshot_context(),
+            tabs: rows.collect(),
+        }
     }
 
     /// Move the tab in view one place left or right. At that end it stays, and
