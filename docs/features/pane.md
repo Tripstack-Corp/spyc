@@ -1092,9 +1092,10 @@ runs. If the session doesn't answer then, `spyc attach` waits for it and says so
 20 seconds. Keys you type meanwhile are dropped. If something you typed before, such as a
 long paste, was still on its way when the connection broke, it doesn't go on. spyc then says
 once how much there was, such as `attached again; 5242 bytes typed may not have been read`,
-and `:events` keeps the line. When a session stops answering but
-hasn't dropped your terminal, the screen stands still, with no message, until it goes
-on. `^\` ends either wait.
+and `:events` keeps the line. It doesn't say how much was sent but not read, so a paste
+under 8 MB, which is all sent at once, can be lost without a word. When a session stops
+answering but hasn't dropped your terminal, the screen stands still, with no message,
+until it goes on. `^\` ends either wait.
 
 **`^d` detaches,** and so does `^\` on a terminal without the kitty keyboard protocol,
 such as Terminal.app. Use `F10` there to open and close the pane. With the protocol, as
