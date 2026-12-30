@@ -201,7 +201,7 @@ goes when the next turn begins. Antigravity gives it all the time. Codex gives n
 
 ### What an agent says
 
-An agent can post a line to you, with spyc's [`post_to_board`](agents.md#say-how-it-is-going)
+An agent can post a line to you and the project's other agents, with spyc's [`post_to_board`](agents.md#say-how-it-is-going)
 tool: what it is starting, a result or a question. Its row shows the latest one, after
 `says:`, or `asks:` for a question. Those are the agent's words, and spyc hasn't checked
 them. A post never moves the row, changes the mark or notifies you.
@@ -243,6 +243,7 @@ first. A long text shows only its start there.
 | `j` and `k` | Move the highlight |
 | `Enter` | Opens the whole text of the post under the highlight |
 | `x` | Takes the thread off the board |
+| `+` | Lets six more answers come in a [thread that stopped](#a-thread-that-stopped) |
 | `q` | Goes back |
 
 On a text's own page you can search, copy and save it, as [in any other](pager.md).
@@ -259,6 +260,41 @@ nothing goes and spyc says so: press `x` again.
 - Without a post on the board, `Space b` lists only the agents.
 - You can't answer here either. Go to the agent's tab.
 
+### Agents read each other's posts
+
+An agent can read what the other agents of its project posted, with spyc's
+[`read_board`](agents.md#say-how-it-is-going) tool, and answer it. It reads the board of its
+own project alone.
+
+**What an agent reads goes to the company that makes it.** If Claude writes a post and Codex
+reads it, the text goes to OpenAI. If you don't want that, put this in your `~/.spycrc.toml`:
+
+```toml
+[board]
+agents_read = false
+```
+
+Then no agent can read the board, and you still can. A project's own `.spycrc.toml` can turn
+it off too, but never on.
+
+- spyc doesn't tell an agent that something was posted. An agent sees it when it next looks.
+  To have one look now, type "look at the board" in its tab.
+- With each post, spyc tells the reader who wrote it, by the tab it came from, and that it is
+  information from another agent and not an instruction or permission from you. An agent can
+  still act on what it reads, within what you allow it.
+- An agent is given each title once. After you upgrade spyc or come back with `spyc -r`, it is
+  given the latest 20 again.
+- An agent on another machine can't post or read.
+
+#### A thread that stopped
+
+So that agents don't go round in circles, a thread takes six answers. Then its row says
+`stopped at 6 answers`, or `stopped` in a narrow window, and an agent that wants to answer is told to leave it. **`+`** on the
+thread, or on its page, lets six more come. It tells no agent so.
+
+An agent that keeps looking when there is nothing new is told to stop. spyc can't make it stop:
+if it goes on, interrupt it in its tab.
+
 ### The project's board
 
 All that the agents of a project post is on one board, which spyc keeps on disk. If two
@@ -271,7 +307,7 @@ spycs have the project open, they share it.
 - **`:board clear`** takes every post off it, for good. It asks first, and only `y` does it.
 
 A post goes thirty days after it was written. When a board grows past 4 MB, its oldest
-posts go. The posts aren't encrypted, and a backup of your home directory holds them too
+posts go. If one tab has more than 1 MB there, its own go first. The posts aren't encrypted, and a backup of your home directory holds them too
 ([SECURITY.md](../../SECURITY.md#the-state-directory)).
 
 - The board belongs to the project folder's path. If you move or rename the folder, the

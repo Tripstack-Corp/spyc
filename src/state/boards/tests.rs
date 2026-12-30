@@ -623,6 +623,74 @@ fn a_full_board_loses_the_threads_silent_the_longest() {
     assert_eq!(ino(), was, "rewritten for each post");
 }
 
+/// On a full board a tab that began more than 1 MB of threads loses its own
+/// first, though others are silent for longer, and goes by the name `^a R` gave it.
+/// The threads of the rest stay.
+#[test]
+fn a_tab_that_floods_a_board_loses_its_own() {
+    let place = Place::new();
+    let of = |n: u64, tab: &str, kib: usize| {
+        let mut line = line(n, NOW - 100 + n as i64);
+        line["tab"] = json!(tab);
+        line["body"] = json!("x".repeat(kib << 10));
+        line
+    };
+    let mut lines: Vec<Value> = (1..=3).map(|n| of(n, "quiet", 300)).collect();
+    lines.extend((4..=7).map(|n| of(n, "flood", 400)));
+    lines.push(json!({"was": "flood", "tab": "again", "at": NOW}));
+    lines.extend((8..=11).map(|n| of(n, "again", 400)));
+    place.holds(1, &lines);
+    assert!(fs::metadata(place.path()).unwrap().len() > CAP, "premise");
+    assert_eq!(post(&mut place.board(), "one more"), Ok(12));
+    let left = found(&place, NOW);
+    assert_eq!(left[..3], [1, 2, 3], "{left:?}");
+    assert!(!left.contains(&4) && left.ends_with(&[11, 12]), "{left:?}");
+}
+
+/// Two spycs answer in one thread: the seventh answer isn't written, whichever
+/// asks, until a line says that the user lets it go on. Then six more are. Both
+/// spycs show the same, and another thread is as it was.
+#[test]
+fn a_thread_stops_at_six_answers_in_the_file() {
+    let place = Place::new();
+    let (mut here, mut there) = (place.board(), place.board());
+    post(&mut here, "one").unwrap();
+    post(&mut here, "another").unwrap();
+    let stopped = |root| {
+        let Ok(Read::Whole(said)) = place.board().open(NOW) else {
+            panic!("a board to read");
+        };
+        let (mut posts, whose) = (Posts::default(), Whose::Home(place.dir.clone()));
+        posts.replace(&whose, said);
+        posts.thread(&whose, root).unwrap().stopped
+    };
+    let why = here.go_on(1, NOW).1.unwrap_err();
+    assert!(why.contains("has changed"), "it hasn't stopped: {why}");
+    for round in 0..2_u64 {
+        for n in 0..6_u64 {
+            assert!(!stopped(1), "{round} {n}");
+            let board = if n.is_multiple_of(2) {
+                &mut here
+            } else {
+                &mut there
+            };
+            // An answer to an answer counts too.
+            let to = if n == 0 { 1 } else { 2 + round * 6 + n };
+            assert_eq!(answer(board, "no", to), Ok(3 + round * 6 + n));
+        }
+        assert!(stopped(1) && !stopped(2));
+        let was = place.text();
+        for board in [&mut here, &mut there] {
+            let why = answer(board, "no", 3).unwrap_err();
+            assert!(why.contains("6 answers"), "{why}");
+        }
+        assert_eq!(place.text(), was);
+        there.go_on(3, NOW).1.unwrap();
+        assert!(!stopped(1));
+    }
+    assert_eq!(answer(&mut here, "yes", 2), Ok(15));
+}
+
 /// A clock that was set back a year for one post: the post stays as long as
 /// those before it, once the clock is right again too.
 #[test]
@@ -1280,4 +1348,173 @@ fn a_thread_goes_from_an_older_file_and_not_from_a_later() {
     let why = place.board().take_off(2, 2, NOW).1.unwrap_err();
     assert!(why.contains("a later spyc"), "{why}");
     assert_eq!(place.text(), was);
+}
+
+/// What the board shows as stopped is what the file refuses, or `+` would say
+/// that a thread takes answers which takes none. So it is where spycs gave one
+/// number twice, beside a line that lets a thread go on, a later spyc's note and
+/// an answer to nobody.
+#[test]
+fn a_thread_shown_as_stopped_is_stopped_in_the_file() {
+    use std::fmt::Write as _;
+    let mut dice = 7_u64;
+    let mut below = |most: u64| {
+        dice = dice.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        (dice >> 33) % most
+    };
+    let mut stopped = 0;
+    for round in 0..300 {
+        let mut text = String::new();
+        let mut last = 0;
+        for n in 0..40 {
+            let line = if last > 0 && below(12) == 0 {
+                json!({"go_on": 1 + below(last), "at": NOW})
+            } else {
+                // One number in four is given again, to another answer: a thread
+                // that such a post began would have no number of its own.
+                let again = last > 1 && below(4) == 0;
+                last += u64::from(!again);
+                let kind = if below(10) == 0 { "note" } else { "progress" };
+                let mut line = json!({"post": last, "at": NOW, "kind": kind,
+                    "title": n.to_string(), "tab": "a", "agent": "claude", "place": "web:1"});
+                if last > 1 && (again || below(8) != 0) {
+                    line["answers"] = (1 + below(last - 1)).into();
+                }
+                line
+            };
+            writeln!(text, "{line}").unwrap();
+        }
+        let (mut posts, whose) = (Posts::default(), Whose::Home("/web".into()));
+        posts.replace(&whose, super::lines::read(&text).said);
+        for thread in posts.threads(&whose) {
+            let root = thread.root;
+            let in_file = super::lines::stands(&text, root) == super::lines::Stands::Stopped;
+            assert_eq!(thread.stopped, in_file, "round {round}: #{root} of\n{text}");
+            stopped += usize::from(in_file);
+        }
+    }
+    assert!(stopped > 100, "premise: {stopped} stopped");
+}
+
+/// A thread whose first line can't be read any more is one thread still: the
+/// user can let it go on.
+#[test]
+fn a_thread_without_its_first_post_can_go_on() {
+    let place = Place::new();
+    let mut line = json!({"post": 2, "at": NOW, "kind": "progress", "title": "x", "tab": "a",
+        "agent": "claude", "place": "web:1", "answers": 1});
+    let mut lines = Vec::new();
+    for number in 2..8 {
+        line["post"] = number.into();
+        lines.push(line.clone());
+    }
+    place.holds(8, &lines);
+    let mut board = place.board();
+    assert!(
+        answer(&mut board, "no", 2)
+            .unwrap_err()
+            .contains("6 answers")
+    );
+    board.go_on(1, NOW).1.unwrap();
+    assert_eq!(answer(&mut board, "yes", 2), Ok(8));
+}
+
+/// Two spycs that post, answer, let threads go on and look, in any order, both
+/// show the file: no thread has more than six answers after its last `+`, and each
+/// shows as stopped what the file refuses. So it is on a disk with no lock.
+#[test]
+fn two_spycs_agree_on_which_threads_have_stopped() {
+    struct Spyc {
+        file: File,
+        posts: Posts,
+        whose: Whose,
+    }
+    impl Spyc {
+        fn hears(&mut self, read: Read) {
+            match read {
+                Read::Same => {}
+                Read::More(said) => self.posts.add(&self.whose, said),
+                Read::Whole(said) => self.posts.replace(&self.whose, said),
+            }
+        }
+        fn posts(&mut self, n: u64, answers: Option<u64>) {
+            let mut post = Post {
+                answers,
+                ..a_post(&n.to_string())
+            };
+            let (others, written) = self.file.post(&mut post);
+            self.hears(others);
+            if let Ok(trimmed) = written {
+                self.posts.add(&self.whose, vec![Said::Post(post)]);
+                self.hears(trimmed);
+            }
+        }
+        fn goes_on(&mut self, root: u64) -> bool {
+            let (others, went) = self.file.go_on(root, NOW);
+            self.hears(others);
+            if went.is_ok() {
+                self.posts
+                    .add(&self.whose, vec![Said::GoOn { number: root }]);
+            }
+            went.is_ok()
+        }
+    }
+    let round = |seed: u64| {
+        let mut dice = seed;
+        let mut below = |most: u64| {
+            dice = dice.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (dice >> 33) % most
+        };
+        let place = Place::new();
+        let spyc = || Spyc {
+            file: place.board(),
+            posts: Posts::default(),
+            whose: Whose::Home(place.home.clone()),
+        };
+        let mut both = [spyc(), spyc()];
+        both[0].posts(1_000, None);
+        both[1].posts(1_001, None);
+        let mut went = 0;
+        for n in 0..60 {
+            let own = &mut both[usize::from(below(2) == 0)];
+            match below(8) {
+                0 => {
+                    let read = own.file.look().unwrap();
+                    own.hears(read);
+                }
+                1 | 2 => went += usize::from(own.goes_on(1 + below(2))),
+                _ => own.posts(n, Some(1 + below(2))),
+            }
+            let text = place.text();
+            let (_, rest) = text.split_once('\n').unwrap();
+            for own in &mut both {
+                let read = own.file.look().unwrap();
+                own.hears(read);
+                for thread in own.posts.threads(&own.whose) {
+                    let stands = super::lines::stands(rest, thread.root);
+                    let stopped = stands == super::lines::Stands::Stopped;
+                    assert_eq!(thread.stopped, stopped, "seed {seed}: {n}:\n{text}");
+                }
+                if below(3) == 0 {
+                    break;
+                }
+            }
+            let mut answers = std::collections::HashMap::<u64, usize>::new();
+            for line in rest
+                .lines()
+                .map(|l| serde_json::from_str::<Value>(l).unwrap())
+            {
+                if let Some(root) = line["go_on"].as_u64() {
+                    answers.insert(root, 0);
+                } else if let Some(root) = line["answers"].as_u64() {
+                    *answers.entry(root).or_default() += 1;
+                }
+            }
+            assert!(answers.values().all(|n| *n <= 6), "seed {seed}:\n{text}");
+        }
+        went
+    };
+    let locked: usize = (1..20).map(round).sum();
+    let unlocked: usize = disk::with(Fault::NoLock, || (20..40).map(round).sum());
+    assert!(locked > 10 && unlocked > 10, "premise: {locked} {unlocked}");
 }
