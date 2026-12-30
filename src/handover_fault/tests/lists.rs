@@ -1631,8 +1631,8 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     (
         "src/pane/jar/session/terminal_file.rs",
         "name_terminal",
-        "says what terminal `spyc attach` is in, before it attaches: read for how to draw on it, \
-         never to find or take a session",
+        "says what terminal `spyc attach` is in, before it attaches or attaches again: read for \
+         how to draw on it and what to say there, never to find or take a session",
     ),
     (
         "src/pane/jar/session/terminal_file.rs",

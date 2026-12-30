@@ -32,17 +32,20 @@ pub(super) struct Attach {
     pub(super) mark: Option<Mark>,
     /// Whether a tab's program has printed that back.
     pub(super) shown: bool,
-    /// The client whose line was shown last ([`Self::line`]).
-    told: Option<i32>,
+    /// The line shown last, and the client it was from ([`Self::line`]).
+    told: Option<(i32, String)>,
 }
 
 impl Attach {
     /// The line `left` by a terminal's client to show on it, once: a client the
     /// jar dropped for silence attaches again by itself, and its line is old by
-    /// then.
+    /// then, unless it left another as it did.
     pub(super) fn line(&mut self, left: Option<(i32, String)>) -> Option<String> {
-        let (client, line) = left?;
-        (self.told.replace(client) != Some(client)).then_some(line)
+        if left.is_none() || left == self.told {
+            return None;
+        }
+        self.told = left;
+        self.told.as_ref().map(|(_, line)| line.clone())
     }
 }
 

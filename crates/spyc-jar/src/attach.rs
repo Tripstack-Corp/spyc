@@ -25,7 +25,8 @@
 //! kind it doesn't know ends it under the client rule (`client/rule.rs`):
 //! the connection closed, no connect again, and the kind said as it ends.
 //! It replays from what the terminal last showed, so nothing printed
-//! meanwhile is lost, and spyc, told a terminal attached, repaints.
+//! meanwhile is lost, and spyc, told a terminal attached, repaints. What was typed
+//! and waited to go is lost (`typed`), and how much of it is said once.
 
 use std::borrow::Cow;
 use std::io::Write;
@@ -96,7 +97,11 @@ const DETACH: u8 = 0x1c;
 const RESET: &str = "\x1b[?2026l\x1b7\x1b[<1u\x1b[?1049l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1007l\x1b[?2004l\x1b[>0p\x1b[23;0t\x1b[?25h\x1b[0m";
 
 /// Attach this terminal to the jar at `socket` until detach or exit.
-pub fn run(socket: &Path, token: &[u8]) -> anyhow::Result<()> {
+///
+/// `tells` has the program show a line as the client attaches again, one that
+/// repaints then and would paint over what is printed here; false when it
+/// can't, and the line is printed.
+pub fn run(socket: &Path, token: &[u8], tells: &dyn Fn(&str) -> bool) -> anyhow::Result<()> {
     let stdin = std::io::stdin();
     let saved = termios::tcgetattr(stdin.as_fd())?;
     let mut raw = saved.clone();
@@ -110,7 +115,7 @@ pub fn run(socket: &Path, token: &[u8]) -> anyhow::Result<()> {
     // would land wherever its focus is now. Drop them, never queue them.
     let _ = termios::tcflush(stdin.as_fd(), termios::QueueSelector::IFlush);
     crate::panic_at::reached(crate::panic_at::Point::AttachRelay);
-    let ended = relay(socket, token, &entries);
+    let ended = relay(socket, token, &entries, tells);
     drop(given_back);
     let why = ended?;
     crate::said::say(format_args!("[{why}]"));
@@ -213,8 +218,14 @@ fn lock(link: &Link) -> std::sync::MutexGuard<'_, Option<Connected>> {
 }
 
 /// Relay until detach, exit or a lost connection; why it ended. A
-/// connection the jar dropped for silence is made again.
-fn relay(socket: &Path, token: &[u8], entries: &Shown) -> anyhow::Result<Cow<'static, str>> {
+/// connection the jar dropped for silence is made again, and what waited to go
+/// on the last one is said to be left ([`typed`]), once, by `tells` or here.
+fn relay(
+    socket: &Path,
+    token: &[u8],
+    entries: &Shown,
+    tells: &dyn Fn(&str) -> bool,
+) -> anyhow::Result<Cow<'static, str>> {
     let (mut client, welcome) = Client::connect(socket, Role::Owner, ATTACH_WAIT, token)?;
     let Msg::Welcome { head, .. } = welcome else {
         anyhow::bail!("expected a welcome");
@@ -254,25 +265,53 @@ fn relay(socket: &Path, token: &[u8], entries: &Shown) -> anyhow::Result<Cow<'st
             }
         };
         lock(&link).take();
-        let left = typed.finish(WRITE_STALL);
-        // The terminal is still raw here: a line ends in `\r\n`.
-        let unsent = tx.close_and_wait(WRITE_STALL);
+        let mut left = typed.finish(WRITE_STALL);
+        let mut unsent = tx.close_and_wait(WRITE_STALL);
+        if matches!(end, Ended::Lost(..)) {
+            // Said by how much of it there was, so not again by its kind.
+            left = typed.left(tx.typed_unsent());
+            unsent.0.retain(|kind| !crate::proto::is_input(*kind));
+        }
         if let Some(said) = said_unsent(unsent) {
-            crate::said::say_text(format_args!("[{said}]\r\n"));
+            say_raw(&said);
         }
-        match end {
-            Ended::Leave(why) if left > 0 && why != EXITED => {
-                return Ok(format!("{why}; {left} bytes typed may not have been read").into());
+        let why = match end {
+            Ended::Leave(why) => why.into(),
+            Ended::Lost(_, Some(met)) => met.to_string().into(),
+            Ended::Lost(_, None) => {
+                let again = (left > 0).then(|| with_left("attached again", left));
+                // Before it is: the session looks for the line as it hears of
+                // the connection.
+                let told = again.as_deref().is_some_and(tells);
+                match reconnect(socket, token, &ended) {
+                    Ok(next) => {
+                        if let Some(line) = again.filter(|_| !told) {
+                            say_raw(&line);
+                        }
+                        client = next;
+                        continue;
+                    }
+                    Err(why) => why,
+                }
             }
-            Ended::Leave(why) => return Ok(why.into()),
-            Ended::Lost(_, Some(met)) => return Ok(met.to_string().into()),
-            Ended::Lost(_, None) => match reconnect(socket, token, &ended) {
-                Ok(next) => client = next,
-                Err(why) => return Ok(why),
-            },
-        }
+        };
+        return Ok(if left > 0 && why != EXITED {
+            with_left(&why, left).into()
+        } else {
+            why
+        });
     }
     Ok("ended".into())
+}
+
+/// `what`, and that `left` bytes typed may be lost.
+fn with_left(what: &str, left: usize) -> String {
+    format!("{what}; {left} bytes typed may not have been read")
+}
+
+/// Say `line` on the terminal while it is raw, where a line ends in `\r\n`.
+fn say_raw(line: &str) {
+    crate::said::say_text(format_args!("[{line}]\r\n"));
 }
 
 /// What the client says of the frames it never sent: those whose loss loses
@@ -503,10 +542,7 @@ fn described(
         }
         if say_at.is_some_and(|at| Instant::now() >= at) {
             say_at = None;
-            // The terminal is still raw here: a line ends in `\r\n`.
-            crate::said::say_text(format_args!(
-                "[the session doesn't answer: waiting for it; ^\\ leaves]\r\n"
-            ));
+            say_raw("the session doesn't answer: waiting for it; ^\\ leaves");
         }
         std::thread::sleep(RECONNECT_RETRY);
     }

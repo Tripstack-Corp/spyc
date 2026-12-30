@@ -1059,7 +1059,10 @@ commands.
 **While your computer sleeps** the terminal stays attached. If the session drops it
 because `spyc attach` couldn't run for a while, it attaches again by itself once it
 runs. If the session doesn't answer then, `spyc attach` waits for it and says so after
-20 seconds. Keys you type meanwhile are dropped. When a session stops answering but
+20 seconds. Keys you type meanwhile are dropped. If something you typed before, such as a
+long paste, was still on its way when the connection broke, it doesn't go on. spyc then says
+once how much there was, such as `attached again; 5242 bytes typed may not have been read`,
+and `:events` keeps the line. When a session stops answering but
 hasn't dropped your terminal, the screen stands still, with no message, until it goes
 on. `^\` ends either wait.
 

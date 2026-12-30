@@ -500,9 +500,9 @@ pub fn describe_within(
 
 /// Attach this terminal to the session's jar at `socket` with `token`, once
 /// [`trusted`] (`spyc attach`).
-pub fn attach(socket: &Path, token: &[u8]) -> anyhow::Result<()> {
+pub fn attach(socket: &Path, token: &[u8], tells: &dyn Fn(&str) -> bool) -> anyhow::Result<()> {
     trusted(socket)?;
-    spyc_jar::attach::run(socket, token)
+    spyc_jar::attach::run(socket, token, tells)
 }
 
 /// Whether a jar runs at a socket's path.
