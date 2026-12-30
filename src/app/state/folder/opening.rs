@@ -75,6 +75,8 @@ pub(in crate::app) enum After {
     /// Put back what a session's column showed, unless the cursor is on the
     /// archive it was in.
     Restored(Box<SavedColumn>),
+    /// The same for a list the user closed and asked for again.
+    Reopened(Box<SavedColumn>),
     /// The folder the column was in has gone. What was typed at its rows is for
     /// neither.
     SentHome,

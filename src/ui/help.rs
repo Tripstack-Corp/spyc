@@ -409,7 +409,7 @@ const SECTIONS: &[Section] = &[
             ),
             (
                 "^s r",
-                "vertical split: open the closed preview again, as it was",
+                "vertical split: open the preview or second list closed last again, as it was",
             ),
             (
                 "^s f  ^a f",

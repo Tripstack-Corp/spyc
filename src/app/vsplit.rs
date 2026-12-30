@@ -1,6 +1,6 @@
-//! Vertical (left/right) split handlers: the `^s |` open/close, `^s r` for the
-//! preview closed last, the `^s f` height flip, a/b focus, and width resize. The
-//! split *shape* is Model state (`AppState.vsplit`); the right-region
+//! Vertical (left/right) split handlers: the `^s |` open/close, `^s r` for what
+//! was closed last on the right, the `^s f` height flip, a/b focus, and width
+//! resize. The split *shape* is Model state (`AppState.vsplit`); the right-region
 //! preview content lives in `ViewState.right_pager`. The opening shape + the
 //! height flip are pure and unit-tested (the `route.rs`/`focus.rs`
 //! template). The cursor-file validation + preview load live with the other
@@ -8,7 +8,7 @@
 
 use std::path::Path;
 
-use super::navigate::{OpenB, USERS_B};
+use super::navigate::{ClosedList, OpenB, USERS_B};
 use super::{App, state};
 use crate::ui::pager::PagerView;
 
@@ -56,10 +56,28 @@ const HAS_COMMANDER: &str = "right column has a commander (^s x to close)";
 /// Said as a preview closes.
 const PREVIEW_CLOSED: &str = "preview closed (^s r opens it again)";
 
-/// A preview the user closed, for `^s r`.
+/// Said as a second list closes.
+const LIST_CLOSED: &str = "second list closed (^s r opens it again)";
+
+/// What the user closed last on the right, for `^s r`.
+pub(super) enum ClosedRight {
+    Preview(Box<ClosedPreview>),
+    List(Box<ClosedList>),
+}
+
+impl ClosedRight {
+    pub(super) const fn preview_mut(&mut self) -> Option<&mut PagerView> {
+        match self {
+            Self::Preview(closed) => Some(&mut closed.view),
+            Self::List(_) => None,
+        }
+    }
+}
+
+/// A preview the user closed.
 pub(super) struct ClosedPreview {
     shape: state::VSplit,
-    pub(super) view: PagerView,
+    view: PagerView,
     /// The columns the terminal had.
     term_w: u16,
 }
@@ -189,8 +207,11 @@ impl App {
     /// returning to a single (left) column with focus on it. A preview an agent
     /// displaced (`open_second_commander_at_background`) comes back instead,
     /// with the shape and focus it had — the user's reading position survives a
-    /// worktree the agent opened over it.
+    /// worktree the agent opened over it. The list is kept for `^s r`.
     pub(super) fn close_second_commander(&mut self) {
+        let list = self.list_to_keep();
+        // Any preview the user's own `b` covers closes first, so that the list
+        // is the one closed last.
         self.b_is_theirs();
         if !self.state.close_second() {
             self.state.flash_info("no second commander");
@@ -201,6 +222,13 @@ impl App {
         self.runtime.project_mut().top_overlay_right = None;
         self.view.project_mut().pager_right = None;
         self.view.needs_full_repaint = true;
+        let said = if let Some(mut list) = list {
+            list.shape = self.shape_to_keep(list.shape);
+            self.view.project_mut().closed_right = Some(ClosedRight::List(Box::new(list)));
+            LIST_CLOSED
+        } else {
+            "second list closed"
+        };
         if let Some((shape, preview)) = self.view.project_mut().displaced_preview.take() {
             let p = self.state.active_project_mut();
             p.vsplit = Some(shape);
@@ -218,7 +246,7 @@ impl App {
         let p = self.state.active_project_mut();
         p.vsplit = None;
         p.focus = state::Focus::FileList;
-        self.state.flash_info("second commander closed");
+        self.state.flash_info(said);
     }
 
     /// Close the vertical split: clear the shape and keep the preview for
@@ -238,28 +266,32 @@ impl App {
 
     /// Keep `view`, a preview that closes, for `^s r`, in place of the one
     /// closed before it. A large text is let go of.
-    pub(super) fn keep_closed_preview(&mut self, mut shape: state::VSplit, mut view: PagerView) {
-        if self.state.pane_focused() {
-            // `^s r` is pressed in the list, which then keeps the keyboard.
-            shape.focus = state::Side::Left;
-        }
+    pub(super) fn keep_closed_preview(&mut self, shape: state::VSplit, mut view: PagerView) {
+        let shape = self.shape_to_keep(shape);
         view.put_aside();
         let text = view.let_go_if_over(KEPT_CLOSED);
         self.view.texts_let_go.extend(text);
         let (term_w, _) = self.view.term_size;
-        self.view.project_mut().closed_preview = Some(ClosedPreview {
-            shape,
-            view,
-            term_w,
-        });
+        self.view.project_mut().closed_right =
+            Some(ClosedRight::Preview(Box::new(ClosedPreview {
+                shape,
+                view,
+                term_w,
+            })));
     }
 
-    /// `^s r` — open the preview closed last as it was: the file, the place in
-    /// it, the split's shape and the side that had the keyboard. Its text shows
-    /// at once, and a worker looks whether the file has changed since. A page is
-    /// laid out for the width it has now: one with headings as it is drawn
-    /// (`pager_handler::outline`), another by reading it again.
-    pub(super) fn reopen_preview(&mut self) {
+    /// `shape`, of a split that closes, as `^s r` is to open it.
+    fn shape_to_keep(&self, mut shape: state::VSplit) -> state::VSplit {
+        if self.state.pane_focused() {
+            // `^s r` is pressed in the list, which then keeps the keyboard.
+            shape.focus = state::Side::Left;
+        }
+        shape
+    }
+
+    /// `^s r` — open what was closed last on the right as it was, a preview or
+    /// a second list.
+    pub(super) fn reopen_right(&mut self) {
         if self.state.has_col(state::Side::Right) {
             self.state.flash_info(HAS_COMMANDER);
             return;
@@ -268,16 +300,37 @@ impl App {
             self.state.flash_info("a preview is open already");
             return;
         }
-        let Some(closed) = self.view.project_mut().closed_preview.take() else {
-            self.state.flash_info("no preview to open again");
-            return;
-        };
+        match self.view.project_mut().closed_right.take() {
+            None => self.state.flash_info("nothing to open again"),
+            Some(ClosedRight::Preview(mut closed)) => {
+                closed.shape = self.shape_to_open(closed.shape);
+                self.reopen_preview(*closed);
+            }
+            Some(ClosedRight::List(mut list)) => {
+                list.shape = self.shape_to_open(list.shape);
+                self.reopen_list(*list);
+            }
+        }
+    }
+
+    /// `shape`, of a split that `^s r` opens, in the window there is now.
+    fn shape_to_open(&self, mut shape: state::VSplit) -> state::VSplit {
         let (term_w, _) = self.view.term_size;
-        let mut shape = closed.shape;
         if vsplit_column_widths(term_w, shape.width_pct).is_none() {
             // Nothing shows there to have the keyboard.
             shape.focus = state::Side::Left;
         }
+        shape
+    }
+
+    /// Open `closed`: the file, the place in it, the split's shape and the side
+    /// that had the keyboard. Its text shows at once, and a worker looks whether
+    /// the file has changed since. A page is laid out for the width it has now:
+    /// one with headings as it is drawn (`pager_handler::outline`), another by
+    /// reading it again.
+    fn reopen_preview(&mut self, closed: ClosedPreview) {
+        let (term_w, _) = self.view.term_size;
+        let shape = closed.shape;
         let project = self.state.active_project_mut();
         project.vsplit = Some(shape);
         if shape.focus == state::Side::Right {

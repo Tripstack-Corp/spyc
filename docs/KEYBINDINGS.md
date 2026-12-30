@@ -216,10 +216,10 @@ You can keep Ctrl down for the second key if it is a small letter. The exception
 | `^a +` / `^a -` | Make the pane taller / shorter. With two columns and the keyboard in one of them, make the right one wider / narrower |
 | `^a d` | Dim what doesn't have the keyboard, or stop dimming it. At the start, it is on |
 | `^s \|` / `^a \|` | Show the file under the cursor in a second column, kept up to date as it changes. Press it on another file to show that one, or on the same file to close the column. Refused while a second file list is open: `^s x` closes that |
-| `^s r` | Open the preview you closed last again, as it was. Refused while the second column is open |
+| `^s r` | Open what you closed last in the second column again, as it was: a preview or a second file list. Refused while that column is open |
 | `^s f` / `^a f` | Make the second column as tall as the screen, or only as the file list |
 | `^s n` | Open a second file list, column `b`, at `PROJECT_HOME` |
-| `^s x` | Close the second file list. If you quit instead, `spyc -r` brings it back |
+| `^s x` | Close the second file list. `^s r` opens it again. If you quit instead, `spyc -r` brings it back |
 
 The `^s` keys work from the file list. In the pane, use `^a |` and `^a f`. `^s r`, `^s n` and
 `^s x` have no such key, `^a r` renames the tab and `^a x` closes it: press `^a k` first. `^a X`, `^a =` and `^a _` do the same

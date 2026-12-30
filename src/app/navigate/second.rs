@@ -1,6 +1,7 @@
 //! Opening column `b` off the loop (#60). `b` shows at once, empty, and its
 //! folder opens like any other: keys typed for it wait, and `Esc` gives it up.
 //! What `b` was opened over is kept until then, and put back if it never opens.
+//! A `b` the user closes is kept too, for `^s r`.
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
@@ -9,10 +10,11 @@ use super::answers::Asked;
 use crate::app::App;
 use crate::app::state::folder::{After, Opening, Seek, Want};
 use crate::app::state::{Commander, Focus, Side, VSplit, VsplitMode};
-use crate::app::vsplit::DEFAULT_VSPLIT_PCT;
+use crate::app::vsplit::{ClosedRight, DEFAULT_VSPLIT_PCT};
+use crate::fs::listing::SortMode;
 use crate::mcp_cmd::McpResponse;
-use crate::state::Picks;
 use crate::state::sessions::{SavedColumn, SavedVsplit};
+use crate::state::{IgnoreMasks, Picks};
 use crate::ui::pager::PagerView;
 
 /// Said once a `b` the user asked for is open.
@@ -28,6 +30,8 @@ pub(in crate::app) struct BeforeB {
     agents: bool,
     /// The `b` of a session, which is still to be put back.
     restoring: Option<SavedB>,
+    /// The list that `^s r` opens, until it has.
+    reopening: Option<ClosedList>,
 }
 
 /// A session's column `b`.
@@ -35,6 +39,38 @@ pub(in crate::app) struct SavedB {
     pub dir: PathBuf,
     pub column: Option<SavedColumn>,
     pub shape: VSplit,
+}
+
+/// A second list the user closed, for `^s r`.
+#[derive(Clone)]
+pub(in crate::app) struct ClosedList {
+    pub shape: VSplit,
+    dir: PathBuf,
+    /// Its cursor, picks and filter.
+    column: SavedColumn,
+    masks: IgnoreMasks,
+    sort: (SortMode, bool),
+}
+
+impl ClosedList {
+    fn of(b: &Commander, shape: VSplit) -> Self {
+        let mut column = SavedColumn::default();
+        if let Some((saved, picks)) = b.draft() {
+            column = saved;
+            column.picks = picks.sorted();
+        }
+        // The file isn't listed yet under a filter that waits for git.
+        let restored = b.restored_cursor.as_ref();
+        let restored = restored.map(|restored| PathBuf::from(&restored.name));
+        column.cursor = column.cursor.or(restored);
+        Self {
+            shape,
+            dir: b.listing.dir.clone(),
+            column,
+            masks: b.masks.clone(),
+            sort: (b.sort_order, b.sort_reversed),
+        }
+    }
 }
 
 impl BeforeB {
@@ -151,6 +187,9 @@ impl App {
     fn keep_what_b_covers(&mut self, agents: bool) {
         if let Some(before) = self.view.project_mut().before_b.as_mut() {
             before.agents &= agents;
+            // Another folder takes its place, so it is still closed.
+            let list = before.reopening.take();
+            self.put_back_closed(list);
             self.state.drop_opening(Side::Right);
             return;
         }
@@ -168,7 +207,15 @@ impl App {
             focus,
             agents,
             restoring: None,
+            reopening: None,
         });
+    }
+
+    /// `^s r` didn't open `list`: the next one may.
+    fn put_back_closed(&mut self, list: Option<ClosedList>) {
+        if let Some(list) = list {
+            self.view.project_mut().closed_right = Some(ClosedRight::List(Box::new(list)));
+        }
     }
 
     /// `b` has opened, or is being closed. A preview an agent's `b` covers is
@@ -209,6 +256,7 @@ impl App {
         if self.state.get_col(Side::Right).is_some() {
             self.state.col_mut(Side::Right).unwatched = true;
         }
+        self.put_back_closed(before.reopening);
         let project = self.state.active_project_mut();
         project.vsplit = before.shape.map(|mut shape| {
             if side == Side::Left {
@@ -307,6 +355,50 @@ impl App {
         self.open_b(open);
         if let Some(before) = self.view.project_mut().before_b.as_mut() {
             before.restoring = Some(saved);
+        }
+    }
+
+    /// The list `^s x` is about to close, for `^s r`. A `b` that hasn't opened
+    /// has shown nothing: it is the list being put back, else the one it covers.
+    pub(in crate::app) fn list_to_keep(&self) -> Option<ClosedList> {
+        let shape = self.state.active_project().vsplit?;
+        let b = self.state.get_col(Side::Right)?;
+        let Some(before) = &self.view.project().before_b else {
+            return Some(ClosedList::of(b, shape));
+        };
+        if let Some(list) = &before.reopening {
+            return Some(ClosedList {
+                shape,
+                ..list.clone()
+            });
+        }
+        if let Some(saved) = &before.restoring {
+            return Some(ClosedList {
+                dir: saved.dir.clone(),
+                column: saved.column.clone().unwrap_or_default(),
+                ..ClosedList::of(b, shape)
+            });
+        }
+        let covered = before.commander.as_ref().zip(before.shape);
+        covered.map(|(b, shape)| ClosedList::of(b, shape))
+    }
+
+    /// Open `list` as it was. A folder that has gone leaves no split, and one in
+    /// an archive opens beside that, as for a session's column.
+    pub(in crate::app) fn reopen_list(&mut self, list: ClosedList) {
+        let mut open = OpenB::new(list.dir.clone(), "column b was not reopened");
+        open.shape = list.shape;
+        open.grab_keyboard = list.shape.focus == Side::Right;
+        open.want.seek = Seek::Saved;
+        open.want.on_ok = Some(USERS_B.into());
+        open.want.after = After::Reopened(Box::new(list.column.clone()));
+        self.open_b(open);
+        // A column keeps these from one folder to the next.
+        let b = self.state.col_mut(Side::Right);
+        b.masks = list.masks.clone();
+        (b.sort_order, b.sort_reversed) = list.sort;
+        if let Some(before) = self.view.project_mut().before_b.as_mut() {
+            before.reopening = Some(list);
         }
     }
 }

@@ -165,7 +165,7 @@ pub enum Action {
 
     // Vertical (left/right) split — columns a and b.
     VsplitToggle,       // ^s | / ^a | — open (a preview) or close the split
-    VsplitReopen,       // ^s r — open the preview closed last as it was
+    VsplitReopen,       // ^s r — open what was closed last on the right as it was
     VsplitToggleHeight, // ^s f / ^a f — flip an open split full-height ⇄ top-only
     VsplitFocusLeft,    // ^a a / ^a h — focus the left region (a)
     VsplitFocusRight,   // ^a b / ^a l — focus the right region (b)
@@ -778,11 +778,11 @@ impl Action {
         )
     }
 
-    /// The arm of [`Self::describe`], which is at its length pin, for a preview
-    /// shown, closed and shown again.
+    /// The arm of [`Self::describe`], which is at its length pin, for the
+    /// split opened, closed and opened again.
     const fn describe_split(&self) -> &'static str {
         match self {
-            Self::VsplitReopen => "vertical split: open the closed preview again",
+            Self::VsplitReopen => "vertical split: open what was closed last again",
             _ => "vertical split: open / close",
         }
     }

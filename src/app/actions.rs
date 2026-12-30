@@ -297,7 +297,7 @@ impl App {
             Action::PaneGrow => self.resize_focused_split(5),
             Action::PaneShrink => self.resize_focused_split(-5),
             Action::VsplitToggle => self.toggle_vsplit(),
-            Action::VsplitReopen => self.reopen_preview(),
+            Action::VsplitReopen => self.reopen_right(),
             Action::VsplitToggleHeight => self.toggle_vsplit_height(),
             Action::VsplitFocusLeft => self.vsplit_focus(state::Side::Left),
             Action::VsplitFocusRight => self.vsplit_focus(state::Side::Right),
