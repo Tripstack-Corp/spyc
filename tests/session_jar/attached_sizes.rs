@@ -183,7 +183,7 @@ fn a_session_attached_from_a_terminal_with_no_size_is_drawn_and_works() {
 /// look at the size after the attach tells it.
 #[test]
 fn a_hidden_tab_is_told_the_size_of_the_terminal_that_attaches() {
-    use typed_early::{LOOKS, PARKS, hold_the_reader, session_that_stops};
+    use typed_early::{PARKS, hold_the_reader, session_that_stops};
     let dirs = Dirs::new();
     for n in 10..34 {
         std::fs::write(dirs.project.join(format!("{n}-{}", "x".repeat(60))), "").unwrap();

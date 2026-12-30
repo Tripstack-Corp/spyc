@@ -6,7 +6,7 @@ use super::*;
 
 /// The input reader about to look for a key, and spyc having asked it to leave
 /// the terminal be.
-pub const LOOKS: &str = "input.looks";
+const LOOKS: &str = "input.looks";
 pub const PARKS: &str = "input.parks";
 /// A program about to take the terminal, the input reader not yet asked.
 const TAKES: &str = "foreground.parks";

@@ -1572,10 +1572,27 @@ fn a_paste_a_stopped_jar_never_took_is_said_to_be_left() {
 fn a_client_attached_again_has_no_new_first_read() {
     use rustix::process::Signal;
     let dir = tempfile::tempdir().unwrap();
-    let go = dir.path().join("go");
+    let at = |name: &str| dir.path().join(name);
+    let (go, out, hold) = (at("go"), at("read"), at("hold"));
     std::fs::write(&go, "").unwrap();
-    let (jar, mut term, out) = typing_in_a_jar_with(&["--deadline-ms", "3000"], &go, 0);
-    let read = || std::fs::read(&out).map_or(0, |read| read.len());
+    std::fs::write(&hold, "").unwrap();
+    let program = test_programs::waits_then_prints_and_copies_to(&go, 1, &out);
+    let jar = Jar::start_running(&["--deadline-ms", "3000"], &program);
+    let mut term = Attached::owning(&jar, &[("SPYC_ATTACH_HOLD_INPUT", hold.as_os_str())]);
+    let read_to = |term: &mut Attached, len: usize| {
+        let read = || std::fs::read(&out).map_or(0, |read| read.len());
+        let mut patience = patience::Patience::new("the program to read what was typed");
+        while read() < len {
+            assert!(term.running(), "the client left: {}", term.shown());
+            patience.tick(|| format!("{} of {len} read", read()));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    term.resize(30, 90);
+    term.wait_size_heard(&jar, (30, 90));
+    // Its first read, over before its connection is.
+    term.type_keys(b"j");
+    read_to(&mut term, 1);
     signal(term.pid(), Signal::STOP);
     wait_dropped_for_silence(&jar);
     signal(term.pid(), Signal::CONT);
@@ -1583,15 +1600,19 @@ fn a_client_attached_again_has_no_new_first_read() {
     term.resize(32, 92);
     term.wait_size_heard(&jar, (32, 92));
     // A second reader may lose the race for a read, not for all of them.
-    for _ in 0..60 {
-        let had = read();
+    let held = at("hold-held");
+    for round in 0..60 {
+        // Both keys wait in the terminal before a read: `^\` read alone leaves.
+        std::fs::remove_file(&hold).unwrap();
+        std::fs::remove_file(&held).unwrap();
         term.type_keys(b"k\x1c");
-        let mut patience = patience::Patience::new("the program to read both keys");
-        while read() < had + 2 {
-            assert!(term.running(), "the client left: {}", term.shown());
-            patience.tick(|| format!("{} of {} read", read(), had + 2));
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        patience::until(
+            "the client to see the keys",
+            Duration::from_millis(5),
+            || held.exists(),
+        );
+        std::fs::write(&hold, "").unwrap();
+        read_to(&mut term, 1 + 2 * (round + 1));
     }
     assert!(term.running(), "the client left: {}", term.shown());
 }
