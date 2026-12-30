@@ -2,7 +2,7 @@
 //! left where one ends (#2837).
 
 use super::files::{land_file, pager, split, z};
-use super::jumps::open_b;
+use super::jumps::{land_all, open_b};
 use super::*;
 use crate::app::state::Side;
 use crate::app::vsplit::opening_vsplit;
@@ -291,7 +291,7 @@ fn a_preview_on_its_way_keeps_the_closed_one_for_later() {
     };
     with_loop(|on| {
         split(on);
-        land_file(on);
+        land_all(on);
         assert_eq!(shown(on).as_deref(), Some("z.txt"), "premise: a preview");
         split(on);
         assert_eq!(shown(on), None, "premise: closed");
@@ -310,7 +310,7 @@ fn a_preview_on_its_way_keeps_the_closed_one_for_later() {
         assert_eq!(shown(on), None);
         on.press(KeyCode::Esc);
         slow.let_go();
-        on.land();
+        on.pass();
 
         on.ctrl('s');
         on.keys("r");

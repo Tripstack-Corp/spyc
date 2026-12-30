@@ -591,6 +591,32 @@ fn a_large_file_gone_meanwhile_is_tried_again() {
     });
 }
 
+/// With its preview left open, the watcher tells of the file once it is back,
+/// which is then read again: at its place, with its search.
+#[test]
+fn a_large_file_that_comes_back_under_its_open_preview_is_at_its_place() {
+    listing(|app, work| {
+        app.view.term_size = (140, 40);
+        let path = work.join("big.log");
+        std::fs::write(&path, numbered(400_000)).unwrap();
+        app.state.chdir(work).unwrap();
+        on_row(app, "big.log");
+        press(app, "^s | ^a l :300000 Enter /00300123 Enter");
+        let before = look(app);
+        press(app, "q");
+        let aside = work.join("aside.log");
+        std::fs::rename(&path, &aside).unwrap();
+        press(app, "^s r");
+        assert!(
+            preview(app).unwrap().line_count() < 9,
+            "premise: it is gone"
+        );
+        std::fs::rename(&aside, &path).unwrap();
+        app.kick_preview_reload();
+        same(&look(app), &before, "once it is back");
+    });
+}
+
 /// So is one closed while it is still being read.
 #[test]
 fn a_file_closed_as_it_is_read_opens_again() {
@@ -599,12 +625,136 @@ fn a_file_closed_as_it_is_read_opens_again() {
         std::fs::write(work.join("big.log"), numbered(100_000)).unwrap();
         app.state.chdir(work).unwrap();
         on_row(app, "big.log");
-        app.apply(&Action::VsplitToggle).unwrap();
+        let effects = app.apply(&Action::VsplitToggle).unwrap();
+        app.open_folders(effects);
+        app.land_open_folders();
         app.apply(&Action::VsplitToggle).unwrap();
         assert!(is_closed(app));
         press(app, "^s r");
         assert_eq!(preview(app).unwrap().lines.len(), 100_000);
     });
+}
+
+/// A window resized, a project gone from and back to or a save has the file read
+/// again, while a large one is still on its way back. The reader is where they
+/// were, with their search.
+#[test]
+fn a_large_file_read_twice_at_once_opens_at_its_place() {
+    for name in ["big.log", "big.csv"] {
+        listing(|app, work| {
+            app.view.term_size = (140, 40);
+            let row = |i| format!("{i:08},a cell of the long table,and one more\n");
+            let text: String = (0..400_000).map(row).collect();
+            std::fs::write(work.join(name), text).unwrap();
+            app.state.chdir(work).unwrap();
+            on_row(app, name);
+            press(app, "^s |");
+            press(app, "^a l :300000 Enter /00300123 Enter W");
+            let before = look(app);
+            press(app, "q");
+            assert!(held(app) < 1_000_000, "premise: {name} is let go of");
+
+            reopen_only(app);
+            assert_eq!(preview(app).unwrap().line_count(), 0, "premise");
+            app.kick_preview_reload();
+            app.runtime.preview.landed.wait_for_one();
+            assert!(app.apply_preview_reloads());
+            same(&look(app), &before, name);
+        });
+    }
+}
+
+/// `^s r`, and nothing that a worker does.
+fn reopen_only(app: &mut App) {
+    for key in [
+        KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL),
+        KeyEvent::new(KeyCode::Char('r'), KeyModifiers::NONE),
+    ] {
+        app.handle_key(key).unwrap();
+    }
+}
+
+/// Its disk may not answer. The loop doesn't look at the file, the text is
+/// there, and it closes and opens again meanwhile.
+#[test]
+fn a_disk_that_does_not_answer_holds_up_nothing() {
+    with_preview((140, 40), |app, work| {
+        make_it_ones_own(app);
+        let before = look(app);
+        press(app, "q");
+        let slow = crate::fs::read_watch::ReadWatch::holding(&work.join(PAGE));
+        reopen_only(app);
+        slow.until_held();
+        assert!(right_column(app) == before.drawn, "it shows at once");
+        app.handle_key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE))
+            .unwrap();
+        assert!(is_closed(app));
+        reopen_only(app);
+        assert!(right_column(app) == before.drawn, "it shows at once");
+        assert_eq!(slow.reads_on_this_thread(), 0);
+        slow.let_go();
+        same(&look(app), &before, "once it has answered");
+    });
+}
+
+/// Whatever the file is, on either side that `m` shows.
+#[test]
+fn each_kind_of_file_opens_again_as_it_was() {
+    let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01".repeat(40);
+    let row = |i| format!("{i},cell {i},\"a, b\"\n");
+    let rows: String = (0..200).map(row).collect();
+    let json = format!("{{\"a\":[{}1]}}", "1,".repeat(300));
+    let kinds: [(&str, Vec<u8>); 8] = [
+        ("shot.png", png),
+        ("rows.csv", rows.into_bytes()),
+        ("deep.json", json.into_bytes()),
+        ("empty.txt", Vec::new()),
+        ("latin.txt", b"caf\xe9 au lait\n".repeat(90)),
+        ("long.txt", b"one long line ".repeat(2000)),
+        ("code.rs", b"fn main() { let x = 1; }\n".repeat(90)),
+        ("pkg.zip", b"PK\x03\x04\0\0\0\0".repeat(90)),
+    ];
+    for (name, bytes) in kinds {
+        for turned in [false, true] {
+            listing(|app, work| {
+                app.view.term_size = (140, 40);
+                std::fs::write(work.join(name), &bytes).unwrap();
+                app.state.chdir(work).unwrap();
+                on_row(app, name);
+                press(app, "^s |");
+                assert!(preview(app).is_some(), "premise: {name}: {}", said(app));
+                press(app, if turned { "^a l m jjj" } else { "^a l jjj" });
+                let before = look(app);
+                press(app, "q ^s r");
+                same(&look(app), &before, name);
+            });
+        }
+    }
+}
+
+/// Cut shorter meanwhile, it shows its last lines rather than none.
+#[test]
+fn a_file_cut_short_meanwhile_shows_its_end() {
+    for lines in [400, 700_000] {
+        listing(|app, work| {
+            app.view.term_size = (140, 40);
+            let path = work.join("cut.log");
+            std::fs::write(&path, numbered(lines)).unwrap();
+            app.state.chdir(work).unwrap();
+            on_row(app, "cut.log");
+            press(app, "^s | ^a l G q");
+            std::fs::write(&path, numbered(5)).unwrap();
+            press(app, "^s r");
+            let view = preview(app).unwrap();
+            assert_eq!(view.line_count(), 5, "{lines}");
+            let shown: String = right_column(app)
+                .iter()
+                .flatten()
+                .map(ratatui::buffer::Cell::symbol)
+                .collect();
+            assert!(shown.contains("line 00000005"), "{lines}: {shown}");
+        });
+    }
 }
 
 fn text_of(app: &mut App) -> String {

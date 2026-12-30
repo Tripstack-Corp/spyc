@@ -192,7 +192,8 @@ the last-good render.
 **What was closed last on the right waits for `^s r`** in `ProjectView.closed_right`, a preview
 or a second list, one slot a project, with the split's shape (`app/vsplit.rs`). A list is kept as
 its folder and what it showed there, and opens as a session's column does
-(`app/navigate/second.rs`). A closed preview isn't the `displaced_preview` that an agent's
+(`app/navigate/second.rs`), its picks by file, not by name (`Entry::is_still`). The user's list
+that an agent's takes the place of waits there too (`WhoseB`). A closed preview isn't the `displaced_preview` that an agent's
 second commander covers, which comes back by itself. Its text, if over 16 MB, is let go of as
 the pager's history lets go of one, and read again by the same worker
 (`pager_handler/closed.rs`). Any other shows at once, and a worker reads the file again

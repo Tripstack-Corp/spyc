@@ -427,8 +427,14 @@ impl App {
                 self.say_navigated(side);
                 Vec::new()
             }
-            After::Restored(saved) | After::Reopened(saved) => {
+            After::Restored(saved) => {
                 self.b_restored(side, &saved, row.as_deref());
+                Vec::new()
+            }
+            After::Reopened(was) => {
+                if !self.list_reopened(side, &was, row.as_deref(), !typed.is_empty()) {
+                    typed.clear();
+                }
                 Vec::new()
             }
             After::SentHome => {
@@ -463,14 +469,10 @@ impl App {
 
     /// A session's `b` is open, beside the `archive` it was in if that is so.
     fn b_restored(&mut self, side: Side, saved: &SavedColumn, archive: Option<&Path>) {
-        let Some(archive) = archive else {
-            self.state.restore_column(side, saved);
-            return;
-        };
-        let name = archive.file_name().unwrap_or(archive.as_os_str());
-        let name = name.to_string_lossy();
-        self.state
-            .flash_info(format!("b was inside {name} — reopened beside it"));
+        match archive {
+            None => self.state.restore_column(side, saved),
+            Some(archive) => self.say_beside(archive),
+        }
     }
 
     /// Hold what was `typed` until the list, or the view that has opened over

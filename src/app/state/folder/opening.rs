@@ -20,6 +20,7 @@ use crate::app::file_ops::PagerDest;
 use crate::app::navigate::{FarFile, FarWant};
 use crate::app::pager_handler::{FileAsked, FoundFile, Tell};
 use crate::app::route::InputSink;
+use crate::app::state::restore::ClosedColumn;
 use crate::app::state::worked_on::{Work, WorkedOn};
 use crate::app::state::{AppState, Focus, ProjectId, Side};
 use crate::app::{ActivateIntent, Effect};
@@ -79,7 +80,7 @@ pub(in crate::app) enum After {
     /// archive it was in.
     Restored(Box<SavedColumn>),
     /// The same for a list the user closed and asked for again.
-    Reopened(Box<SavedColumn>),
+    Reopened(Box<ClosedColumn>),
     /// The folder the column was in has gone. What was typed at its rows is for
     /// neither.
     SentHome,

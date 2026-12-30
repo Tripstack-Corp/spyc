@@ -97,6 +97,17 @@ fn goes(mut app: App, how: Goes) -> Manifest {
     manifest
 }
 
+/// `printed` with each line's end as the program's terminal should give it.
+/// macOS's gives the `\r` before a `\n` twice where its queue was full between the
+/// two.
+fn each_return_once(printed: &[u8]) -> Vec<u8> {
+    if !cfg!(target_os = "macos") {
+        return printed.to_vec();
+    }
+    let text = String::from_utf8(printed.to_vec()).expect("digits");
+    text.replace("\r\r\n", "\r\n").into_bytes()
+}
+
 /// A capture whose spyc goes with a full queue comes back as a task that shows
 /// what it would have shown: the last bytes, each in its place.
 fn a_capture_taken_back(how: Goes) {
@@ -139,10 +150,10 @@ fn a_capture_taken_back(how: Goes) {
         // The byte that ends a sequence the drop cut, then all its jar held.
         assert_eq!(got.remove(0), 0x18, "{how:?}");
         assert!(
-            all.ends_with(&got),
+            all.ends_with(&each_return_once(&got)),
             "{how:?}: not all that it printed since"
         );
-        let begins = before + (all.len() - got.len()) as u64;
+        let begins = printed_and_base(&socket).0 - got.len() as u64;
         // It dropped a little more if the program still printed as asked.
         let held = base - 32..=base + WINDOW + 2 * READ + 32;
         assert!(held.contains(&begins), "{how:?}: {begins} for {base}");

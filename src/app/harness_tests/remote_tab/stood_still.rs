@@ -66,7 +66,7 @@ fn a_quit_in_a_stall_ends_its_wait_at_its_bound() {
 /// next spyc goes by the quit's save, and never has two of the tab's program run.
 #[test]
 fn a_host_that_answers_after_the_quit_runs_one_program() {
-    let Some(mut scene) = Scene::new("rt-late") else {
+    let Some(mut scene) = Scene::new("rt-late-on") else {
         return;
     };
     scene.keepalive = 60;
@@ -79,7 +79,7 @@ fn a_host_that_answers_after_the_quit_runs_one_program() {
         let link = scene.ssh.stall_link();
         app.runtime.handover_state.far_wait = Some(Duration::from_millis(200));
         app.run_teardown();
-        assert!(events(&app).contains(&unavailable("rt-late")));
+        assert!(events(&app).contains(&unavailable("rt-late-on")));
         let mut manifests = crate::state::sessions::load_manifests().into_iter();
         let mut manifest = manifests.find(|m| m.id == id).expect("the quit's save");
         let remote = manifest.projects[0].tabs[0].remote.as_ref();

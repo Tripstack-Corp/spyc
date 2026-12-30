@@ -8,7 +8,7 @@
 
 use std::path::Path;
 
-use super::navigate::{ClosedList, OpenB, USERS_B};
+use super::navigate::{ClosedList, OpenB, USERS_B, WhoseB};
 use super::{App, state};
 use crate::ui::pager::PagerView;
 
@@ -58,6 +58,9 @@ const PREVIEW_CLOSED: &str = "preview closed (^s r opens it again)";
 
 /// Said as a second list closes.
 const LIST_CLOSED: &str = "second list closed (^s r opens it again)";
+
+/// Said as a list an agent opened closes, which took the place of the user's.
+const AGENTS_LIST_CLOSED: &str = "second list closed (^s r opens yours again)";
 
 /// What the user closed last on the right, for `^s r`.
 pub(super) enum ClosedRight {
@@ -205,7 +208,8 @@ impl App {
     /// returning to a single (left) column with focus on it. A preview an agent
     /// displaced (`open_second_commander_at_background`) comes back instead,
     /// with the shape and focus it had — the user's reading position survives a
-    /// worktree the agent opened over it. The list is kept for `^s r`.
+    /// worktree the agent opened over it. The list is kept for `^s r`, unless it
+    /// is an agent's in the place of the user's own, which then is.
     pub(super) fn close_second_commander(&mut self) {
         let list = self.list_to_keep();
         // Any preview the user's own `b` covers closes first, so that the list
@@ -220,7 +224,11 @@ impl App {
         self.runtime.project_mut().top_overlay_right = None;
         self.view.project_mut().pager_right = None;
         self.view.needs_full_repaint = true;
-        let said = if let Some(mut list) = list {
+        let whose = std::mem::take(&mut self.view.project_mut().whose_b);
+        let said = if whose == WhoseB::AgentsOverUsers {
+            // The user's own is the one closed last.
+            AGENTS_LIST_CLOSED
+        } else if let Some(mut list) = list {
             list.shape = self.shape_to_keep(list.shape);
             self.view.project_mut().closed_right = Some(ClosedRight::List(Box::new(list)));
             LIST_CLOSED
@@ -280,7 +288,7 @@ impl App {
     }
 
     /// `shape`, of a split that closes, as `^s r` is to open it.
-    fn shape_to_keep(&self, mut shape: state::VSplit) -> state::VSplit {
+    pub(super) fn shape_to_keep(&self, mut shape: state::VSplit) -> state::VSplit {
         if self.state.pane_focused() {
             // `^s r` is pressed in the list, which then keeps the keyboard.
             shape.focus = state::Side::Left;

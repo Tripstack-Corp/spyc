@@ -6,6 +6,8 @@ use super::jumps::{land_all, open_b, open_in_b, serve};
 use super::*;
 use crate::app::state::{Side, VSplit, VsplitMode};
 
+mod checks;
+
 const CLOSED: &str = "second list closed (^s r opens it again)";
 const PREVIEW_OPEN: &str = "a preview is open already";
 const NOTHING: &str = "nothing to open again";
@@ -191,7 +193,7 @@ fn files_gone_meanwhile_are_not_picked() {
 fn open_preview(on: &mut Loop) -> PathBuf {
     let file = on.here.join("z.txt");
     on.on(&file);
-    press(on, "^s |");
+    press_and_land(on, "^s |");
     assert_eq!(preview(on).as_ref(), Some(&file), "premise");
     file
 }
@@ -439,7 +441,7 @@ fn a_pager_open_in_it_does_not_come_back() {
         open_b(on, list);
         land_all(on);
         on.on(&list.join("a.txt"));
-        press(on, "D");
+        press_and_land(on, "D");
         assert!(on.app.view.project().pager_right.is_some(), "premise");
         press(on, "^a a ^s x");
         press_and_land(on, "^s r");
