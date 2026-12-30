@@ -1672,11 +1672,6 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
          no other spyc reads: no session, token or session jar's socket",
     ),
     (
-        "src/pane/jar/remote/forwards.rs",
-        "ready",
-        "makes the directory the forwards to other hosts' jars listen in: no session, token or socket",
-    ),
-    (
         "src/pane/jar/remote/mark.rs",
         "keep",
         "names a remote tab's jar on its host before its start is sent, on that start's worker: \
