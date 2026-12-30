@@ -427,6 +427,11 @@ the user `$CODEX_HOME/hooks.json`, so a project `.codex/config.toml` or
 event a second time. 2.2 took those copies out; one left behind is the user's to
 delete (`INSTALL.md`).
 
+A codex tab whose `CODEX_HOME` isn't spyc's gets the hooks in that home too, once
+spyc has learned it from the tab. That codex has read its hooks already, so spyc
+asks for its restart once the files are written. They are written on a worker, as
+each is synced to the disk (#2552).
+
 Codex identifies an owned handler by a direct `spyc` invocation (or the
 currently resolved reporter executable), a known wire status and the generated
 command shape, including its optional trace flag and fail-soft tail. Bare
