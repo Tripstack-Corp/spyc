@@ -147,7 +147,7 @@ fn an_effect_of_a_far_file_is_refused_where_effects_run() {
                 paths: vec![far.clone()],
                 dest: on.here.clone(),
             }),
-            Effect::OpenDiskTree { root: far.clone() },
+            Effect::OpenDiskTree { root: far },
         ] {
             on.app.state.flash = None;
             on.run(vec![effect]);
