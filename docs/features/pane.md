@@ -845,6 +845,10 @@ long as that takes. No message says that a tab has started before its program ha
 - this spyc has no token for the jar
 - the jar doesn't answer
 - nothing can tell whether the jar runs
+- spyc can't write in the folders where it notes a tab's start, or the disk is full. Or
+  the folder for the jars' sockets is missing and spyc can't make it, or its path is too
+  long for a socket. A message names the folder, and the tab stays as it was, on this
+  machine or on another host. Once that is mended, `^a R` works.
 
 If the jar's connection closes before spyc sees the program end, nothing starts, and the
 tab says so. What you can do depends on the jar:
@@ -1036,7 +1040,8 @@ spyc never runs its program outside a jar. Put it right, then press `^a R` in th
   spyc again. One whose path is too long for a socket needs a shorter one, set the same way.
   Until then `^a R` ends no program that still runs.
 - **spyc's state directory can't be written.** spyc notes each tab's start there. Mend it, or
-  set `$XDG_STATE_HOME` to a directory of yours and start spyc again.
+  set `$XDG_STATE_HOME` to a directory of yours and start spyc again. Until then `^a R`
+  ends no program that still runs.
 - **The machine is short** of processes, memory, open files or room on disk. Free some.
 - When spyc's own copy of `spyc-jar` can't run, spyc uses the one beside it for the
   session, and says so once.

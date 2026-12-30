@@ -36,6 +36,7 @@ mod lost_start;
 mod moved_on;
 mod name_taken;
 mod no_record;
+mod no_room;
 mod pastes;
 mod pressed;
 mod prompts;

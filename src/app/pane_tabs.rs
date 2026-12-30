@@ -753,7 +753,7 @@ impl App {
         let label = info.label.as_given(AsGiven::RestartKeepsName).to_owned();
         let owner = info.claim_owner.clone();
         // SPYC-TRAP(remote-never-local): before anything of a local tab's.
-        if self.restarts_far(idx, &label) {
+        if self.has_no_room_to_restart(idx) || self.restarts_far(idx, &label) {
             return;
         }
         let restart = match self.restart_of(idx) {

@@ -219,6 +219,7 @@ impl JarredLaunch {
         let end_replaced = |old: &Path| -> anyhow::Result<bool> {
             let place = place_while(place.as_ref(), watch)?;
             jar::takes_a_socket(&place)?;
+            jar::takes_a_token(Some(&place))?;
             let seen = match jar::end_held(&place, old, taking.process(), taking.own(), Some(watch))
             {
                 Err(e) if e.downcast_ref::<jar::GoneUnseen>().is_some() => {

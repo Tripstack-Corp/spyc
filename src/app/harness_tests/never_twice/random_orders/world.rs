@@ -434,7 +434,7 @@ impl World {
             }
             DetachTab => front.is_some() && self.other.is_none(),
             Exits => reads && runs.is_some(),
-            RestartFails | RestartStops => front.is_some() && seen,
+            RestartFails | RestartRefused | RestartStops => front.is_some() && seen,
             RestartJarDies => live && seen,
             Lapse | JarKilled => live && !self.unseen,
             Killed => runs.is_some(),

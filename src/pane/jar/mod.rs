@@ -172,7 +172,7 @@ pub use facts::JarFacts;
 pub use kitty_owner::{KittyOwnerAnswer, KittyWake, SuspendedAnswer};
 pub use link::bytes_of;
 pub use link::{EXIT_UNKNOWN, Lost, note_of_record, note_was_shown};
-pub use not_started::{NoUsableJar, takes_a_socket};
+pub use not_started::{NoUsableJar, takes_a_socket, takes_a_start, takes_a_token};
 pub use place::Place;
 use session::LINK_WAIT;
 use snapshots::choose;

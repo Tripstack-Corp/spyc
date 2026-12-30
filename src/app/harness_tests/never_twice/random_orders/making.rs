@@ -34,7 +34,8 @@ impl World {
             Exits => self.exits(),
             Restart => self.restart('y'),
             RestartNo => self.restart('n'),
-            RestartFails => self.with_no_place(|w| w.restart('y')),
+            RestartFails => self.restart_with_no_jar(),
+            RestartRefused => self.restart_refused(),
             RestartStops => self.restart_that_stops(),
             RestartJarDies => self.restart_whose_jar_dies(),
             ResumeTyped => self.resume_typed(),
@@ -234,6 +235,30 @@ impl World {
             slot.landed = false;
             slot.may = slot.may.max(slot.starts().len()) + 1;
             slot.over = None;
+        }
+    }
+
+    /// `spyc-jar` has gone, which nothing looks for before the program ends.
+    fn restart_with_no_jar(&mut self) {
+        let missing = self.dir.join("no-such-jar");
+        let place = self.app().runtime.jar_place.as_mut().unwrap();
+        let binary = std::mem::replace(&mut place.binary, missing);
+        self.restart('y');
+        self.settle();
+        self.app().runtime.jar_place.as_mut().unwrap().binary = binary;
+    }
+
+    fn restart_refused(&mut self) {
+        let front = self.front().expect("a tab");
+        let n = front.slot;
+        let slot = &self.slots[n];
+        let (may, landed, over) = (slot.may, slot.landed, slot.over);
+        let ran = slot.runs().filter(|_| !front.starting && !front.closed);
+        self.with_no_place(|w| w.restart('y'));
+        if let Some(pid) = ran {
+            assert!(runs(pid), "a refused restart ended slot {n}'s program");
+            let slot = &mut self.slots[n];
+            (slot.may, slot.landed, slot.over) = (may, landed, over);
         }
     }
 
