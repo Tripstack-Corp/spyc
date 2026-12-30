@@ -390,7 +390,8 @@ mod file_id_tests {
     }
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(test)]
+#[cfg(target_os = "macos")]
 mod fat_disk_tests {
     use super::*;
 
