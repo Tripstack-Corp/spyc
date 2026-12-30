@@ -195,7 +195,8 @@ fn a_hidden_tab_is_told_the_size_of_the_terminal_that_attaches() {
     let (_tab, log) = noting_tab(&dirs, &first);
     // F10, which hides the pane from the list and from the pane alike.
     first.type_keys(b"\x1b[21~");
-    first.wait_for("the last file, where the pane was", "33-xxx");
+    // The keys go in reads of their own: `^\` leaves only where it is alone.
+    first.wait_for("the pane to be hidden", "pane hidden");
     first.type_keys(&[0x1c]);
     assert!(first.exit().success());
     let looks = hold_the_reader(&jar, &pause);
