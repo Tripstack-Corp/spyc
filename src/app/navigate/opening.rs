@@ -615,7 +615,7 @@ impl App {
             .flash_info(format!("not opened, since you had left the list: {name}"));
     }
 
-    fn say_dropped(&mut self) {
+    pub(in crate::app) fn say_dropped(&mut self) {
         self.state.flash_info(DROPPED);
     }
 

@@ -189,10 +189,14 @@ impl App {
             place,
         });
         let project = self.view.project_mut();
-        if turns {
-            project.turning = beside;
+        let place = if turns {
+            &mut project.turning
         } else {
-            project.beside = beside;
+            &mut project.beside
+        };
+        let before = std::mem::replace(place, beside);
+        if before.is_some_and(|before| !before.typed.is_empty()) {
+            self.say_dropped();
         }
         self.spawn_file_op(crate::app::file_ops::FileOp::OpenFolder(Box::new(open)));
     }
