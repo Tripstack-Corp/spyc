@@ -577,6 +577,8 @@ In the pane, `^d` goes to the program, so press `^a Space d`. From another termi
   none of this and doesn't ask.
 - **If a tab is still starting,** `^d` waits for it, then detaches if you did nothing meanwhile.
   `Esc` or `^c` stops the wait.
+- **If a program is still reading a long paste** after you answer yes, `^d` waits for it, up to 40
+  seconds. `^c`, `Esc` or any other key keeps you in spyc, and the paste isn't lost.
 
 [When `^d` refuses](features/projects.md#when-d-refuses) has the rest.
 

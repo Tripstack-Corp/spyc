@@ -897,9 +897,28 @@ it loses none of this and doesn't ask.
   after 2 seconds, and may leave a slow one, such as a shell that runs the commands you
   pasted one by one. It names on the terminal each program that hadn't finished. What
   that one hadn't read may be lost. spyc doesn't ask about a few lines that you typed
-  ahead of a busy program, and keeps them.
+  ahead of a busy program, and keeps them. You can
+  [stop this wait](#stop-the-wait-for-a-long-paste).
 - **spyc holds [lines for a shell](pane.md#paste-lines-into-a-shell).** It names them. If
   you answer yes, they are lost.
+
+### Stop the wait for a long paste
+
+After your yes, spyc waits for the program on its usual screen, and a message says which
+tab it waits for. Nothing has changed until that wait is over.
+
+- `^c` or `Esc`, in the file list or the pane, stops the wait. spyc stays, and the program
+  still gets the whole paste.
+- Any other key, a paste or a click keeps spyc too, and does what it always does. spyc says
+  so, and `^d` asks again. Only `^d` in the file list changes nothing.
+- If nothing stops it, spyc detaches by itself once the program has read everything, or
+  when its time is up. From then on the keys do what
+  [a detach that takes too long](#stop-a-detach-that-takes-too-long) says after a wait.
+- If the connection to another host fails meanwhile, spyc asks again before it leaves
+  behind what never got there.
+
+`:detach` and `:upgrade` wait as long, but only once spyc has left the screen, and you
+can't stop them there.
 
 ### When `^d` waits for a tab
 
@@ -950,7 +969,8 @@ waiting. This is also so for `:detach project` and `:detach tab`.
 - Press `^d` to stop waiting. spyc ends that jar, and stays, with the project or tab
   that was moving out.
 - Until that message shows, spyc drops every key, `^d` too. It is different when `^d`
-  first had to [wait for a tab](#when-d-waits-for-a-tab): then a key you type stops the
+  first had to [wait for a tab](#when-d-waits-for-a-tab) or
+  [for a paste](#stop-the-wait-for-a-long-paste): then a key you type stops the
   move and is kept, and `Esc` or `^c` stops it too.
 - A `^d` that comes just after the wait has ended, before any other key, click or paste,
   was likely meant for the wait. So spyc detaches nothing and says so. Press `^d` again

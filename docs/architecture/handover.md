@@ -292,6 +292,12 @@ or the new image would read a jar that spyc still names as another's and leave
 the tab detached (#2153). Once that spyc has gone the new image knows it for
 gone, so a jar that never answers holds no upgrade up.
 
+A `^d` met while a program has a long paste to read waits for it in the loop,
+before `prepare_handover` (`app/detach/read_wait.rs`): nothing is saved or
+started yet, so `^c` ends the wait with nothing to take back. The wait in
+`release_jars` comes after that save and can't be stopped. It stays for what is
+sent later, and for every handover that no `^d` asked for.
+
 <!-- SPYC-TRAP: session-bound-by-its-own-jar -->
 A session goes by a name once its own jar is bound at `sessions/<NAME>.sock`
 (#1742), so `session::start` counts a start as its own only when the jar
@@ -305,7 +311,7 @@ another name. A jar that never answers is waited for with no time limit:
 after a few seconds `^d` says so, and `^d` again ends the start's own jar by
 its pid. Read from a clock instead, a slow welcome, or a jar that bound and
 died before its welcome, was called another session's, and `^d` renamed away
-for nothing. For a `^d` that waited for a tab (`app/detach/at_work.rs`), input
+for nothing. For a `^d` that waited for a tab or for a paste to be read (`app/detach/at_work.rs`), input
 read while that jar starts is kept and ends the start the same way. Its jar
 running, the worker asks the loop before it lets go of it
 (`StartNotes::keeps`), and the loop looks for input and leaves in one step: no
