@@ -300,27 +300,50 @@ impl App {
                 .flash_info(format!("remote {said}: not connected"));
             return Vec::new();
         }
-        self.read_added_hosts();
-        let production = self.is_production(name);
-        if !cut && !production {
-            return vec![self.disconnects(name)];
+        match self.disconnect_question(name) {
+            Some(question) => self.asks_to_disconnect(name, question),
+            None => return vec![self.disconnects(name)],
         }
-        let which = if production { "production host " } else { "" };
-        let stays = what_stays(if cut { on.cut } else { 0 }, lists);
-        let question =
-            format!("Disconnect {which}{said}?{stays} Nothing connects {said} again until you do.");
-        let kind = PromptKind::DisconnectHost(name.to_string());
-        self.state.mode = Mode::Prompting(Prompt::simple(kind, question).answered_once_drawn());
         Vec::new()
     }
 
-    /// The answer: only `y` disconnects the host the question names.
+    /// What is asked before host `name` is disconnected, as things stand now;
+    /// `None` where nothing is.
+    fn disconnect_question(&mut self, name: &str) -> Option<String> {
+        self.read_added_hosts();
+        let production = self.is_production(name);
+        let tabs = self.tabs_by_host().remove(name).map_or(0, |on| on.cut);
+        let cut = tabs > 0 && !ssh::hosts().is_cut_off(name);
+        if !cut && !production {
+            return None;
+        }
+        let said = shown(name);
+        let which = if production { "production host " } else { "" };
+        let stays = what_stays(if cut { tabs } else { 0 }, self.state.columns_on(name));
+        Some(format!(
+            "Disconnect {which}{said}?{stays} Nothing connects {said} again until you do."
+        ))
+    }
+
+    fn asks_to_disconnect(&mut self, name: &str, question: String) {
+        let kind = PromptKind::DisconnectHost(name.to_string());
+        self.state.mode = Mode::Prompting(Prompt::simple(kind, question).answered_once_drawn());
+    }
+
+    /// The answer: only `y` disconnects the host the question names, and only while
+    /// the question still says what that cuts off. Else it is asked anew: a Lua
+    /// script may have opened a tab there meanwhile.
     pub(super) fn handle_disconnect_host_key(&mut self, key: KeyEvent) -> Vec<Effect> {
         let Mode::Prompting(asked) = std::mem::replace(&mut self.state.mode, Mode::Normal) else {
             return Vec::new();
         };
         match (asked.kind, key.code) {
             (PromptKind::DisconnectHost(name), KeyCode::Char('y' | 'Y')) => {
+                let now = self.disconnect_question(&name);
+                if let Some(now) = now.filter(|now| *now != asked.prefix) {
+                    self.asks_to_disconnect(&name, now);
+                    return Vec::new();
+                }
                 let fx = vec![self.disconnects(&name)];
                 self.redraw_hosts();
                 fx
