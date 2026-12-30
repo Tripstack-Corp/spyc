@@ -108,19 +108,25 @@ fn a_released_jar_as_the_upgrade_target_takes_a_blob_it_reads() {
     end(&mut jar, &mut owner);
 }
 
-/// A ring that reads of any one power of two fill to where a first event of 8190
-/// bytes, whole, no longer fits beside them.
 const RING: u64 = 62_976;
+
+/// What the program prints before it waits again: all that a jar whose owner
+/// acknowledged 8189 bytes reads with the ring not yet full. The next read,
+/// whatever its size, is more than fits beside a whole first event.
+const NEARLY_FULL: u64 = RING - 3;
 
 /// A `!` capture's jar of `binary`'s whose owner acknowledged `acked` of the 8190
 /// bytes printed, a place inside one event of the log, and went; and the
-/// directory in which a file `go` lets its program print a million `b`s and `END`.
+/// directory in which a file `go` lets its program print up to [`NEARLY_FULL`], and
+/// a file `more` the rest of a million `b`s and `END`.
 fn acknowledged_inside_an_event(binary: PathBuf, acked: u64) -> (OldJar, tempfile::TempDir) {
     let dir = tempfile::tempdir().expect("tempdir");
-    let go = dir.path().join("go");
+    let first = NEARLY_FULL - 8190;
     let program = format!(
-        "stty -echo; head -c 8190 /dev/zero | tr '\\0' a; {}; head -c 1000000 /dev/zero | tr '\\0' b; echo; echo END",
-        test_programs::held_until(&go)
+        "stty -echo; head -c 8190 /dev/zero | tr '\\0' a; {}; head -c {first} /dev/zero | tr '\\0' b; {}; head -c {} /dev/zero | tr '\\0' b; echo; echo END",
+        test_programs::held_until(&dir.path().join("go")),
+        test_programs::held_until(&dir.path().join("more")),
+        1_000_000 - first
     );
     let mut jar = OldJar::start_lingering(
         binary,
@@ -154,16 +160,23 @@ fn next_owner(jar: &mut OldJar) -> Owner {
 }
 
 /// Let `jar`'s program print, with nobody there, until it waits for room, all
-/// from `acked` on unread.
-fn fills(jar: &OldJar, dir: &Path, acked: u64) {
+/// from the last byte of the first event on unread.
+fn fills(jar: &OldJar, dir: &Path) {
     std::fs::write(dir.join("go"), "").expect("let the program print");
+    has_printed(jar, NEARLY_FULL);
+    std::fs::write(dir.join("more"), "").expect("let the program print the rest");
+    has_printed(jar, NEARLY_FULL + 1);
+}
+
+/// Wait for `jar` to have read `least` bytes.
+fn has_printed(jar: &OldJar, least: u64) {
     let mut patience = super::patience::Patience::new("the jar to fill its ring");
     let printed = || -> u64 {
         let log = field(jar, "log").expect("the log");
         let n = log.split(", ").nth(1).and_then(|s| s.split(' ').next());
         n.and_then(|n| n.parse().ok()).expect("what it printed")
     };
-    while printed() <= acked + RING - 8_192 {
+    while printed() < least {
         patience.tick(String::new);
         std::thread::sleep(super::READ_POLL);
     }
@@ -208,7 +221,7 @@ fn a_released_jar_takes_a_log_that_starts_inside_an_event() {
     let this = PathBuf::from(env!("CARGO_BIN_EXE_spyc-jar"));
     let (mut jar, dir) = acknowledged_inside_an_event(this, 8189);
     drop(next_owner(&mut jar));
-    fills(&jar, dir.path(), 8189);
+    fills(&jar, dir.path());
     let mut owner = next_owner(&mut jar);
     let target = jar.copy_of(&released);
     upgrade_into(&mut owner, &target).expect("the released jar takes it");
@@ -227,7 +240,7 @@ fn a_released_jar_upgraded_before_it_fills_keeps_every_byte() {
     upgrade_into(&mut owner, &target).expect("the upgrade");
     drop(owner);
     drop(next_owner(&mut jar));
-    fills(&jar, dir.path(), 8189);
+    fills(&jar, dir.path());
     let owner = next_owner(&mut jar);
     has_every_byte(&mut jar, owner);
 }
@@ -243,7 +256,9 @@ fn a_full_released_jar_upgraded_as_it_stands_keeps_every_byte() {
     let (released, _) = released_jar();
     let (mut jar, dir) = acknowledged_inside_an_event(released, FIRST);
     drop(next_owner(&mut jar));
-    fills(&jar, dir.path(), FIRST);
+    // Full to a jar that waits, and still short of a ring that must drop some.
+    std::fs::write(dir.path().join("go"), "").expect("let the program print");
+    has_printed(&jar, FIRST + RING - 8_192 + 1);
     assert_eq!(holds_from(&jar), 0, "premise: the first event is whole");
     let mut owner = next_owner(&mut jar);
     let target = jar.next_binary();
@@ -260,7 +275,7 @@ fn a_full_released_jar_upgraded_as_it_stands_keeps_every_byte() {
     });
     acknowledges(owner, 8189);
     drop(next_owner(&mut jar));
-    fills(&jar, dir.path(), 8189);
+    fills(&jar, dir.path());
     assert_eq!(holds_from(&jar), 8189, "only the read part went");
     let owner = next_owner(&mut jar);
     has_every_byte(&mut jar, owner);
