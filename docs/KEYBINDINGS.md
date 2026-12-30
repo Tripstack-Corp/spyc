@@ -643,6 +643,7 @@ For more, see [Mouse](features/mouse.md).
 | `Ctrl` + left drag (list) | Copy full paths instead of names |
 | `Ctrl` + left drag (pane) | Select in a program that uses the mouse itself. The pane holds still until you let go. Your terminal must pass it on: see [Selecting text](config/mouse.md#selecting-text) |
 | Drag a project's name along the status bar | Move that project, as `:order` does |
+| Drag a tab's label along the divider | Move that tab, as `:tab-order` does |
 | `Shift` + drag | Your terminal's own selection, without spyc (Option or Fn in iTerm2) |
 
 ### Right click

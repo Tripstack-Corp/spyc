@@ -27,12 +27,12 @@ impl App {
         true
     }
 
-    /// Say where the tab in view is.
-    pub(in crate::app) fn say_tab_place(&mut self) {
-        if let Some(tabs) = self.runtime.project().pane_tabs.as_ref() {
-            let (name, n) = (tabs.active_info().shown_label(), tabs.active_index() + 1);
-            self.state
-                .flash_info(format!("tab-order: {name} is tab {n}"));
+    /// Say that the tab at `at` is there.
+    pub(in crate::app) fn say_tab_place(&mut self, at: usize) {
+        let tabs = self.runtime.project().pane_tabs.as_ref();
+        if let Some(tab) = tabs.and_then(|tabs| tabs.tabs().get(at)) {
+            let said = format!("tab-order: {} is tab {}", tab.info.shown_label(), at + 1);
+            self.state.flash_info(said);
         }
     }
 
@@ -53,10 +53,15 @@ impl App {
     /// Move the tab in view one place left or right. At that end it stays, and
     /// the message says where it is all the same.
     pub(in crate::app) fn step_tab(&mut self, right: bool) -> Vec<Effect> {
-        if let Some((_, at)) = self.tabs_to_order() {
-            let to = if right { at + 1 } else { at.saturating_sub(1) };
+        if let Some((open, at)) = self.tabs_to_order() {
+            let right_one = (at + 1).min(open - 1);
+            let to = if right {
+                right_one
+            } else {
+                at.saturating_sub(1)
+            };
             self.move_tab(at, to);
-            self.say_tab_place();
+            self.say_tab_place(to);
         }
         Vec::new()
     }
@@ -82,7 +87,7 @@ pub(in crate::app) fn cmd_tab_order(app: &mut App, args: &str) -> Vec<Effect> {
     match args.parse::<usize>() {
         Ok(n) if (1..=open).contains(&n) => {
             app.move_tab(at, n - 1);
-            app.say_tab_place();
+            app.say_tab_place(n - 1);
         }
         _ => app
             .state

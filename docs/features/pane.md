@@ -54,6 +54,8 @@ The keyboard stays where it was, and `^a j` and `^a k` do nothing while you are 
 **`:tab-order N`** moves the tab you are in to place `N`, and the tabs between move up or
 down one. `:tab-order` alone shows the order.
 
+With the mouse, drag the tab's label along the divider ([Mouse](mouse.md)).
+
 The actions `pane_tab_move_left` and `pane_tab_move_right` move it one place, and have no
 key until you give them one with a [`map` line](../config/keymap.md#action-names).
 
