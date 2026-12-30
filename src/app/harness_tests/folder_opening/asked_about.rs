@@ -300,6 +300,28 @@ fn a_pick_whose_file_was_gone_takes_nothing_that_comes() {
     }
 }
 
+/// A list that isn't read yet, as after a restore, or was cut short says nothing of a pick it
+/// doesn't hold: that isn't refused for being there.
+#[test]
+fn a_list_that_is_not_whole_does_not_say_that_a_pick_is_gone() {
+    type Cut = fn(&mut crate::app::state::Commander);
+    let cuts: [(Cut, bool); 3] = [
+        (|_| {}, true),
+        (|col| col.unread = true, false),
+        (|col| col.listing.truncated = true, false),
+    ];
+    for (cut, says) in cuts {
+        with_loop(|on| {
+            let y = on_y(on);
+            let col = on.app.state.cur_mut();
+            col.listing.entries.retain(|entry| entry.path != y);
+            cut(col);
+            let seen = on.app.state.seen_at([y.as_path()].into_iter());
+            assert_eq!(seen.contains_key(&y), says);
+        });
+    }
+}
+
 fn an_archive_asks(on: &mut Loop, name: &str) {
     on.app.file_archive_outcome(ArchiveOutcome::NeedsConfirm {
         path: on.here.join(name),
@@ -392,6 +414,8 @@ fn an_archives_question_waits_for_the_keys_to_leave_the_pane() {
             on.said()
         );
         on.app.state.flash = None;
+        let notice = on.app.mount_notice().unwrap_or_default();
+        assert!(notice.starts_with("one.zip waits to ask"), "{notice:?}");
         on.app.state.active_project_mut().focus = Focus::FileList;
         on.pass();
         assert!(question(on).is_some_and(|asks| asks.starts_with("one.zip")));
