@@ -336,7 +336,10 @@ fn only_what_is_lost_in_the_wait_is_asked_about_again() {
             let pid = tabs(app).active().process_id().unwrap();
             let pid = rustix::process::Pid::from_raw(i32::try_from(pid).unwrap()).unwrap();
             rustix::process::kill_process(pid, rustix::process::Signal::KILL).unwrap();
-            eventually("its end is known", || tabs(app).active().left_for_good());
+            eventually("its end is known", || {
+                app.drain_pane_output();
+                tabs(app).active().left_for_good()
+            });
             let loses = |app: &mut App| tabs(app).tabs()[1].pane.host.note_lost_input(5);
             loses(app);
             tabs(app).switch_to(0);
