@@ -125,6 +125,9 @@ mod tests {
         assert!(commands.running().is_empty());
         lua.load("io.close(io.popen('echo b'))").exec().unwrap();
         assert!(commands.running().is_empty());
+        let refused = "assert(not pcall(io.popen, 'true', 'no')); assert(not pcall(os.execute, {}))";
+        lua.load(refused).exec().unwrap();
+        assert!(commands.running().is_empty(), "{:?}", commands.running());
     }
 
     /// A script gets from each call what Lua gives.
