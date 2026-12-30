@@ -119,8 +119,12 @@ mod checks {
         /// snapshot it was taken from.
         fn taken(&self, far: Option<&str>) -> (Pane, Option<Snapshot>) {
             let (client, welcome) = self.owner();
+            let known = take::KnownOfIt {
+                far,
+                ..take::KnownOfIt::default()
+            };
             let jarred =
-                take::take(client, welcome, &self.place, &self.socket, SIZE, None, far).unwrap();
+                take::take(client, welcome, &self.place, &self.socket, SIZE, known).unwrap();
             let mut host = PtyHost::around_jar(jarred, SIZE).unwrap();
             let snapshot = host.take_adoption().unwrap().snapshot;
             let engine = snapshot.as_ref().map_or_else(
