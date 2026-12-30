@@ -434,7 +434,7 @@ impl App {
 
     /// Whether a key typed now is the list's, but for a chord half typed: one begun in the
     /// pane has the next key come here, and the pane keeps the screen.
-    fn list_has_the_keys(&self) -> bool {
+    pub(in crate::app) fn list_has_the_keys(&self) -> bool {
         let key = KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE);
         let mut route = self.route_snapshot();
         route.resolver_pending = false;

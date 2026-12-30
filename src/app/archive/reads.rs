@@ -22,7 +22,8 @@ pub(in crate::app) struct Joined {
     then: Option<Box<Effect>>,
 }
 
-/// An archive's question before it opens, until it is asked.
+/// An archive's question before it opens, until it is asked. It waits for the list to have the
+/// keys, as `Enter` is a yes and what is typed in a pane may hold one.
 #[derive(Debug)]
 pub(in crate::app) struct WaitsToAsk {
     project: ProjectId,
@@ -30,6 +31,10 @@ pub(in crate::app) struct WaitsToAsk {
     question: String,
     /// What waits on the mount.
     then: Option<Box<Effect>>,
+}
+
+fn waits_to_ask(archive: &Path) -> String {
+    format!("{} waits to ask before it opens", display_name(archive))
 }
 
 impl App {
@@ -49,6 +54,9 @@ impl App {
             return;
         }
         let project = self.state.active;
+        if !self.list_has_the_keys() {
+            self.state.flash_info(waits_to_ask(&path));
+        }
         let asks = WaitsToAsk {
             project,
             path,
@@ -62,7 +70,14 @@ impl App {
         }
     }
 
-    /// Ask the first question that waits in this project, unless one or a prompt is up.
+    /// The prompt row's line for a question that waits in this project.
+    pub(in crate::app) fn mount_notice(&self) -> Option<String> {
+        let mut waiting = self.runtime.archive_asks.iter();
+        let asks = waiting.find(|asks| asks.project == self.state.active)?;
+        Some(waits_to_ask(&asks.path))
+    }
+
+    /// Ask the first question that waits in this project, once the list has the keys.
     /// Whether it asked. Those of a project that closed are dropped, and said to be.
     pub(super) fn offer_waiting_mount(&mut self) -> bool {
         let closed = |app: &Self| {
@@ -77,7 +92,7 @@ impl App {
                     .flash_error(format!("{name} wasn't opened: its project closed"));
             });
         }
-        if self.state.in_background || !matches!(self.state.mode, Mode::Normal) {
+        if self.state.in_background || !self.list_has_the_keys() {
             return false;
         }
         let active = self.state.active;
@@ -94,10 +109,9 @@ impl App {
         // A `PromptKind` is plain data, so what waits on the mount waits here until the
         // answer comes back.
         self.runtime.archive_mount_then = then.map(|effect| (path.clone(), effect));
-        self.state.mode = Mode::Prompting(Prompt::simple(
-            PromptKind::ArchiveMountConfirm { path },
-            format!("{question} [Y/n] "),
-        ));
+        let question = format!("{}: {question} [Y/n] ", display_name(&path));
+        let kind = PromptKind::ArchiveMountConfirm { path };
+        self.state.mode = Mode::Prompting(Prompt::simple(kind, question));
         true
     }
 
