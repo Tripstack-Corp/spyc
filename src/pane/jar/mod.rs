@@ -101,6 +101,8 @@ pub mod fake;
 #[cfg(test)]
 mod fake_tests;
 #[cfg(test)]
+mod far_log_tests;
+#[cfg(test)]
 mod guard_tests;
 #[cfg(test)]
 mod half_frame_tests;
@@ -116,6 +118,8 @@ mod own_link_tests;
 mod owner_tests;
 #[cfg(test)]
 mod place_end_tests;
+#[cfg(test)]
+mod quiet_tests;
 #[cfg(test)]
 mod record_tests;
 #[cfg(test)]
@@ -987,6 +991,8 @@ fn connect(
         severed: std::sync::atomic::AtomicBool::new(false),
         lost: std::sync::atomic::AtomicBool::new(false),
         answered: std::sync::atomic::AtomicBool::new(false),
+        copies: snapshots::Copies::default(),
+        acks: link::Acks::default(),
         input: link::Answers::default(),
         undelivered: link::Undelivered::default(),
     });

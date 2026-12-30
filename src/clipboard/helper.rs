@@ -129,7 +129,7 @@ impl Copies {
         }
     }
 
-    /// A copy is made without a helper: it takes the place of any other.
+    /// The terminal was sent a copy: it takes the place of any other.
     pub fn overtake(&self) {
         self.note(|state| {
             state.newest += 1;
@@ -227,6 +227,32 @@ impl Copying {
         drop(state);
         self.at_work = is_its_own;
         is_its_own
+    }
+
+    /// Copy without a helper, as an image is: `put` what `make` makes on the clipboard, in
+    /// this copy's turn, so that no two are made at once. One that a newer copy takes the
+    /// place of, or that spyc ends before, isn't put there.
+    pub fn without_a_helper<T>(
+        &mut self,
+        make: impl FnOnce() -> io::Result<T>,
+        put: impl FnOnce(T) -> io::Result<()>,
+    ) -> io::Result<Copied> {
+        if !self.take_a_turn() {
+            return Ok(Copied::GivenUp);
+        }
+        let made = make();
+        if self.is_given_up(&self.copies.lock()) {
+            return Ok(Copied::GivenUp);
+        }
+        put(made?)?;
+        self.is_on_the_clipboard();
+        // The newer one is what the user hears of.
+        let is_newest = !self.is_given_up(&self.copies.lock());
+        Ok(if is_newest {
+            Copied::Taken
+        } else {
+            Copied::GivenUp
+        })
     }
 
     /// The helper has read all of the text.

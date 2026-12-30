@@ -7,7 +7,7 @@
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use super::graveyard_ops::GraveyardOp;
+use super::graveyard_ops::{GraveyardOp, RestoredBy};
 use super::state::{ProjectId, Side};
 use super::{App, Effect, Mode, Prompt, PromptKind};
 
@@ -102,12 +102,12 @@ impl App {
             KeyCode::Char('p') if bare => {
                 self.view.graveyard_pending_d = None;
                 self.view.graveyard_pending_g = false;
-                self.graveyard_restore(false);
+                return self.graveyard_restore(RestoredBy::ToCwd);
             }
             KeyCode::Char('P') if bare => {
                 self.view.graveyard_pending_d = None;
                 self.view.graveyard_pending_g = false;
-                self.graveyard_restore(true);
+                return self.graveyard_restore(RestoredBy::ToOriginal);
             }
             KeyCode::Char('x') if bare => {
                 self.view.graveyard_pending_d = None;
@@ -171,15 +171,14 @@ impl App {
         self.state.graveyard.iter().find(|e| &e.id == id).cloned()
     }
 
-    /// Restore the cursor entry from the graveyard. `to_original`
-    /// = true means the original path (use `Graveyard::restore`
-    /// with the orig dir as dest); false = current cwd.
-    fn graveyard_restore(&mut self, to_original: bool) {
+    /// Restore the cursor entry from the graveyard, on a worker: `p` to the
+    /// column's directory, `P` to where it was. Its row stays until it is back.
+    fn graveyard_restore(&mut self, by: RestoredBy) -> Vec<Effect> {
         let Some(entry) = self.graveyard_cursor_entry() else {
             self.state.flash_error("graveyard: no entry under cursor");
-            return;
+            return Vec::new();
         };
-        let dest = if to_original {
+        let dest = if by == RestoredBy::ToOriginal {
             entry.orig_path.parent().map_or_else(
                 || std::path::PathBuf::from("/"),
                 std::path::Path::to_path_buf,
@@ -187,22 +186,10 @@ impl App {
         } else {
             self.state.cur().listing.dir.clone()
         };
-        match crate::state::graveyard::Graveyard::restore(&entry, &dest) {
-            Ok(()) => {
-                // Restoration succeeded — drop the entry from the
-                // graveyard so the user doesn't think it's still there.
-                crate::state::graveyard::Graveyard::delete_entry(&entry);
-                let where_ = if to_original { "original" } else { "cwd" };
-                self.state
-                    .flash_info(format!("restored {} ({where_})", entry.filename));
-                self.state.refresh_listing(); // dest may be cwd
-                self.reload_graveyard_rows();
-            }
-            Err(e) => {
-                self.state
-                    .flash_error(format!("restore failed: {e:#} (target may already exist)"));
-            }
-        }
+        self.state
+            .flash_info(format!("restoring {}…", entry.filename));
+        let entry = Box::new(entry);
+        vec![Effect::Graveyard(GraveyardOp::Restore { entry, dest, by })]
     }
 
     /// Purge the cursor entry to system trash, on a worker. Used by `dd` and

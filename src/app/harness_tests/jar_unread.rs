@@ -479,6 +479,33 @@ fn a_program_left_with_input_unread_is_named() {
     });
 }
 
+/// The wait has a limit, though the program goes on reading (#2654): here a
+/// limit of the test's, shorter than the time it takes to read the paste. Past
+/// it the program is left, and named.
+#[test]
+fn a_program_that_reads_on_is_left_at_the_waits_limit() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let got = stepping_tab(&mut app, dir.path(), 4096, "0.05");
+        let tab = super::jar_start::tabs(&mut app).active_info().shown_label();
+        let paste = &long_paste()[..400_000];
+        type_into(&mut app, paste);
+        eventually("it reads", || read_so_far(&got) > 0);
+        let mut said = Vec::new();
+        let limit = crate::app::detach::READ_WAIT / 4;
+        app.wait_for_reads_within(&mut said, limit);
+        let read = read_so_far(&got);
+        end(&mut app);
+        let said = String::from_utf8(said).unwrap();
+        assert!(read < paste.len() / 2, "premise: {read} read already");
+        assert!(
+            said.contains(&format!("spyc: {tab} hadn't read all its input")),
+            "{read} read: {said:?}"
+        );
+    });
+}
+
 /// Of a terminal read by the line only whole lines are counted: one short line
 /// may be all that shows of a full one, with the rest of a paste in the jar.
 #[test]
