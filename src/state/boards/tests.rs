@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 
 use super::file::{File, Read, sweep};
+use super::lines::Without;
 use super::*;
 use crate::agent::board_posts::{Kind, Posts, Thread};
 
@@ -280,6 +281,73 @@ fn spycs_that_post_at_once_never_share_a_number() {
     assert_eq!(given, (1..=160).collect::<Vec<u64>>());
     assert_eq!(found(&place, NOW), given);
     assert_eq!(place.lines().len(), 161);
+}
+
+/// Two spycs and more that post, restart tabs, take threads off and trim at the same time,
+/// one of them with its clock set back: no post that was answered is lost, and each is by
+/// the tab that goes on.
+#[test]
+fn spycs_that_change_a_board_at_once_lose_nothing() {
+    /// Until the lock is had: one kept waiting for it is told so.
+    fn again<T>(mut it: impl FnMut() -> Result<T, String>) -> T {
+        loop {
+            match it() {
+                Ok(done) => return done,
+                Err(why) => assert!(why.contains("locked"), "{why}"),
+            }
+        }
+    }
+    let place = Place::new();
+    let old: Vec<Value> = (1..=20)
+        .map(|n| line(n, NOW - (30 - n as i64) * DAY))
+        .collect();
+    place.holds(21, &old);
+    let mut kept: Vec<(u64, String)> = std::thread::scope(|threads| {
+        let spycs = (0..4_i64).map(|spyc| {
+            let place = &place;
+            threads.spawn(move || {
+                let mut board = place.board();
+                let (mut tab, mut posts) = (format!("{spyc}"), Vec::new());
+                for n in 0..15 {
+                    // The threads before these go one by one.
+                    let at = NOW + n * DAY - if spyc == 0 { 20 * DAY } else { 0 };
+                    let mut post = Post {
+                        at,
+                        tab: tab.clone(),
+                        ..a_post("one")
+                    };
+                    again(|| board.post(&mut post).1);
+                    posts.push(post.number);
+                    if n % 3 == 0 {
+                        let to = format!("{tab}+");
+                        again(|| board.renamed(&tab, &to, at));
+                        tab = to;
+                    }
+                    if n % 4 == 0 {
+                        let gone = posts.swap_remove(0);
+                        assert_eq!(again(|| board.take_off(gone, gone, at).1), 1);
+                    }
+                    again(|| board.open(at));
+                }
+                posts
+                    .into_iter()
+                    .map(|n| (n, tab.clone()))
+                    .collect::<Vec<_>>()
+            })
+        });
+        let spycs: Vec<_> = spycs.collect();
+        spycs.into_iter().flat_map(|t| t.join().unwrap()).collect()
+    });
+    kept.sort_unstable();
+    let (mut posts, whose) = (Posts::default(), Whose::Home(place.home.clone()));
+    let Ok(Read::Whole(said)) = place.board().open(NOW + 14 * DAY) else {
+        panic!("a first look says all");
+    };
+    posts.replace(&whose, said);
+    let there = posts.on(&whose).filter(|post| post.number > 20);
+    let mut there: Vec<_> = there.map(|post| (post.number, post.tab.clone())).collect();
+    there.sort_unstable();
+    assert_eq!(there, kept);
 }
 
 /// A look says what the others wrote since the last, and each once.
@@ -814,6 +882,75 @@ fn a_board_with_nothing_to_take_off_is_not_written() {
     assert_eq!(found(&place, NOW), [3, 4]);
     assert_eq!(place.text(), text, "premise");
     assert_eq!(written(&place), was);
+}
+
+/// A board trimmed as each line is written, with tabs restarted over and over, threads
+/// taken off and the clock set back twice and put right, has at the end what one trim
+/// of all that was written leaves, each post by the tab that goes on.
+#[test]
+fn many_trims_leave_what_one_would() {
+    for seed in 0..40_u64 {
+        let mut state = seed;
+        let mut any = |below: u64| {
+            state = state.wrapping_mul(6_364_136_223_846_793_005);
+            state = state.wrapping_add(1_442_695_040_888_963_407);
+            (state >> 33) % below
+        };
+        let (mut file, mut all) = (String::new(), String::new());
+        let (mut time, mut off) = (NOW, Vec::new());
+        let mut tabs = ["a", "b", "c"].map(str::to_owned);
+        for n in 1..=100_u64 {
+            time += any(3) as i64 * DAY;
+            let back = [0, 40, 85, 0][(n / 26) as usize] * DAY;
+            let now = time - back;
+            let there = numbers(&lines::read(&file).said);
+            let tab = &mut tabs[any(3) as usize];
+            let one = there.get(any(there.len().max(1) as u64) as usize);
+            let added = match (any(6), one) {
+                (0 | 1, _) => {
+                    let was = std::mem::replace(tab, format!("tab{n}"));
+                    lines::of_renamed(&was, tab, now)
+                }
+                (2, Some(&one)) => {
+                    let Without::Text(left, _) = lines::without(&file, one, u64::MAX, now) else {
+                        // An answer, whose thread stays.
+                        continue;
+                    };
+                    let left_there = numbers(&lines::read(&left).said);
+                    off.extend(there.iter().filter(|n| !left_there.contains(n)));
+                    file = left;
+                    all += file.lines().last().unwrap();
+                    all.push('\n');
+                    continue;
+                }
+                (which, one) => {
+                    let mut line = line(n, now);
+                    line["tab"] = json!(tab);
+                    if let Some(one) = one.filter(|_| which == 3) {
+                        line["answers"] = json!(one);
+                    }
+                    line.to_string()
+                }
+            };
+            for text in [&mut file, &mut all] {
+                *text += &added;
+                text.push('\n');
+            }
+            file = lines::trim(&file, now, u64::MAX).text;
+        }
+        let whose = Whose::Project(crate::app::state::ProjectId::new());
+        let said = |text: &str| {
+            let mut posts = Posts::default();
+            posts.add(
+                &whose,
+                lines::read(&lines::trim(text, time, u64::MAX).text).said,
+            );
+            let posts = posts.on(&whose).filter(|post| !off.contains(&post.number));
+            let posts = posts.map(|post| (post.number, post.tab.clone()));
+            posts.collect::<Vec<_>>()
+        };
+        assert_eq!(said(&file), said(&all), "seed {seed}");
+    }
 }
 
 /// A clock a year ahead for one post keeps that one alone for longer.
