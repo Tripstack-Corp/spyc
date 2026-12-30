@@ -75,10 +75,11 @@ pub(super) fn keep(place: &Place, mark: &Mark) -> anyhow::Result<()> {
 }
 
 /// Refused, naming the folder, where nothing could be kept of a start on
-/// another host: its token, who keeps that, or its mark. Asked before a restart
+/// another host, its token, who keeps that or its mark, or where the folders its
+/// forwards listen in are missing and can't be made. Asked before a restart
 /// ends the program there, in `place`, or this user's when `None`.
 pub fn takes_a_far_start(place: Option<&Place>) -> anyhow::Result<()> {
-    not_started::takes_a_token(place)?;
+    not_started::takes_a_start(place)?;
     let tokens = place::tokens_of(place).context("no state directory for a remote tab's start")?;
     let dir = tokens.with_file_name(DIR);
     crate::state::private::takes_a_file(&dir)

@@ -45,6 +45,38 @@ fn a_restart_ends_nothing_on_its_host_where_its_start_cant_be_kept() {
     });
 }
 
+/// The folder this machine keeps its forwards' sockets in is missing and can't
+/// be made: no restart could reach the host.
+#[test]
+fn a_restart_ends_nothing_on_its_host_with_nowhere_for_its_sockets_here() {
+    let Some(scene) = Scene::new("rt-no-sockets") else {
+        return;
+    };
+    scene.run(|scene| {
+        let mut app = scene.app();
+        let first = scene.tab(&mut app);
+        let missing = scene.dir.path().join("missing").join("spyc");
+        let place = app.runtime.jar_place.as_mut().unwrap();
+        let dirs = std::mem::replace(&mut place.dirs, vec![missing.clone(), missing.join("jars")]);
+        assert!(restart(&mut app), "premise: it asks");
+        let said = app.flash_text().unwrap_or_default().to_owned();
+        eventually("what was begun to land", || {
+            app.apply_pane_starts();
+            !tabs(&mut app).active().starting()
+        });
+        app.runtime.jar_place.as_mut().unwrap().dirs = dirs;
+        let shown = shown(&mut app);
+        assert!(alive(first), "it was ended: {said} {shown}");
+        assert!(tabs(&mut app).active().jarred(), "the tab changed: {shown}");
+        assert!(said.contains(&missing.display().to_string()), "{said}");
+        restart(&mut app);
+        lands_jarred(&mut app);
+        scene.start(2);
+        assert!(!alive(first), "two copies run");
+        scene.close(&mut app);
+    });
+}
+
 /// The same where the folder shuts once the start has the tab, its host out
 /// of reach until then: its worker asks last, ends nothing there and says why
 /// in the tab, which `^a R` starts again once the folder is mended.

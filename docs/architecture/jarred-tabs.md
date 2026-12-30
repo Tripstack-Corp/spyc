@@ -130,12 +130,14 @@ decides what a build does by its version (`src/version_guard.rs`).
   build, or one that doesn't speak spyc's wire version fails the tab with
   `jar::NoUsableJar`: it ends `[not started]`, saying to check spyc's
   installation. A runtime directory that can't be made, or isn't this user's
-  alone, fails it with what to set instead (`Place::prepare`). A restart puts
-  a file in the tokens' folder, and takes it away, before it ends the program it
-  replaces (`jar::takes_a_token`; for a tab on another host
-  `remote::mark::takes_a_far_start`): on the loop, so a refused tab stays as it
-  was, and again on the start's worker. `access` would say yes for a full disk or
-  a link in the folder's place, and no for a folder that a start sets right.
+  alone, fails it with what to set instead (`Place::prepare`). A restart makes
+  that directory where it is missing, and puts a file in the tokens' folder and
+  takes it away, before it ends the program it replaces (`jar::takes_a_start`; for a
+  tab on another host `remote::mark::takes_a_far_start`): on the loop, so a refused
+  tab stays as it was, and again on the start's worker. `access` would say yes for a
+  full disk or a link in the folder's place, and no for a folder that a start sets
+  right. A runtime directory that is there and won't do is refused on the worker
+  alone (`jar::takes_a_socket`), and the tab says so.
   `^a R` starts the tab once that is mended: a store that found no usable `spyc-jar` looks again
   for the next start (`store::start`). No unit test starts a jar in the user's
   own runtime directory (`pane_starts::this_users`).

@@ -334,7 +334,7 @@ impl App {
                 return false;
             }
             let told = pane.host.jar_facts().told_to_end;
-            (!told, jar::takes_a_token(place))
+            (!told, jar::takes_a_start(place))
         };
         let Err(e) = room else {
             return false;

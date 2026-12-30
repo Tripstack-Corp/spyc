@@ -5,7 +5,7 @@
 use std::io;
 use std::path::Path;
 
-use super::place::{INSTEAD, Place, private_dir, tokens_dir};
+use super::place::{INSTEAD, Place, prepare_dirs, this_users_dirs, tokens_dir};
 
 /// No `spyc-jar` this session can start: none beside spyc, one that can't
 /// run, or another build's. A tab or capture fails with it, saying what to do.
@@ -21,15 +21,13 @@ impl std::fmt::Display for NoUsableJar {
 
 impl std::error::Error for NoUsableJar {}
 
-/// Refused where `place`'s socket directories are there and aren't this user's
-/// alone, or can't be written, so no jar could start: asked before a restart
+/// Refused where `place`'s socket directories can't be made, aren't this user's
+/// alone or can't be written, so no jar could start: asked before a restart
 /// ends the program it replaces. Whatever else is wrong the start itself says.
 pub fn takes_a_socket(place: &Place) -> anyhow::Result<()> {
     use rustix::fs::{Access, access};
     use rustix::io::Errno;
-    for dir in (place.dirs.iter()).filter(|d| d.symlink_metadata().is_ok()) {
-        private_dir(dir).map_err(|e| anyhow::anyhow!("{e:#}. {INSTEAD}"))?;
-    }
+    place.prepare()?;
     let dir = place.sockets();
     match access(dir, Access::WRITE_OK | Access::EXEC_OK) {
         Err(e @ (Errno::ACCESS | Errno::PERM | Errno::ROFS)) => anyhow::bail!(
@@ -39,6 +37,19 @@ pub fn takes_a_socket(place: &Place) -> anyhow::Result<()> {
         ),
         _ => Ok(()),
     }
+}
+
+/// Refused, naming the folder, where a restart would end its program for
+/// nothing: a folder for the new jar's socket is missing and can't be made, or
+/// [`takes_a_token`]. Asked in `place`, or this user's when `None`, before the tab
+/// is handed to the start. A folder that is there and won't do is left to
+/// [`takes_a_socket`], on the start's worker, and the tab says so.
+pub fn takes_a_start(place: Option<&Place>) -> anyhow::Result<()> {
+    let dirs = place.map_or_else(this_users_dirs, |place| place.dirs.clone());
+    if dirs.iter().any(|dir| dir.symlink_metadata().is_err()) {
+        prepare_dirs(&dirs)?;
+    }
+    takes_a_token(place)
 }
 
 /// Refused, naming the folder, where a start couldn't keep its token or who

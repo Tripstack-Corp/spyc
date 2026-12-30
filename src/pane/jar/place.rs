@@ -187,17 +187,22 @@ impl Place {
     /// Make the socket directories this user's alone, or say why they can't
     /// be made or trusted, and what to do.
     pub fn prepare(&self) -> anyhow::Result<()> {
-        use std::os::unix::fs::DirBuilderExt;
-        for dir in &self.dirs {
-            match std::fs::DirBuilder::new().mode(0o700).create(dir) {
-                Ok(()) => {}
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-                Err(e) => anyhow::bail!("{} can't be made: {e}. {INSTEAD}", dir.display()),
-            }
-            private_dir(dir).map_err(|e| anyhow::anyhow!("{e:#}. {INSTEAD}"))?;
-        }
-        Ok(())
+        prepare_dirs(&self.dirs)
     }
+}
+
+/// [`Place::prepare`], for the socket directories `dirs`.
+pub(super) fn prepare_dirs(dirs: &[PathBuf]) -> anyhow::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    for dir in dirs {
+        if let Err(e) = std::fs::DirBuilder::new().mode(0o700).create(dir)
+            && e.kind() != io::ErrorKind::AlreadyExists
+        {
+            anyhow::bail!("{} can't be made: {e}. {INSTEAD}", dir.display());
+        }
+        private_dir(dir).map_err(|e| anyhow::anyhow!("{e:#}. {INSTEAD}"))?;
+    }
+    Ok(())
 }
 
 /// Where this user's jars' tokens are kept, by their sockets' names.
@@ -218,11 +223,7 @@ pub fn tokens_of(place: Option<&Place>) -> Option<PathBuf> {
 
 /// The directory sessions' own jars are in, for this user.
 pub fn this_users_sessions() -> PathBuf {
-    sessions_dir(&socket_dirs(
-        std::env::var_os("XDG_RUNTIME_DIR"),
-        std::env::var_os("TMPDIR"),
-        rustix::process::getuid().as_raw(),
-    ))
+    sessions_dir(&this_users_dirs())
 }
 
 /// How long a pane's jar holds its program for this spyc: far longer than

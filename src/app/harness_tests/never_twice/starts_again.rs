@@ -10,8 +10,8 @@ use super::*;
 use crate::app::pane_tabs::TabSlot;
 use crate::state::sessions::{SavedProgramState, SavedTab};
 
-/// #2532: `^a R` on a live tab saw its program end, and the new jar then
-/// couldn't start: a save says it ended, and the next `^a R` starts it.
+/// `^a R` on a live tab, the folder for the jars' sockets neither there nor to
+/// be made: the program runs on, as a save says, and the next `^a R` starts it.
 #[test]
 fn a_restart_that_ended_its_program_and_then_failed_starts_again() {
     let dir = short_dir();
@@ -26,12 +26,12 @@ fn a_restart_that_ended_its_program_and_then_failed_starts_again() {
         assert!(restart_asked(&app), "premise: ^a R asks");
         app.handle_key(key('y')).unwrap();
         lands(&mut app);
-        assert!(!runs(first), "premise: the restart ended the program");
+        assert!(runs(first), "the restart ended the program");
         assert_eq!(starts(dir.path()), vec![first], "premise: nothing started");
         app.runtime.jar_place.as_mut().unwrap().dirs = dirs;
         let state = saved_now(&mut app).program_state;
         starts_one_copy(&mut app, dir.path(), first);
-        assert_eq!(state, SavedProgramState::Ended, "what a save says");
+        assert_eq!(state, SavedProgramState::Running, "what a save says");
     });
 }
 

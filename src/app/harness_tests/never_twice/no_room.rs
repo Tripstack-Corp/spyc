@@ -1,10 +1,12 @@
 //! `^a R`, pressed and answered with `y`, where spyc can't keep the next
-//! start's token: it ends nothing, names the folder, and the tab stays as it was.
+//! start's token or has nowhere for its socket: it ends nothing, names the folder, and the tab stays as it was.
 //! Once the folder can be written, the same keys end the program and start one
 //! copy.
 
 use super::saved::{restored, saved_now};
-use super::survivors::{end_it, restart_shows, saved_and_crashed, starts_one_copy};
+use super::survivors::{
+    end_it, place_is_back, place_that_can_go, restart_shows, saved_and_crashed, starts_one_copy,
+};
 use super::*;
 use crate::state::sessions::SavedProgramState;
 use std::fs::{Permissions, set_permissions};
@@ -124,6 +126,79 @@ fn a_restart_ends_nothing_where_the_tokens_folder_cant_be_made() {
             app.runtime.jar_place.as_mut().unwrap().tokens = tokens;
         },
     );
+}
+
+/// The runtime directory itself isn't there.
+#[test]
+fn a_restart_ends_nothing_where_the_sockets_folder_has_nowhere_to_be() {
+    refused_until_mended(
+        |app, dir| {
+            let missing = dir.join("missing").join("spyc");
+            let dirs = vec![missing.clone(), missing.join("jars")];
+            let place = app.runtime.jar_place.as_mut().unwrap();
+            (missing, std::mem::replace(&mut place.dirs, dirs))
+        },
+        |app, _, dirs| app.runtime.jar_place.as_mut().unwrap().dirs = dirs,
+    );
+}
+
+/// The folder for the sockets was moved from under a running jar, and can't be
+/// made again. Its jar can be reached once it is back.
+#[test]
+fn a_restart_ends_nothing_where_the_sockets_folder_went_and_cant_be_made() {
+    refused_until_mended(
+        |_, dir| {
+            let jars = dir.join("spyc").join("jars");
+            std::fs::rename(&jars, dir.join("away")).unwrap();
+            mode(&dir.join("spyc"), 0o500);
+            (jars, ())
+        },
+        |_, dir, ()| {
+            mode(&dir.join("spyc"), 0o700);
+            std::fs::rename(dir.join("away"), dir.join("spyc").join("jars")).unwrap();
+        },
+    );
+}
+
+/// The folder for the sockets has gone, as when something cleans `$TMPDIR`,
+/// and can be made: that refuses no restart.
+#[test]
+fn a_restart_makes_the_sockets_folder_that_went() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let (first, _, _) = hup_tab(&mut app, dir.path());
+        let _ends = Ends(vec![first]);
+        std::fs::rename(dir.path().join("spyc"), dir.path().join("away")).unwrap();
+        starts_one_copy(&mut app, dir.path(), first);
+        assert!(!runs(first), "two copies run");
+    });
+}
+
+/// The folder for the sockets goes, and can't be made, once the start has the
+/// tab: its worker looks last, ends nothing and says why in the tab.
+#[test]
+fn a_sockets_folder_that_goes_as_the_restart_begins_ends_nothing() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let (first, socket, _) = hup_tab(&mut app, dir.path());
+        let _ends = Ends(vec![first]);
+        let gate = place_that_can_go(&mut app, dir.path());
+        let goes = Box::new(move || std::fs::remove_dir_all(gate).unwrap());
+        let at = socket.display().to_string();
+        (crate::app::pane_starts::BEFORE_LAUNCH.lock().unwrap()).push((at, goes));
+        restart_by_keys(&mut app);
+        lands(&mut app);
+        place_is_back(&mut app);
+        eventually("the tab to say why", || has_its_text(&mut app));
+        let shown = held_text(&mut app).replace('\n', "");
+        assert!(runs(first), "its program ended: {shown}");
+        let shown: String = shown.split_whitespace().collect();
+        assert!(shown.contains("can'tbemade"), "{shown}");
+        starts_one_copy(&mut app, dir.path(), first);
+        assert!(!runs(first), "two copies run");
+    });
 }
 
 /// A link where a folder of spyc's was: a start writes through none, though a
