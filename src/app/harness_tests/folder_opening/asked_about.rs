@@ -195,6 +195,40 @@ fn an_archives_question_that_waits_is_asked_in_its_own_project() {
     });
 }
 
+/// One that asks again while its question is up is answered with it.
+#[test]
+fn an_archive_whose_question_is_up_asks_no_second_time() {
+    with_loop(|on| {
+        for _ in 0..2 {
+            an_archive_asks(on, "one.zip");
+        }
+        assert!(question(on).is_some_and(|asks| asks.starts_with("one.zip")));
+        seen(on);
+        on.app.runtime.inputs_handled += 1;
+        on.keys("n");
+        on.pass();
+        assert_eq!(question(on), None);
+    });
+}
+
+/// One that still waits as its project closes asks nowhere, and says that it wasn't opened.
+#[test]
+fn an_archives_question_ends_with_its_project() {
+    with_loop(|on| {
+        let (first, other) = (on.app.state.active, on.other());
+        on.keys("R");
+        an_archive_asks(on, "one.zip");
+        on.keys("n");
+        let id = on.app.add_test_project(&other);
+        on.app.switch_project(id);
+        on.app.close_project_now(first);
+        on.pass();
+        assert_eq!(question(on), None);
+        let said = on.said();
+        assert!(said.contains("one.zip wasn't opened"), "{said:?}");
+    });
+}
+
 /// The header and the status bar name the new folder: what was marked there is over other
 /// text now.
 #[test]
