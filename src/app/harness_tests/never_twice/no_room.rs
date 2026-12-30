@@ -1,7 +1,7 @@
 //! `^a R`, pressed and answered with `y`, where spyc can't keep the next
-//! start's token or has nowhere for its socket: it ends nothing, names the folder, and the tab stays as it was.
-//! Once the folder can be written, the same keys end the program and start one
-//! copy.
+//! start's token or has nowhere for its socket: it ends nothing, names the
+//! folder, and the tab stays as it was. Once the folder can be written, the same
+//! keys end the program and start one copy.
 
 use super::saved::{restored, saved_now};
 use super::survivors::{
@@ -142,6 +142,23 @@ fn a_restart_ends_nothing_where_the_sockets_folder_has_nowhere_to_be() {
     );
 }
 
+/// The folder for the sockets is one no socket fits in, its path too long, as
+/// for a tab a spyc with another `$TMPDIR` has taken back (#1851).
+#[test]
+fn a_restart_ends_nothing_where_a_sockets_path_would_be_too_long() {
+    refused_until_mended(
+        |app, dir| {
+            let long = dir.join("x".repeat(100));
+            std::fs::create_dir(&long).unwrap();
+            let sockets = long.join("spyc").join("jars");
+            let dirs = vec![long.join("spyc"), sockets.clone()];
+            let place = app.runtime.jar_place.as_mut().unwrap();
+            (sockets, std::mem::replace(&mut place.dirs, dirs))
+        },
+        |app, _, dirs| app.runtime.jar_place.as_mut().unwrap().dirs = dirs,
+    );
+}
+
 /// The folder for the sockets was moved from under a running jar, and can't be
 /// made again. Its jar can be reached once it is back.
 #[test]
@@ -246,7 +263,7 @@ fn a_restart_goes_on_where_its_start_would_mend_the_folder() {
     }
 }
 
-/// A folder that shuts as the program ends, past the last look: the tab says
+/// #2532: a folder that shuts as the program ends, past the last look: the tab says
 /// why nothing started, a save says that the program ended, and `^a R`, or a
 /// restore after a crash, starts one copy.
 #[test]

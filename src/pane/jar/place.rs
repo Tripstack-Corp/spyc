@@ -156,15 +156,7 @@ impl Place {
     /// the directory and what sets it. Asked before a start saves a token or
     /// runs a jar, which would fail on it saying nothing of its length (#1851).
     pub(super) fn bindable_socket(&self, name: &str) -> anyhow::Result<PathBuf> {
-        let socket = self.socket(name);
-        if let Some(long) = too_long(&socket) {
-            anyhow::bail!(
-                "the directory for jars' sockets, {}, is too long: {long}. Set $XDG_RUNTIME_DIR \
-                 to a shorter one, or $TMPDIR where that isn't set, and start spyc again",
-                self.sockets().display()
-            );
-        }
-        Ok(socket)
+        super::not_started::bindable_in(self.sockets(), name)
     }
 
     /// Make the sessions' directory (`super::session`) this user's alone, and
