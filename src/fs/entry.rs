@@ -388,6 +388,11 @@ mod file_id_tests {
         let file = tempfile::NamedTempFile::new().unwrap();
         assert!(of(file.path()).is_some());
     }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod fat_disk_tests {
+    use super::*;
 
     /// A disk image of a kind that has no numbers of its own for its files, let go when this
     /// drops.
@@ -428,6 +433,7 @@ mod file_id_tests {
     /// macOS numbers a file there by where its bytes begin, so a save in place gives it
     /// another number, and so does the first byte in an empty one.
     #[test]
+    #[ignore = "mounts two disk images"]
     fn a_file_saved_in_place_on_a_fat_disk_is_still_the_one_asked_about() {
         for kind in ["ExFAT", "MS-DOS"] {
             let disk = Disk::new(kind);
