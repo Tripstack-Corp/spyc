@@ -284,7 +284,7 @@ impl Scene<'_> {
             let said = held_text(self.app).replace('\n', "");
             // Its last start ran nothing, and no save says so: nothing starts,
             // since nothing could tell that from a program still running.
-            if self.killed && run.is_empty() && said.contains("names no program spyc can") {
+            if self.killed && run.is_empty() && said.contains("can't be restarted") {
                 println!("refused after a kill: {label}");
                 return Ok(());
             }
