@@ -50,7 +50,7 @@ impl Master {
     pub(super) fn with_its_reason(&self, failure: Failure) -> Failure {
         match failure {
             Failure::Lost { step, said } if spyc_jar::client::rest::still_wanted() => {
-                match self.gone() {
+                match self.gone(ENDS_WITHIN) {
                     Gone::Stands => Failure::Ended { step, said },
                     Gone::Saying(said) => Failure::Lost { step, said },
                     Gone::EndedHere => Failure::Lost {
@@ -63,9 +63,10 @@ impl Master {
         }
     }
 
-    /// Whether this master has gone, a step's `ssh` having ended with no answer.
-    fn gone(&self) -> Gone {
-        let until = Instant::now() + ENDS_WITHIN;
+    /// Whether this master goes `within` that time, a step's `ssh` having ended with no
+    /// answer.
+    fn gone(&self, within: Duration) -> Gone {
+        let until = Instant::now() + within;
         loop {
             let process = self.process.lock().unwrap_or_else(PoisonError::into_inner);
             let runs = process.as_ref().map(Leader::alive);
@@ -88,6 +89,7 @@ impl Master {
 
 #[cfg(test)]
 mod tests {
+    use super::super::may_know::MayKnow;
     use super::super::ssh::{Link, Unrun};
     use super::*;
 
@@ -123,6 +125,50 @@ mod tests {
         assert_eq!(step("kill -9 $$"), lost("signal 9 ended ssh here"));
         assert_eq!(step("echo why >&2; kill -9 $$"), lost("why"));
         assert_eq!(step("exit 255"), lost(""));
+    }
+
+    /// A master that has logged in to a host and then runs `body`.
+    fn master(dir: &std::path::Path, body: &str) -> Master {
+        let program = dir.join("ssh");
+        let script = format!(
+            "#!/bin/sh\necho 'Authenticated to box ([192.0.2.14]:22) using \"none\".' >&2\n{body}\n"
+        );
+        crate::fork_lock::write_program(&program, script).unwrap();
+        let ssh = super::super::Ssh {
+            program,
+            ..super::super::Ssh::system(dir.to_path_buf())
+        };
+        let knows = MayKnow {
+            foreground: &[],
+            compression: &[],
+        };
+        Master::spawn(&ssh, "box", dir.join("c"), knows).expect("a master")
+    }
+
+    /// A master that lets go of a step's `ssh` and ends a while after is waited for.
+    #[test]
+    fn a_master_about_to_end_is_waited_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let body = "sleep 0.3; echo 'Timeout, server box not responding.' >&2; exit 255";
+        let master = master(dir.path(), body);
+        let gone = master.gone(Duration::from_secs(60));
+        let why = "Timeout, server box not responding.";
+        assert!(matches!(gone, Gone::Saying(said) if said == why));
+        master.end_by_pid();
+    }
+
+    /// Where the master went without a word, what the step's `ssh` said, a far shell's
+    /// words maybe, is no reason for it.
+    #[test]
+    fn far_words_are_never_why_a_connection_went() {
+        let dir = tempfile::tempdir().unwrap();
+        let master = master(dir.path(), "exit 255");
+        assert!(matches!(
+            master.gone(Duration::from_secs(60)),
+            Gone::Saying(_)
+        ));
+        assert_eq!(master.with_its_reason(lost("no locale")), lost(""));
+        master.end_by_pid();
     }
 
     /// One that spyc ended for a closed tab is not said to have been ended by a signal.

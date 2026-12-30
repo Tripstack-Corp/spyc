@@ -377,7 +377,12 @@ pub struct Master {
 impl Master {
     /// Start the master for `alias` at `control`, with the options `ssh`
     /// `knows`, not yet waited for.
-    fn spawn(ssh: &Ssh, alias: &str, control: PathBuf, knows: MayKnow) -> Result<Self, Failure> {
+    pub(super) fn spawn(
+        ssh: &Ssh,
+        alias: &str,
+        control: PathBuf,
+        knows: MayKnow,
+    ) -> Result<Self, Failure> {
         // ssh has no way to be given a `${` it won't read as a variable's.
         if control.to_string_lossy().contains("${") {
             return Err(Failure::Other(format!(
