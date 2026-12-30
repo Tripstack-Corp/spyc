@@ -358,3 +358,20 @@ fn only_what_is_lost_in_the_wait_is_asked_about_again() {
         });
     }
 }
+
+/// A terminal that can say which keys repeat is asked to for the wait, and
+/// until the key that stopped it is let go.
+#[test]
+fn key_repeats_are_asked_for_while_a_held_key_could_stop_the_wait() {
+    with_an_unread_paste(|app, _, _| {
+        assert!(!app.key_releases_wanted(), "premise: no program asks");
+        detaches(app, now());
+        assert!(app.key_releases_wanted(), "not in the wait");
+        assert!(app.input_held_for_handover(Some(&ctrl('c'))));
+        assert!(app.key_releases_wanted(), "not while ^c is held");
+        let mut release = ctrl('c');
+        release.kind = KeyEventKind::Release;
+        goes_on(app, Some(release));
+        assert!(!app.key_releases_wanted(), "asked for with nothing held");
+    });
+}
