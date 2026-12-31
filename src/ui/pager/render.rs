@@ -907,7 +907,9 @@ fn mark_hits(
                 Some(((hit, _), _)) => (*hit, span.style),
                 None => (end, span.style),
             };
-            let to = to.min(end);
+            // The hits can be of an earlier text of this line, as a loading
+            // screen's are at its next frame, and end inside a character.
+            let to = start + span.content.ceil_char_boundary(to.min(end) - start);
             let text = span.content[at - start..to - start].to_string();
             spans.push(Span::styled(text, style));
             at = to;
