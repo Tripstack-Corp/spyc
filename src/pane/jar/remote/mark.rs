@@ -55,7 +55,7 @@ impl Mark {
             },
             tab: tab.id.clone(),
             command: command.to_string(),
-            cwd: tab.cwd.clone(),
+            cwd: tab.starts_in().to_string_lossy().into_owned(),
         }
     }
 
@@ -96,6 +96,11 @@ pub fn takes_a_far_start(place: Option<&Place>) -> anyhow::Result<()> {
 /// What the tab `tab` last started on `host`, if anything is kept of it.
 pub(super) fn of(place: &Place, tab: &str, host: &str) -> Option<SavedRemote> {
     beside(&place.tokens, tab, host)
+}
+
+/// The folder there that start was put in.
+pub(super) fn folder_of(place: &Place, tab: &str, host: &str) -> Option<String> {
+    Mark::read(&path(place, tab)?, host).map(|mark| mark.cwd)
 }
 
 /// [`of`], the jars' tokens being in `tokens`.

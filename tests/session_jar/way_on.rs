@@ -175,7 +175,7 @@ fn a_session_restored_straight_after_a_crash_keeps_its_name() {
         jar.described("exit").is_some()
     });
     let back = Attached::start(&dirs, &["-r"]);
-    back.wait_for("the restore picker", "Enter restore");
+    back.wait_for("the restore picker", "[n]");
     // A key typed as its startup probe still waits is dropped: again.
     let mut looks = 0;
     eventually("the session restored", || {

@@ -51,7 +51,7 @@ pub(super) fn restore_plans(
         let refused = matches!(plan.resume, ResumeAction::Refuse { .. });
         let is_held = !running
             && !refused
-            && !from.brings_back_ended(tab)
+            && !from.keeps_ended(tab)
             && resumes(&plan, tab)
             && held.holds(tab, cwd);
         let in_its_jar =
@@ -97,6 +97,14 @@ fn resumes(plan: &crate::agent::RestorePlan, tab: &SavedTab) -> bool {
         ResumeAction::None => plan.command != crate::agent::resume::fresh_command(tab),
         ResumeAction::Refuse { .. } | ResumeAction::Unlearned => false,
     }
+}
+
+/// Whether `plan`, by which `^a R` or `:start-held` would start `tab`, resumes a
+/// conversation that another running spyc's agent is in by now
+/// (SPYC-TRAP `restore-skips-held-conversations`).
+pub(in crate::app) fn splits_anothers(plan: &crate::agent::RestorePlan, tab: &SavedTab) -> bool {
+    resumes(plan, tab)
+        && Held::by_running(&crate::state::sessions::load_manifests()).holds(tab, &tab.cwd)
 }
 
 /// `tab` as `copy` keeps it, whatever becomes of it there: every record a copy
@@ -298,7 +306,7 @@ mod tests {
 
     /// A tab whose program had ended when it was handed over keeps its record,
     /// though another spyc's agent is in its conversation: it isn't started, so
-    /// it isn't started fresh. After a quit it is.
+    /// it isn't started fresh. After a quit one that may have run nothing is.
     #[test]
     fn an_ended_tab_handed_over_is_not_started_fresh() {
         let ended = SavedTab {
@@ -319,6 +327,32 @@ mod tests {
             let plans = restore_plans(&manifest.projects[0], from, &held, None);
             assert_eq!(json(&plans.tabs[0]) == json(&ended), kept);
             assert_eq!(plans.held.is_empty(), kept);
+        }
+    }
+
+    /// So does one whose save names what ran, after a quit too: it stays ended.
+    #[test]
+    fn a_tab_saved_as_ended_is_not_started_fresh_after_a_quit() {
+        let ended = SavedTab {
+            program_state: crate::state::sessions::SavedProgramState::Ended,
+            jar_program: crate::pane::jar::process_of(std::process::id()),
+            agent_session_id: Some(UUID.into()),
+            ..tab("codex --model o3", None)
+        };
+        assert!(ended.says_it_ran(), "premise");
+        let mut held = Held::default();
+        held.add_running(
+            crate::state::sessions::AgentKind::Codex,
+            [UUID],
+            std::path::Path::new("/tmp"),
+            Some(std::path::Path::new("/tmp/codex-home")),
+        );
+        let manifest = Manifest::one_project(1, 0, "SAGE", "/tmp", vec![ended.clone()]);
+        let json = |tab: &SavedTab| serde_json::to_value(tab).expect("a tab is JSON");
+        for from in [BackFrom::Save, BackFrom::SaveOfEarlierBoot] {
+            let plans = restore_plans(&manifest.projects[0], from, &held, None);
+            assert_eq!(json(&plans.tabs[0]), json(&ended));
+            assert!(plans.held.is_empty(), "started fresh");
         }
     }
 

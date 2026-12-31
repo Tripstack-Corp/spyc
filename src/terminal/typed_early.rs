@@ -4,10 +4,12 @@
 //! The probe reads the terminal's bytes itself, so crossterm never sees them:
 //! what isn't an answer is read here as the keys and pastes crossterm would
 //! make of it. The terminal was only just set up, its kitty keyboard flags
-//! and mouse reporting off, so a key comes in its legacy form. An answer is a
-//! string (DCS, APC, OSC), or a CSI sequence no key is.
+//! and mouse reporting off, so a key comes in its legacy form. One asked again
+//! (#2212) may have the flags, so `CSI u` keys are read too; a mouse report is
+//! passed over. An answer is a string (DCS, APC, OSC), or a CSI sequence no
+//! key is.
 
-use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 const ESC: u8 = 0x1b;
 
@@ -52,6 +54,11 @@ impl Typed {
             return;
         }
         self.read(&raw);
+    }
+
+    /// A paste has begun and not ended.
+    pub const fn in_a_paste(&self) -> bool {
+        self.paste.is_some()
     }
 
     /// What was typed, once the probe has read its last byte.
@@ -103,7 +110,16 @@ fn csi(params: &[u8], end: u8) -> Option<KeyEvent> {
     if end == b'Z' && params.is_empty() {
         return Some(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT));
     }
+    // With the kitty flags, how it was pressed comes behind a colon.
+    let (modifiers, how) = modifiers.split_once(':').unwrap_or((modifiers, "1"));
+    let kind = match how {
+        "1" => KeyEventKind::Press,
+        "2" => KeyEventKind::Repeat,
+        "3" => KeyEventKind::Release,
+        _ => return None,
+    };
     let code = match end {
+        b'u' => unicode(number.parse().ok()?)?,
         b'~' => numbered(number.parse().ok()?)?,
         // `CSI 1;5R` may be a cursor's place, and none is asked for `F3`.
         _ if end != b'R' && matches!(number, "" | "1") => named(end)?,
@@ -116,7 +132,23 @@ fn csi(params: &[u8], end: u8) -> Option<KeyEvent> {
         (4, KeyModifiers::CONTROL),
     ];
     let held = modifiers.into_iter().filter(|(bit, _)| bits & bit != 0);
-    Some(KeyEvent::new(code, held.map(|(_, m)| m).collect()))
+    let held = held.map(|(_, m)| m).collect();
+    Some(KeyEvent::new_with_kind(code, held, kind))
+}
+
+/// The key of `CSI number u`: a character, one of the four with a control
+/// character of their own, or the keypad's digits and Enter. The other keys
+/// kitty numbers in the private use area are passed over.
+fn unicode(number: u32) -> Option<KeyCode> {
+    Some(match number {
+        57399..=57408 => KeyCode::Char(char::from_digit(number - 57399, 10)?),
+        0x0d | 57414 => KeyCode::Enter,
+        0xe000..=0xf8ff => return None,
+        0x1b => KeyCode::Esc,
+        0x09 => KeyCode::Tab,
+        0x7f => KeyCode::Backspace,
+        _ => KeyCode::Char(char::from_u32(number).filter(|c| !c.is_control())?),
+    })
 }
 
 /// The key whose sequence ends in `end`.
@@ -150,4 +182,55 @@ const fn numbered(number: u8) -> Option<KeyCode> {
         23 | 24 => KeyCode::F(number - 12),
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #2212: a terminal asked again has the kitty flags on, so its keys come
+    /// as `CSI u`; a mouse report types nothing, and nor does an answer.
+    #[test]
+    fn keys_typed_with_the_kitty_flags_on_are_read() {
+        let press = |code, held| KeyEvent::new(code, held);
+        for (raw, key) in [
+            (
+                &b"\x1b[99;5u"[..],
+                Some(press(KeyCode::Char('c'), KeyModifiers::CONTROL)),
+            ),
+            (b"\x1b[27u", Some(press(KeyCode::Esc, KeyModifiers::NONE))),
+            (
+                b"\x1b[13;2:1u",
+                Some(press(KeyCode::Enter, KeyModifiers::SHIFT)),
+            ),
+            (
+                b"\x1b[1;1:3A",
+                Some(KeyEvent::new_with_kind(
+                    KeyCode::Up,
+                    KeyModifiers::NONE,
+                    KeyEventKind::Release,
+                )),
+            ),
+            (
+                b"\x1b[57414u",
+                Some(press(KeyCode::Enter, KeyModifiers::NONE)),
+            ),
+            (
+                b"\x1b[57400u",
+                Some(press(KeyCode::Char('1'), KeyModifiers::NONE)),
+            ),
+            (b"\x1b[57441u", None),
+            (b"\x1b[?0u", None),
+            (b"\x1b[0n", None),
+            (b"\x1b[<0;10;5M", None),
+        ] {
+            let mut typed = Typed::default();
+            let end = raw.len() - 1;
+            for (at, &byte) in raw.iter().enumerate() {
+                typed.push(byte, at < end, false);
+            }
+            let wanted: Vec<Event> = key.map(Event::Key).into_iter().collect();
+            assert_eq!(typed.into_events(), wanted, "{raw:?}");
+        }
+    }
 }

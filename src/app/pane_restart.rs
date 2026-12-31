@@ -3,12 +3,14 @@
 //! key. The conversation is the one a session save records for the tab, and the
 //! command the one `spyc -r` rebuilds from that record, so a restart and a
 //! restore agree on both: a codex or zot tab whose conversation spyc never
-//! learned starts fresh by either (#2680). A shell running an agent restarts as
+//! learned starts fresh by either (#2680), and so does one that a restore left ended
+//! and whose conversation another spyc has by now. A shell running an agent restarts as
 //! its shell: the agent's conversation isn't the shell's to resume.
 
 use super::pane_starts::Record;
 use super::pane_tabs::{TabSlot, between_read_and_start};
 use super::session::{ConversationClaims, claimed_saved_tab};
+use super::session_restore::plans::splits_anothers;
 use super::{App, TabEntry, TabInfo, state};
 use crate::agent::ResumeAction;
 use crate::pane::tabs::{AgentActivity, PendingResumeSend};
@@ -89,14 +91,19 @@ impl App {
 
     /// The confirm for starting the active tab, which a restore left
     /// unstarted, when its command may give its agent a prompt it had already.
-    pub(super) fn question_of_a_held_prompt(&self) -> Option<String> {
-        let info = self.active_tab_info().filter(|info| info.held())?;
+    /// One left ended is asked about where its agent starts fresh.
+    pub(super) fn question_of_a_held_prompt(&mut self) -> Option<String> {
+        let idx = self.runtime.project().pane_tabs.as_ref()?.active_index();
+        let ended = self.left_ended(idx);
+        let info = self.active_tab_info().filter(|info| info.held() || ended)?;
+        let held = info.held();
         let sends = info.held_for_its_prompt
             || crate::agent::behind_a_shell::command_gives_a_prompt(&info.command);
-        (sends && matches!(self.state.mode, super::Mode::Normal)).then(|| {
-            let shown = info.shown_label();
-            format!("start '{shown}', which sends any prompt again? [y/N] ")
-        })
+        let shown = info.shown_label();
+        let fresh = |app: &mut Self| app.restart_of(idx).is_ok_and(|r| r.agent && !r.resumes);
+        let sends = sends && (held || fresh(self));
+        (sends && matches!(self.state.mode, super::Mode::Normal))
+            .then(|| format!("start '{shown}', which sends any prompt again? [y/N] "))
     }
 
     /// `:hooks on!`, once claude is wired: **restart the claude tab `tab_id`**
@@ -245,6 +252,16 @@ impl App {
         let own_home = self.own_claude_home();
         let plan =
             crate::agent::resume::reconstruct_saved_tab(&saved, &saved.cwd, own_home.as_deref());
+        // The user may have gone on with it in another spyc since it ended.
+        if self.left_ended(idx) && splits_anothers(&plan, &saved) {
+            return Ok(Restart {
+                command: crate::agent::resume::fresh_command(&saved),
+                claude_resume: None,
+                agent: true,
+                resumes: false,
+                fresh_because: Some("another spyc has its conversation".into()),
+            });
+        }
         Ok(match plan.resume {
             // What a restore keeps unopened, a restart starts by its own
             // command, fresh.
@@ -289,6 +306,12 @@ impl App {
                 }
             }
         })
+    }
+
+    /// Whether a restore left the tab at `idx` ended, and nothing has started it.
+    fn left_ended(&self, idx: usize) -> bool {
+        let tabs = self.runtime.project().pane_tabs.as_ref();
+        (tabs.and_then(|tabs| tabs.tabs().get(idx))).is_some_and(TabEntry::came_back_ended)
     }
 
     /// Why a restart of the tab at `idx` starts nothing: it is one a copy

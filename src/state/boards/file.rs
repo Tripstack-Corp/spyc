@@ -452,7 +452,7 @@ fn name(path: &Path) -> String {
 
 /// The lock that a file is read and changed under, let go as it drops. One for
 /// every board, as a rewrite puts another file in a board's place.
-fn lock(dir: &Path) -> io::Result<Option<std::fs::File>> {
+fn lock(dir: &Path) -> io::Result<Option<crate::state::harpoon::Locked>> {
     let file = private::open_file(&dir.join("changing.lock"), OFlags::empty())?;
     crate::state::harpoon::locked(file, |file| {
         #[cfg(test)]
@@ -530,4 +530,24 @@ fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
         return failed;
     }
     private::write_synced(path, bytes)
+}
+
+#[cfg(test)]
+mod lock_tests {
+    use super::*;
+
+    /// #2661: a board's lock let go is free at once, though a program being
+    /// started has a copy of its file.
+    #[test]
+    fn a_boards_lock_let_go_is_free_while_a_copy_of_its_file_is_open() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = std::fs::canonicalize(tmp.path()).unwrap().join("boards");
+        private::make_dir(&dir).unwrap();
+        let held = lock(&dir).unwrap().expect("a lock");
+        let copy = held.copy();
+        drop(held);
+        let again = lock(&dir).map(|lock| lock.is_some());
+        drop(copy);
+        assert!(matches!(again, Ok(true)), "{again:?}");
+    }
 }

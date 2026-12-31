@@ -198,23 +198,66 @@ reintroduces it. The symptom is always third-party (spyc logs nothing), so
 
 `exec` goes after the assignments a command opens with (`FOO=1 exec claude`),
 and never before one: the shell would look for a program named `FOO=1` and the
-tab would end at once with 127. Where they end can't always be told: a `case`,
-a comment or a here-document in `$(…)`, an open quote, `FOO=1; claude`. Such a
-line runs as it was typed, with no `exec` (`shell::exec_command`), and a tab of
-one differs in four ways:
+tab would end at once with 127. It goes only before one program with its
+arguments and redirections (`assignments::is_one_program`). In `exec a && b` the
+shell is gone before `b` (#2843), and `exec` can't run a command of the shell's
+own: macOS's `/usr/bin/cd` changes no directory but its own. Any other line runs
+as it was typed, under the same `-i`, and so does one that can't be told: an open
+quote, or a `case`, a comment or a here-document in `$(…)`. A missing `exec`
+costs what the list below says. A wrong one costs a command that never runs.
+A tab of such a line differs:
 
-- *Its process.* zsh and bash start the last command of a line in their own
-  place, so one command after its assignments (`FOO=$(case …) claude`) has the
-  wrapper's pid, `^z` and exit code as with `exec`. After `;` or `&&` bash
-  stays as the program's parent, and so does zsh when something comes after it.
-- *`^z`*, where the wrapper stays under `-i`: it has job control, so it sees
-  its program stopped, takes the terminal back and goes on or ends, and the tab
-  ends with 145 or runs what comes next.
-- *The exit code*, where the wrapper stays: a program a signal ended reads as
+- *Its process.* The shell stays as the parent of what it runs. zsh alone starts
+  the last command of a line in its own place, so in `cd api && claude` that has
+  the tab's pid, `^z` and exit code, as with `exec`. bash stays for every line in
+  a tab, since `launch_env::prepare` puts commands before it.
+- *A shell that comes last*, `cd api && zsh`, would be a second rc pass under
+  zsh's pid, so a line that names such a shell gets a last command after it that
+  hands on the exit code (`shell::never_in_place`). A line that says `exec zsh`
+  itself still has both passes under one pid.
+- *`^z`*, where the shell stays: it has job control, and what it runs is a group
+  of its own. If it sees that group stop, it takes the terminal back and goes on
+  to what comes next, or ends. So both have to stop, the shell first.
+- *`^c`* goes to what runs. zsh then gives up the line. bash goes on to `b` in
+  `a; b`, and not in `a && b`. `dash` ends with `a`, as bash 5 does by the
+  name `sh`. bash 3.2, macOS's `sh`, would go on, and is given a `DEBUG` trap that ends
+  the line after an exit code of 130. So a program that ends with 130 by itself ends
+  such a line there too.
+- *The end of the tab.* An interactive shell ignores `SIGTERM`, and one that saw
+  `a` end would start `b`. `sh` and `dash`, which get no `-i`, are given `set -m` and
+  a trap for `SIGTERM` before such a line (`shell::JOB_CONTROL`), so they do as the
+  others. It isn't `-m` at their start, which bash 3.2, macOS's `sh`, forgets before
+  it runs the line. Without job control the `SIGTERM` ended the shell at once, and the hangup
+  of its terminal cut `a` short or left it running. So where another group is in front, spyc sends a stop
+  and then a `SIGTERM`, which the jar passes on to that group while the shell is
+  stopped (`pty_host::Asks`, `spyc_jar`'s `life::deliver`): `a` can clean up. A
+  stopped shell doesn't end, so the whole grace runs out and the kill ends both.
+  A `^c` that leaves the wait for another host sends that kill at once, and a jar
+  whose owner goes before it sends it ends both itself, with two seconds for `a`.
+  The stop and the `SIGTERM` go to the jar in one write, since a stop alone is
+  `^z`'s to it, and it answers an upgrade busy until such a shell has ended.
+  A jar from before 3.1 passes nothing on, and there `a` is only killed. A job in
+  the background isn't reached and runs on.
+- *The exit code*, where the shell stays: a program a signal ended reads as
   128 and the signal's number, 143 for `SIGTERM`, not as the signal.
-- *Its name* is the first setting without its value, `FOO=…`, and spyc can't
-  tell that its program is a shell: `^z` is not forwarded, and the wrapper
-  keeps its `-i`, so `FOO=$(case …) zsh` has the two rc passes described here.
+- *Its name* is the line's first word, `cd` or `make`, or the first setting
+  without its value, `FOO=…`. What spyc knows of a tab by its command it knows by
+  that word: `cd api && claude` is no agent's tab, and `cd api && zsh` no shell's,
+  whose `^z` would be forwarded.
+
+On another host a line runs by `/bin/sh -c`, which has no job control: what it runs
+is in the shell's own group, one `SIGTERM` ends them all, and `b` never starts. A
+line that turns job control on (`set -m; a; b`) ends there as one does here.
+
+A wrapper with no job control (`set +m`) is no better. It shares a group with
+what it runs, so one `SIGSTOP` stops both, but when both are woken it is told of
+the stop, takes it for an end and goes on to `b`, or ends and takes `a` with it.
+A `SIGTERM` ends `a` and has it start `b` in a tab that is closing. Without `-i`
+it would have none of the user's aliases, functions or rc-file `PATH`.
+
+An alias or a function that is the whole line isn't found, since `exec` looks for
+a program: the tab says so and ends with 127. spyc can't tell one from a program
+that only the rc file's `PATH` has.
 
 ## Grapheme clustering (DEC mode 2027)
 
@@ -276,6 +319,15 @@ then send pictures spyc never draws.
 
 An allowlist rather than a denylist, so an answer a pin bump teaches the engine
 stays unsent until someone judges it.
+
+<!-- SPYC-TRAP: cursor-report-no-key -->
+A cursor in column 3 or 5 of the first line is reported with a zero ahead of the
+line's number, `ESC [ 01 ; 5 R`. busybox's `ash`, Alpine's shell, asks where the
+cursor is at each prompt, and its prompts `$` and `~ $` put it in those columns. It
+read the plain report, `ESC [ 1 ; 5 R`, as the start of a key: what came within 50 ms
+behind it, up to ten characters, was dropped, and what was left of the line ran. The
+number is the same with its zero. Every other place is reported as asked, since some
+programs look for the plain form: Ink takes `ESC [ 01 ; 5 R` for typed text.
 
 The callback fires inside `ghostty_terminal_vt_write`, on the parser worker,
 with the engine lock held, so it only buffers (64 KiB at most). The worker takes

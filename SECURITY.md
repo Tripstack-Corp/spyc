@@ -224,6 +224,11 @@ whatever was at its path.
   its token file, and so does one renamed with `:name` whose runtime
   directory was emptied: its saved session goes by the new name, its token
   file by the one it started with.
+- A jar that crashes leaves no core file, which would hold its token and
+  what its program printed; your program keeps your own core limit. spyc
+  itself keeps yours too, and a crash handler on Linux may still be handed a
+  jar's memory
+  ([what isn't covered](docs/architecture/jars/security.md#core-dumps)).
 
 The token stops a program that finds a socket and connects to it by
 accident or out of curiosity. It doesn't stop a process running as you that

@@ -34,6 +34,12 @@ pub(super) struct Attach {
     pub(super) shown: bool,
     /// The line shown last, and the client it was from ([`Self::line`]).
     told: Option<(i32, String)>,
+    /// The attach a question up was last held for (`hold_question_for_new_terminal`).
+    pub(super) held_for: u64,
+    /// Whether the terminal has been looked at.
+    pub(super) look: crate::terminal::Look,
+    /// How many times more it may be looked at, unanswered.
+    pub(super) looks_left: u8,
 }
 
 impl Attach {
@@ -105,7 +111,7 @@ impl App {
                 b"\r\nspyc: this terminal is a tab of the session it showed; it has been detached\r\n\x1b7",
             )?;
             out.flush()?;
-            crate::term_out::drain();
+            crate::term_out::drained_within(std::time::Duration::from_secs(1));
             Ok(())
         });
         if let Err(e) = told {

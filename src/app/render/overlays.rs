@@ -618,9 +618,11 @@ impl App {
 
     /// Render the which-key chord-hint popup: a centred box listing the armed
     /// chord's continuations (`keys → label`), under the lines of its head, if
-    /// it has any, or with those in its border. Long labels **wrap** onto indented
-    /// continuation lines (never truncated); entries flow into as many columns as
-    /// the terminal height needs. Drawn from `view.chord_hint` (built in
+    /// it has any, or with those in its border. A long chord's rows are under
+    /// headings, and its bottom border counts those a small window has no room
+    /// for. Long labels **wrap** onto indented continuation lines (never
+    /// truncated); entries flow into as many columns as the terminal height
+    /// needs. Drawn from `view.chord_hint` (built in
     /// `settle_chord_hint`); a pure `&self` read. No-op when no popup is active.
     ///
     /// `h_divider_row` / `v_divider_col` are the horizontal pane divider's row
@@ -634,7 +636,7 @@ impl App {
         h_divider_row: Option<u16>,
         v_divider_col: Option<u16>,
     ) {
-        use crate::app::mouse::chord_hit::head::Part;
+        use crate::app::mouse::chord_hit::{head::Part, not_shown};
         use ratatui::{
             style::{Modifier, Style},
             text::{Line, Span},
@@ -648,26 +650,31 @@ impl App {
         let Some(layout) = hint.laid_out(area, h_divider_row, v_divider_col) else {
             return;
         };
-        let (key_w, label_w) = (layout.key_w, layout.label_w);
         let key_style = Style::default()
             .fg(self.view.theme.pick)
             .add_modifier(Modifier::BOLD);
         let label_style = Style::default().fg(self.view.theme.status_path);
+        // As `?` draws its sections; with no colour a key is bold too.
+        let heading_style = Style::default()
+            .fg(self.view.theme.status_user)
+            .add_modifier(Modifier::BOLD | self.view.theme.mono_underline());
 
         clear_box(frame, layout.rect);
         let title = layout.border.parts.iter().map(|it| match it.part {
             Part::Key => Span::styled(it.text.as_str(), key_style),
             Part::Plain | Part::Dim => Span::raw(it.text.as_str()),
         });
+        let not_shown = not_shown(layout.left_out).filter(|_| hint.menu.is_none());
         let block = Block::default()
             .borders(Borders::ALL)
             .title(Line::from_iter(title))
+            .title_bottom(not_shown.unwrap_or_default())
             .border_style(Style::default().fg(self.view.theme.popup_border));
         let inner = block.inner(layout.rect);
         frame.render_widget(block, layout.rect);
 
         // Stitch the columns side by side row-by-row; pad missing cells with a
-        // blank `col_w`-wide span so columns stay aligned. An entry's first line
+        // blank span as wide so columns stay aligned. An entry's first line
         // carries its key; its continuation lines leave the key column blank.
         // A menu's highlighted entry is reversed on every line it takes.
         let selected = hint.menu.as_ref().and_then(|m| m.selected);
@@ -678,8 +685,8 @@ impl App {
                 style
             }
         };
-        let blank = Span::styled(" ".repeat(layout.col_w), label_style);
-        let rows_tall = layout.columns.iter().map(Vec::len).max().unwrap_or(0);
+        let rows_tall = layout.columns.iter().map(|c| c.lines.len()).max();
+        let rows_tall = rows_tall.unwrap_or(0);
         let mut lines: Vec<Line> = Vec::with_capacity(layout.head.len() + rows_tall);
         for row in &layout.head {
             let spans = row.parts.iter().map(|it| {
@@ -696,20 +703,27 @@ impl App {
         for r in 0..rows_tall {
             let mut spans: Vec<Span> = Vec::with_capacity(layout.columns.len() * 2);
             for col in &layout.columns {
-                let Some(line) = col.get(r) else {
-                    spans.push(blank.clone());
+                let (key_w, label_w) = (col.key_w, col.label_w);
+                let line = col.lines.get(r);
+                let Some((line, entry)) = line.and_then(|line| Some((line, line.entry?))) else {
+                    // A heading, or nothing.
+                    let words = line.map_or("", |line| line.label.as_str());
+                    let after = col.width() - 1 - crate::ui::display_width(words);
+                    spans.push(Span::styled(" ", label_style));
+                    spans.push(Span::styled(words, heading_style));
+                    spans.push(Span::styled(" ".repeat(after), label_style));
                     continue;
                 };
                 let key_cell = if line.first {
-                    let keys = hint.rows.get(line.entry).map_or("", |(k, _)| k.as_str());
+                    let keys = hint.rows.get(entry).map_or("", |(k, _)| k.as_str());
                     format!(" {keys:>key_w$}  ")
                 } else {
                     " ".repeat(key_w + 3)
                 };
-                spans.push(Span::styled(key_cell, lit(key_style, line.entry)));
+                spans.push(Span::styled(key_cell, lit(key_style, entry)));
                 spans.push(Span::styled(
                     format!("{:<label_w$} ", line.label),
-                    lit(label_style, line.entry),
+                    lit(label_style, entry),
                 ));
             }
             lines.push(Line::from(spans));

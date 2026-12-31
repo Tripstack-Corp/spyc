@@ -143,7 +143,7 @@ fn detaches_tab(
 pub fn take_back(dirs: &Dirs, socket: &Path, left: &mut Leftovers) -> Spyc {
     let next = Spyc::start(dirs, &["-r"]);
     left.0.push(next.pid());
-    eventually("the restore picker", || next.shows("Enter restore"));
+    eventually("the restore picker", || next.shows("[n]"));
     // Enter restores the newest session. A startup probe still waiting on its
     // answer may take a key typed meanwhile, so Enter goes again every 40th
     // look until the new spyc owns the jar.

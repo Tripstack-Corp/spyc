@@ -781,7 +781,7 @@ impl World {
     }
 
     /// spyc is killed, and `spyc -r` takes what its last save has: a tab whose
-    /// program has ended starts again, but a command that no quit ended.
+    /// program has ended since starts again, but a command that no quit ended.
     pub fn killed_and_restored(&mut self) {
         let id = self.app().state.session_id;
         self.same = Some(roll(self.app()));
@@ -876,10 +876,10 @@ impl World {
                         slot.over = Some(slot.may);
                     }
                 }
-                // So is one that had ended, its save naming what ran.
+                // So is any tab that had ended, its save naming what ran.
                 let ended = tab.program_state == SavedProgramState::Ended;
                 let had_ended = ended && tab.says_it_ran();
-                if had_ended && slot.runs().is_none() && slot.kind != Kind::Claude {
+                if had_ended && slot.runs().is_none() {
                     slot.may = slot.starts().len();
                     slot.over = Some(slot.may);
                 }

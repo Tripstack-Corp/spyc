@@ -110,7 +110,10 @@ impl AgentProfile for ClaudeProfile {
     fn transcript(&self) -> Option<TranscriptSpec> {
         Some(TranscriptSpec {
             resolve: crate::state::claude_transcript::resolve_active_jsonl,
+            known: crate::state::claude_transcript::known_jsonl,
+            running_session: Some(crate::state::sessions::running_claude_session),
             render: crate::state::claude_transcript::render_parts,
+            last_answer: crate::state::claude_transcript::last_answer,
             config_key: Some("claude_transcript_scrollback"),
             default_enabled: false,
             miss_message: None,
@@ -139,5 +142,9 @@ impl AgentProfile for ClaudeProfile {
     }
     fn output_len(&self, lines: &[String]) -> usize {
         chrome::claude_output_len(lines)
+    }
+    /// No rule knows its questions, but each takes the place of its box.
+    fn takes_text(&self, lines: &[String]) -> bool {
+        chrome::claude_box_shown(lines)
     }
 }

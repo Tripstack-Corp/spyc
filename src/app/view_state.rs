@@ -87,7 +87,7 @@ pub struct ImageView {
     pub(super) protocol: ratatui_image::protocol::Protocol,
     /// The image as it arrived — a mermaid render's PNG, or an image file's own
     /// bytes verbatim (which may be JPEG/GIF/WebP, hence not `png`).
-    pub(super) encoded: Vec<u8>,
+    pub(super) encoded: std::sync::Arc<Vec<u8>>,
     /// Extension matching `encoded`'s real format, for `s`.
     pub(super) ext: &'static str,
     /// Natural pixel size, for the footer.
@@ -616,6 +616,8 @@ pub struct ViewState {
     /// `Open`, absent for a `Close`), or after `TOGGLE_SETTLE` if it never does
     /// (self-healing rather than stuck refusing to retry).
     pub(super) pane_view_sent: Option<(std::time::Instant, mouse::PendingViewIntent)>,
+    /// `Shift-PgUp`'s hint and the page up it asked of the history (#66).
+    pub(super) history_key: super::pane_history_key::HistoryKey,
     /// Whether an agent-transcript scrollback (`^a v`) renders the agent's
     /// tool-use / tool-result lines. `t` toggles it; the transcript is
     /// re-rendered with the new value. Session-scoped (persists across
@@ -824,6 +826,7 @@ impl ViewState {
             last_list_click: None,
             pane_scroll_streak: None,
             pane_view_sent: None,
+            history_key: super::pane_history_key::HistoryKey::default(),
             transcript_show_tool_calls: true,
             transcript_show_times: true,
             outline_by_hand: super::pager_handler::OutlineByHand::default(),

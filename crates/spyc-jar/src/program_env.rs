@@ -7,8 +7,10 @@ use std::process::Command;
 /// A service manager's word to the service it started, which a program that
 /// speaks its protocol would take for its own (#1850); and the size of the
 /// terminal spyc was started in, which isn't the tab's and can't follow a
-/// resize, where the tab's PTY has the size (#1849).
-const NOT_PASSED: [&str; 7] = [
+/// resize, where the tab's PTY has the size (#1849). And the mark Claude Code
+/// puts on what it starts, for a spyc started by one: a `claude` in the tab is
+/// no part of that Claude Code's turn, and would take itself for one (#1815).
+const NOT_PASSED: [&str; 8] = [
     "NOTIFY_SOCKET",
     "LISTEN_FDS",
     "LISTEN_PID",
@@ -16,6 +18,7 @@ const NOT_PASSED: [&str; 7] = [
     "INVOCATION_ID",
     "COLUMNS",
     "LINES",
+    "CLAUDECODE",
 ];
 
 /// Whether a tab's program is given the variable `key` when its starter has

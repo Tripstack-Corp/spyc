@@ -17,9 +17,11 @@ use crate::state::transcript_parts::{
 };
 use crate::ui::theme::Theme;
 
+mod answer;
 mod full;
 mod thinking;
 
+pub use answer::last_answer;
 #[cfg(test)]
 use full::FULL_LOAD_COUNTS;
 use full::{FullRecords, HydratedRecord, MAX_FULL_SCAN_BYTES, load_full_records};
@@ -40,6 +42,11 @@ pub use thinking::render_thinking_history;
 /// The `command` field of the query is unused.
 pub fn resolve_active_jsonl(q: crate::agent::TranscriptQuery) -> Option<PathBuf> {
     resolve_under_home(Path::new(&std::env::var_os("HOME")?), q)
+}
+
+/// The file of the conversation agy has named as this pane's, never a guess.
+pub fn known_jsonl(q: crate::agent::TranscriptQuery) -> Option<PathBuf> {
+    q.session_id.and_then(|_| resolve_active_jsonl(q))
 }
 
 /// [`resolve_active_jsonl`] with `home` passed in, so the resolution order is

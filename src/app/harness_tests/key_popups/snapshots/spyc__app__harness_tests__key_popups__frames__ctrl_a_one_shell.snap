@@ -1,0 +1,52 @@
+---
+source: src/app/harness_tests/key_popups/frames.rs
+expression: "drawn(app, ctrl('a'), one, &WINDOWS)"
+---
+60x24
+┌ ^a ───────────────────────────────────────────────────┐
+│ Go                           Tabs                     │
+│     j  the pane                c  new                 │
+│     k  the list                C  new, asking where   │
+│     !  agent that needs you    r  rename              │
+│ Space  global menu             R  restart             │
+│                                F  open a copy         │
+│ Layout                         x  close               │
+│     z  zoom the pane           .  this tab's menu     │
+│     +  taller pane                                    │
+│     -  shorter pane          Send to the pane         │
+│     \  show or hide pane       s  the selection       │
+│     |  vertical split          P  the file's contents │
+│     d  dim the inactive one  Esc  a plain Esc         │
+│                                ↓  a plain ^a          │
+│ Read the pane                                         │
+│     v  scroll its history                             │
+│     u  pick a URL or path                             │
+│     g  images it received                             │
+└───────────────────────────────────────────────────────┘
+100x30
+┌ ^a ────────────────────────────────────────────────────────────────────────────┐
+│ Go                           Read the pane            Send to the pane         │
+│     j  the pane                v  scroll its history    s  the selection       │
+│     k  the list                u  pick a URL or path    P  the file's contents │
+│     !  agent that needs you    g  images it received  Esc  a plain Esc         │
+│ Space  global menu                                      ↓  a plain ^a          │
+│                              Tabs                                              │
+│ Layout                         c  new                                          │
+│     z  zoom the pane           C  new, asking where                            │
+│     +  taller pane             r  rename                                       │
+│     -  shorter pane            R  restart                                      │
+│     \  show or hide pane       F  open a copy                                  │
+│     |  vertical split          x  close                                        │
+│     d  dim the inactive one    .  this tab's menu                              │
+└────────────────────────────────────────────────────────────────────────────────┘
+160x50
+┌ ^a ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│ Go                           Layout                     Read the pane            Tabs                    Send to the pane         │
+│     j  the pane                z  zoom the pane           v  scroll its history    c  new                  s  the selection       │
+│     k  the list                +  taller pane             u  pick a URL or path    C  new, asking where    P  the file's contents │
+│     !  agent that needs you    -  shorter pane            g  images it received    r  rename             Esc  a plain Esc         │
+│ Space  global menu             \  show or hide pane                                R  restart              ↓  a plain ^a          │
+│                                |  vertical split                                   F  open a copy                                 │
+│                                d  dim the inactive one                             x  close                                       │
+│                                                                                    .  this tab's menu                             │
+└───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘

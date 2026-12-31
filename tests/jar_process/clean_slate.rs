@@ -1,6 +1,6 @@
 //! What a jar keeps of whoever started it (#1845): no descriptor, no signal
-//! ignored or blocked that ends it, and no umask of its files; and what its
-//! program never sees of it (#1849, #1850).
+//! ignored or blocked that ends it, no umask of its files and no core dump
+//! (#1855); and what its program never sees of it (#1849, #1850).
 
 use super::*;
 use crate::fork_lock::Fork;
@@ -164,11 +164,12 @@ fn a_jars_files_are_its_users_alone_whatever_the_umask() {
     }
 }
 
-/// #1850, #1849: a jar started with a service manager's variables, or with
-/// the size of its starter's terminal, passes none of them to its program.
+/// #1850, #1849, #1815: a jar started with a service manager's variables, with
+/// the size of its starter's terminal or from inside Claude Code passes none
+/// of that to its program.
 #[test]
 fn a_tabs_program_sees_no_service_manager_variable() {
-    const NOT_ITS: [&str; 7] = [
+    const NOT_ITS: [&str; 8] = [
         "NOTIFY_SOCKET",
         "LISTEN_FDS",
         "LISTEN_PID",
@@ -176,6 +177,7 @@ fn a_tabs_program_sees_no_service_manager_variable() {
         "INVOCATION_ID",
         "COLUMNS",
         "LINES",
+        "CLAUDECODE",
     ];
     let one = std::path::Path::new("1");
     let mut env = NOT_ITS.map(|name| (name, one)).to_vec();
@@ -218,4 +220,96 @@ fn a_new_image_starts_clean_whatever_the_old_one_left() {
     recv_matching(&mut owner, |m| matches!(m, Msg::Pong { n: 1845 }));
     assert!(crate::running::runs(program), "the program runs on");
     ends_on(&mut jar, Signal::SIGTERM, "ignored by the old image");
+}
+
+/// The soft and hard core limits a shell started after `prelude` has.
+fn plain_core_limits(prelude: &str) -> String {
+    let out = Command::new("/bin/sh")
+        .args([
+            "-c",
+            &format!("{prelude} && exec sh -c 'echo $(ulimit -Sc) $(ulimit -Hc)'"),
+        ])
+        .fork_output()
+        .expect("a plain child");
+    assert!(out.status.success(), "premise: {prelude}: {out:?}");
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// The soft core limit of the jar's own process, `owner`'s, as a shell that
+/// takes its place in an upgrade reads it, before the new image runs.
+fn own_core_limit(jar: &Jar, owner: &mut Client) -> String {
+    let said = jar.dir.path().join("own-core");
+    let next = upgrade::jar_script(
+        jar.dir.path(),
+        "jar-reads",
+        &format!("resume-handover) ulimit -Sc > '{}';;", said.display()),
+    );
+    upgrade_binary(owner, &next).expect("upgrade");
+    let own = std::fs::read_to_string(said).expect("the limit the jar's process had");
+    own.trim().to_string()
+}
+
+/// #1855: a jar leaves no core file, whatever its starter's limit, as its
+/// memory holds its program's output and its token; its program gets the
+/// starter's limits exactly.
+#[test]
+fn a_jar_leaves_no_core_file_and_its_program_keeps_the_starters_limit() {
+    for limit in ["0", "4096", "$(ulimit -Hc)"] {
+        let prelude = format!("ulimit -Sc {limit}");
+        let plain = plain_core_limits(&prelude);
+        assert_eq!(
+            plain.starts_with("0 "),
+            limit == "0",
+            "premise: a hard limit that lets the soft one be {limit}: {plain}"
+        );
+        let mut jar = Jar::start_after(
+            &prelude,
+            &sh("echo \"core=$(ulimit -Sc) $(ulimit -Hc)= said\"; exec sleep 100"),
+        );
+        let mut owner = jar.connect(Role::Owner);
+        owner.send(&Msg::Replay { from: 0 }).expect("replay");
+        let seen = read_until(&mut owner, true, |s| s.contains(" said"));
+        let text = String::from_utf8_lossy(&seen.text).into_owned();
+        assert_eq!(
+            text.split('=').nth(1),
+            Some(&*plain),
+            "the program's soft and hard limits, its starter's {limit}: {text:?}"
+        );
+        #[cfg(target_os = "linux")]
+        {
+            let proc = std::path::PathBuf::from(format!("/proc/{}", jar.process.id()));
+            let limits = std::fs::read_to_string(proc.join("limits")).expect("the jar's limits");
+            let soft = limits
+                .lines()
+                .find_map(|l| l.strip_prefix("Max core file size"))
+                .and_then(|l| l.split_whitespace().next());
+            assert_eq!(soft, Some("0"), "the jar's own limit: {limits}");
+            // spyc tells by it whether a jar took an upgrade; a process
+            // marked not dumpable gives it to root alone.
+            std::fs::read_link(proc.join("exe")).expect("the jar's image can be read");
+        }
+        assert_eq!(
+            own_core_limit(&jar, &mut owner),
+            "0",
+            "the jar's own soft limit, its starter's {limit}"
+        );
+    }
+}
+
+/// #1855: an upgrade's new image leaves no core file either, so one of a
+/// later build mends a jar whose image could.
+#[test]
+fn a_new_image_leaves_no_core_file_whatever_the_old_ones_limit() {
+    let prelude = "ulimit -Sc $(ulimit -Hc)";
+    let plain = plain_core_limits(prelude);
+    assert!(!plain.starts_with("0 "), "premise: a hard limit: {plain}");
+    let mut jar = Jar::start(&[], &["/bin/cat"]);
+    let mut owner = jar.connect(Role::Owner);
+    let next = upgrade::jar_script(
+        jar.dir.path(),
+        "jar-next",
+        &format!("resume-handover) {prelude};;"),
+    );
+    upgrade_binary(&mut owner, &next).expect("upgrade");
+    assert_eq!(own_core_limit(&jar, &mut owner), "0");
 }

@@ -73,7 +73,7 @@ pub(super) enum Place {
     },
     NotAFolder,
     /// A file on another host.
-    Far(Box<FarFile>),
+    Far(FarFile),
     File(Box<FoundFile>),
     /// A folder on another host, listed, and what to put the cursor on.
     FarFolder {

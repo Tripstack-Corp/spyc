@@ -524,7 +524,8 @@ impl App {
     }
 
     /// `^a c` (`ask_cwd` false): the command, then a tab in `[pane]
-    /// new_tab_cwd`. `^a C`: the command, then the directory.
+    /// new_tab_cwd`. `^a C`: the command, then the directory. In a column on
+    /// another host the tab is one there (`remote_tabs::new_tab`).
     pub fn start_new_tab_prompt(&mut self, ask_cwd: bool) {
         // Precedence: $SPYC_PANE_CMD > [pane] default_command in
         // .spycrc.toml > "claude" fallback. Env var wins so a user
@@ -539,7 +540,10 @@ impl App {
                     .clone()
             })
             .unwrap_or_else(|| "claude".to_string());
-        let mut p = Prompt::shell(PromptKind::PaneNewTabCmd { ask_cwd }, "pane command: ");
+        let mut p = Prompt::shell(
+            PromptKind::PaneNewTabCmd { ask_cwd },
+            self.new_tab_question(),
+        );
         p.buffer.clone_from(&default_cmd);
         if let Some(ed) = p.editor.as_mut() {
             ed.set_content(&default_cmd);
@@ -554,27 +558,7 @@ impl App {
         let Some(cmd) = self.state.pending_new_tab_cmd.take() else {
             return Vec::new();
         };
-        let cwd = match prompt.kind {
-            PromptKind::PaneNewTabCwd => prompt.buffer.trim(),
-            _ => "",
-        };
-        // Empty = the user cleared the pre-fill; fall back to the configured
-        // default cwd (so clearing it agrees with what the prompt was
-        // pre-filled with under either mode).
-        let cwd_path = if cwd.is_empty() {
-            self.state.default_pane_cwd()
-        } else if cwd.starts_with('~') {
-            let home = std::env::var("HOME").unwrap_or_default();
-            std::path::PathBuf::from(cwd.replacen('~', &home, 1))
-        } else {
-            self.state.as_typed(std::path::PathBuf::from(cwd))
-        };
-        match self.state.expand_selection_percent_in(&cmd, &cwd_path) {
-            Ok(cmd) => {
-                self.open_pane_tab_in(&cmd, &cwd_path);
-            }
-            Err(e) => self.state.flash_error(e.to_string()),
-        }
+        self.open_answered_tab(prompt, &cmd);
         Vec::new()
     }
 

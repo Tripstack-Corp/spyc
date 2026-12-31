@@ -1639,6 +1639,8 @@ mod tests {
             let mut app = App::test_app_in_jars(dir, &tmp);
             app.view.term_size = (FRAME.width, FRAME.height);
             app.open_landed_tab("cat");
+            // Tall enough to lie under the menu, which is centred on the screen.
+            app.state.active_project_mut().pane.pane_height_pct = 70;
             make_pane_speak_mouse(&mut app);
             crate::set_mouse_capture_for_test(true);
             let layout = app.frame_layout(FRAME);
@@ -1766,6 +1768,10 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         crate::state::with_state_root(tmp.path(), || {
             let mut app = app_over_files(tmp.path(), 12);
+            // The row comes with a second project.
+            let other = tmp.path().join("other");
+            std::fs::create_dir(&other).unwrap();
+            app.add_test_project(&other);
             crate::set_mouse_capture_for_test(true);
             let layout = app.frame_layout(FRAME);
             open_the_leader_by_right_click(&mut app, (layout.list.x + 1, layout.list.y));

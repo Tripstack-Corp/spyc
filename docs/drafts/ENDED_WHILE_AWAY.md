@@ -94,7 +94,7 @@ The machine has restarted since: it may not have finished.
 
 ## Questions for the owner
 
-Answered on 29 December 2026: yes to 1 and 2, on by default and with no setting. 3 is open.
+Answered on 29 December 2026: yes to 1 and 2, on by default and with no setting. 3 is open. On 30 December 2026 the owner had 2 cover a shell and an agent too: one that a save has `ended` stays ended.
 
 1. **May `spyc -r` leave a command that a crash or a reboot ended for you to start, a dev server too?** Recommended: yes. spyc can't tell `npm run dev` from a deploy, and one `:start-held` starts them all.
 2. **A tab that read `[exited 0]` before you quit or spyc crashed: does it stay ended?** Today it runs again, by choice after a quit. A save says `ended` for both, so they go together. Recommended: yes.

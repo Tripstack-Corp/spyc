@@ -940,9 +940,9 @@ fn qs_path_overlay(target: &str) -> crate::pane::quick_select::QuickSelect {
             row: 0,
             col: 0,
         }],
+        tab: String::new(),
         pending_first: None,
-        all_two_letter: false,
-        open_intent: false,
+        intent: crate::pane::quick_select::Intent::Copy,
     }
 }
 
@@ -1010,9 +1010,9 @@ fn quick_select_two_letter_uppercase_first_arms_open_intent() {
         };
         app.view.quick_select = Some(crate::pane::quick_select::QuickSelect {
             matches: vec![mk("aa"), mk("ab")],
+            tab: String::new(),
             pending_first: None,
-            all_two_letter: true,
-            open_intent: false,
+            intent: crate::pane::quick_select::Intent::Copy,
         });
         app.handle_key(KeyEvent::new(KeyCode::Char('A'), KeyModifiers::empty()))
             .unwrap();
@@ -1022,7 +1022,7 @@ fn quick_select_two_letter_uppercase_first_arms_open_intent() {
             .as_ref()
             .expect("overlay stays open after the first of two keys");
         assert_eq!(qs.pending_first, Some('a'));
-        assert!(qs.open_intent, "uppercase first keystroke arms open intent");
+        assert_eq!(qs.intent, crate::pane::quick_select::Intent::Open);
     });
 }
 

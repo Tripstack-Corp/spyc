@@ -27,6 +27,14 @@ pub(super) fn flags(t: ffi::GhosttyTerminal) -> u8 {
     if ok == spyc_vt_sys::SUCCESS { v } else { 0 }
 }
 
+/// Whether the program asked for modified keys, xterm's `modifyOtherKeys` mode
+/// 2. libghostty-vt has no getter for the mode, so the encoder is asked for
+/// `Ctrl-.`, which only that mode writes as `CSI 27;5;46~`.
+pub(super) fn modify_other_keys(t: ffi::GhosttyTerminal) -> bool {
+    let probe = KeyEvent::new(KeyCode::Char('.'), KeyModifiers::CONTROL);
+    key(probe).is_some_and(|k| encode(t, &k).starts_with(b"\x1b[27;"))
+}
+
 /// What the encoder needs to know about one key.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Key {

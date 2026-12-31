@@ -287,7 +287,8 @@ pub(super) fn draft_tab(
     // names nothing that ran (`SavedTab::says_it_ran`, #2788).
     let ran = ended
         || program_state != SavedProgramState::Ended
-        || t.pane.host.forget.took_back_in_vain();
+        || t.pane.host.forget.took_back_in_vain()
+        || t.pane.host.forget.takes_back_an_end();
     let tab = SavedTab {
         command: saved_command,
         // Strip any `[exited N]` suffix — that's

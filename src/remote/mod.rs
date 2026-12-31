@@ -31,6 +31,7 @@ pub mod far_jar;
 pub mod far_list;
 pub mod far_path;
 pub mod files;
+pub mod first_folder;
 pub mod given_up;
 pub mod images;
 mod lost;

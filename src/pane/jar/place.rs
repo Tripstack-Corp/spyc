@@ -924,7 +924,16 @@ fn record_owner(dir: &Path, name: &str) -> Option<PathBuf> {
         .then_some(socket)
 }
 
-/// What a sweep takes of the records in `dir` whose jar's socket has gone,
+/// Whether the jar at `socket` left its files alone: no socket, and a lock
+/// that is free or was never made. One held, or not to be read, may be a live
+/// jar's that lost its socket, so its record stays.
+fn lone(socket: &Path) -> bool {
+    let no_file = |p: &Path| p.symlink_metadata().is_err();
+    let free = || spyc_jar::lock::state(socket) == spyc_jar::lock::LockState::Free;
+    no_file(socket) && (no_file(&spyc_jar::lock::path(socket)) || free())
+}
+
+/// What a sweep takes of the records in `dir` whose jar has gone ([`lone`]),
 /// and of those set aside, once `old_enough` (see [`forget_record`]). How
 /// many records went.
 fn sweep_lone_records(dir: &Path, old_enough: &dyn Fn(&Path) -> bool) -> usize {
@@ -940,7 +949,7 @@ fn sweep_lone_records(dir: &Path, old_enough: &dyn Fn(&Path) -> bool) -> usize {
     let owners: std::collections::BTreeSet<PathBuf> = old
         .iter()
         .filter_map(|p| record_owner(dir, &name(p)?))
-        .filter(|socket| socket.symlink_metadata().is_err())
+        .filter(|socket| lone(socket))
         .collect();
     let asides: std::collections::BTreeSet<PathBuf> = old
         .iter()
@@ -954,7 +963,7 @@ fn sweep_lone_records(dir: &Path, old_enough: &dyn Fn(&Path) -> bool) -> usize {
         + asides.iter().filter(|record| forget_shown(record)).count()
 }
 
-/// Every jar's record in `dir` whose socket has gone, as its socket's path.
+/// Each record in `dir` whose jar has gone ([`lone`]), as its socket's path.
 pub(super) fn lone_records(dir: &Path) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
@@ -966,7 +975,7 @@ pub(super) fn lone_records(dir: &Path) -> Vec<PathBuf> {
             name.strip_suffix(".log")?;
             record_owner(dir, &name)
         })
-        .filter(|socket| socket.symlink_metadata().is_err())
+        .filter(|socket| lone(socket))
         .collect();
     found.sort();
     found

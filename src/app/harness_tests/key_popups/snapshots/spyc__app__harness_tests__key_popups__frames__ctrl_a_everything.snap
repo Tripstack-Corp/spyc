@@ -1,0 +1,63 @@
+---
+source: src/app/harness_tests/key_popups/frames.rs
+expression: frames
+---
+60x24
+┌ ^a ──────────────────────────────────────────────────────┐
+│ Go                           Tabs                        │
+│     j  the pane              n ]  next                   │
+│     k  the list              p [  previous               │
+│   a h  column a (left)       1-9  tab 1 to 9             │
+│   b l  column b (right)        c  new                    │
+│     !  agent that needs you    C  new, asking where      │
+│ Space  global menu             r  rename                 │
+│                                R  restart                │
+│ Layout                         F  fork the conversation  │
+│     z  zoom the pane           x  close                  │
+│     +  taller pane             .  this tab's menu        │
+│     -  shorter pane                                      │
+│     \  show or hide pane     Send to the pane            │
+│     |  vertical split          s  the selection          │
+│     f  split's height          P  the file's contents    │
+│     d  dim the inactive one    i  the inventory's        │
+│                                   contents               │
+│ Read the pane                Esc  a plain Esc            │
+│     v  scroll its history      ↓  a plain ^a             │
+│     u  pick a URL or path      >  the held lines         │
+│     g  images it received    Del  drop the held lines    │
+│     t  agy's thinking                                    │
+└──────────────────────────────────────────────────────────┘
+100x30
+┌ ^a ────────────────────────────────────────────────────────────────────────────────────┐
+│ Go                           Read the pane               Send to the pane              │
+│     j  the pane                v  scroll its history       s  the selection            │
+│     k  the list                u  pick a URL or path       P  the file's contents      │
+│   a h  column a (left)         g  images it received       i  the inventory's contents │
+│   b l  column b (right)        t  agy's thinking         Esc  a plain Esc              │
+│     !  agent that needs you                                ↓  a plain ^a               │
+│ Space  global menu           Tabs                          >  the held lines           │
+│                              n ]  next                   Del  drop the held lines      │
+│ Layout                       p [  previous                                             │
+│     z  zoom the pane         1-9  tab 1 to 9                                           │
+│     +  taller pane             c  new                                                  │
+│     -  shorter pane            C  new, asking where                                    │
+│     \  show or hide pane       r  rename                                               │
+│     |  vertical split          R  restart                                              │
+│     f  split's height          F  fork the conversation                                │
+│     d  dim the inactive one    x  close                                                │
+│                                .  this tab's menu                                      │
+└────────────────────────────────────────────────────────────────────────────────────────┘
+160x50
+┌ ^a ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│ Go                           Layout                     Read the pane            Tabs                        Send to the pane              │
+│     j  the pane                z  zoom the pane           v  scroll its history  n ]  next                     s  the selection            │
+│     k  the list                +  taller pane             u  pick a URL or path  p [  previous                 P  the file's contents      │
+│   a h  column a (left)         -  shorter pane            g  images it received  1-9  tab 1 to 9               i  the inventory's contents │
+│   b l  column b (right)        \  show or hide pane       t  agy's thinking        c  new                    Esc  a plain Esc              │
+│     !  agent that needs you    |  vertical split                                   C  new, asking where        ↓  a plain ^a               │
+│ Space  global menu             f  split's height                                   r  rename                   >  the held lines           │
+│                                d  dim the inactive one                             R  restart                Del  drop the held lines      │
+│                                                                                    F  fork the conversation                                │
+│                                                                                    x  close                                                │
+│                                                                                    .  this tab's menu                                      │
+└────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘

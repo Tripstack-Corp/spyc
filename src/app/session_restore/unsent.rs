@@ -10,10 +10,11 @@
 //! A session handed over (`^d`, `:upgrade`, `:detach`, `:attach`:
 //! `Manifest::handed_over`) starts nothing in the place of a program that has
 //! ended, before its save or since: that tab comes back ended (SPYC-TRAP
-//! `handover-starts-no-ended-tab`). One restored after a quit or a crash starts
-//! again when it is a shell's or an agent's. A command may be a deploy, so
-//! [`BackFrom::leaves_ended`] says which are left ended once their programs have
-//! (#2788): a quit's save says what the quit told to end, and those start again.
+//! `handover-starts-no-ended-tab`). After a quit or a crash a tab whose save says
+//! that its program had ended stays ended, whatever it ran. One saved as it ran
+//! starts again when it is a shell's or an agent's. A command may be a deploy, so
+//! one is left ended once its program has ([`BackFrom::leaves_ended`], #2788),
+//! but where the save says that a quit told it to end.
 //!
 //! A copy of a session (`CopyOf`) holds its own tabs, and takes no jar of the
 //! original's.
@@ -73,18 +74,24 @@ impl<'a> BackFrom<'a> {
         matches!(self, Self::Handover) && has_ended(tab)
     }
 
-    /// Whether the command of `tab` isn't run again once its program has ended
-    /// (#2788): only a quit, or a project's closing, ends one to start it again,
-    /// and its save then says that it was told to. A shell and an agent start.
+    /// Whether `tab` isn't started again once its program has ended (#2788). A
+    /// quit, or a project's closing, ends one to start it again, and its save then
+    /// says that it was told to. One saved as ended had ended before that. Of those
+    /// saved as they ran, a command is left ended, and a shell and an agent start.
     pub(super) fn leaves_ended(self, tab: &SavedTab) -> bool {
         matches!(self, Self::Save | Self::SaveOfEarlierBoot)
             && match tab.program_state {
-                State::Running => LEAVES_WHAT_RAN,
+                State::Running => LEAVES_WHAT_RAN && runs_a_command(tab),
                 // One whose start ran nothing is saved so too, and starts.
                 State::Ended => LEAVES_WHAT_HAD_ENDED && tab.says_it_ran(),
                 _ => false,
             }
-            && runs_a_command(tab)
+    }
+
+    /// Whether `tab` had ended by its save, and nothing starts it but `^a R`: its
+    /// record stays as it is, its conversation another spyc's by now or not.
+    pub(super) fn keeps_ended(self, tab: &SavedTab) -> bool {
+        self.brings_back_ended(tab) || (tab.program_state == State::Ended && self.leaves_ended(tab))
     }
 
     /// Whether the plan of `tab`, left if ended, is only to take back the program
@@ -129,8 +136,8 @@ impl<'a> BackFrom<'a> {
 /// ended whatever ended it since: a crash or a restart of the machine too.
 const LEAVES_WHAT_RAN: bool = true;
 
-/// Whether a command saved as ended, its save naming what ran, is left so, after
-/// a quit as after a crash.
+/// Whether a tab saved as ended, its save naming what ran, is left so, after a
+/// quit as after a crash: a command's, a shell's or an agent's.
 const LEAVES_WHAT_HAD_ENDED: bool = true;
 
 /// Whether `tab` was saved with a program and no start of it under way: one
@@ -156,8 +163,8 @@ pub(super) enum ComesBack {
     FromItsJar,
     /// Left unstarted, so its prompt isn't sent again.
     Unstarted,
-    /// Its program ended before it was handed over, or is a command that ended
-    /// with no spyc there: left ended.
+    /// Its program had ended by its save or before it was handed over, or is a
+    /// command that ended with no spyc there: left ended.
     Ended,
     /// Kept saved, unopened, for this reason.
     Unopened(String),
@@ -204,7 +211,7 @@ const ENDED_AWAY: &str = "spyc: this tab's program ended while no spyc was here,
 const NOT_KEPT: &str = "What it last showed and how it ended weren't kept.\n";
 /// [`NOT_KEPT`], where the jar's record says how it ended.
 const NOT_SHOWN: &str = "What it last showed wasn't kept.\n";
-/// What a tab says whose save has its command ended, here or on another host.
+/// What a tab says whose save has its program ended, here or on another host.
 pub(in crate::app) const HAD_ENDED: &str = "spyc: this tab's program had ended when spyc last saved the session, so\n\
      it wasn't run again. What it last showed and how it ended weren't kept.\n";
 const RESTARTED_SINCE: &str = "The machine has restarted since: it may not have finished.\n";
@@ -260,7 +267,7 @@ impl App {
         }
     }
 
-    /// How `tab` comes back, whose command isn't run again: taken back while its
+    /// How `tab` comes back, which isn't started again: taken back while its
     /// jar is there, else ended once its program has. Its jar is looked for before
     /// its program, which may end between the two.
     fn left_if_ended(&self, tab: &SavedTab) -> ComesBack {

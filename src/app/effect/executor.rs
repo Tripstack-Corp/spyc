@@ -63,6 +63,7 @@ impl App {
                 Effect::CopyToPagerClipboard { text, ok_msg } => {
                     self.copy_and_say(text, ok_msg, SaidIn::Pager);
                 }
+                Effect::CopyAnswer(ask) => self.spawn_answer_read(ask),
                 // A-class: write the pager body to a timestamped file in the
                 // process cwd, then flash the path/error in the active pager's
                 // title (mirrors the former inline `save_to_file` + `view.flash`).

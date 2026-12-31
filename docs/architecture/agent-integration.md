@@ -347,7 +347,7 @@ These files hold the user's own settings, so spyc owns only content it can
 recognize: a hook whose command runs `--report-status`, agy's `spyc-status`
 set, and an MCP server named `spyc` whose command runs spyc. An MCP server named
 `spyc` that runs anything else is someone else's, and spyc neither replaces nor
-removes it. An install that would change nothing writes nothing, a file that
+removes it; so is one in codex's `config.toml` with a `url` and no command. An install that would change nothing writes nothing, a file that
 won't parse is refused untouched, and removal never deletes a file. Claude's
 `.claude.json` is claude's own state file, rewritten constantly, so spyc reads it
 but leaves the edit to `claude mcp`. An organization's `managed-mcp.json` takes

@@ -12,6 +12,8 @@ use std::path::PathBuf;
 
 use super::App;
 use crate::agent::ForkMode;
+use crate::agent::behind_a_shell::command_gives_a_prompt;
+use crate::keymap::Fork;
 use crate::pane::TabInfo;
 use crate::state::sessions::AgentKind;
 
@@ -30,6 +32,21 @@ fn fork_base(info: &TabInfo, live_cwd: PathBuf) -> (String, PathBuf) {
     }
 }
 
+/// The command a copy runs and the directory it starts in: where its program is
+/// now, or for a line only a shell can run where the tab started, since a `cd`
+/// in it goes from there.
+fn copy_base(info: &TabInfo, live_cwd: PathBuf) -> (String, PathBuf) {
+    let command = info.command.clone();
+    let moves_itself =
+        !command.trim().is_empty() && !crate::shell::assignments::is_one_program(&command);
+    let cwd = if moves_itself {
+        info.cwd.clone()
+    } else {
+        live_cwd
+    };
+    (command, cwd)
+}
+
 /// Whether `^a F` forks a tab running what `info` names at all: the kinds
 /// [`App::fork_active_tab`] refuses before it looks for a conversation.
 pub(super) fn forks(info: &TabInfo) -> bool {
@@ -37,6 +54,20 @@ pub(super) fn forks(info: &TabInfo) -> bool {
         ForkMode::Branch(_) => !info.wraps_agent(),
         ForkMode::Duplicate => true,
         ForkMode::Unsupported => false,
+    }
+}
+
+/// What `^a F` makes of a tab running what `info` names, for its popup's row.
+/// Another copy of one on another host isn't sent its prompt again
+/// ([`App::forks_far`]).
+pub(super) fn fork_of(info: &TabInfo) -> Fork {
+    let sent_again = info.far.is_some() && command_gives_a_prompt(&info.command);
+    if sent_again || !forks(info) {
+        return Fork::Nothing;
+    }
+    match info.agent().fork_mode() {
+        ForkMode::Duplicate => Fork::Copy,
+        ForkMode::Branch(_) | ForkMode::Unsupported => Fork::Conversation,
     }
 }
 
@@ -123,7 +154,7 @@ impl App {
                 };
                 (command, cwd)
             }
-            ForkMode::Duplicate => (entry.info.command.clone(), entry.live_cwd()),
+            ForkMode::Duplicate => copy_base(&entry.info, entry.live_cwd()),
             ForkMode::Unsupported => {
                 self.state.flash_info(format!(
                     "fork: {} can't branch a conversation, only resume it in place",

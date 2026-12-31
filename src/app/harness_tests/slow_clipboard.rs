@@ -17,7 +17,7 @@ const STAYS: &str = "cat > got; sleep 1000 & echo $! > up; wait; exit 3";
 /// Larger than any pipe holds, so a helper has all of it only by reading.
 const LARGE: usize = 512 * 1024;
 
-fn run(app: &mut App, effects: Vec<Effect>) {
+pub(super) fn run(app: &mut App, effects: Vec<Effect>) {
     use ratatui::{Terminal, TerminalOptions, Viewport, backend::CrosstermBackend, layout::Rect};
     let mut terminal = Terminal::with_options(
         CrosstermBackend::new(crate::term_out::TermOut::default()),
@@ -45,7 +45,7 @@ enum Whose {
 }
 
 /// An app in a folder of its own, whose clipboard helper is `script`, run there.
-fn with_helper(script: &str, test: impl FnOnce(&mut App, &Path)) {
+pub(super) fn with_helper(script: &str, test: impl FnOnce(&mut App, &Path)) {
     with(Whose::Systems, script, test);
 }
 
@@ -86,7 +86,7 @@ fn copy(app: &mut App, text: &str, in_a_pager: bool) {
 }
 
 /// What spyc says now, in the pager if one is open.
-fn said(app: &App) -> String {
+pub(super) fn said(app: &App) -> String {
     let pager = app.view.project().pager.as_ref();
     let said = match pager {
         Some(view) => view.flash.as_deref(),

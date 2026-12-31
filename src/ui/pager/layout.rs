@@ -15,7 +15,7 @@ use unicode_width::UnicodeWidthStr;
 
 use super::tabs::Tabs;
 use super::tall::clusters;
-use super::{Mount, NOT_UTF8, PagerView};
+use super::{HIDDEN, Mount, NOT_UTF8, PagerView};
 use crate::ui::{display_width, hidden, status::truncate_middle};
 
 /// How much text the pager has read, for the tests that hold a scroll step to
@@ -688,6 +688,20 @@ pub(super) fn shown_title(view: &PagerView, width: u16) -> String {
     });
     let name = truncate_middle(name, room.saturating_sub(display_width(NOT_UTF8)));
     format!("{name}{NOT_UTF8}")
+}
+
+/// `title`, as [`shown_title`] gives it, with [`HIDDEN`] after it where the text
+/// holds hidden characters and a row of `room` columns has room for it beside
+/// the `beside` columns the rest of the row takes. The note is the first thing
+/// to go from a narrow title, and goes whole; a name already cut has no room.
+pub(super) fn noted_title(view: &PagerView, title: String, room: usize, beside: usize) -> String {
+    let whole = !view.not_utf8 || title == hidden::title(&view.title);
+    let fits = display_width(&title) + display_width(HIDDEN) + beside <= room;
+    if view.holds_hidden && whole && fits {
+        title + HIDDEN
+    } else {
+        title
+    }
 }
 
 const fn centered_rect(area: Rect, percent_w: u16, percent_h: u16) -> Rect {

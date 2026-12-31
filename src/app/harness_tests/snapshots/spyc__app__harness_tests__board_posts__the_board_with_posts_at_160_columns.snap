@@ -2,7 +2,9 @@
 source: src/app/harness_tests/board_posts.rs
 expression: drawn(160)
 ---
-<Empty> ┌  agents — Enter to go, s seen, < later, u posts, / search, q to close   (10 lines)  ─────────────────────────────────────────────────────────┐
+<Empty> ┌  agents  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+        │ Enter go   s seen   < later   u posts   / search   q close                                                                                   │
+        ├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
         │Needs you (1)                                                                                                                                 │
         │ ■ claude  web:1   1m  permission: Bash  says: reading how the parser keeps its place in a file that is still being written, then the tests f…│
         │Working (2)                                                                                                                                   │
@@ -12,3 +14,4 @@ expression: drawn(160)
         │   claude  api:2   1m  idle              says: all 41 tests pass                                                                              │
         │The board of web (2 threads)                                                                                                                  │
         │ #2  <1m  claude web:2  question  keep the old name?                                                                                 no answer│
+        │ #1  <1m  claude web:1  progress  reading how the parser keeps its place in a file that is still being written, then the tests for…  no answer│

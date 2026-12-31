@@ -20,6 +20,7 @@ use crate::state::boards::{TakeOff, Write};
 use crate::ui::agent_board::At;
 use crate::ui::agent_board::threads::{MadeFor, ThreadPage, Threads, counted, page};
 use crate::ui::pager::PickerKind;
+use crate::ui::pager::list_keys::ListKeys;
 
 /// What a key that needs a thread says once that has gone.
 const GONE: &str = "it isn't on the board any more";
@@ -119,17 +120,18 @@ impl App {
         };
         let (number, label) = (shown.number, &shown.label);
         let Some((lines, of)) = laid_out else {
-            view.title = format!("#{number} was taken off the board of {label} \u{2014} q back");
+            view.title = format!("#{number} was taken off the board of {label}");
+            view.list_keys = Some(ListKeys::THREAD_GONE);
             view.board_thread = Some(shown);
             return true;
         };
         let keys = if shown.stopped {
-            "+ lets it go on, Enter opens a body, x takes it off, q back"
+            ListKeys::STOPPED_THREAD
         } else {
-            "Enter opens a body, x takes it off, q back"
+            ListKeys::THREAD
         };
-        let title = format!("#{number} on the board of {label} \u{2014} {keys}");
-        if view.lines == lines && view.title == title {
+        let (title, keys) = (format!("#{number} on the board of {label}"), Some(keys));
+        if view.lines == lines && view.title == title && view.list_keys == keys {
             view.board_thread = Some(shown);
             return false;
         }
@@ -143,6 +145,7 @@ impl App {
         let to = (start(&of, post) + into).min(end - 1);
         shown.of = of;
         view.title = title;
+        view.list_keys = keys;
         view.lines = lines.into();
         view.board_thread = Some(shown);
         view.picker_cursor = Some(to);

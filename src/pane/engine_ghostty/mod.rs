@@ -750,6 +750,10 @@ impl Engine for GhosttyEngine {
         keys::flags(self.inner.t)
     }
 
+    fn modify_other_keys(&self) -> bool {
+        keys::modify_other_keys(self.inner.t)
+    }
+
     fn encode_kitty_key(&self, key: crossterm::event::KeyEvent) -> Option<Vec<u8>> {
         keys::key(key).map(|k| keys::encode(self.inner.t, &k))
     }

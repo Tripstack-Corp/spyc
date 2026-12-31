@@ -183,7 +183,7 @@ D1, D2 and D3 can start together; D4, D5 and D6 follow in turn. Typing that fell
 | E3. `^a R` names what the last program left running | [#1937](https://github.com/Tripstack-Corp/spyc/issues/1937) | S | yes |
 | E4. One action starts every held tab of a project | [#2018](https://github.com/Tripstack-Corp/spyc/issues/2018) | S | yes |
 | E5. `^d` waits for a tab that is starting | [#2414](https://github.com/Tripstack-Corp/spyc/issues/2414) | S | yes |
-| E6. New tabs take the display and terminal of the last attach | [#1853](https://github.com/Tripstack-Corp/spyc/issues/1853) | M | yes |
+| E6. *Moved to 3.2.* New tabs take a fixed list of variables from the terminal that attaches last | [#1853](https://github.com/Tripstack-Corp/spyc/issues/1853) | M | yes |
 | E7. A jar's scrollback and token stay out of core dumps | [#1855](https://github.com/Tripstack-Corp/spyc/issues/1855) | S | yes |
 | E8. spyc runs in a jar from the start, so closing the terminal never ends it. **Not in 3.1**: see [Left for 3.2](#left-for-32) | [#1847](https://github.com/Tripstack-Corp/spyc/issues/1847) | L, six slices | yes, each |
 | E9. By reading, a tab does inherit `CLAUDECODE`. One attended run shows what `claude` does with it, then close it or fix it | [#1815](https://github.com/Tripstack-Corp/spyc/issues/1815) | S | no |
@@ -198,9 +198,9 @@ E1 can start at once, since it changes only tests. **E2 waits for D4 and D5**, b
 |---|---|---|---|
 | F1. Lines can be added above the pager's view without moving it | [#845](https://github.com/Tripstack-Corp/spyc/issues/845) | M | no |
 | F2. `^a v` on Claude opens at the newest message and pages back to the first; then codex and agy | [#845](https://github.com/Tripstack-Corp/spyc/issues/845) | L, M, M, M | yes, for Claude |
-| F3. Times beside output in `^a v`; then kept across a restart; then for output while spyc was away | [#2288](https://github.com/Tripstack-Corp/spyc/issues/2288) | M, M, L | yes |
+| F3. Times beside an agent's messages in `^a v`. *Moved to 3.2:* times beside other output, kept across a restart, and for output while spyc was away | [#2288](https://github.com/Tripstack-Corp/spyc/issues/2288) | M, M, L | yes |
 | F4. *Moved to 3.2.* Images from programs in a tab: Kitty and Ghostty first, then iTerm2 and Sixel | [#2279](https://github.com/Tripstack-Corp/spyc/issues/2279) | M, M, L, M | yes |
-| F5. Project labels use the whole bar; then an optional second row | [#1975](https://github.com/Tripstack-Corp/spyc/issues/1975) | S, M | no |
+| F5. *Moved to 3.2.* Project labels use the whole bar; then an optional second row | [#1975](https://github.com/Tripstack-Corp/spyc/issues/1975) | S, M | no |
 | F6. Cropped tab labels stay different | [#483](https://github.com/Tripstack-Corp/spyc/issues/483) | S | no |
 | F7. `:tab-order`, then drag a tab's label | [#1679](https://github.com/Tripstack-Corp/spyc/issues/1679) | M, S | yes, for the first |
 | F8. A way into scrollback that people find | [#66](https://github.com/Tripstack-Corp/spyc/issues/66) | S | no |
@@ -248,12 +248,11 @@ A width set by hand lasts until spyc quits; the setting is what it starts with. 
 | H5. A jar offered in the moment before a restore saves | [#2360](https://github.com/Tripstack-Corp/spyc/issues/2360) | S |
 | H6. The header's `*` goes stale while you stay in one folder | [#2633](https://github.com/Tripstack-Corp/spyc/issues/2633) | S |
 | H7. Narrow leftovers of the 3.0.1 checks. First, a paste that reaches a slow shell without its paste marks, so its lines would run one by one ([#2635](https://github.com/Tripstack-Corp/spyc/issues/2635)), and an old save that could start a second program ([#2571](https://github.com/Tripstack-Corp/spyc/issues/2571)) | [#2571](https://github.com/Tripstack-Corp/spyc/issues/2571), [#2617](https://github.com/Tripstack-Corp/spyc/issues/2617), [#2624](https://github.com/Tripstack-Corp/spyc/issues/2624), [#2627](https://github.com/Tripstack-Corp/spyc/issues/2627), [#2635](https://github.com/Tripstack-Corp/spyc/issues/2635) | S each |
-| H8. Names spyc didn't write get a type of their own, so the compiler refuses a raw one: consent questions first, then everywhere | [#1903](https://github.com/Tripstack-Corp/spyc/issues/1903), [#1904](https://github.com/Tripstack-Corp/spyc/issues/1904) | M, L |
+| H8. *Moved to 3.2.* Names spyc didn't write get a type of their own, so the compiler refuses a raw one: consent questions first, then everywhere | [#1903](https://github.com/Tripstack-Corp/spyc/issues/1903), [#1904](https://github.com/Tripstack-Corp/spyc/issues/1904) | M, L |
 | H9. Recorded Claude Code sessions as test fixtures, with made-up names and a guard against real ones | [#1812](https://github.com/Tripstack-Corp/spyc/issues/1812) | M |
 | H10. Two tests that failed once | [#2631](https://github.com/Tripstack-Corp/spyc/issues/2631), [#2634](https://github.com/Tripstack-Corp/spyc/issues/2634) | S |
 
-H3, H4, H5 and the session parts of H7 each need a refuter. H8's second half touches about 56 files: it goes in between stages, when few branches are open.
-
+H3, H4, H5 and the session parts of H7 each need a refuter.
 ## What shares files
 
 Most of the risk in running tracks side by side is here. The left one lands first.
@@ -267,7 +266,7 @@ Most of the risk in running tracks side by side is here. The left one lands firs
 | P2, P6, P7 | F3, F4 | `src/pane/mod.rs`, `src/pane/engine_ghostty/` |
 | H3 | D4, D5 | `src/app/pane_starts.rs`, `src/app/pane_restart.rs` |
 | D4, D5 | E2 | `src/app/pane_starts.rs`, `src/app/pane_tabs.rs` |
-| E2 | E3, E6, F7 | the same |
+| E2 | E3, F7 | the same |
 | P14 | C7's mark in the list | `src/app/render/`, `src/app/state/listing.rs` |
 | B2, B3 | P14 | `src/app/state/listing.rs` |
 | P8 | D8 | `src/app/agent_hud.rs` |
@@ -284,10 +283,9 @@ The detailed plans put these off or closed them. The owner wants them done, so t
 | [#1819](https://github.com/Tripstack-Corp/spyc/issues/1819) | Fork from an earlier message | Whether Claude Code's flag for it, which isn't in its help, is safe to rely on | M |
 | [#1817](https://github.com/Tripstack-Corp/spyc/issues/1817) | Scheduled agent runs | What starts a run while spyc is closed, and what happens to one missed while the machine slept | L |
 | [#1990](https://github.com/Tripstack-Corp/spyc/issues/1990) | A limit on the MCP proxy's queues | What to do at the limit without stalling the agent | S |
-| [#1974](https://github.com/Tripstack-Corp/spyc/issues/1974) | An MCP proxy that doesn't need `initialize` | How it learns its pane, with 3.0's proxies still served as they are | M |
 | [#1854](https://github.com/Tripstack-Corp/spyc/issues/1854) | A systemd scope for each jar | A systemd machine to test on, since CI has none | M |
 
-If the answer to one of them is "this can't be done safely yet", that goes in the issue and the owner decides again. [#1854](https://github.com/Tripstack-Corp/spyc/issues/1854), [#1974](https://github.com/Tripstack-Corp/spyc/issues/1974) and [#1990](https://github.com/Tripstack-Corp/spyc/issues/1990) touch jars, sessions or another machine, so each needs a refuter.
+If the answer to one of them is "this can't be done safely yet", that goes in the issue and the owner decides again. [#1854](https://github.com/Tripstack-Corp/spyc/issues/1854) and [#1990](https://github.com/Tripstack-Corp/spyc/issues/1990) touch jars, sessions or another machine, so each needs a refuter.
 
 Two issues without a milestone sit close to this work. [#2604](https://github.com/Tripstack-Corp/spyc/issues/2604) (search past conversations) should follow F2, whose reader it needs. [#921](https://github.com/Tripstack-Corp/spyc/issues/921) (notes on diff lines, sent to the agent) should follow G4. Both are for 3.2.
 
@@ -315,6 +313,16 @@ Decided on 2026-12-29. None of these was started.
 - A blocked agent's whole request on the board ([#2442](https://github.com/Tripstack-Corp/spyc/issues/2442), C10)
 - A warning when Claude's memory file gets too long ([#1818](https://github.com/Tripstack-Corp/spyc/issues/1818), C8)
 - How a group of worktrees stands ([#2429](https://github.com/Tripstack-Corp/spyc/issues/2429)): a group is a folder of worktrees, `<repo>.worktrees/<group>/`
+
+Decided on 2026-12-30. None of these was started either.
+
+- Names spyc didn't write get a type of their own ([#1903](https://github.com/Tripstack-Corp/spyc/issues/1903) and [#1904](https://github.com/Tripstack-Corp/spyc/issues/1904), H8)
+- An MCP proxy that doesn't need `initialize` ([#1974](https://github.com/Tripstack-Corp/spyc/issues/1974))
+- Project labels that use the whole bar ([#1975](https://github.com/Tripstack-Corp/spyc/issues/1975), F5)
+- New tabs take a fixed list of variables from the terminal that attaches last ([#1853](https://github.com/Tripstack-Corp/spyc/issues/1853), E6)
+- Times beside other output than an agent's messages (the rest of [#2288](https://github.com/Tripstack-Corp/spyc/issues/2288), F3)
+- A jar says how much typed input was lost ([#2620](https://github.com/Tripstack-Corp/spyc/issues/2620))
+- Copying, moving and deleting on a host ([#2844](https://github.com/Tripstack-Corp/spyc/issues/2844), [#2845](https://github.com/Tripstack-Corp/spyc/issues/2845) and [#2846](https://github.com/Tripstack-Corp/spyc/issues/2846)), and PDF files in the pager ([#2847](https://github.com/Tripstack-Corp/spyc/issues/2847))
 
 ### spyc in a jar of its own
 

@@ -247,6 +247,8 @@ impl PagerView {
         let moved = self.wrap != wrap
             || self.diff.as_ref().map(|page| &page.map) != laid.as_ref().map(|laid| &laid.map);
         self.wrap = wrap;
+        // Before folds take rows out: these are all the diff's.
+        self.holds_hidden = crate::ui::hidden::any_marked(&rows);
         let shown = std::mem::replace(&mut self.lines, rows);
         let mut folded = Vec::new();
         let old = self.diff.take();

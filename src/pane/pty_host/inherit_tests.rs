@@ -210,9 +210,9 @@ fn a_program_on_a_pty_starts_with_six_signals_at_their_defaults() {
 }
 
 /// What spyc may be started with that isn't its tabs' programs': a service
-/// manager's word to the service it started, and the size of the terminal
-/// spyc is in.
-const NOT_THEIRS: [&str; 7] = [
+/// manager's word to the service it started, the size of the terminal spyc is
+/// in, and Claude Code's mark on what it starts.
+const NOT_THEIRS: [&str; 8] = [
     "NOTIFY_SOCKET",
     "LISTEN_FDS",
     "LISTEN_PID",
@@ -220,6 +220,7 @@ const NOT_THEIRS: [&str; 7] = [
     "INVOCATION_ID",
     "COLUMNS",
     "LINES",
+    "CLAUDECODE",
 ];
 
 /// Run by [`a_program_on_a_pty_sees_no_service_manager_variable`] in a
@@ -253,7 +254,7 @@ fn variables_spyc_was_started_with() {
 
 /// #1850: a program spyc starts, on a PTY of its own or as a jar, sees no
 /// variable a service manager set for spyc, nor the size of spyc's own
-/// terminal (#1849).
+/// terminal (#1849), nor that Claude Code started spyc (#1815).
 #[test]
 fn a_program_on_a_pty_sees_no_service_manager_variable() {
     let set = NOT_THEIRS.map(|name| format!("{name}=1")).join(" ");

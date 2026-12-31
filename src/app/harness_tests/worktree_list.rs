@@ -217,6 +217,13 @@ fn open_whole(app: &mut App) {
     land(app, "the list", |app| !rows(app).is_empty());
 }
 
+/// Whether the list says that its rows are out of order, and the key for that.
+fn says_unsorted(app: &App) -> bool {
+    let said = title(app).contains("not by time");
+    assert_eq!(super::list_headers::keys(app).contains("s sort"), said);
+    said
+}
+
 fn title(app: &App) -> &str {
     &app.view.project().pager.as_ref().expect("the list").title
 }
@@ -369,12 +376,10 @@ fn a_key_sorts_the_list_and_the_cursor_goes_with_its_tree() {
             .unwrap();
         open_list(app);
         let held = silent.until_reached();
-        assert!(!title(app).contains("s to sort"), "{}", title(app));
+        assert!(!says_unsorted(app), "{}", title(app));
         assert!(cursor_row(app).contains("← current"));
         silent.answer(held);
-        land(app, "the title to say so", |app| {
-            title(app).contains("s to sort")
-        });
+        land(app, "the title to say so", says_unsorted);
         assert_eq!(
             branches(&rows(app)),
             ["main", "by-its-records", "by-its-files"]
@@ -386,7 +391,7 @@ fn a_key_sorts_the_list_and_the_cursor_goes_with_its_tree() {
         );
         assert!(cursor_row(app).contains("← current"), "{}", cursor_row(app));
         assert!(rows(app)[2].contains("[3]"), "{:#?}", rows(app));
-        assert!(!title(app).contains("s to sort"), "{}", title(app));
+        assert!(!says_unsorted(app), "{}", title(app));
         type_keys(app, "2\n");
         assert_eq!(app.state.cur().listing.dir, trees.path("by-its-files"));
     });
@@ -402,7 +407,7 @@ fn with_every_time_in_the_list_is_first_drawn_in_the_true_order() {
         let rows = rows(app);
         assert!(rows.iter().all(|row| is_dated(row)), "{rows:#?}");
         assert_eq!(branches(&rows), ["main", "by-its-files", "by-its-records"]);
-        assert!(!title(app).contains("s to sort"), "{}", title(app));
+        assert!(!says_unsorted(app), "{}", title(app));
     });
 }
 

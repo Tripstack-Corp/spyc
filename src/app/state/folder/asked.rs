@@ -18,6 +18,10 @@ use crate::shell::PanePath;
 pub struct AskedOn {
     side: Side,
     dir: PathBuf,
+    /// The folder here that stands for `dir` ([`Commander::local_dir`]).
+    ///
+    /// [`Commander::local_dir`]: crate::app::state::Commander::local_dir
+    local_dir: PathBuf,
     selection: Vec<PanePath>,
     /// What the list showed at the paths of the selection.
     seen: Seen,
@@ -37,10 +41,6 @@ pub struct AskedRow {
 }
 
 impl AskedOn {
-    pub fn dir(&self) -> &Path {
-        &self.dir
-    }
-
     pub const fn seen(&self) -> &Seen {
         &self.seen
     }
@@ -72,6 +72,7 @@ impl AppState {
         AskedOn {
             side: self.asked_side(),
             dir: self.asked_dir().to_path_buf(),
+            local_dir: self.asked_local_dir().to_path_buf(),
             selection: self.selection_pane_paths(),
             seen: self.seen_at(self.selection_paths().into_iter()),
             row: self.asked_row(),
@@ -165,6 +166,13 @@ impl AppState {
     pub(in crate::app) fn asked_dir(&self) -> &Path {
         let on = self.folders.answering.as_ref();
         on.map_or(self.cur().listing.dir.as_path(), |on| on.dir.as_path())
+    }
+
+    /// The folder here that stands for [`Self::asked_dir`]: that one, or while it
+    /// is on another host the last one here the column was in.
+    pub(in crate::app) fn asked_local_dir(&self) -> &Path {
+        let on = self.folders.answering.as_ref();
+        on.map_or_else(|| self.cur().local_dir(), |on| on.local_dir.as_path())
     }
 
     /// The root of the repository [`Self::asked_dir`] is in.

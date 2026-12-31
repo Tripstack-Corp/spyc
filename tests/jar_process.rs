@@ -703,24 +703,31 @@ fn a_live_owner_paces_the_program_and_loses_nothing() {
 /// next owner replays from what the first one acknowledged.
 #[test]
 fn a_new_owner_replays_from_what_the_last_one_acknowledged() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let go = dir.path().join("go");
     let mut jar = Jar::start(
         &["--ring", "8388608"],
-        &sh(&test_programs::numbered_lines(20_000)),
+        &sh(&test_programs::prints_lines_held_halfway(800, &go)),
     );
     let mut first = jar.connect(Role::Owner);
     first.send(&Msg::Replay { from: 0 }).unwrap();
-    let early = read_while_it_comes(&mut first, true, |s| s.text.len() > 20_000);
+    let early = read_while_it_comes(&mut first, true, |s| s.text.len() > 2_000);
     let acked = early.next_offset.unwrap();
     first.drop_connection();
     eventually("the first owner's lease to end", || {
         described(&jar, "owner") != "connected"
     });
+    // Printed with no owner there: what the second is to be sent.
+    std::fs::write(&go, "").expect("let the program go on");
+    eventually("more to be printed", || {
+        printed_in(&described(&jar, "log")) > acked
+    });
 
     let mut second = jar.connect(Role::Owner);
     second.send(&Msg::Replay { from: acked }).unwrap();
-    let rest = read_while_it_comes(&mut second, true, |s| s.contains("END"));
+    let rest = read_while_it_comes(&mut second, true, |s| s.contains("DONE-LOOP"));
     assert_eq!(rest.first_offset, Some(acked), "no byte lost or repeated");
-    assert!(rest.contains("line19999"));
+    assert!(rest.contains("LINE-800"));
     assert!(
         rest.frames.iter().all(|f| !matches!(f, Msg::Gap { .. })),
         "{:?}",

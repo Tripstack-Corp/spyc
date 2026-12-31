@@ -13,9 +13,28 @@
 //! test calls the library in its own process, and spyc's `ssh` started there
 //! forks as a test's program does. Outside a test's process nothing is held.
 //!
-//! A start returns with its processes gone or running their program, except
-//! one by a bare name on macOS, so an integration test finds a program's full
-//! path with [`tool`] (#2561).
+//! A start may return, and the lock be let go, a moment before its child has
+//! let go of its copies of this process's descriptors:
+//!
+//! - glibc's `posix_spawn`, which std starts with, returns when the child's
+//!   `exec` lets go of this process's memory, and Linux closes the child's
+//!   descriptors after that: under load 2 to 5 closes in 1,000 found a copy
+//!   left, one for 72 ms;
+//! - where std forks, for a `pre_exec`, and in musl's `posix_spawn`, the
+//!   start returns as a pipe of its own closes in the child, which closes its
+//!   descriptors in turn: one with a higher number may go after it;
+//! - macOS's `posix_spawnp` leaves a process for a moment for each directory
+//!   it finds no program in, so an integration test names a program by its
+//!   full path, found with [`tool`] (#2561).
+//!
+//! Such a copy never holds what is opened later: a child gets its copies as
+//! it is forked, inside the start. So a program written under the lock, and a
+//! pipe, a connection or a terminal made under it, is in no child whose start
+//! has returned. What the copy can hold is an end that was open before, so the
+//! lock can't say that an end just closed is gone. [`close_unforked`] asks the
+//! other end, and [`hang_up`] ends a connection for every copy at once. An end
+//! whose close is waited for, as by a read to its end, needs neither: the
+//! child lets go as it runs its program.
 //!
 //! On macOS a start in a test takes the lock for writing too, so no two
 //! overlap: std makes a start's pipes and marks them close-on-exec a moment
@@ -34,12 +53,13 @@
 //! lock order can invert: a holder waits on nothing in this process. A test
 //! hands its path, bytes or built command to [`write_file`],
 //! [`append_file`], [`write_program`], [`copy_program`], [`close_unforked`],
-//! [`pipe_unforked`], [`accept_unforked`], [`openpty_unforked`], [`spawn_on`],
-//! [`spawn_as_a_jar`] or a [`Fork`] method, each argument made before the lock is taken; never a
-//! closure. [`writing`] and [`forking`] take one for spyc's own code alone, a
-//! closure that does the write or the start and nothing more (#1891: a
-//! closure that named this build's jar took another lock, held by a thread
-//! waiting to fork). A thread that takes the lock while it holds it panics:
+//! [`hang_up`], [`drop_unforked`], [`pipe_unforked`], [`accept_unforked`],
+//! [`openpty_unforked`], [`spawn_on`], [`spawn_as_a_jar`] or a [`Fork`]
+//! method, each argument made before the lock is taken; never a closure.
+//! [`writing`] and [`forking`] take one for spyc's own code alone, a closure
+//! that does the write or the start and nothing more (#1891: a closure that
+//! named this build's jar took another lock, held by a thread waiting to
+//! fork). A thread that takes the lock while it holds it panics:
 //! std's `RwLock` makes a new reader wait behind a waiting writer, so it
 //! would wait for ever. `test_programs_guard` keeps every write and start to
 //! these.
@@ -143,11 +163,66 @@ pub fn tool(name: &str) -> std::path::PathBuf {
         .unwrap_or_else(|| name.into())
 }
 
-/// Close `held`, a descriptor a process forked meanwhile would keep open
-/// until it execs, while no process forks.
+/// Drop `held` while no process is started. A child whose start has just
+/// returned may keep a copy of a descriptor in it a moment longer:
+/// [`close_unforked`] and [`hang_up`] are for one that must be gone.
 #[cfg(test)]
-pub fn close_unforked<T>(held: T) {
+pub fn drop_unforked<T>(held: T) {
     writing(|| drop(held));
+}
+
+/// Close `held`, an end of a pipe or of a socketpair, and return once no
+/// process has it open. `other`, its other end or a copy of that, says so: it
+/// hangs up when the last copy of `held` is closed. For a connection whose
+/// other end the test hasn't got, [`hang_up`].
+#[cfg(test)]
+pub fn close_unforked<T>(held: T, other: impl std::os::fd::AsFd) {
+    drop_unforked(held);
+    spyc_jar::patience::until(
+        "every copy of an end a test closed to be closed",
+        std::time::Duration::from_micros(200),
+        || hung_up(other.as_fd()),
+    );
+}
+
+/// Whether no process has the other end of `end` open.
+#[cfg(test)]
+fn hung_up(end: std::os::fd::BorrowedFd<'_>) -> bool {
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    // macOS says nothing of a hang-up unless asked for more than that.
+    let mut ends = [PollFd::from_borrowed_fd(
+        end,
+        PollFlags::IN | PollFlags::OUT,
+    )];
+    let now = Timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    match poll(&mut ends, Some(&now)) {
+        Ok(_) => ends[0]
+            .revents()
+            .intersects(PollFlags::HUP | PollFlags::ERR),
+        Err(rustix::io::Errno::INTR) => false,
+        Err(e) => panic!("poll the other end of what a test closed: {e}"),
+    }
+}
+
+/// Close `conn`, whose other end the test hasn't got, so that its peer meets
+/// the end at once, whoever still has a copy: a shutdown is the connection's
+/// own, and every copy shares it. On Linux the peer's reads end and its writes
+/// fail. On macOS only its reads end here: a shutdown of the reading half there
+/// has every later write taken without a word (#2187), so a write fails once
+/// the last copy is closed, which a child std forked can put off a moment.
+#[cfg(test)]
+pub fn hang_up(conn: std::os::unix::net::UnixStream) {
+    let ways = if cfg!(target_os = "macos") {
+        std::net::Shutdown::Write
+    } else {
+        std::net::Shutdown::Both
+    };
+    // Refused only where the peer has gone: the end it is for is there.
+    let _ = conn.shutdown(ways);
+    drop_unforked(conn);
 }
 
 /// A socketpair, made while no process forks: macOS has no `SOCK_CLOEXEC`, so

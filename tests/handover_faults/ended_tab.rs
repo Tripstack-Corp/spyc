@@ -2,7 +2,7 @@
 //! `make deploy` never goes out twice for a `^d`, an `:upgrade`, a
 //! `:detach project` or an `:attach`. The tab comes back ended, and `^a R`
 //! starts it. `spyc -r` after a quit, and a closed project opened again, leave a
-//! command that had ended before that ended too (#2788).
+//! tab that had ended before that ended too (#2788).
 
 use super::*;
 
@@ -609,4 +609,43 @@ fn a_restore_after_a_quit_leaves_an_ended_tab_ended() {
     );
     came_back(&world, r.pid(), 2);
     assert_eq!(ran(), 3, "{:?}; {}", every_run(&world), r.tail());
+}
+
+/// A shell that ended by itself before the quit stays ended beside one program the
+/// quit ended, which starts again: each tab is there, and none starts twice.
+#[test]
+fn a_restore_after_a_quit_leaves_an_ended_shell_ended() {
+    let _turn = Turn::take();
+    let world = World::new();
+    let (tabs, names) = ends_by_itself(&world);
+    let rc = world.root.join("shell-rc");
+    let vars = [("ENV", rc.to_str().unwrap())];
+    let mut a = opened(&world, &tabs, &vars);
+    a.wait_drawn("alpha-files.txt");
+    started_and_ended(&world, a.pid(), &names, 4);
+    to_files(&a.seen, |keys| a.type_keys(keys));
+    a.type_keys(b":q\r");
+    eventually(
+        "spyc asks whether to quit with a program running",
+        || squeezed(&a.text()).contains("quitanyway?[y/N]"),
+        || a.tail(),
+    );
+    a.type_keys(b"y");
+    assert!(a.exit().success(), "the quit failed: {}", a.tail());
+    let name = world.saved().remove(0).name;
+    let (r, _, number) = detach_window::spyc_r_row_in(&world, &name, "hr");
+    r.type_keys(&[number]);
+    // Each ended one says so, and the save has the one that runs.
+    eventually(
+        "the one the quit ended starts again, and no other",
+        || {
+            runs(&world, "live") == 2
+                && states_saved_by(&world, r.pid())
+                    == ["ended", "ended", "ended", "ended", "running"]
+        },
+        || format!("{:?}\n{}", states_saved_by(&world, r.pid()), r.tail()),
+    );
+    let mut want: BTreeMap<String, usize> = names.map(|n| (n.to_string(), 1)).into();
+    want.insert("live".into(), 2);
+    assert_eq!(every_run(&world), want, "{}", r.tail());
 }

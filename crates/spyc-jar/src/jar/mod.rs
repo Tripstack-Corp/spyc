@@ -66,7 +66,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context;
 
-use crate::proto::{Msg, Role};
+use crate::proto::{JarSignal, Msg, Role};
 use crate::state::{Config, ConnState, Log, State};
 
 pub use accept::peer_is;
@@ -151,6 +151,16 @@ pub(crate) struct Shared {
     pub(crate) park_cv: Condvar,
     pub(crate) pty_done: AtomicBool,
     pub(crate) waiter_done: AtomicBool,
+    /// The program was told to end while it was stopped, and hasn't been
+    /// continued since: it acts on nothing but a kill. Not in a handover's
+    /// blob, so an upgrade waits for the program to end.
+    pub(crate) told_stopped: AtomicBool,
+    /// The signal that last asked the program to end, and when, nobody having typed to
+    /// it since: a kill that comes soon after, once the program has ended, is for that
+    /// one, not for what it left (`life::deliver_for`), over any connection. Taken
+    /// after `state` when both are held. Not in a handover's blob, whose bytes are
+    /// version 1's: an upgrade forgets it.
+    pub(crate) asked: Mutex<Option<(JarSignal, Instant)>>,
     /// The program's detaches, answered by the PTY pump. Taken after
     /// `state` when both are held.
     pub(crate) drain: Mutex<Drain>,
@@ -607,6 +617,8 @@ pub(crate) fn prepare(
         park_cv: Condvar::new(),
         pty_done: AtomicBool::new(pty_eof),
         waiter_done: AtomicBool::new(exited),
+        told_stopped: AtomicBool::new(false),
+        asked: Mutex::new(None),
         drain: Mutex::new(Drain::default()),
         park_bell: Bell::new()?,
         lookup_bell: Bell::new()?,

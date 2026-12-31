@@ -1002,7 +1002,7 @@ fn the_tab_in_view_needs_its_pane_drawn() {
         .unwrap();
         app.view.image_view = Some(crate::app::ImageView {
             protocol,
-            encoded: Vec::new(),
+            encoded: Vec::new().into(),
             ext: "png",
             dims: (1, 1),
             origin: crate::app::image_ops::ImageOrigin::Pending { seq: 0 },

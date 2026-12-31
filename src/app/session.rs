@@ -18,6 +18,7 @@ use crate::pane::PaneTabs;
 use crate::state::History;
 use crate::state::sessions::{ClosedProject, Manifest, SavedProject, SavedTab};
 use crate::ui::line_edit::LineEditor;
+use crate::ui::pager::list_keys::ListKeys;
 use crate::ui::pager::{self, PagerView};
 
 use super::App;
@@ -59,8 +60,8 @@ impl EditedHistory {
 
     const fn title(self) -> &'static str {
         match self {
-            Self::Shell => "history — j/k move, i edit, Enter run, ^D delete, Esc close",
-            Self::Command => ": history — j/k move, i edit, Enter run, ^D delete, Esc close",
+            Self::Shell => "history",
+            Self::Command => ": history",
         }
     }
 
@@ -469,11 +470,7 @@ impl App {
         // asked off the loop, the row `checking` until they answer.
         let judged = self.judge_sessions(&manifests);
         // Opens on the newest session.
-        self.open_session_picker(
-            "sessions — j/k navigate, Enter restore, n new, q close",
-            manifests,
-            judged,
-        );
+        self.open_session_picker("sessions", manifests, judged);
     }
 
     /// Rows above the first session in the `-r` picker: `[n] new session`.
@@ -750,10 +747,8 @@ impl App {
             .enumerate()
             .map(|(i, p)| format!("  {:>3}  {}", i + 1, p))
             .collect();
-        let mut view = pager::PagerView::new_plain(
-            "jump history — j/k move, Enter cd, x delete, q close",
-            lines,
-        );
+        let mut view = pager::PagerView::new_plain("jump history", lines);
+        view.list_keys = Some(ListKeys::JUMPS);
         view.picker_cursor = Some(0);
         view.picker = Some(pager::PickerKind::JumpHistory);
         view.no_history = true;
@@ -793,6 +788,9 @@ impl App {
             editor.cursor = editor.buf.len() - 1;
         }
         let mut view = pager::PagerView::new_plain(edited.title(), lines);
+        view.list_keys = Some(ListKeys::HISTORY);
+        // A row has the number of its entry, which is its line's too.
+        view.show_line_numbers = false;
         view.picker_cursor = Some(0);
         view.picker = Some(pager::PickerKind::History);
         view.picker_edit_cursor = Some((Self::HIST_PREFIX_W + editor.cursor, editor.mode));

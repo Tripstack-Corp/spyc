@@ -524,7 +524,7 @@ impl App {
                 continue;
             };
             known.asked = true;
-            let (pid, tab_cwd) = (entry.pane.process_id(), entry.live_cwd());
+            let (pid, tab_cwd) = (entry.pane.process_id(), entry.cwd_to_read());
             let (claim, failed) = (known.claim.clone(), known.claim.clone());
             spawn_worker(
                 self.runtime

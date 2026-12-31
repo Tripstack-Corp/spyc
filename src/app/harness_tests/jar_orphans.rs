@@ -10,6 +10,9 @@ use super::*;
 use crate::fork_lock::Fork;
 use std::path::Path;
 
+#[path = "jar_orphans_again.rs"]
+mod again;
+
 /// A spyc's tab, left by a crash of that spyc: its jar and program run on,
 /// the jar told what it holds. Its program's pid and its jar's socket.
 fn left_by_a_crash(dir: &Path) -> (i32, std::path::PathBuf) {
@@ -95,6 +98,16 @@ fn reported(dir: &Path, name: &str, ended: bool) -> crate::pane::jar::orphans::O
         holder_answered: false,
         session: String::new(),
     }
+}
+
+/// `r` typed at the offer, and answered once each offered jar has been asked
+/// again.
+pub(super) fn takes_the_offer(app: &mut App) {
+    typed(app, 'r');
+    eventually("`r` is answered", || {
+        app.apply_orphan_jars();
+        !offering(app)
+    });
 }
 
 /// `d` typed at the offer, and its question up once each offered jar has
@@ -189,8 +202,7 @@ fn a_jar_no_spyc_owns_is_offered_and_restored_as_its_tab() {
         drawn(&mut app);
         typed(&mut app, 'x');
         assert!(offering(&app), "a stray key doesn't answer");
-        typed(&mut app, 'r');
-        assert!(!offering(&app));
+        takes_the_offer(&mut app);
         land(&mut app);
         assert!(tabs(&mut app).active().adopted(), "its jar was taken back");
         assert_eq!(tabs(&mut app).active().jar_socket(), Some(socket.as_path()));
@@ -223,7 +235,7 @@ fn offer_taken_beside_a_tab_of_its_id(dir: &Path) -> (App, [Option<u32>; 2]) {
     look(&mut app);
     assert!(offering(&app), "spyc offers the jar back");
     drawn(&mut app);
-    typed(&mut app, 'r');
+    takes_the_offer(&mut app);
     (app, [other, program].map(|p| u32::try_from(p).ok()))
 }
 
@@ -328,7 +340,7 @@ fn restored_showing_its_end(ends: Ends, shown: &str) {
         look(&mut app);
         assert!(offering(&app), "spyc offers the jar back");
         drawn(&mut app);
-        typed(&mut app, 'r');
+        takes_the_offer(&mut app);
         land(&mut app);
         let mut label = String::new();
         eventually("the tab to mark its end", || {
@@ -523,10 +535,12 @@ fn the_offer_is_answered_once_a_new_terminal_shows_it() {
         drawn(&mut app);
         app.hold_question_for_new_terminal();
         typed(&mut app, 'r');
-        assert!(offering(&app), "a key typed early answered the offer");
+        assert!(
+            offering(&app) && !app.apply_orphan_jars(),
+            "a key typed early answered the offer"
+        );
         drawn(&mut app);
-        typed(&mut app, 'r');
-        assert!(!offering(&app), "a key typed once it shows answers nothing");
+        takes_the_offer(&mut app);
     });
 }
 
@@ -921,11 +935,11 @@ fn a_crashed_sessions_hint_needs_no_spyc_running_it_and_its_jars_token() {
 /// offer, by that spyc, and is neither ended nor taken back with the rest.
 #[test]
 fn a_jar_a_stopped_spyc_holds_is_named_and_never_ended() {
-    use crate::pane::jar::orphans::Orphan;
+    use crate::pane::jar::orphans::{Lister, Orphan};
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
-        let orphan = |name: &str, held_by| Orphan {
+        let orphan = |name: &str, held_by: Option<u32>| Orphan {
             socket: dir.path().join(format!("{name}.sock")),
             is: "pane".into(),
             label: name.into(),
@@ -938,7 +952,7 @@ fn a_jar_a_stopped_spyc_holds_is_named_and_never_ended() {
             cwd: String::new(),
             cwd_gone: false,
             ended: false,
-            held_by,
+            held_by: held_by.map(Lister::Here),
             holder_answered: false,
             session: String::new(),
         };
@@ -1190,6 +1204,56 @@ fn a_jar_taken_since_the_offer_is_not_asked_about() {
         );
         assert!(running(program), "the taker's program ended");
         end(&mut taker);
+    });
+}
+
+/// #2497: `r` takes no jar back that another spyc took while the offer was up;
+/// with none left, the offer closes, saying so.
+#[test]
+fn a_jar_taken_since_the_offer_is_not_taken_back() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let (program, socket) = left_by_a_crash(dir.path());
+        let [mut app, mut taker] =
+            [(); 2].map(|()| jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD));
+        look(&mut app);
+        assert!(offering(&app), "premise: the jar is offered");
+        takes_back(&mut taker, dir.path(), &socket);
+        drawn(&mut app);
+        takes_the_offer(&mut app);
+        let said = app.flash_text().unwrap_or_default().to_owned();
+        let tabs_here = app.runtime.project().pane_tabs.is_some();
+        let ran = running(program);
+        end(&mut taker);
+        assert!(said.contains("none left to take back"), "{said:?}");
+        assert!(!tabs_here, "a tab opened for another spyc's jar");
+        assert!(ran, "the taker's program ended");
+    });
+}
+
+/// #2497: a jar in a session saved on another machine is named by that machine,
+/// never by a pid, which says nothing here; and it is left to it.
+#[test]
+fn a_jar_of_another_machines_session_is_named_by_that_machine() {
+    use crate::state::sessions::elsewhere;
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let (program, socket) = left_by_a_crash(dir.path());
+        let id = jar_says(&socket, "pane_id").expect("the jar knows its tab");
+        let saved = elsewhere::tab("cat", dir.path(), &id, &socket);
+        elsewhere::save_with(1, "ELSEWHERE_TEST", dir.path(), vec![saved]);
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        look(&mut app);
+        let offered = offering(&app);
+        let said = app.flash_text().unwrap_or_default().to_owned();
+        let ran = running(program);
+        let _ = crate::pane::jar::orphans::discard(app.runtime.jar_place.clone(), &socket);
+        assert!(!offered && ran, "premise: it is left to that session");
+        assert!(
+            said.contains(&format!("saved on {}, another machine", elsewhere::HOST))
+                && !said.contains("held by spyc"),
+            "{said:?}"
+        );
     });
 }
 

@@ -11,6 +11,32 @@ impl Pane {
         self.modes.get().kitty_flags
     }
 
+    /// Whether the program takes `Shift-PgUp` itself rather than leave it to
+    /// open its history (#66): it has the alternate screen, has pushed kitty
+    /// keyboard flags or has asked for modified keys, or the tab is starting or
+    /// being taken back and what it asked for isn't known yet.
+    pub fn takes_its_own_keys(&self) -> bool {
+        self.seems_to_take_its_own_keys() || engine::Engine::modify_other_keys(&*self.lock_parser())
+    }
+
+    /// [`Self::takes_its_own_keys`] but for modified keys, which only the
+    /// engine knows of: this doesn't wait for its lock.
+    pub fn seems_to_take_its_own_keys(&self) -> bool {
+        let known = !self.starting && (!self.adopted() || self.host.replay_ended());
+        !known || self.is_alternate_screen() || self.keys_go_by_kitty()
+    }
+
+    /// Whether a key would go by the kitty protocol now ([`kitty_route`]):
+    /// flags that another program left on aren't those of the one in front.
+    fn keys_go_by_kitty(&self) -> bool {
+        let flags = self.kitty_keyboard_flags();
+        if flags == 0 {
+            return false;
+        }
+        let front = self.foreground_pgrp();
+        kitty_route(flags, self.kitty_owner, front, group_alive).0 == KittyRoute::Kitty
+    }
+
     /// After output: a program that just pushed kitty keyboard flags owns them,
     /// and with none in force nobody does. A tab taken back has the owner its
     /// jar names instead ([`Self::take_kitty_answer`]).

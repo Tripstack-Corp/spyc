@@ -34,6 +34,18 @@ pub(super) fn size_landed_tab(
     }
 }
 
+/// Have a tab on another host say that its start went into another folder than
+/// its own, and be in that one. A start that ran nothing leaves it as it was.
+pub(super) fn land_in_its_folder(info: &mut TabInfo, pane: &Pane) {
+    if pane.jarred()
+        && let Some(far) = info.far.as_mut()
+        && let Some(said) = far.lands_in_its_folder()
+    {
+        info.cwd.clone_from(&far.cwd);
+        info.when_started.push((said, true));
+    }
+}
+
 /// What the session's log says of a tab taken back.
 pub(super) fn taken_back_note(info: &TabInfo) -> String {
     let given = info.label.as_given(AsGiven::TakenBackNote);

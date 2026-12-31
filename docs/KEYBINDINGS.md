@@ -10,6 +10,8 @@ How to read a key:
   Ctrl and `f`, with no Shift.
 - `gd` is `g`, then `d`. `5j` is a number, then a key.
 - Press only the first key of several and wait a moment, and a popup lists most of what can follow.
+  After `^a`, `^w` and `Space` it leaves out the keys that can do nothing just then, such as `^a t`
+  outside an agy tab. They are all here.
 
 Where a key works:
 
@@ -46,15 +48,16 @@ menu, the status bar shows `. menu` at its end until you first open one.
 | `^F` / `PageDown` | Next page |
 | `:cd [<path>]` | Go to a directory. Alone, go to your home directory |
 | `:cd <host>:[<path>]` | Show a folder [on another host](features/pane.md#folders-on-a-host), to look only. With no path, your home there |
+| `:cd :<path>` | Go to a directory on this machine, from a list on a host. There a path without the colon [is the host's](features/pane.md#folders-on-a-host) |
 | `Enter` | Open the directory or archive, or the file in the pager. An image fills the screen |
 | `e` / `v` | Open the directory or archive, or the file in your editor (`$VISUAL`, then `$EDITOR`, then `vi`) |
 | `V` | Open the file in your editor, above the pane |
 | `D` | Open the file in the pager, above the pane |
 | `u` / `-` | Go up to the parent directory |
 | `Esc` | While a directory is slow to open, give up and stay where you are |
-| `~` / `Home` | Go to your home directory |
+| `~` / `Home` | Go to your home directory. In a list on a host, your home there |
 | `gw` | Go to the root of the column's worktree or repo |
-| `J` | Go to a path you type. Type nothing, and `Enter` takes the newest path the pane printed. `<host>:<path>` shows a file [on another host](features/pane.md#files-on-a-host) |
+| `J` | Go to a path you type, on the host if the list is on one. Type nothing, and `Enter` takes the newest path the pane printed. `<host>:<path>` shows a file [on another host](features/pane.md#files-on-a-host) |
 | `/` | Search the names here as you type. Takes a glob, and `^` and `$` for the start and end |
 | `n` / `N` | Next / previous match |
 | `F` | Find a file by part of its name, anywhere in the repo, but for hidden files and what `.gitignore` names. `↑` / `↓` choose, and `Enter` goes to it |
@@ -116,6 +119,7 @@ These copy text to the clipboard:
 | `yP` | The last prompt you typed |
 | `ya` | The pane's scrollback, up to 10,000 lines |
 | `:yank-lines N` | The pane's newest N lines, scrolled off or not |
+| `:copy-answer` | The [last answer of the agent](features/agents.md#copy-an-agents-last-answer) in the tab, as it wrote it |
 
 On Linux, copying needs `wl-copy`, `xclip` or `xsel`: see
 [INSTALL.md](../INSTALL.md#clipboard-helper-linux-only). Over SSH it needs none, since the text
@@ -188,9 +192,9 @@ You can keep Ctrl down for the second key if it is a small letter. The exception
 
 | Key | Action |
 |-----|--------|
-| `^a c` | New tab: asks for the command, and starts in the project home |
-| `^a C` | New tab: asks for the command, then the directory |
-| `F9` | (from the file list) New tab with `claude --resume` |
+| `^a c` | New tab: asks for the command, and starts in the project home. With [a folder on a host](features/pane.md#a-new-tab-from-a-folder-on-a-host) in the list, it opens there, in that folder |
+| `^a C` | New tab: asks for the command, then the directory. On a host the path is the host's, and `:~/src` is one of this machine. `buildbox:~/src` is on that host, from any list |
+| `F9` | (from the file list) New tab with `claude --resume`, on the host when the list shows a folder there |
 | `^a n` / `^a ]` | Next tab |
 | `^a p` / `^a [` | Previous tab |
 | `^a 1`..`9` | Go to tab N |
@@ -249,7 +253,8 @@ of the pane's height.
 | Key | Action |
 |-----|--------|
 | `^a v` | Scroll back, search and copy, in [the pager](#pager) |
-| `^a u` | Quick Select: a letter on each URL, path, SHA and IP address. The small letter copies, the capital opens and `Esc` leaves |
+| `Shift-PgUp` | The same, a page above the end, unless the program uses the key: see [the pane](features/pane.md#scroll-back-through-a-tab). `Shift-PgDn` pages down there |
+| `^a u` | Quick Select: a letter on each URL, path, SHA and IP address. The small letter copies, the capital opens, `Ctrl` with the letter types it into the tab and `Esc` leaves |
 | `gf` | (from the file list) Go to the file whose path the pane printed last. In a tab on another host, show it in the pager |
 | `gF` | (from the file list) Open that file, at the line it names |
 | `^a t` | An `agy` tab's thinking, in the pager (`r` reads it again) |
@@ -296,6 +301,9 @@ While a picture fills the screen:
 | `o` | Open in your system's image viewer |
 | `c` | Light or dark (Mermaid diagrams only) |
 | `q` / `Esc` / `i` | Close |
+
+For a picture [on another host](features/pane.md#files-on-a-host), `s` saves a copy here, and `Y`
+and `o` are refused.
 
 The pager can also open in part of the screen:
 
@@ -395,6 +403,7 @@ A folded heading is marked `▸ N lines`. The smaller headings under it fold wit
 | `:remote production <host> [off]` | Mark a host you added as a [production host](features/pane.md#production-hosts), or clear the mark |
 | `:remote list` | This project's remote hosts and the others, as `Space h` shows them |
 | `:tab @<host> [command]` | Open a tab whose program runs on that host, in your home directory there. Without a command, your shell |
+| `:tab [command]` | With a folder on a host in the list: open a tab there, in that folder |
 | `:` | Type one of spyc's own commands. They are in the tables of this page |
 
 `%` in a `!` or `;` command is the selection, relative to the directory the command runs in, so
@@ -452,8 +461,8 @@ output back later.
 
 | Key | Action |
 |-----|--------|
-| `m{a-z}` | Mark this place with a letter |
-| `'{a-z}` | Go to a mark |
+| `m{a-z}` | Mark this place with a letter, also [on a host](features/pane.md#folders-on-a-host) |
+| `'{a-z}` | Go to a mark. One on a host connects it if need be |
 | `''` | Go back to the directory you were in before |
 | `:marks` | List the marks |
 | `` ` `` | Go to the start directory (set it with `gS` or `:startdir`) |
@@ -494,7 +503,7 @@ lists its keys.
 |-----|--------|
 | `Space n` | Open a directory as a project, and go to it |
 | `Space x` | Close this project, but not the last one. Asks first while a tab or an editor in it runs, or may run (`[exited ?]`) |
-| `Space j` | List the open projects and the last few you closed (`j`/`k` and `Enter`, or `1`-`9`; `K`/`J` change the order) |
+| `Space j` | List the open projects and the last few you closed (`j`/`k` and `Enter`, or `1`-`9`; `K`/`J` change the order, `/` searches, `q` closes) |
 | `Space Space` | Go to the project you were in last |
 | `Space 1`..`Space 9` | Go to project N |
 | `Space ]` / `Space [` | Next / previous project; goes round at the end |

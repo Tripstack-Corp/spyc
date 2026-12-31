@@ -239,7 +239,7 @@ fn agent_hud_real_loop_rebinds_same_cwd_homes_and_stops_without_a_consumer() {
         .unwrap();
         app.view.image_view = Some(crate::app::ImageView {
             protocol,
-            encoded: Vec::new(),
+            encoded: Vec::new().into(),
             ext: "png",
             dims: (1, 1),
             origin: crate::app::image_ops::ImageOrigin::Pending { seq: 0 },

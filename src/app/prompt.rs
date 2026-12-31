@@ -335,6 +335,17 @@ impl PromptKind {
 }
 
 impl App {
+    /// Whether `Tab` completes at the prompt on screen. At `^a c` it does for a
+    /// tab on a host, whose folder is the list's.
+    pub(super) fn completes_at_prompt(&self) -> bool {
+        let Mode::Prompting(prompt) = &self.state.mode else {
+            return false;
+        };
+        let there = || self.state.col(self.state.side_of_question()).is_far();
+        prompt.kind.wants_path_completion()
+            || matches!(prompt.kind, PromptKind::PaneNewTabCmd { .. }) && there()
+    }
+
     /// Close the prompt without dispatching. Restores search cursor,
     /// clears Tab-applied filters and leaves the history at its end.
     pub fn cancel_prompt(&mut self) {
@@ -374,6 +385,29 @@ impl App {
         self.state.note_asked_on();
         self.state.folders.answering = outer;
         done
+    }
+
+    /// Make the folder `name`, typed at `+`, with those it is in.
+    fn make_dir_typed(&mut self, name: &str) {
+        if name.is_empty() {
+            return;
+        }
+        let Some(name) = self.typed_to_make(name, "make files or folders") else {
+            return;
+        };
+        let target = crate::paths::expand(&name);
+        let resolved = if target.is_absolute() {
+            target
+        } else {
+            self.state.asked_dir().join(&target)
+        };
+        match std::fs::create_dir_all(&resolved) {
+            Ok(()) => self
+                .state
+                .flash_info(format!("created {}", resolved.display())),
+            Err(e) => self.state.flash_error(format!("error: {e:#}")),
+        }
+        self.state.refresh_listing();
     }
 
     /// Dispatch a submitted prompt.
@@ -452,6 +486,9 @@ impl App {
                 if name.is_empty() {
                     return Vec::new();
                 }
+                let Some(name) = self.typed_to_make(&name, "make files or folders") else {
+                    return Vec::new();
+                };
                 let target = crate::paths::expand(&name);
                 let resolved = if target.is_absolute() {
                     target
@@ -484,22 +521,7 @@ impl App {
             // `project_home`, so the reconcile must still run.
             PromptKind::Jump => self.jump_to(prompt.buffer.trim()),
             PromptKind::MakeDir => {
-                let name = prompt.buffer.trim();
-                if !name.is_empty() {
-                    let target = crate::paths::expand(name);
-                    let resolved = if target.is_absolute() {
-                        target
-                    } else {
-                        self.state.asked_dir().join(&target)
-                    };
-                    match std::fs::create_dir_all(&resolved) {
-                        Ok(()) => self
-                            .state
-                            .flash_info(format!("created {}", resolved.display())),
-                        Err(e) => self.state.flash_error(format!("error: {e:#}")),
-                    }
-                    self.state.refresh_listing();
-                }
+                self.make_dir_typed(prompt.buffer.trim());
                 self.reconcile_harpoon();
                 Vec::new()
             }

@@ -1,0 +1,11 @@
+---
+source: src/app/harness_tests/list_headers.rs
+expression: "both[0]"
+---
+┌  remote hosts  ────────────────────────────────────────────────────────────────────────┐
+   BBBBBB BBBBB
+│ Enter programs   t shell tab   c connect   D disconnect   a add   P production         │
+  BBBBB dddddddd   B ddddd ddd   B ddddddd   B dddddddddd   B ddd   B dddddddddd
+│ x take off   / search   q close                                                        │
+  B dddd ddd   B dddddd   B ddddd
+├────────────────────────────────────────────────────────────────────────────────────────┤

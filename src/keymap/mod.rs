@@ -16,7 +16,7 @@ pub mod view_keys;
 
 pub use action::Tier;
 pub use action::{Action, ProjectAction};
-pub use resolver::{ChordEntry, PanePrefix, Resolver, ResolverOutcome};
+pub use resolver::{ChordEntry, Fork, HintGroup, KeyFacts, PanePrefix, Resolver, ResolverOutcome};
 pub use user::{BoundAction, UserKeymap};
 
 /// Whether `key` is `^\`, however the terminal sends it. With the kitty

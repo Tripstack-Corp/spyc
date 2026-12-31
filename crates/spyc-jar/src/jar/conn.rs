@@ -385,6 +385,9 @@ fn act_as_owner(shared: &Shared, id: u64, conn: &Conn, msg: Msg) {
     // Taken for the owner's, about to act.
     crate::pause::at("owner-acts");
     let send = |msg: &Msg| conn.send(shared, msg);
+    if matches!(msg, Msg::Input { .. }) {
+        shared.typed(id);
+    }
     match msg {
         Msg::Input { bytes } | Msg::Reply { bytes } => match shared.queue_input(id, &bytes) {
             Queued::Yes => {}

@@ -496,13 +496,14 @@ fn a_detached_start_whose_reader_has_gone_exits_1() {
     warm(binary);
     let mut command = Command::new(binary);
     test_jars::tie(&mut command);
+    let (output, theirs) = crate::fork_lock::pipe_unforked().expect("a pipe");
     let mut started = command
         .env_remove("RUST_BACKTRACE")
         .env_remove("RUST_LIB_BACKTRACE")
         .envs(pause.env())
         .args(["--wire", "1", "--detach"])
         .stdin(std::fs::File::open(&start_at).expect("open the start"))
-        .stdout(Stdio::piped())
+        .stdout(theirs.try_clone().expect("a copy to see its reader closed"))
         .stderr(Stdio::piped())
         .fork_spawn()
         .expect("run the detached start");
@@ -514,7 +515,7 @@ fn a_detached_start_whose_reader_has_gone_exits_1() {
     let _end = EndByPid(vec![jar]);
     // The reader's end of the start's output gone before its line, with no
     // copy in a process another test is starting.
-    crate::fork_lock::close_unforked(started.stdout.take());
+    crate::fork_lock::close_unforked(output, theirs);
     drop(held);
     let mut errors = String::new();
     let mut stderr = started.stderr.take().expect("its errors");

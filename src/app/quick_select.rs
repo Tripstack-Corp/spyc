@@ -1,15 +1,20 @@
 //! Quick Select (`^a u`): snapshot the visible pane, label every
 //! matched URL / path / git-sha / IP / custom pattern, and install a
-//! key-intercepting overlay that yanks (or, with uppercase intent,
-//! opens) the picked match. Extracted verbatim from `app/mod.rs` (the
+//! key-intercepting overlay that yanks (or, in capitals, opens, or with Ctrl
+//! types into the tab) the picked match. Extracted verbatim from `app/mod.rs` (the
 //! impl-extraction sweep). The open / key-handler / overlay-render
 //! entry points are `pub` (called from `actions` / `key_dispatch` /
 //! `render`); the dispatch / yank / url helpers are module-internal.
 
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Frame;
 
 use super::clipboard::SaidIn;
-use super::{App, Effect};
+use super::{App, Effect, PaneInput, PaneTarget};
+use crate::agent::{chrome, detect_rules};
+use crate::pane::AgentActivity;
+use crate::pane::quick_select::{Intent, Match};
+use crate::state::sessions::AgentKind;
 
 impl App {
     /// `^a u` — enter Quick Select. Snapshot the visible pane,
@@ -42,27 +47,27 @@ impl App {
         };
         // Always scan the *visible* viewport — labels must land on
         // text the user can see.
-        let mut lines = tabs.active().visible_lines();
+        let mut shown = tabs.active().shown();
         let agent = tabs.active_info().agent();
         if matches!(
             agent.kind(),
             crate::state::sessions::AgentKind::Codex | crate::state::sessions::AgentKind::Agy
         ) && !tabs.active().is_scrolling()
         {
-            lines.truncate(agent.output_len(&lines));
+            shown.rows.truncate(agent.output_len(&shown.rows));
         }
         let patterns = build_patterns(&self.state.active_project().config.scan_patterns);
-        let mut matches = scan(&lines, &patterns);
+        let mut matches = scan(&shown, &patterns);
         if matches.is_empty() {
             self.state.flash_info("quick select: no matches in view");
             return;
         }
-        let all_two_letter = assign_labels(&mut matches);
+        assign_labels(&mut matches, shown.from);
         self.view.quick_select = Some(QuickSelect {
             matches,
+            tab: tabs.active_info().id.clone(),
             pending_first: None,
-            all_two_letter,
-            open_intent: false,
+            intent: Intent::default(),
         });
         self.view.needs_full_repaint = true;
     }
@@ -74,11 +79,9 @@ impl App {
     ///   uppercase one-letter   — commit with "open" intent
     ///   two-letter labels      — first key narrows, second commits;
     ///                            uppercase anywhere = open intent
-    ///   any other key          — clears any narrowing buffer (so a
-    ///                            stray keystroke doesn't strand the
-    ///                            user; they can still type a label)
-    pub fn handle_quick_select_key(&mut self, key: crossterm::event::KeyEvent) -> Vec<Effect> {
-        use crossterm::event::KeyCode;
+    ///   Ctrl with either       — commit with "type" intent
+    ///   a letter of no label   — ignored; as a second letter, exits
+    pub fn handle_quick_select_key(&mut self, key: KeyEvent) -> Vec<Effect> {
         let Some(qs) = self.view.quick_select.as_mut() else {
             return Vec::new();
         };
@@ -88,13 +91,13 @@ impl App {
             this.view.needs_full_repaint = true;
         };
 
-        let c = match key.code {
-            KeyCode::Esc => {
-                close(self);
-                return Vec::new();
-            }
-            KeyCode::Char(c) => c,
-            _ => return Vec::new(),
+        if key.code == KeyCode::Esc {
+            close(self);
+            return Vec::new();
+        }
+        let reports = crate::terminal::keyboard_enhancement_supported();
+        let Some((c, ctrl)) = letter_of(key, reports) else {
+            return Vec::new();
         };
 
         // `q`/`Q` always exits — labels never use it (alphabet check
@@ -104,54 +107,38 @@ impl App {
             return Vec::new();
         }
 
-        let is_upper = c.is_ascii_uppercase();
-        let lower = c.to_ascii_lowercase();
-
-        if qs.all_two_letter {
-            match qs.pending_first {
-                None => {
-                    // First keystroke: must be the prefix of some label.
-                    let any_match = qs.matches.iter().any(|m| m.label.starts_with(lower));
-                    if !any_match {
-                        return Vec::new(); // no narrowing possible — ignore
-                    }
-                    qs.pending_first = Some(lower);
-                    if is_upper {
-                        qs.open_intent = true;
-                    }
-                }
-                Some(first) => {
-                    let combined = format!("{first}{lower}");
-                    let open = qs.open_intent || is_upper;
-                    let m = qs.matches.iter().find(|m| m.label == combined).cloned();
-                    close(self);
-                    if let Some(m) = m {
-                        self.dispatch_quick_select(&m, open);
-                    }
-                }
-            }
+        // Either letter of a label says what for.
+        let intent = if ctrl {
+            Intent::Type
+        } else if c.is_ascii_uppercase() {
+            Intent::Open
         } else {
-            // 1-letter labels. Uppercase commits with open intent.
-            let m = qs
-                .matches
-                .iter()
-                .find(|m| m.label == lower.to_string())
-                .cloned();
+            qs.intent
+        };
+        let typed: String = (qs.pending_first.into_iter())
+            .chain([c.to_ascii_lowercase()])
+            .collect();
+        // No label begins another, so a whole one is that match's alone.
+        if let Some(m) = qs.matches.iter().find(|m| m.label == typed).cloned() {
+            let tab = std::mem::take(&mut qs.tab);
             close(self);
-            if let Some(m) = m {
-                self.dispatch_quick_select(&m, is_upper);
-            }
+            return self.dispatch_quick_select(&m, intent, tab);
+        } else if qs.pending_first.is_some() {
+            close(self);
+        } else if qs.matches.iter().any(|m| m.label.starts_with(&typed)) {
+            qs.pending_first = typed.chars().next();
+            qs.intent = intent;
         }
         Vec::new()
     }
 
     /// Route a picked match to the right action, given user
     /// intent. See the action matrix in `docs/features/pane.md` ("Quick Select").
-    fn dispatch_quick_select(&mut self, m: &crate::pane::quick_select::Match, open_intent: bool) {
+    fn dispatch_quick_select(&mut self, m: &Match, intent: Intent, tab: String) -> Vec<Effect> {
         let kind_label = m.kind.label().to_string();
         // The kind × intent decision is the pure `quick_select_action`; this
         // method only executes the chosen (impure) action.
-        match quick_select_action(m, open_intent) {
+        match quick_select_action(m, intent) {
             QsAction::Yank => self.yank_quick_select(&m.text, &kind_label),
             QsAction::OpenUrl(url) => self.open_url_or_flash(&url),
             QsAction::JumpPath(path) => self.jump_to_pane_path(&path),
@@ -162,14 +149,69 @@ impl App {
                 let ok = format!("yanked {kind_label} (no open handler)");
                 self.copy_and_say(m.text.clone(), ok, SaidIn::Status);
             }
+            QsAction::Type => return self.type_quick_select(&m.text, &kind_label, tab),
         }
+        Vec::new()
     }
 
     fn yank_quick_select(&mut self, text: &str, kind_label: &str) {
-        let preview: String = text.chars().take(60).collect();
-        let ellipsis = if text.len() > 60 { "…" } else { "" };
-        let ok = format!("yanked {kind_label}: {preview}{ellipsis}");
+        let ok = format!("yanked {kind_label}: {}", preview(text));
         self.copy_and_say(text.to_owned(), ok, SaidIn::Status);
+    }
+
+    /// Paste `text` to the tab `tab`, whose screen it was on, and send nothing
+    /// after it: the user goes on typing or presses Enter.
+    fn type_quick_select(&mut self, text: &str, kind_label: &str, tab: String) -> Vec<Effect> {
+        if let Some(why) = self.takes_no_match(&tab) {
+            self.state
+                .flash_error(format!("the {kind_label} wasn't typed: {why}"));
+            return Vec::new();
+        }
+        vec![Effect::SendToPane {
+            target: PaneTarget::Tab(tab),
+            input: PaneInput::Paste {
+                text: text.chars().filter(|c| !c.is_control()).collect(),
+            },
+            on_ok: Some(format!("typed {kind_label}: {}", preview(text))),
+            err_prefix: Some("quick select"),
+        }]
+    }
+
+    /// Why a match isn't typed at the program in `tab` now. An agent that asks
+    /// something could take it for the answer, as it could one that reads a
+    /// paste as keys. The screen is read as it is now, not as it was labelled.
+    fn takes_no_match(&self, tab: &str) -> Option<&'static str> {
+        let Some((_, entry)) = self.runtime.tab_of_pane(tab) else {
+            return Some("its tab has gone");
+        };
+        let info = &entry.info;
+        // Of one on another host, the command alone tells.
+        let agent = match info.agent() {
+            agent if agent.kind() == AgentKind::Other => info.named_agent(),
+            agent => agent,
+        };
+        let blocked = |said| said == Some(AgentActivity::Blocked);
+        let lines = entry.pane.visible_lines();
+        let on_screen = detect_rules::scan(&lines, agent.detection_rules()).map(|(state, _)| state);
+        if blocked(info.reported.as_ref().map(|report| report.status))
+            || blocked(info.said_activity())
+            || blocked(on_screen)
+        {
+            return Some("the agent asks something, and it could answer that");
+        }
+        if !agent.takes_text(&lines) {
+            return Some(
+                "the agent's input box isn't on the screen, and it could answer a question",
+            );
+        }
+        // Of what spyc has no rule for, or doesn't know for an agent, as in a tab
+        // of `cd api && claude`. Claude's own box said enough above.
+        if agent.kind() != AgentKind::Claude && chrome::choices_shown(&lines) {
+            return Some("a list of choices is on the screen, and it could pick one");
+        }
+        // Not known to be on is as good as off: only a tab in a jar knows the two apart.
+        (agent.kind() != AgentKind::Other && entry.pane.known_paste_mode() != Some(true))
+            .then_some("the agent takes no paste now")
     }
 
     /// Hand `target` to the system handler via the `open` crate
@@ -186,6 +228,22 @@ impl App {
                     .flash_info(format!("opening: {preview}{ellipsis}"));
             }
             Err(e) => self.state.flash_error(format!("open: {e:#}")),
+        }
+    }
+
+    /// Close the picker once the tab it labelled isn't the one that is drawn, as
+    /// when that tab has closed: its labels are on nothing that is shown, and
+    /// it would go on taking the keys.
+    pub(super) fn settle_quick_select(&mut self) {
+        let Some(picker) = self.view.quick_select.as_ref() else {
+            return;
+        };
+        let tabs = self.runtime.project().pane_tabs.as_ref();
+        let drawn = self.in_view_tab().is_some()
+            && tabs.is_some_and(|tabs| tabs.active_info().id == picker.tab);
+        if !drawn {
+            self.view.quick_select = None;
+            self.view.needs_full_repaint = true;
         }
     }
 
@@ -213,9 +271,9 @@ impl App {
             if m.row >= pane_rect.height as usize || m.col >= pane_rect.width as usize {
                 continue;
             }
-            // 2-letter narrowing: dim labels whose first letter
-            // doesn't match the buffered keystroke; highlight
-            // those that do (the user sees their narrowing land).
+            // 2-letter narrowing: labels that begin with another letter
+            // go; those that don't are highlighted (the user sees their
+            // narrowing land).
             let style = if let Some(first) = qs.pending_first {
                 if m.label.starts_with(first) {
                     pending_style
@@ -237,17 +295,23 @@ impl App {
                 Some(m.label.clone())
             };
             let Some(text) = text else { continue };
+            // At the right edge, as far left as its letters need to be seen.
+            let width = (text.len() as u16).min(pane_rect.width);
             let label_rect = ratatui::layout::Rect {
-                x: pane_rect.x + m.col as u16,
+                x: pane_rect.x + (m.col as u16).min(pane_rect.width - width),
                 y: pane_rect.y + m.row as u16,
-                width: text.len() as u16,
+                width,
                 height: 1,
             };
-            // Clamp to pane rect.
-            if label_rect.x + label_rect.width > pane_rect.x + pane_rect.width
-                || label_rect.y >= pane_rect.y + pane_rect.height
+            // A wide character that the label begins in the middle of would be
+            // drawn over its first letter.
+            if label_rect.x > pane_rect.x
+                && let Some(before) = frame
+                    .buffer_mut()
+                    .cell_mut((label_rect.x - 1, label_rect.y))
+                && crate::ui::display_width(before.symbol()) > 1
             {
-                continue;
+                before.set_char(' ');
             }
             // Over the program's own backgrounds, which mono may draw as it
             // draws the label's.
@@ -262,8 +326,26 @@ impl App {
     }
 }
 
+/// The letter that `key` types and whether Ctrl was held with it. A terminal
+/// that `reports` no keys sends `^i` as Tab and `^m` as Enter.
+const fn letter_of(key: KeyEvent, reports: bool) -> Option<(char, bool)> {
+    match key.code {
+        KeyCode::Char(c) => Some((c, key.modifiers.contains(KeyModifiers::CONTROL))),
+        KeyCode::Tab if !reports => Some(('i', true)),
+        KeyCode::Enter if !reports => Some(('m', true)),
+        _ => None,
+    }
+}
+
+/// `text` as a message says it.
+fn preview(text: &str) -> String {
+    let start: String = text.chars().take(60).collect();
+    let ellipsis = if start.len() < text.len() { "…" } else { "" };
+    format!("{start}{ellipsis}")
+}
+
 /// What a picked Quick Select match should do, given the user's intent
-/// (lowercase = yank, uppercase = open). Split out of `dispatch_quick_select`
+/// (lowercase = yank, uppercase = open, Ctrl = type). Split out of `dispatch_quick_select`
 /// as a pure decision so the whole action matrix is unit-testable without
 /// touching the clipboard / OS opener / git.
 #[derive(Debug, PartialEq, Eq)]
@@ -278,16 +360,20 @@ enum QsAction {
     GitShow(String),
     /// No opener for this kind (IPv4, template-less custom) — yank + hint.
     YankNoHandler,
+    /// Paste the match to the tab it was on.
+    Type,
 }
 
 /// The Quick Select action matrix. Lowercase intent always yanks; uppercase
 /// opens per kind — URL → opener, path → navigate, SHA → git show, custom
 /// with a `url_template` → the filled URL — and kinds with no opener fall
 /// back to a yank-with-hint.
-fn quick_select_action(m: &crate::pane::quick_select::Match, open_intent: bool) -> QsAction {
+fn quick_select_action(m: &Match, intent: Intent) -> QsAction {
     use crate::pane::quick_select::MatchKind;
-    if !open_intent {
-        return QsAction::Yank;
+    match intent {
+        Intent::Copy => return QsAction::Yank,
+        Intent::Type => return QsAction::Type,
+        Intent::Open => {}
     }
     match &m.kind {
         MatchKind::Url => QsAction::OpenUrl(m.text.clone()),
@@ -303,8 +389,8 @@ fn quick_select_action(m: &crate::pane::quick_select::Match, open_intent: bool) 
 
 #[cfg(test)]
 mod tests {
-    use super::{QsAction, quick_select_action};
-    use crate::pane::quick_select::{Match, MatchKind};
+    use super::*;
+    use crate::pane::quick_select::MatchKind;
 
     fn m(kind: MatchKind, text: &str) -> Match {
         Match {
@@ -317,29 +403,52 @@ mod tests {
     }
 
     #[test]
-    fn lowercase_intent_always_yanks() {
+    fn a_plain_label_copies_and_ctrl_types_whatever_it_is() {
         for kind in [
             MatchKind::Url,
             MatchKind::Path,
             MatchKind::GitSha,
             MatchKind::Ipv4,
         ] {
-            assert_eq!(quick_select_action(&m(kind, "x"), false), QsAction::Yank);
+            assert_eq!(
+                quick_select_action(&m(kind.clone(), "x"), Intent::Copy),
+                QsAction::Yank
+            );
+            assert_eq!(
+                quick_select_action(&m(kind, "x"), Intent::Type),
+                QsAction::Type
+            );
         }
+    }
+
+    /// Tab and Enter are letters only in a terminal that can't tell them from
+    /// `^i` and `^m`.
+    #[test]
+    fn tab_and_enter_are_keys_of_their_own_where_the_terminal_reports_them() {
+        let key = |code, with| KeyEvent::new(code, with);
+        for (code, letter) in [(KeyCode::Tab, 'i'), (KeyCode::Enter, 'm')] {
+            let bare = key(code, KeyModifiers::NONE);
+            assert_eq!(letter_of(bare, false), Some((letter, true)));
+            assert_eq!(letter_of(bare, true), None);
+            let held = key(KeyCode::Char(letter), KeyModifiers::CONTROL);
+            assert_eq!(letter_of(held, true), Some((letter, true)));
+        }
+        let plain = key(KeyCode::Char('a'), KeyModifiers::NONE);
+        assert_eq!(letter_of(plain, true), Some(('a', false)));
     }
 
     #[test]
     fn uppercase_opens_per_kind() {
         assert_eq!(
-            quick_select_action(&m(MatchKind::Url, "https://e.com"), true),
+            quick_select_action(&m(MatchKind::Url, "https://e.com"), Intent::Open),
             QsAction::OpenUrl("https://e.com".to_string())
         );
         assert_eq!(
-            quick_select_action(&m(MatchKind::Path, "/tmp/x"), true),
+            quick_select_action(&m(MatchKind::Path, "/tmp/x"), Intent::Open),
             QsAction::JumpPath("/tmp/x".to_string())
         );
         assert_eq!(
-            quick_select_action(&m(MatchKind::GitSha, "abc123"), true),
+            quick_select_action(&m(MatchKind::GitSha, "abc123"), Intent::Open),
             QsAction::GitShow("abc123".to_string())
         );
     }
@@ -351,7 +460,7 @@ mod tests {
             url_template: Some("https://j/browse/{}".to_string()),
         };
         assert_eq!(
-            quick_select_action(&m(kind, "PROJ-42"), true),
+            quick_select_action(&m(kind, "PROJ-42"), Intent::Open),
             QsAction::OpenUrl("https://j/browse/PROJ-42".to_string())
         );
     }
@@ -359,7 +468,7 @@ mod tests {
     #[test]
     fn uppercase_kinds_without_an_opener_yank_with_hint() {
         assert_eq!(
-            quick_select_action(&m(MatchKind::Ipv4, "1.2.3.4"), true),
+            quick_select_action(&m(MatchKind::Ipv4, "1.2.3.4"), Intent::Open),
             QsAction::YankNoHandler
         );
         let kind = MatchKind::Custom {
@@ -367,7 +476,7 @@ mod tests {
             url_template: None,
         };
         assert_eq!(
-            quick_select_action(&m(kind, "v"), true),
+            quick_select_action(&m(kind, "v"), Intent::Open),
             QsAction::YankNoHandler
         );
     }

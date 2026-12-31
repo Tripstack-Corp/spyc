@@ -52,6 +52,8 @@ mod arriving;
 mod beside;
 mod closed;
 mod file_view;
+#[cfg(test)]
+mod hostile_tests;
 mod image;
 mod loading;
 mod modes;
@@ -264,10 +266,13 @@ impl App {
         };
         {
             let cached = view.last_viewport_h.get();
+            let (term_w, term_h) = self.view.term_size;
             if cached >= 2 {
                 cached
+            } else if view.list_keys.is_some() {
+                let area = ratatui::layout::Rect::new(0, 0, term_w, term_h);
+                view.rows_for_lines(area).max(2)
             } else {
-                let (_, term_h) = self.view.term_size;
                 let pager_h = if view.full_width {
                     term_h
                 } else {

@@ -13,11 +13,12 @@
 //! the screen as it is then. Frames coalesce; nothing handed over is dropped or
 //! reordered, so ratatui's last frame stays what the terminal was sent.
 //!
-//! [`drain`] waits for the writer, where spyc writes to or reads from its
-//! terminal some other way: a probe, a foreground program, the way out. A panic
-//! that ends spyc puts the terminal back through the writer too ([`last`]). A signal's
-//! handler can't wait for it as they do: it has the last word (`spyc_jar::last_word`),
-//! after which the writer writes nothing.
+//! [`drain`] waits for the writer, where spyc writes to its terminal some
+//! other way: the probe at a start, a foreground program, the way out. A
+//! terminal that attaches is never waited for (`app::proc::attached`, #2212).
+//! A panic that ends spyc puts the terminal back through the writer too
+//! ([`last`]). A signal's handler can't wait for it as they do: it has the last
+//! word (`spyc_jar::last_word`), after which the writer writes nothing.
 
 use std::io::{self, Write};
 use std::sync::{Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -241,7 +242,8 @@ fn written() -> bool {
 
 /// Wait until the writer has written everything handed to it: before spyc
 /// writes to or reads from its terminal by another way, and before it lets
-/// the terminal go. Waits as long as the terminal does, as a write would.
+/// the terminal go. Waits as long as the terminal does, as a write would, and
+/// holds every agent's call when the loop calls it.
 pub fn drain() {
     let w = writer();
     drop(

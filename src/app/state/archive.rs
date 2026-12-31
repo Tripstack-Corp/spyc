@@ -40,9 +40,7 @@ impl AppState {
     pub fn cur_real_dir(&self) -> &std::path::Path {
         let dir = self.asked_dir();
         if crate::remote::far_path::is_far(dir) {
-            return self
-                .mounts
-                .real_dir(self.col(self.asked_side()).local_dir());
+            return self.mounts.real_dir(self.asked_local_dir());
         }
         self.mounts.real_dir(dir)
     }

@@ -16,6 +16,25 @@ fn a_far_command_saved_as_ended_isnt_run_again() {
     });
 }
 
+/// So it is for an agent there, and `^a R` starts it.
+#[test]
+fn a_far_agent_saved_as_ended_stays_ended() {
+    let Some(scene) = Scene::new("rt-ended-agent") else {
+        return;
+    };
+    scene.run(|scene| {
+        let mut app = ended_saved_as(scene, Left::Word, |tab| {
+            tab.agent_hint = Some(crate::state::sessions::AgentKind::Claude);
+            tab.program_state = SavedProgramState::Ended;
+        });
+        left_ended(scene, &mut app, "[exit unknown]", "so it wasn't run again");
+        restart(&mut app);
+        land(&mut app);
+        scene.start(2);
+        scene.close(&mut app);
+    });
+}
+
 /// The save of `app`, restored by another spyc, landed.
 fn restored_again(scene: &Scene, mut app: App) -> App {
     let (manifest, _) = saved(&mut app);

@@ -1,7 +1,8 @@
 //! The other column's host on the status bar (`other_column`), in whole frames at
 //! 80, 120 and 200 columns: each way round, both columns far, a host the user
 //! disconnected, a light theme and no colour. In each drawing `~` is under what
-//! it adds.
+//! it adds. The left column's host stands at the bar's right end, marked with a
+//! `<`, where its own half has no room.
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -68,15 +69,26 @@ fn row(buf: &Buffer, y: u16) -> String {
     cells.collect::<String>().trim_end().to_string()
 }
 
-/// The columns of the bar past its last segment that aren't blank.
+/// The columns of the bar past its last segment, from the first that isn't blank
+/// to the last.
 fn added(app: &App, buf: &Buffer) -> Vec<u16> {
     let bar = app.view.status_row.borrow();
     let bar = bar.as_ref().expect("the bar is drawn");
     let segments = &bar.segments;
     let end = segments.iter().map(|s| s.end).max().unwrap_or(0);
-    (u16::try_from(end).unwrap()..bar.x + bar.width)
-        .filter(|&x| buf[(x, 0)].symbol() != " ")
-        .collect()
+    let drawn = |x: &u16| buf[(*x, 0)].symbol() != " ";
+    let mut past = u16::try_from(end).unwrap()..bar.x + bar.width;
+    let Some(first) = past.clone().find(drawn) else {
+        return Vec::new();
+    };
+    (first..=past.rfind(drawn).unwrap()).collect()
+}
+
+/// What is added to the bar at `width`.
+fn added_text(app: &mut App, width: u16) -> String {
+    let buf = draw(app, width);
+    let added = added(app, &buf);
+    added.iter().map(|&x| buf[(x, 0)].symbol()).collect()
 }
 
 /// The top row, what is added to it marked, and the first rows of the lists, at
@@ -120,6 +132,8 @@ fn the_keys_here_and_the_left_column_on_a_host() {
         insta::assert_snapshot!("keys_here_left_far", drawing(app));
         dressed(app);
         insta::assert_snapshot!("keys_here_left_far_dressed", drawing(app));
+        app.view.theme.mono = true;
+        insta::assert_snapshot!("no_colour_left_far_dressed", drawing(app));
     });
 }
 
@@ -156,6 +170,28 @@ fn a_disconnected_host_is_named_as_before() {
         crate::remote::ssh::hosts().cut_off("other-gone");
         assert_eq!(drawing(app), before);
         insta::assert_snapshot!("disconnected", before);
+    });
+}
+
+/// At the right end too the name stays as the host's connection is ended.
+#[test]
+fn a_host_disconnected_while_it_shows_at_the_right_end_stays_there() {
+    let host = "right-end-gone";
+    columns(&format!("{host}:/srv"), HERE, Side::Right, |app| {
+        dressed(app);
+        let texts = |app: &mut App| -> Vec<String> {
+            (40..=200).map(|width| added_text(app, width)).collect()
+        };
+        let before = texts(app);
+        let marked = before
+            .iter()
+            .any(|text| text.starts_with("< right-end-gone:"));
+        assert!(marked, "premise: it is at the right end");
+        let hosts = crate::remote::ssh::hosts();
+        hosts.cut_off(host);
+        assert_eq!(texts(app), before, "as it is disconnected");
+        hosts.end_cut_off(host);
+        assert_eq!(texts(app), before, "once it is");
     });
 }
 
@@ -228,11 +264,14 @@ fn it_takes_nothing_from_the_bar_at_any_width() {
                     let Some(&last) = added.last() else { continue };
                     let area = ratatui::layout::Rect::new(0, 0, width, 12);
                     let divider = app.frame_layout(area).vdivider.unwrap().x;
+                    let marked = text.starts_with("< ");
                     let within = match far {
+                        Side::Left if marked => last + 2 == width,
                         Side::Left => last + 1 < divider,
-                        Side::Right => first > divider + 1 && last + 1 < width,
+                        Side::Right => !marked && first > divider + 1 && last + 1 < width,
                     };
                     assert!(within, "{far:?} {width}: {first}..={last}, {divider}");
+                    let text = text.trim_start_matches("< ").to_string();
                     let cut = text.strip_prefix("buildbox:…");
                     let whole = cut.is_none_or(|tail| long.ends_with(tail));
                     assert!(
@@ -246,6 +285,180 @@ fn it_takes_nothing_from_the_bar_at_any_width() {
             });
         }
     }
+}
+
+/// The name at the bar's right end, by width: only where the left half has no
+/// room for even the shortest form, and there wherever the rest of the row has.
+/// Each is worked out here from where the bar's segments end and the divider is.
+#[test]
+fn the_right_end_is_used_only_where_the_left_half_has_no_room() {
+    // `buildbox:…`, and what the mark and its space take.
+    let (least, mark) = (10, 2);
+    for mono in [false, true] {
+        columns("buildbox:/srv/app/releases", HERE, Side::Right, |app| {
+            dressed(app);
+            app.view.theme.mono = mono;
+            let (mut over, mut at_end) = (0, 0);
+            for width in 30..=240 {
+                let text = added_text(app, width);
+                let bar = app.view.status_row.borrow().clone().unwrap();
+                let end = bar.segments.iter().map(|s| s.end).max().unwrap();
+                let area = ratatui::layout::Rect::new(0, 0, width, 12);
+                let Some(divider) = app.frame_layout(area).vdivider else {
+                    assert_eq!(text, "", "one column at {width}");
+                    continue;
+                };
+                let divider = usize::from(divider.x);
+                // Two blanks before the name and one after it.
+                let fits = |to: usize, takes: usize| end + 2 + takes < to;
+                let want = if fits(divider, least) {
+                    over += 1;
+                    "buildbox:"
+                } else if fits(usize::from(width), mark + least) {
+                    at_end += 1;
+                    "< buildbox:"
+                } else {
+                    assert_eq!(text, "", "at {width}");
+                    continue;
+                };
+                assert!(text.starts_with(want), "at {width}: {text:?}, not {want:?}");
+                assert_eq!(text.matches("buildbox").count(), 1, "at {width}: {text:?}");
+            }
+            assert!(
+                over > 0 && at_end > 0,
+                "{over} over it, {at_end} at the end"
+            );
+        });
+    }
+}
+
+/// With less room at the right end the path gives way from its start, then the
+/// whole name goes at once: the mark is there with the last of it.
+#[test]
+fn at_the_right_end_the_path_goes_before_the_host_and_the_mark_stays() {
+    columns("buildbox:/srv/app", HERE, Side::Right, |app| {
+        dressed(app);
+        let mut seen: Vec<String> = Vec::new();
+        // Narrower still, the bar drops the session, and there is room again.
+        for width in (30..=80).rev() {
+            let text = added_text(app, width);
+            let gone = text.is_empty();
+            if seen.last() != Some(&text) {
+                seen.push(text);
+            }
+            if gone {
+                break;
+            }
+        }
+        let want = [
+            "< buildbox:/srv/app",
+            "< buildbox:…/app",
+            "< buildbox:…",
+            "",
+        ];
+        assert_eq!(seen, want);
+    });
+}
+
+/// Both columns on a host and the keys right: the line begins with the right
+/// one's, and the other one has the mark at every width where it isn't over its
+/// own column.
+#[test]
+fn the_mark_tells_the_two_hosts_apart() {
+    columns(THERE, "gpu:/data/runs/17", Side::Right, |app| {
+        let mut marked = 0;
+        for width in 30..=240 {
+            let text = added_text(app, width);
+            let top = row(&draw(app, width), 0);
+            let (gpu, other) = (top.find("gpu:"), top.find("buildbox"));
+            assert!(other.is_none() || gpu < other, "at {width}: {top:?}");
+            marked += u16::from(text.starts_with("< buildbox:"));
+        }
+        assert!(marked > 0, "never at the right end");
+    });
+}
+
+/// The right end is as the other place is: nothing there for a column that isn't
+/// on the screen or shows something else, nor in a full-height split, whose bar
+/// ends with the left column.
+#[test]
+fn the_right_end_names_no_column_the_other_place_wouldnt() {
+    columns(THERE, HERE, Side::Right, |app| {
+        dressed(app);
+        let none = |app: &mut App, why: &str| {
+            for width in [80, 120] {
+                assert_eq!(added_text(app, width), "", "{why}, at {width}");
+            }
+        };
+        let premise = |app: &mut App| {
+            for width in [80, 120] {
+                assert_eq!(added_text(app, width), "< buildbox:/srv", "at {width}");
+            }
+        };
+        premise(app);
+        for view in [crate::app::View::Inventory, crate::app::View::Graveyard] {
+            app.state.col_mut(Side::Left).view = view;
+            none(app, "it shows something else");
+        }
+        app.state.col_mut(Side::Left).view = crate::app::View::Dir;
+        premise(app);
+        for zoom in [state::ZoomTarget::TopList, state::ZoomTarget::RightColumn] {
+            app.state.active_project_mut().pane.zoom = zoom;
+            none(app, "zoomed");
+        }
+        app.state.active_project_mut().pane.zoom = state::ZoomTarget::None;
+        premise(app);
+        let split = app.state.active_project_mut().vsplit.as_mut().unwrap();
+        split.mode = state::VsplitMode::FullHeight;
+        none(app, "full height");
+    });
+}
+
+/// A click on the name does the same at the right end as over its own column.
+#[test]
+fn a_click_on_it_does_the_same_in_both_places() {
+    use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+    let _lock = crate::mouse_test_lock();
+    crate::set_mouse_capture_for_test(true);
+    // An app for each press, so that no two of them are a double-click.
+    let did = |width: u16, starts: &str, button: MouseButton, part: usize| {
+        let mut did = String::new();
+        columns(THERE, HERE, Side::Right, |app| {
+            dressed(app);
+            app.view.term_size = (width, 12);
+            assert!(added_text(app, width).starts_with(starts), "premise");
+            let buf = draw(app, width);
+            let named = added(app, &buf);
+            let column = named[(named.len() - 1) * part / 2];
+            let mut effects = Vec::new();
+            for kind in [MouseEventKind::Down(button), MouseEventKind::Up(button)] {
+                let modifiers = KeyModifiers::NONE;
+                effects.extend(app.handle_mouse(MouseEvent {
+                    kind,
+                    column,
+                    row: 0,
+                    modifiers,
+                }));
+            }
+            did = format!(
+                "{effects:?} {:?} {:?} {:?} {} {}",
+                app.state.focused_side(),
+                app.state.resolver.pending_display(),
+                app.state.flash.as_ref().map(|f| &f.text),
+                matches!(app.state.mode, crate::app::Mode::Normal),
+                app.state.col(Side::Left).listing.dir.display(),
+            );
+        });
+        did
+    };
+    for button in [MouseButton::Left, MouseButton::Right] {
+        for part in 0..=2 {
+            let over = did(200, "buildbox:", button, part);
+            let at_end = did(80, "< buildbox:", button, part);
+            assert_eq!(at_end, over, "{button:?}, {part}/2 along it");
+        }
+    }
+    crate::set_mouse_capture_for_test(false);
 }
 
 /// The bar has no place over the right column of a full-height split, and none
@@ -273,30 +486,107 @@ fn a_column_with_no_bar_over_it_isnt_named() {
 /// The `A` overlay is drawn over the end of the row: the name ends before it.
 #[test]
 fn the_activity_overlay_doesnt_cut_it() {
-    columns(HERE, "buildbox:/srv/app/releases/2026", Side::Left, |app| {
-        app.view.show_activity = true;
-        let mut named = 0;
-        for width in 80..=240 {
-            let buf = draw(app, width);
-            let area = ratatui::layout::Rect::new(0, 0, width, 12);
-            let Some((from, _)) = app.activity_hud_span(area, 0) else {
-                continue;
-            };
-            let text: String = (0..from).map(|x| buf[(x, 0)].symbol()).collect();
-            let Some((_, path)) = text.split_once("buildbox:") else {
-                continue;
-            };
-            named += 1;
-            assert!(path.ends_with(' '), "{width}: {text:?}");
-            let path = path.trim_end();
-            let tail = path.strip_prefix('…').unwrap_or(path);
-            assert!(
-                "/srv/app/releases/2026".ends_with(tail),
-                "{width}: {text:?}"
-            );
-        }
-        assert!(named > 0, "never named beside the overlay");
-    });
+    let there = "buildbox:/srv/app/releases/2026";
+    for (left, right, keys) in [(HERE, there, Side::Left), (there, HERE, Side::Right)] {
+        columns(left, right, keys, |app| {
+            dressed(app);
+            // It fills the left half at widths where the overlay leaves room.
+            let side = app.state.focused_side();
+            if side == Side::Right {
+                app.state.col_mut(side).git.info = Some("feature/".repeat(7) + "*");
+            }
+            app.view.show_activity = true;
+            let (mut named, mut marked) = (0, 0);
+            for width in 80..=240 {
+                let buf = draw(app, width);
+                let area = ratatui::layout::Rect::new(0, 0, width, 12);
+                let Some((from, _)) = app.activity_hud_span(area, 0) else {
+                    continue;
+                };
+                let text: String = (0..from).map(|x| buf[(x, 0)].symbol()).collect();
+                let Some((before, path)) = text.split_once("buildbox:") else {
+                    continue;
+                };
+                named += 1;
+                marked += u16::from(before.ends_with("  < "));
+                assert!(path.ends_with(' '), "{width}: {text:?}");
+                let path = path.trim_end();
+                let tail = path.strip_prefix('…').unwrap_or(path);
+                assert!(
+                    "/srv/app/releases/2026".ends_with(tail),
+                    "{width}: {text:?}"
+                );
+            }
+            assert!(named > 0, "never named beside the overlay");
+            let left_far = keys == Side::Right;
+            assert_eq!(marked > 0, left_far, "{keys:?}: marked {marked} times");
+        });
+    }
+}
+
+/// A drag along the name at the right end copies it, at each width from 40 to 200,
+/// also where its characters are two wide, and moves no divider and no keys.
+#[test]
+fn a_drag_along_it_copies_it() {
+    use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+    let _lock = crate::mouse_test_lock();
+    crate::set_mouse_capture_for_test(true);
+    // The cell after a wide character is a blank.
+    let packed = |text: &str| text.replace(' ', "");
+    for host in ["buildbox", "日本語の機械"] {
+        columns(
+            &format!("{host}:/srv/資料/app"),
+            HERE,
+            Side::Right,
+            |app| {
+                dressed(app);
+                let mut dragged = 0;
+                for width in 40..=200 {
+                    app.view.term_size = (width, 12);
+                    let buf = draw(app, width);
+                    let named = added(app, &buf);
+                    let text: String = named.iter().map(|&x| buf[(x, 0)].symbol()).collect();
+                    if !text.starts_with("< ") {
+                        continue;
+                    }
+                    let area = ratatui::layout::Rect::new(0, 0, width, 12);
+                    let divider = app.frame_layout(area).vdivider;
+                    let (first, last) = (named[0], named[named.len() - 1]);
+                    app.view.last_chrome_click = None;
+                    let mut effects = Vec::new();
+                    for (kind, column) in [
+                        (MouseEventKind::Down(MouseButton::Left), first),
+                        (MouseEventKind::Drag(MouseButton::Left), last),
+                        (MouseEventKind::Up(MouseButton::Left), last),
+                    ] {
+                        let modifiers = KeyModifiers::NONE;
+                        effects.extend(app.handle_mouse(MouseEvent {
+                            kind,
+                            column,
+                            row: 0,
+                            modifiers,
+                        }));
+                    }
+                    let copied: Vec<&String> = (effects.iter())
+                        .filter_map(|e| match e {
+                            crate::app::Effect::CopyToClipboard { text, .. } => Some(text),
+                            _ => None,
+                        })
+                        .collect();
+                    let [copied] = copied[..] else {
+                        panic!("{host} at {width}: {effects:?}");
+                    };
+                    assert_eq!(packed(copied), packed(&text), "{host} at {width}");
+                    assert_eq!(app.frame_layout(area).vdivider, divider, "at {width}");
+                    assert_eq!(app.state.focused_side(), Side::Right, "at {width}");
+                    app.view.chrome_selection = None;
+                    dragged += 1;
+                }
+                assert!(dragged > 10, "{host}: only {dragged} widths");
+            },
+        );
+    }
+    crate::set_mouse_capture_for_test(false);
 }
 
 /// A name whose characters don't show is escaped, as the bar escapes its own.
@@ -305,6 +595,10 @@ fn what_doesnt_show_in_it_is_escaped() {
     columns(HERE, "buildbox:/a\u{1b}[2Jb", Side::Left, |app| {
         let top = row(&draw(app, 200), 0);
         assert!(top.contains("buildbox:/a\\u{1b}[2Jb"), "{top:?}");
+    });
+    columns("buildbox:/a\u{1b}[2Jb", HERE, Side::Right, |app| {
+        dressed(app);
+        assert_eq!(added_text(app, 100), "< buildbox:/a\\u{1b}[2Jb");
     });
 }
 
@@ -332,6 +626,10 @@ fn name_in(app: &mut App, far: Side, folder: &str, width: u16, beside: &str) -> 
         assert_eq!(plain[(x, row)].symbol(), " ", "{at}: over the bar's own");
     }
     match far {
+        // Help and a question may cover the mark.
+        Side::Left if text.starts_with("< ") || ["help", "a question"].contains(&beside) => {
+            assert!(end < layout.status.right(), "{at}: past the bar's end");
+        }
         Side::Left => assert!(end < divider.x, "{at}: past the divider {}", divider.x),
         Side::Right => assert!(first > divider.x && end < width, "{at}: {}", divider.x),
     }
@@ -349,8 +647,10 @@ struct Named {
     before: String,
 }
 
-/// Whether `text` is `folder`, `host:/path`, as `fitted` cuts it.
+/// Whether `text` is `folder`, `host:/path`, as `fitted` cuts it, with or without
+/// the mark of the right end.
 fn is_cut_of(text: &str, folder: &str) -> bool {
+    let text = text.strip_prefix("< ").unwrap_or(text);
     let (host, path) = folder.split_once(":/").unwrap();
     let host = spyc_jar::clean::seen(host);
     let tail = text.strip_prefix(&host).and_then(|t| t.strip_prefix(':'));
@@ -362,7 +662,7 @@ fn is_cut_of(text: &str, folder: &str) -> bool {
 
 /// Beside everything else the bar and the screen can show, at every width: the
 /// frame is the one without the name but for the name's own cells, which were
-/// blank, on the bar and over its own column.
+/// blank, on the bar and over its own column or marked at the bar's right end.
 #[test]
 fn nothing_else_changes_whatever_is_on_the_screen() {
     let press = |app: &mut App, c: char, held: crossterm::event::KeyModifiers| {
@@ -450,6 +750,8 @@ fn nothing_else_changes_whatever_is_on_the_screen() {
                         let at = format!("{beside}, {far:?} at {width}, {first}: {text:?}");
                         assert!(is_cut_of(&text, there), "{at}");
                         assert_eq!(before, "  ", "{at}: it touches what is before it");
+                        let full = beside == "a full height";
+                        assert!(!(full && text.starts_with('<')), "{at}: marked");
                     }
                 }
                 let none = beside == "a zoom" || beside == "a full height" && far == Side::Right;

@@ -153,6 +153,9 @@ pub enum ArchiveOp {
     },
     /// Delete staging trees — an unmount, an eviction, or the quit sweep.
     Clean { staging_roots: Vec<PathBuf> },
+    /// Remove what archives that spyc moved or removed left, but for a tree somebody
+    /// saved in since.
+    CleanLeft { trees: Vec<super::archive::Tree> },
 }
 
 /// A member that couldn't be extracted.
@@ -280,23 +283,7 @@ pub fn run_archive_op(op: ArchiveOp) -> ArchiveOutcome {
             given,
             watch,
         } => {
-            // Before the read, on this thread — see `reset_staging` and `hold`.
-            let into = if let Some(hold) = &hold {
-                hold.hold_copies();
-                crate::pause::at("archive.held");
-                #[cfg(test)]
-                moments::reach("archive.held");
-                let into = hold.empty_tree();
-                crate::pause::at("archive.read-back");
-                #[cfg(test)]
-                moments::reach("archive.read-back");
-                into
-            } else {
-                if reset_staging {
-                    let _ = crate::state::private::remove_tree(&staging_root);
-                }
-                staging_root.clone()
-            };
+            let into = tree_for(hold.as_deref(), reset_staging, &staging_root);
             let written = address.clone().filter(|_| hold.is_some());
             let builder = IndexBuilder::new(max_entries).apart_from(&given);
             let read = mount(&path, &into, &limits, builder, confirmed, &cancel);
@@ -363,6 +350,12 @@ pub fn run_archive_op(op: ArchiveOp) -> ArchiveOutcome {
             }
             ArchiveOutcome::Cleaned
         }
+        ArchiveOp::CleanLeft { trees } => {
+            for tree in trees {
+                tree.remove_unless_saved_in();
+            }
+            ArchiveOutcome::Cleaned
+        }
     }
 }
 
@@ -399,7 +392,9 @@ pub fn undone(op: &ArchiveOp) -> Box<dyn FnOnce(String) -> ArchiveOutcome + Send
             Box::new(move |error| ArchiveOutcome::WriteFailed { archive, error })
         }
         // The next start's sweep takes what is left.
-        ArchiveOp::Clean { .. } => Box::new(|_| ArchiveOutcome::Cleaned),
+        ArchiveOp::Clean { .. } | ArchiveOp::CleanLeft { .. } => {
+            Box::new(|_| ArchiveOutcome::Cleaned)
+        }
     }
 }
 
@@ -451,6 +446,30 @@ fn filled(
         let _ = crate::state::private::remove_tree(into);
     }
     read
+}
+
+/// Where a read extracts to, emptied first where it must be: before the read, on
+/// its thread (see `reset_staging` and `hold` of [`ArchiveOp::Mount`]).
+fn tree_for(
+    hold: Option<&super::archive::ReadBack>,
+    reset_staging: bool,
+    staging_root: &Path,
+) -> PathBuf {
+    if let Some(hold) = hold {
+        hold.hold_copies();
+        crate::pause::at("archive.held");
+        #[cfg(test)]
+        moments::reach("archive.held");
+        let into = hold.empty_tree();
+        crate::pause::at("archive.read-back");
+        #[cfg(test)]
+        moments::reach("archive.read-back");
+        return into;
+    }
+    if reset_staging {
+        let _ = crate::state::private::remove_tree(staging_root);
+    }
+    staging_root.to_path_buf()
 }
 
 /// What a read that made no mount says, what was saved meanwhile held.

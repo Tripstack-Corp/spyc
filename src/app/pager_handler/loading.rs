@@ -512,8 +512,10 @@ fn other_side(
     if let Some(laid_out) = laid_out {
         // Its colours take the place of these lines, and spend what both do.
         room.has_for_lines_of(&laid_out)?;
+        let lines = plain_lines(&laid_out);
         let side = OtherSide {
-            lines: plain_lines(&laid_out),
+            holds_hidden: crate::ui::hidden::any_marked_from_the_start(&lines),
+            lines,
             mermaid_blocks: Vec::new(),
             fold: None,
         };

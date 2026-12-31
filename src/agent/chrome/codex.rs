@@ -16,6 +16,11 @@ pub fn codex_output_len(lines: &[String]) -> usize {
         .unwrap_or(lines.len())
 }
 
+/// Whether codex's composer is on `lines`, over a footer that is known.
+pub(super) fn composer_shown(lines: &[String]) -> bool {
+    composer_start(lines).is_some()
+}
+
 fn composer_start(lines: &[String]) -> Option<usize> {
     let last = lines.iter().rposition(|row| !row.trim().is_empty())?;
     let mut footer = last;

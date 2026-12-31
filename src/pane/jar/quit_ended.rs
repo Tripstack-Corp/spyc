@@ -8,7 +8,8 @@
 //! restore asks (`Spec::after_quit`). A command starts again only where its save
 //! says that it was told to end, as a quit's save does (#2788): any other signal
 //! is the system's or a `kill`'s, and it may be a deploy. A shell and an agent do
-//! no work twice, so they start again whoever sent the signal. A live tab's jar
+//! no work twice, so they start again whoever sent the signal, unless the save
+//! says that they had ended by then. A live tab's jar
 //! and one no spyc owned show how their program ended, whatever signal ended it
 //! (#2131).
 //!

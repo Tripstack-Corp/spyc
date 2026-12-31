@@ -1,0 +1,97 @@
+---
+source: src/app/harness_tests/list_headers.rs
+expression: out
+---
+60 by 24
+┌  agents  ──────────────────────────────────────────┐
+│ Enter open   x take off   / search   q close       │
+│                                                    │
+├────────────────────────────────────────────────────┤
+│Needs you (1)                                       │
+│ ■ claude  web:1   1m  permission: Bash             │
+│Working (2)                                         │
+│ ● claude  web:2   1m  working                      │
+│ ● claude  api:1   1m  working                      │
+│Nothing new (1)                                     │
+│   claude  api:2   1m  idle                         │
+│The board of web (2 threads)                        │
+│ #3  <1m  claude  progress  read the par…  no answer│
+│ #1  <1m  claude  question  keep the old…  1 answer │
+│[EOF]                                               │
+│~                                                   │
+│~                                                   │
+│~                                                   │
+│~                                                   │
+│~                                                   │
+│~                                                   │
+└─────────────────────────────────────────────  All  ┘
+
+100 by 24
+┌  agents  ──────────────────────────────────────────────────────────────────────────────┐
+│ Enter open   x take off   / search   q close                                           │
+├────────────────────────────────────────────────────────────────────────────────────────┤
+│Needs you (1)                                                                           │
+│ ■ claude  web:1   1m  permission: Bash  says: read the parser                          │
+│Working (2)                                                                             │
+│ ● claude  web:2   1m  working           asks: keep the old name? (answer in its tab)   │
+│ ● claude  api:1   1m  working                                                          │
+│Nothing new (1)                                                                         │
+│   claude  api:2   1m  idle                                                             │
+│The board of web (2 threads)                                                            │
+│ #3  <1m  claude web:1  progress  read the parser                      1 page, no answer│
+│ #1  <1m  claude web:2  question  keep the old name?                   1 answer         │
+│[EOF]                                                                                   │
+│~                                                                                       │
+│~                                                                                       │
+│~                                                                                       │
+│~                                                                                       │
+│~                                                                                       │
+│~                                                                                       │
+│~                                                                                       │
+└─────────────────────────────────────────────────────────────────────────────────  All  ┘
+
+160 by 24
+┌  agents  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│ Enter open   x take off   / search   q close                                                                                                 │
+├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+│Needs you (1)                                                                                                                                 │
+│ ■ claude  web:1   1m  permission: Bash  says: read the parser                                                                                │
+│Working (2)                                                                                                                                   │
+│ ● claude  web:2   1m  working           asks: keep the old name? (answer in its tab)                                                         │
+│ ● claude  api:1   1m  working                                                                                                                │
+│Nothing new (1)                                                                                                                               │
+│   claude  api:2   1m  idle                                                                                                                   │
+│The board of web (2 threads)                                                                                                                  │
+│ #3  <1m  claude web:1  progress  read the parser                                                                            1 page, no answer│
+│ #1  <1m  claude web:2  question  keep the old name?                                                                         1 answer         │
+│[EOF]                                                                                                                                         │
+│~                                                                                                                                             │
+│~                                                                                                                                             │
+│~                                                                                                                                             │
+│~                                                                                                                                             │
+│~                                                                                                                                             │
+│~                                                                                                                                             │
+│~                                                                                                                                             │
+└───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────  All  ┘
+
+100 by 12
+┌  agents  ──────────────────────────────────────────────────────────────────────────────┐
+│ Enter open   x take off   / search   q close                                           │
+├────────────────────────────────────────────────────────────────────────────────────────┤
+│Needs you (1)                                                                           │
+│ ■ claude  web:1   1m  permission: Bash  says: read the parser                          │
+│Working (2)                                                                             │
+│ ● claude  web:2   1m  working           asks: keep the old name? (answer in its tab)   │
+│ ● claude  api:1   1m  working                                                          │
+│Nothing new (1)                                                                         │
+│   claude  api:2   1m  idle                                                             │
+└─────────────────────────────────────────────────────────────────────────────────  Top  ┘
+
+100 by 8
+┌  agents  ──────────────────────────────────────────────────────────────────────────────┐
+│Needs you (1)                                                                           │
+│ ■ claude  web:1   1m  permission: Bash  says: read the parser                          │
+│Working (2)                                                                             │
+│ ● claude  web:2   1m  working           asks: keep the old name? (answer in its tab)   │
+│ ● claude  api:1   1m  working                                                          │
+└─────────────────────────────────────────────────────────────────────────────────  Top  ┘

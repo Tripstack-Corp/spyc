@@ -44,6 +44,8 @@
 //! - [`record`]: a jar's log of how it failed, beside its socket.
 //! - [`said`]: what goes on standard error, a write that fails ending nothing.
 //! - [`child_end`]: whether a child has ended, a stop never taken for it.
+//! - [`groups`]: a process group a signal is to go to, seen to be its
+//!   terminal's still.
 //! - [`process`]: what the jar asks about another process, a 0 the kernel
 //!   answers kept a number; [`spawn`]: a child started with only the
 //!   descriptors it's handed (#1614).
@@ -70,6 +72,7 @@ pub mod client;
 #[cfg(any(test, feature = "test-support"))]
 pub mod dead_socket;
 pub mod fork_gate;
+pub mod groups;
 pub mod handover;
 mod held;
 mod holder;

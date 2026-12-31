@@ -284,7 +284,8 @@ mounted. You still see the list spyc read as you entered it.
 - **Members spyc had already extracted** open as they were.
 - **Other members** are refused, whether you open, page, yank, copy or edit them.
   spyc says `pkg.zip was changed on disk`, and tells you to `:archive unmount` it
-  and open it again.
+  and open it again. If the archive went while spyc read it, as when you press `R`
+  right after a yank, spyc says `pkg.zip was moved or removed`.
 - **`:archive write`** is refused, also when the archive changes while the write
   runs. So nothing the other program put there is lost, and no member gets
   another one's contents. Your changes stay pending. Copy your changed files out,
@@ -353,7 +354,8 @@ real file first. So each level needs disk space for a full copy of that archive.
   and `:archive write` there puts it back.
 - You can write the outer archive only once the inner one is unmounted. spyc says how:
   `unmount bundle.zip first — :cd sub/bundle.zip, then :archive unmount`. That is the
-  path you opened it at, also when you renamed or removed its folder since.
+  path you opened it at, also when you renamed or removed its folder since. If the
+  path doesn't fit on the screen, `:archive list` shows it.
 - While spyc reads an inner one, it doesn't write, unmount, move or delete the outer
   one.
 - `R` and `M` work on an inner archive as on any member. If it is mounted, spyc

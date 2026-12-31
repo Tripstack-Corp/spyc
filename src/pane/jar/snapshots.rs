@@ -10,7 +10,11 @@
 //!
 //! A jar on another host is sent its snapshots over the link, ahead of what
 //! the user types, so there one waits, too, until about as much was printed
-//! as it would replace ([`Copies::wants`], #2834).
+//! as it would replace ([`Copies::wants`], #2834), and is sent only when the
+//! link has shown that it carries that much well within the jar's lease
+//! ([`carried`]).
+
+mod carried;
 
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -48,7 +52,19 @@ struct Copied {
 #[derive(Default)]
 pub(super) struct Copies {
     pub ring: Ring,
+    /// The last snapshot taken, sent or passed over as its link too slow
+    /// ([`carried`]): one passed over is due again as one sent is, as the
+    /// link carries it no better.
     last: Mutex<Copied>,
+    on_its_way: Mutex<OnItsWay>,
+}
+
+/// The ping behind this connection's snapshot on its way, if any, and
+/// whether the connection has ended: none goes after that.
+#[derive(Default)]
+struct OnItsWay {
+    ping: Option<u64>,
+    ended: bool,
 }
 
 /// How much the jar's log keeps, by the start this spyc sent for it or by its
@@ -68,14 +84,86 @@ impl Ring {
 }
 
 impl Copies {
-    /// The tab was taken back from `chosen`, one of the jar's snapshots.
-    pub(super) fn taken_back(&self, chosen: Option<&Snapshot>, fetched: &[Snapshot]) {
+    /// The tab was taken back from `chosen`, one of the jar's snapshots, all
+    /// of which, `fetched`, crossed in `took` from a jar on host `far`.
+    pub(super) fn taken_back(
+        &self,
+        chosen: Option<&Snapshot>,
+        fetched: &[Snapshot],
+        (far, took): (Option<&str>, Duration),
+    ) {
+        let bytes = fetched.iter().map(|s| s.blob.len() as u64).sum();
+        if let Some(far) = far {
+            carried::fetched(far, bytes, took);
+        }
         if let Some(s) = chosen {
-            let bytes = fetched.iter().map(|s| s.blob.len() as u64).sum();
             self.sent(s.offset, bytes, (s.rows, s.cols));
         }
     }
 
+    fn on_its_way(&self) -> std::sync::MutexGuard<'_, OnItsWay> {
+        self.on_its_way
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Send `frames`, a snapshot of `bytes`, to a jar on host `far` when its
+    /// link carries them, ahead of a ping whose answer says they arrived.
+    /// The connection's end can't come between: it is told under the same
+    /// lock. `false`: it waits for another on its way.
+    fn send_far(
+        &self,
+        out: &spyc_jar::client::Outbox,
+        far: &str,
+        bytes: u64,
+        frames: impl Iterator<Item = Msg>,
+    ) -> bool {
+        let mut on_its_way = self.on_its_way();
+        if on_its_way.ended {
+            return true;
+        }
+        let ping = match carried::send(far, bytes) {
+            carried::Verdict::Send(ping) => ping,
+            carried::Verdict::Busy => return false,
+            carried::Verdict::TooSlow => return true,
+        };
+        let frames: Vec<Msg> = frames.chain([Msg::Ping { n: ping }]).collect();
+        let sent = out.send_all(&frames).is_ok();
+        if sent {
+            on_its_way.ping = Some(ping);
+        }
+        drop(on_its_way);
+        if !sent {
+            carried::unanswered(far, ping, false);
+        }
+        true
+    }
+
+    /// The jar on host `far` answered ping `n`.
+    pub(super) fn answered(&self, far: Option<&str>, n: u64) {
+        if !carried::behind_a_snapshot(n) {
+            return;
+        }
+        let mut on_its_way = self.on_its_way();
+        if let Some(far) = far
+            && on_its_way.ping == Some(n)
+        {
+            carried::answered(far, n);
+            on_its_way.ping = None;
+        }
+    }
+
+    /// The connection to a jar on host `far` ended; `lost`, not by this spyc.
+    pub(super) fn ended(&self, far: Option<&str>, lost: bool) {
+        let mut on_its_way = self.on_its_way();
+        on_its_way.ended = true;
+        if let (Some(far), Some(ping)) = (far, on_its_way.ping.take()) {
+            carried::unanswered(far, ping, lost);
+        }
+    }
+
+    /// A snapshot of `bytes` at `offset` and `size` was taken, or found in
+    /// the jar at a take-back.
     fn sent(&self, offset: u64, bytes: u64, size: (u16, u16)) {
         *self.last.lock().unwrap_or_else(PoisonError::into_inner) = Copied {
             offset,
@@ -120,14 +208,15 @@ pub struct SnapshotSink(pub(super) Arc<Link>);
 
 impl SnapshotSink {
     /// Store both forms of a snapshot of the first `parsed` bytes the pane
-    /// was handed.
+    /// was handed. `false`: not yet, as another is on its way to the same
+    /// host.
     pub fn store(
         &self,
         parsed: u64,
         (rows, cols): (u16, u16),
         binary: &[u8],
         portable: Option<Vec<u8>>,
-    ) {
+    ) -> bool {
         // SPYC-TRAP(jar-snapshot-offset): the jar's offset, not `parsed`, which
         // a gap and its resynchronizing byte set apart from it.
         let offset = self
@@ -141,18 +230,34 @@ impl SnapshotSink {
             (SNAPSHOT_VT, portable),
         ];
         let bytes = forms.iter().flat_map(|(_, b)| b).map(|b| b.len() as u64);
-        self.0.copies.sent(offset, bytes.sum(), (rows, cols));
-        for (format, blob) in forms {
-            if let Some(blob) = blob {
-                let _ = self.0.out.send(&Msg::StoreSnapshot(Snapshot {
-                    format,
-                    offset,
-                    rows,
-                    cols,
-                    blob,
-                }));
+        let bytes = bytes.sum();
+        let frames = forms.into_iter().filter_map(|(format, blob)| {
+            Some(Msg::StoreSnapshot(Snapshot {
+                format,
+                offset,
+                rows,
+                cols,
+                blob: blob?,
+            }))
+        });
+        let taken = if let Some(far) = &self.0.far {
+            (self.0.copies).send_far(&self.0.out, far, bytes, frames)
+        } else {
+            for frame in frames {
+                let _ = self.0.out.send(&frame);
             }
+            true
+        };
+        if taken {
+            self.0.copies.sent(offset, bytes, (rows, cols));
         }
+        taken
+    }
+
+    /// Whether a snapshot would wait now for another on its way to the same
+    /// host: taking it can wait too.
+    fn waits_for_another(&self) -> bool {
+        (self.0.far.as_deref()).is_some_and(carried::busy)
     }
 
     /// Count `n` more bytes of the jar's output as read, by whatever holds the
@@ -326,6 +431,10 @@ impl Snapshotter {
         }
         let quiet = self.last_bytes.max(self.last_taken) + QUIET;
         let due = quiet.min(self.last_taken + WHILE_FLOWING);
+        if self.sink.waits_for_another() {
+            // Seconds, as long as a snapshot takes to cross.
+            return Some(due.max(Instant::now() + QUIET));
+        }
         // One due already had no turn, or its jar is behind.
         Some(if due <= Instant::now() { again } else { due })
     }
@@ -338,7 +447,7 @@ impl Snapshotter {
         if self.parsed == self.taken || !settled || !due || self.sink.backlogged() {
             return;
         }
-        if !self.sink.wants(self.parsed) {
+        if !self.sink.wants(self.parsed) || self.sink.waits_for_another() {
             return;
         }
         let Some(_turn) = Turn::take() else {
@@ -353,8 +462,9 @@ impl Snapshotter {
             return;
         };
         let portable = PaneEngine::portable_from_binary(&binary, SCROLLBACK_ROWS);
-        self.sink.store(self.parsed, size, &binary, portable);
-        self.taken = self.parsed;
+        if self.sink.store(self.parsed, size, &binary, portable) {
+            self.taken = self.parsed;
+        }
     }
 }
 

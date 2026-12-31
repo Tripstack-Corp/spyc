@@ -62,6 +62,12 @@ impl PagerView {
         let short = top.is_some() && self.leaves_rows_free();
         let to_the_top = self.is_going_to_the_top();
         let to_a_hit = self.is_going_to_a_hit();
+        if let Some(place) = self.page_up_short.take() {
+            self.page_up_once_settled = place == self.place();
+            if self.page_up_once_settled {
+                self.pending_scroll_to_bottom.set(true);
+            }
+        }
         let tabs = self.tab_rule();
         if let Search::Active {
             query,
@@ -75,6 +81,7 @@ impl PagerView {
             all.append(std::mem::take(matches), n);
             *matches = all;
         }
+        self.holds_hidden = self.holds_hidden || crate::ui::hidden::any_marked(&lines);
         self.lines.reserve(n);
         for line in lines.into_iter().rev() {
             self.lines.push_front(line);
@@ -126,10 +133,21 @@ impl PagerView {
         self.hit_wanted = Some(self.place());
     }
 
-    /// Put the last lines on a screen of `height` rows, as is still owed.
+    /// Put the last lines on a screen of `height` rows, as is still owed, or the
+    /// page above them the first time there are lines, if that is what is owed.
+    /// Where the lines there are end before a page does, it is owed again once
+    /// older ones land, for as long as the user stays there.
     pub fn settle_tail(&mut self, height: u16) {
         let to_a_hit = self.is_going_to_a_hit();
         self.scroll_to_bottom(height);
+        if self.page_up_once_settled && !self.lines.is_empty() {
+            // As `PgUp` counts a page: the footer's row isn't text.
+            let page = height.saturating_sub(u16::from(self.has_footer())).max(1);
+            self.scroll_by(-i32::from(page), page);
+            let short = self.top_place() == (0, 0) && self.has_more_to_come_above();
+            self.page_up_once_settled = short;
+            self.page_up_short = short.then(|| self.place());
+        }
         self.pending_scroll_to_bottom.set(false);
         self.hit_wanted = to_a_hit.then(|| self.place());
     }
@@ -215,7 +233,11 @@ impl PagerView {
 
     /// Give up on the first line that `g` asked for, and on a search's hit, if
     /// the user has moved since. Called before each key, so that moving away and back counts.
+    /// Any key ends a page up that waits for older lines.
     pub fn forget_the_top_if_moved(&mut self) {
+        if self.page_up_short.take().is_some() {
+            self.page_up_once_settled = false;
+        }
         if !self.is_going_to_the_top() {
             self.top_wanted = None;
         }

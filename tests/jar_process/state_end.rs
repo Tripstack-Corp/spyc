@@ -11,7 +11,7 @@ use std::process::ExitStatus;
 use spyc_jar::handover::sample_blob;
 
 use super::*;
-use crate::fork_lock::{close_unforked, pair_unforked};
+use crate::fork_lock::pair_unforked;
 
 /// A `validate-handover` running, this side of its input in the test's hands.
 struct Check {
@@ -96,7 +96,7 @@ impl Check {
 
     /// Its answer once the jar's side is closed, as a jar that dies leaves it.
     fn answer_closed(self) -> Answer {
-        close_unforked(self.input);
+        drop(self.input);
         Self::answer(self.process, [self.out, self.errors], "closed")
     }
 }

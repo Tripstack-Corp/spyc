@@ -174,6 +174,7 @@ impl App {
 mod tests {
     use super::*;
     use crate::state::sessions::parse_manifest;
+    use crate::ui::pager::list_keys::ListKeys;
     use serde_json::json;
     use std::path::PathBuf;
 
@@ -315,7 +316,7 @@ mod tests {
         assert!(app.apply_closed_rows());
         assert_eq!(rows(&app), 2);
         let pager = app.view.project().pager.as_ref().expect("the switcher");
-        assert!(pager.title.contains("reopen"), "{}", pager.title);
+        assert_eq!(pager.list_keys, Some(ListKeys::PROJECTS_AND_CLOSED));
     }
 
     /// Rows read for a switcher opened before this one, or in another

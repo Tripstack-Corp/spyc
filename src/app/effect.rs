@@ -86,6 +86,11 @@ pub enum Effect {
     /// success message is composed in the producer (it knows the line count).
     CopyToPagerClipboard { text: String, ok_msg: String },
 
+    /// Read the last answer of the agent in a tab from its session file, on a
+    /// detached worker, and copy it as [`Self::CopyToClipboard`] does once it
+    /// has landed (`:copy-answer`, `clipboard/answer.rs`).
+    CopyAnswer(super::clipboard::answer::AnswerAsk),
+
     /// A-class. Write `content` to a timestamped `spyc_output_*.txt` in the
     /// process cwd (the focused column), then flash the saved path or the error
     /// in the active pager's title — the pager `s` save, routed through the
@@ -191,8 +196,8 @@ pub enum Effect {
     OpenDiskTree { root: PathBuf },
 
     /// Ask the offered jars no spyc owns again, on a worker; what each says
-    /// comes back for the question whether to discard them
-    /// (`App::ask_orphans_again`).
+    /// comes back for the take-back, or for the question whether to discard
+    /// them (`App::ask_orphans_again`).
     AskOrphanJarsAgain,
 
     /// End the jars no spyc owns at `sockets`, and their programs, on a
@@ -838,6 +843,7 @@ pub mod matchers {
             | Effect::ForegroundExec { .. }
             | Effect::CopyToClipboard { .. }
             | Effect::CopyToPagerClipboard { .. }
+            | Effect::CopyAnswer(_)
             | Effect::SavePagerOutput { .. }
             | Effect::AwayRecap(_)
             | Effect::SaveLearned(_)
@@ -872,7 +878,9 @@ pub mod matchers {
         let then = match op {
             ArchiveOp::Mount { then, .. } => return then.as_deref(),
             ArchiveOp::Materialize { then, .. } | ArchiveOp::MaterializeMany { then, .. } => then,
-            ArchiveOp::Write { .. } | ArchiveOp::Clean { .. } => return None,
+            ArchiveOp::Write { .. } | ArchiveOp::Clean { .. } | ArchiveOp::CleanLeft { .. } => {
+                return None;
+            }
         };
         match then {
             MaterializeThen::Retry(effect) => Some(effect),

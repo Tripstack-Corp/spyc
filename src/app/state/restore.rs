@@ -36,6 +36,11 @@ impl Commander {
         if self.is_far() {
             return None;
         }
+        self.shows()
+    }
+
+    /// [`Self::draft`], of a column on another host too.
+    pub(in crate::app) fn shows(&self) -> Option<(SavedColumn, Picks)> {
         let cursor = (self.view == View::Dir)
             .then(|| self.rows.get(self.cursor.index))
             .flatten()

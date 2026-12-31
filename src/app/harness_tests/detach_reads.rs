@@ -1,7 +1,7 @@
-//! `^d` while a program still has a long paste to read waits in the loop, where
+//! `^d` or `:detach` while a program has a long paste to read waits in the loop, where
 //! `^c` and `Esc` stop it with nothing begun and nothing lost, any other key
 //! keeps spyc too, and the clock given to the step ends it as the wait at the
-//! end always did. `:detach` and `:upgrade` have that one alone.
+//! end always did. `:upgrade` has that one alone.
 
 mod ends;
 
@@ -462,52 +462,71 @@ fn a_question_and_an_input_read_are_taken_first() {
     });
 }
 
-/// `:detach` and `:upgrade` start their handover at once, as ever: the wait
-/// at the end is theirs. So does a `^d` with nothing unread.
+/// `:detach` waits here as `^d` does, and `^c` or `Esc` stops it, spyc staying with
+/// nothing begun and the paste read whole.
 #[test]
-fn only_a_ctrl_d_with_input_unread_waits_in_the_loop() {
-    for upgrades in [false, true] {
-        let dir = short_dir();
-        crate::state::with_state_root(dir.path(), || {
-            let mut app = jar_app(dir.path(), built_jar(), HOLD);
-            let app = &mut app;
-            app.state.session_name = Some("ANISE".into());
-            gated_reader(app, dir.path(), "got");
-            if upgrades {
-                let older = dir.path().join("older");
-                std::fs::write(&older, "").unwrap();
-                app.runtime.started_from = crate::app::detach::BinaryStamp::of(&older);
-                // The installed spyc is agreed to, so `:upgrade` looks at none.
-                app.accept_upgrade(1);
-                assert!(std::mem::take(&mut app.runtime.upgrade_pending));
-            }
-            pasted(app);
-            // A `^d` answered no leaves nothing behind.
-            app.leave(true);
-            app.handle_leave_confirm_key(super::key('n'));
-            if upgrades {
-                app.upgrade();
-                yes(app);
-                assert!(std::mem::take(&mut app.runtime.upgrade_pending));
-                app.upgrade();
-            } else {
-                app.detach();
-                yes(app);
-            }
-            hands_over_at_once(app, dir.path());
-            end_all(app);
+fn a_detach_command_waits_in_the_loop_and_is_stopped_there() {
+    for key in [ctrl('c'), ESC] {
+        with_an_unread_paste(|app, dir, paste| {
+            app.detach();
+            yes(app);
+            assert!(app.settle_asked_handover(), "premise: it was asked");
+            assert!(!begun(app), "a handover began");
+            let start = now();
+            let (drawn, next) = look(app, start);
+            assert!(drawn && next.is_some(), "it doesn't wait: {:?}", flash(app));
+            assert!(app.input_held_for_handover(Some(&key)), "{key:?} went on");
+            assert_eq!(flash(app), "detach: stopped waiting; spyc stays");
+            assert_eq!(look(app, start + READ_WAIT * 30), (false, None));
+            assert!(!asked(app) && !begun(app), "it went on after {key:?}");
+            gets_it_whole(app, dir, "got", &paste);
         });
     }
+}
+
+/// `:upgrade` starts its handover at once, as ever: the wait at the end is its.
+/// So does a `^d` or a `:detach` with nothing unread.
+#[test]
+fn an_upgrade_and_a_detach_with_nothing_unread_dont_wait_in_the_loop() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         let mut app = jar_app(dir.path(), built_jar(), HOLD);
+        let app = &mut app;
         app.state.session_name = Some("ANISE".into());
-        assert!(app.open_pane_tab_in("cat", dir.path()));
-        land(&mut app);
+        gated_reader(app, dir.path(), "got");
+        let older = dir.path().join("older");
+        std::fs::write(&older, "").unwrap();
+        app.runtime.started_from = crate::app::detach::BinaryStamp::of(&older);
+        // The installed spyc is agreed to, so `:upgrade` looks at none.
+        app.accept_upgrade(1);
+        assert!(std::mem::take(&mut app.runtime.upgrade_pending));
+        pasted(app);
+        // A `^d` answered no leaves nothing behind.
         app.leave(true);
-        hands_over_at_once(&mut app, dir.path());
-        end_all(&mut app);
+        app.handle_leave_confirm_key(super::key('n'));
+        app.upgrade();
+        yes(app);
+        assert!(std::mem::take(&mut app.runtime.upgrade_pending));
+        app.upgrade();
+        hands_over_at_once(app, dir.path());
+        end_all(app);
     });
+    for by_key in [true, false] {
+        let dir = short_dir();
+        crate::state::with_state_root(dir.path(), || {
+            let mut app = jar_app(dir.path(), built_jar(), HOLD);
+            app.state.session_name = Some("ANISE".into());
+            assert!(app.open_pane_tab_in("cat", dir.path()));
+            land(&mut app);
+            if by_key {
+                app.leave(true);
+            } else {
+                app.detach();
+            }
+            hands_over_at_once(&mut app, dir.path());
+            end_all(&mut app);
+        });
+    }
 }
 
 /// The loop's step starts the session's own jar, which fails here.

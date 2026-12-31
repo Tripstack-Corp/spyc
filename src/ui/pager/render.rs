@@ -20,8 +20,8 @@ use super::tabs::{column, once_drawn, whole};
 use super::{PagerView, VisualKind, panel, table};
 
 use super::layout::{
-    COL_GAP, line_display_width, line_plain_text, pager_inner_area, partition_lines_static,
-    shown_from, shown_title, wrap_line_capped,
+    COL_GAP, line_display_width, line_plain_text, noted_title, pager_inner_area,
+    partition_lines_static, shown_from, shown_title, wrap_line_capped,
 };
 use super::tall::text_len;
 
@@ -88,10 +88,9 @@ pub fn render(frame: &mut Frame, area: Rect, view: &PagerView, theme: &Theme) {
     let block = if borderless {
         Block::default()
     } else {
-        // The height `content_area` gets below: borders, plus the search row.
-        let content_h = inner_area
-            .height
-            .saturating_sub(2)
+        // The height `content_area` gets below.
+        let content_h = view
+            .rows_for_lines(area)
             .saturating_sub(u16::from(show_search_row));
         let pos = match (&view.table, &multi_col_chunks) {
             (Some(table), _) => table.position(usize::from(inner_area.width.saturating_sub(6))),
@@ -114,6 +113,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &PagerView, theme: &Theme) {
     };
     let body_area = block.inner(inner_area);
     frame.render_widget(block, inner_area);
+    let body_area = view.draw_keys(frame, body_area, theme);
 
     let (content_area, search_area) = if show_search_row {
         (
@@ -165,8 +165,8 @@ pub fn render(frame: &mut Frame, area: Rect, view: &PagerView, theme: &Theme) {
 }
 
 /// The title row of a bordered pager `width` cells wide: its title, with a
-/// flash beside it or how many lines it has. A file of a production host's has that
-/// before all of it.
+/// flash beside it or, but for a list, how many lines it has. A file of a
+/// production host's has that before all of it.
 fn title_line(view: &PagerView, width: u16, flash_style: Style, theme: &Theme) -> Line<'static> {
     const MARK: &str = " PRODUCTION ";
     if !view.far.as_ref().is_some_and(|far| far.production) {
@@ -185,7 +185,11 @@ fn title_after_mark(
     theme: &Theme,
 ) -> Line<'static> {
     let room = width.saturating_sub(2);
-    let title = shown_title(view, room);
+    let so_far = if view.more_below() { " so far" } else { "" };
+    let size = format!("   ({}{so_far})  ", view.size());
+    let beside = view.flash.as_deref().map(hidden::title);
+    let beside = beside.map_or(2 + display_width(&size), |msg| display_width(&msg) + 6);
+    let title = noted_title(view, shown_title(view, room), usize::from(room), beside);
     let title_style = Style::default()
         .fg(theme.prompt_prefix)
         .add_modifier(Modifier::BOLD);
@@ -195,7 +199,6 @@ fn title_after_mark(
     let fits = |msg: &str| {
         view.not_utf8 || display_width(&title) + display_width(msg) + 6 <= usize::from(room)
     };
-    let so_far = if view.more_below() { " so far" } else { "" };
     match view.flash.as_deref().map(hidden::title) {
         Some(msg) if fits(&msg) => Line::from(vec![
             Span::styled(format!("  {title}  "), title_style),
@@ -203,10 +206,11 @@ fn title_after_mark(
             Span::styled("  ", title_style),
         ]),
         Some(msg) => Line::from(Span::styled(format!("  {msg}  "), flash_style)),
-        None => Line::from(Span::styled(
-            format!("  {title}   ({}{so_far})  ", view.size()),
-            title_style,
-        )),
+        // A list's has headings among them, or a row more than what it lists.
+        None if view.list_keys.is_some() => {
+            Line::from(Span::styled(format!("  {title}  "), title_style))
+        }
+        None => Line::from(Span::styled(format!("  {title}{size}"), title_style)),
     }
 }
 

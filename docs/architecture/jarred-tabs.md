@@ -441,9 +441,9 @@ decides what a build does by its version (`src/version_guard.rs`).
   replaced pane signals nothing through it, and `end_held` kills over it
   only past every check that can refuse, then sees the exit and the jar go
   before anything starts. A shell that is itself in front is hung up on there
-  first, and killed if it hasn't ended a quarter of a second later (#2650);
-  once it has ended no kill goes, since its jar would give that to what the
-  shell left on its terminal. A restart that refuses drops the connection as a
+  first, and killed if it hasn't ended a quarter of a second later (#2650).
+  Once spyc has its exit no kill goes. One already on its way when the shell
+  ended reaches nobody either (SPYC-TRAP `jar-hangup-leaves-the-rest`). A restart that refuses drops the connection as a
   crash would, and the jar holds the program. Guarded by
   `a_restart_that_refuses_sends_its_program_nothing`.
   A jar stopped with its socket in place passed every check, took the kill
@@ -692,8 +692,12 @@ a byte would not interrupt in raw mode and its shell's hangup need not end.
 A stop goes to the program's group and, once that has stopped, to the
 foreground one. A continue goes to the two in the other order (#2789): a shell
 that still runs when its job stops acts on it, and goes on to `b` in `a && b`.
-The jar reads the group from the PTY it holds, so it is always one of the
-program's session. A host whose jar has gone signals nothing. The pid stays
+The jar reads the group from the PTY it holds, and signals it only while it is
+one of that terminal's session. Linux names the group in front even once it has
+gone, and its number may be a stranger's by then. The group's leader is asked for
+its session, or a member where the leader has gone, as in a pipeline
+(`spyc_jar::groups`, which spyc's own PTYs and a held jar go by too, and which
+says what small window is left). A host whose jar has gone signals nothing. The pid stays
 for reading what the process is doing. A signal sent to
 it directly passes every test where the pid is still the program's, and kills
 a bystander the day it isn't: `pane::jar::tests::every_signal_goes_through_the_jar`

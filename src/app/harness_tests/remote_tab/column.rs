@@ -64,8 +64,12 @@ impl<'a> Column<'a> {
     }
 
     pub fn press(&mut self, code: KeyCode) {
+        self.press_with(code, KeyModifiers::empty());
+    }
+
+    pub fn press_with(&mut self, code: KeyCode, modifiers: KeyModifiers) {
         let (_unused, read_err) = std::sync::mpsc::channel();
-        let key = Event::Key(KeyEvent::new(code, KeyModifiers::empty()));
+        let key = Event::Key(KeyEvent::new(code, modifiers));
         self.app
             .dispatch_effective(
                 Ok(crate::app::Message::Input(key)),
@@ -189,7 +193,7 @@ fn a_column_browses_a_folder_on_a_host() {
         on.go(":cd ..\n");
         assert_eq!(on.title(), on.named("srv"));
 
-        on.go(&format!(":cd {}\n", on.here.display()));
+        on.go(&format!(":cd :{}\n", on.here.display()));
         assert_eq!(on.app.state.cur().listing.dir, on.here);
         on.go("''");
         assert_eq!(on.title(), on.named("srv"), "{}", on.said());
@@ -273,7 +277,8 @@ fn a_key_that_would_act_on_the_file_is_refused() {
             "L",
             "F",
             " m",
-            "ma",
+            "Ha",
+            "Hx",
             "gd",
             "gb",
             "gM",
@@ -353,7 +358,7 @@ fn a_far_folder_is_never_the_process_or_the_session_folder() {
 
 /// A slow host leaves the old folder in the column, which `Esc` keeps. A folder
 /// that can't be shown says what it is, and never as an empty one. With the
-/// link gone nothing but a typed `:cd host:` makes another.
+/// link gone moving about makes no other; a typed `:cd host:` does.
 #[test]
 fn a_slow_a_lost_and_an_odd_folder_each_say_so() {
     with_column("fc-odd", |on| {

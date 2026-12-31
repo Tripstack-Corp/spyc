@@ -13,6 +13,7 @@ use crate::app::file_ops::{FileOp, FileOutcome};
 use crate::app::state::ProjectId;
 use crate::app::state::folder::{FolderAsked, FolderOpen};
 use crate::app::{App, Wake};
+use crate::remote::files::{Coming, Tell};
 
 /// The reads let out for one folder.
 const FOR_ONE_FOLDER: usize = 4;
@@ -94,16 +95,22 @@ impl App {
         Some(open)
     }
 
-    /// The read of `open`, which says so first if its file has to be downloaded.
+    /// The read of `open`, which says so first if its file has to be downloaded,
+    /// and as it goes how much of a picture has come from another host.
     pub(in crate::app) fn telling(&self, mut open: Box<FolderOpen>) -> FileOp {
         let (project, number) = (self.state.active, open.number);
-        let results = self
-            .runtime
-            .file_results
-            .sender(self.runtime.pane_wake_tx.clone(), Wake::FileOp);
+        let results = || {
+            self.runtime
+                .file_results
+                .sender(self.runtime.pane_wake_tx.clone(), Wake::FileOp)
+        };
+        let (to_download, coming) = (results(), results());
         open.tells(Box::new(move |size| {
-            let _ = results.send((project, FileOutcome::NotHere { number, size }));
+            let _ = to_download.send((project, FileOutcome::NotHere { number, size }));
         }));
+        open.tells_far(Tell(Some(Box::new(move |so_far| {
+            let _ = coming.send((project, FileOutcome::Coming { number, so_far }));
+        }))));
         FileOp::OpenFolder(open)
     }
 
@@ -123,6 +130,16 @@ impl App {
             read.to_download = Some(size);
             let serves = read.serves;
             self.note_download(serves, size);
+        }
+    }
+
+    /// This much has come of the picture that opening `number` reads.
+    pub(in crate::app) fn heard_coming(&mut self, number: u64, so_far: Coming) {
+        for side in self.state.active_sides() {
+            let opening = self.state.col_mut(side).opening.as_mut();
+            if let Some(opening) = opening.filter(|o| o.is(number)) {
+                opening.coming = Some(so_far);
+            }
         }
     }
 

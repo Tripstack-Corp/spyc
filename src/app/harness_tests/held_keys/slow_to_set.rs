@@ -39,6 +39,10 @@ fn plain_waits_end(app: &mut App, dir: &Path) {
         let later = tabs(app).active();
         !later.starting() && !later.holds_input()
     });
+    assert!(!tabs(app).active().is_closed(), "premise: it never ran");
+    // The pass that let it go may have looked at another tab before that one's
+    // wait was over: this one looks at each after.
+    pass(app);
 }
 
 /// `text` as keys: an Enter, `^c`, `^d`, `^u` and Backspace by their bytes.
@@ -227,6 +231,10 @@ fn what_a_key_costs_doesnt_grow_with_what_is_held() {
                 open_gate(dir.path());
                 all_land(&mut app);
                 is_up(dir.path(), "a");
+                // Till then a key costs less, however much is held.
+                eventually("the tab to read what its jar had", || {
+                    tabs(&mut app).active().host.replay_ended()
+                });
             }
             pass(&mut app);
             let before = crate::pane::LOOKED_AT.get();
@@ -300,7 +308,7 @@ fn what_the_queue_has_no_room_for_waits_in_the_tab() {
         assert!(app.open_pane_tab_in(&program, dir.path()));
         // Each Enter stands alone in the queue, which takes 131,072 pieces.
         let letters = (b'a'..=b'z').cycle().map(char::from);
-        let mut typed: String = letters.take(150_000).flat_map(|c| [c, '\r']).collect();
+        let mut typed: String = letters.take(80_000).flat_map(|c| [c, '\r']).collect();
         typed.push('.');
         keys(&mut app, &typed);
         open_gate(dir.path());

@@ -681,6 +681,13 @@ pub fn command_without_codex_resume(cmd: &str) -> String {
     super::codex_command::baseline(cmd).unwrap_or_else(|_| cmd.to_string())
 }
 
+/// Whether `cmd` goes on past its first command, or may: a flag put at its end
+/// would be another program's.
+pub(super) fn goes_on(cmd: &str) -> bool {
+    let pieces = shell_pieces(cmd);
+    pieces.iter().any(|(piece, _)| *piece == Piece::Separator)
+}
+
 /// `^a F` for claude: a new session that starts from `sid`'s history. Goes
 /// through the CLI flag, unlike restore's typed `/resume`, because the slash
 /// command has no fork form.
@@ -688,6 +695,10 @@ pub fn claude_fork_command(cmd: &str, sid: &str) -> anyhow::Result<String> {
     anyhow::ensure!(
         !Line::read(cmd, &CLAUDE).unclear,
         "spyc can't tell this tab's resume flag from another option's value"
+    );
+    anyhow::ensure!(
+        !goes_on(cmd),
+        "this tab's command runs more than claude, and spyc can't add a flag to it"
     );
     Ok(format!(
         "{} --resume {sid} --fork-session",

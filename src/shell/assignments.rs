@@ -1,7 +1,8 @@
 //! The variable assignments a shell command line opens with
 //! (`FOO=1 BAR="a b" claude`): where they end, so a pane's `exec` goes after
-//! them and the program is read past them. And a line's settings with their
-//! values left out, for what is shown or kept in a log.
+//! them and the program is read past them. Whether that `exec` may go there at
+//! all: only the shell itself can run a line of several commands. And a line's
+//! settings with their values left out, for what is shown or kept in a log.
 
 /// `command` as its leading assignments and the rest, each trimmed:
 /// `("FOO=1 BAR='a b'", "claude --x")`. A command with no assignments, or one
@@ -134,6 +135,79 @@ pub fn is_assignment(word: &str) -> bool {
 pub fn opens_with_assignment(command: &str) -> bool {
     let opening = command.trim_start_matches(ENDS).split_once('=');
     opening.is_some_and(|(name, _)| is_name(name.strip_suffix('+').unwrap_or(name)))
+}
+
+/// The commands of the shell's own, its reserved words among them, that `exec`
+/// can't run, or runs as something else: macOS has a `/usr/bin/cd`, which
+/// changes no directory but its own. sh's, bash's and zsh's, and fish's few
+/// that no program is named for. Not zsh's `log`, since macOS's program of
+/// that name is what `log stream` means, nor its `r`, since R's is.
+const SHELLS_OWN: &str = "\
+    ! - . : [ [[ alias and autoload begin bg bind bindkey break builtin bye caller case cd \
+    chdir command compgen complete compopt continue coproc declare dirs disable disown do echo \
+    echotc echoti emulate enable eval exec exit export false fc fg float for foreach function \
+    functions getln getopts hash help history if integer jobs kill let limit local logout \
+    mapfile nocorrect noglob not or popd print printf private pushd pushln pwd read \
+    readarray readonly rehash repeat return sched select set setopt shift shopt source suspend switch \
+    test time times trap true ttyctl type typeset ulimit umask unalias unfunction unhash \
+    unlimit unset unsetopt until vared wait whence where which while zcompile zformat zle zmodload \
+    zparseopts zregexparse zstyle { }";
+
+/// Whether `command`, past its leading assignments, is one program with its
+/// arguments and redirections, so that `exec` can give it the shell's place.
+/// `false` for several commands, for one of the shell's own, and in doubt: a
+/// line without its `exec` runs all the same, and one with an `exec` that
+/// doesn't belong there loses what comes after it.
+pub fn is_one_program(command: &str) -> bool {
+    let line = &command[program_start(command)..];
+    let word = line.split([' ', '\t', '\n', ';', '<', '>']).next();
+    let word = word.unwrap_or_default();
+    let redirects_first =
+        line[word.len()..].starts_with(['<', '>']) && word.chars().all(|c| c.is_ascii_digit());
+    let name = word.replace(['\\', '\'', '"'], "");
+    !redirects_first
+        && !name.is_empty()
+        && !opens_with_assignment(line)
+        && !name.contains("]=")
+        // zsh reads a group in `{a b}`.
+        && !name.starts_with('{')
+        && !SHELLS_OWN.split(' ').any(|own| own == name)
+        && is_one_command(line)
+}
+
+/// Whether the shell reads `text` as one simple command, a `;` or a newline at
+/// its end aside. `false` when it can't be told, as with a comment and more
+/// lines: a quote in the comment is none.
+fn is_one_command(text: &str) -> bool {
+    let mut line = Line::default();
+    for (at, c) in text.char_indices() {
+        let after = &text[at + c.len_utf8()..];
+        // The `&` of `2>&1`, the `|` of `>|`, the `(` of `<(a; b)`.
+        let of_a_redirection = matches!(line.prev, Some('<' | '>'));
+        let bare = line.is_bare();
+        if bare {
+            match c {
+                ';' | '\n' => return after.trim_matches(ENDS).is_empty(),
+                '&' if !of_a_redirection && !after.starts_with('>') => return false,
+                '|' if line.prev != Some('>') => return false,
+                '(' if !of_a_redirection && line.prev != Some('$') => return false,
+                ')' => return false,
+                '#' if line.prev.is_none_or(|p| BLANKS.contains(&p))
+                    && after.trim_end_matches(ENDS).contains('\n') =>
+                {
+                    return false;
+                }
+                _ => {}
+            }
+        }
+        if !line.read(&text[..at], c) {
+            return false;
+        }
+        if bare && c == '(' && of_a_redirection {
+            line.open.push(Open::Paren);
+        }
+    }
+    line.is_bare()
 }
 
 /// A POSIX variable name.

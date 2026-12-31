@@ -14,6 +14,7 @@ use crate::app::state::{Commander, Focus, Side, VSplit, VsplitMode};
 use crate::app::vsplit::{ClosedRight, DEFAULT_VSPLIT_PCT};
 use crate::fs::listing::SortMode;
 use crate::mcp_cmd::McpResponse;
+use crate::remote::far_path;
 use crate::state::Picks;
 use crate::state::sessions::{SavedColumn, SavedVsplit};
 use crate::ui::pager::PagerView;
@@ -46,7 +47,10 @@ pub(in crate::app) struct SavedB {
 #[derive(Clone)]
 pub(in crate::app) struct ClosedList {
     pub shape: VSplit,
+    /// Where it was, which may be on another host.
     dir: PathBuf,
+    /// For one that was, the last folder here ([`Commander::local_dir`]).
+    last_local: Option<PathBuf>,
     /// Its cursor, picks and filter.
     was: ClosedColumn,
     /// Whether each mask is on. What it hides is the configuration's.
@@ -57,7 +61,7 @@ pub(in crate::app) struct ClosedList {
 impl ClosedList {
     fn of(b: &Commander, shape: VSplit) -> Self {
         let mut column = SavedColumn::default();
-        if let Some((saved, picks)) = b.draft() {
+        if let Some((saved, picks)) = b.shows() {
             column = saved;
             column.picks = picks.sorted();
         }
@@ -74,6 +78,7 @@ impl ClosedList {
         Self {
             shape,
             dir,
+            last_local: b.last_local.clone(),
             was: ClosedColumn { column, files },
             masks: [b.masks.mask1.enabled, b.masks.mask2.enabled],
             sort: (b.sort_order, b.sort_reversed),
@@ -434,6 +439,7 @@ impl App {
             };
             return Some(ClosedList {
                 dir: saved.dir.clone(),
+                last_local: None,
                 was: ClosedColumn {
                     column: saved.column.clone().unwrap_or_default(),
                     files: None,
@@ -498,13 +504,16 @@ impl App {
     }
 
     /// Open `list` as it was. A folder that has gone leaves no split, and one in
-    /// an archive opens beside that, as for a session's column. `shape` is the
-    /// list's own, in the window there is now.
+    /// an archive opens beside that, as for a session's column. One on a host
+    /// that isn't connected says so, and is kept for the next `^s r`. `shape` is
+    /// the list's own, in the window there is now.
     pub(in crate::app) fn reopen_list(&mut self, list: ClosedList, shape: VSplit) {
         let mut open = OpenB::new(list.dir.clone(), "column b was not reopened");
         open.shape = shape;
         open.grab_keyboard = shape.focus == Side::Right;
-        open.want.seek = Seek::Saved;
+        if !far_path::is_far(&list.dir) {
+            open.want.seek = Seek::Saved;
+        }
         open.want.on_ok = Some(USERS_B.into());
         open.want.after = After::Reopened(Box::new(list.was.clone()));
         self.open_b(open);
@@ -512,6 +521,7 @@ impl App {
         let b = self.state.col_mut(Side::Right);
         [b.masks.mask1.enabled, b.masks.mask2.enabled] = list.masks;
         (b.sort_order, b.sort_reversed) = list.sort;
+        b.last_local.clone_from(&list.last_local);
         if let Some(before) = self.view.project_mut().before_b.as_mut() {
             before.reopening = Some(list);
         }

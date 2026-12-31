@@ -3,8 +3,9 @@
 //! the host.
 
 use super::pressed::{HeldLogin, events, goes_on, is_back, pressing_ctrl_c, with_no_answer};
-use super::stall::keeping;
+use super::stall::keeping_in_the_loop;
 use super::*;
+use crate::handover_fault::Point;
 
 /// `:q` in the login: it says what it leaves there, and the next spyc has it.
 fn leaves_its_program(scene: &Scene, app: &mut App, held: &HeldLogin, pid: i32) {
@@ -26,7 +27,7 @@ fn a_quit_in_a_login_goes_at_once_and_says_what_it_leaves() {
     };
     scene.run(|scene| {
         let mut app = scene.app();
-        let (pid, _) = keeping(scene, &mut app);
+        let (pid, _) = keeping_in_the_loop(scene, &mut app);
         let held = HeldLogin::dropped_into(scene, &mut app);
         leaves_its_program(scene, &mut app, &held, pid);
     });
@@ -40,7 +41,7 @@ fn a_quit_in_a_restored_tabs_first_login_goes_at_once() {
     };
     scene.run(|scene| {
         let mut first = scene.app();
-        let (pid, _) = keeping(scene, &mut first);
+        let (pid, _) = keeping_in_the_loop(scene, &mut first);
         let (manifest, _) = saved(&mut first);
         tabs(&mut first).active().host.sever_jar();
         std::mem::forget(first);
@@ -79,12 +80,12 @@ fn a_quit_in_a_new_tabs_login_goes_at_once() {
 /// tab's program, says for which host, and `^c` leaves that.
 #[test]
 fn a_handover_that_waits_for_a_closed_tab_is_left_by_ctrl_c() {
-    let Some(scene) = Scene::new("rt-lc").map(Scene::giving_up_soon) else {
+    let Some(scene) = Scene::new("rt-lc") else {
         return;
     };
     scene.run(|scene| {
         let mut app = scene.app();
-        keeping(scene, &mut app);
+        keeping_in_the_loop(scene, &mut app);
         let held = HeldLogin::dropped_into(scene, &mut app);
         app.close_active_tab_now();
         let ctrl_c = pressing_ctrl_c(&app);
@@ -98,6 +99,33 @@ fn a_handover_that_waits_for_a_closed_tab_is_left_by_ctrl_c() {
         ] {
             assert!(said.contains(words), "no {words:?}: {said}");
         }
+        // The process would be gone by now: here its end goes on.
+        held.go();
+        scene.all_ended();
+    });
+}
+
+/// `^a x` in the login, then `^d`: a `^c` as it still lets the jars go, in the wait for
+/// a program to read its input say, leaves the closed tab's host as well (#2654).
+#[test]
+fn a_ctrl_c_as_the_jars_are_let_go_leaves_a_closed_tabs_host() {
+    let Some(scene) = Scene::new("rt-lw").map(Scene::giving_up_soon) else {
+        return;
+    };
+    scene.run(|scene| {
+        let mut app = scene.app();
+        keeping_in_the_loop(scene, &mut app);
+        let held = HeldLogin::dropped_into(scene, &mut app);
+        app.close_active_tab_now();
+        let saved = (app.save_released(Point::DetachSaved)).expect("saved as released");
+        with_no_answer(&held, || {
+            app.release_jars(saved, Point::DetachReleased);
+            let interrupts = &app.runtime.handover_state.interrupts;
+            interrupts.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            app.see_closed_out("detach");
+        });
+        let said = events(&mut app);
+        assert!(said.contains("not waited for after ^c"), "{said}");
         // The process would be gone by now: here its end goes on.
         held.go();
         scene.all_ended();
@@ -145,12 +173,12 @@ fn ctrl_c_leaves_a_start_on_another_host_and_none_here() {
 /// the one login there is.
 #[test]
 fn a_closed_tabs_start_leaves_the_login_to_who_wants_it() {
-    let Some(scene) = Scene::new("rt-lx").map(Scene::giving_up_soon) else {
+    let Some(scene) = Scene::new("rt-lx") else {
         return;
     };
     scene.run(|scene| {
         let mut app = scene.app();
-        let (pid, _) = keeping(scene, &mut app);
+        let (pid, _) = keeping_in_the_loop(scene, &mut app);
         app.dispatch_command("tab @rt-lx exec cat");
         land(&mut app);
         let held = HeldLogin::dropped_into(scene, &mut app);

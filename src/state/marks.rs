@@ -5,6 +5,11 @@
 //!   - Optionally the file the cursor was on, so jumping back lands on
 //!     the same entry rather than the top of the listing.
 //!
+//! A mark on another host holds the folder as a column does
+//! (`crate::remote::far_path`): the host's name and the path there, under a place
+//! that is no folder here. A spyc that knows no such mark reads and writes it as
+//! any other, and finds nothing at it.
+//!
 //! Persisted to `$XDG_STATE_HOME/spyc/marks.toml` (or
 //! `$HOME/.local/state/spyc/marks.toml`) so marks survive restarts.
 
@@ -56,12 +61,13 @@ impl Marks {
 
     /// Serialize and write the marks file. Creates the parent directory if
     /// needed, then writes atomically (temp file + rename) so a crash mid-write
-    /// can't truncate the existing marks file to nothing.
+    /// can't truncate the existing marks file to nothing. Nor does a path that
+    /// isn't text, which the file can't hold: that is an error.
     pub fn save(&self) -> std::io::Result<()> {
         let Some(path) = Self::disk_path() else {
             return Ok(());
         };
-        let text = toml::to_string(self).unwrap_or_default();
+        let text = toml::to_string(self).map_err(std::io::Error::other)?;
         crate::state::private::write(&path, text.as_bytes())
     }
 }
@@ -101,6 +107,23 @@ mod tests {
             Some(std::path::Path::new("/tmp/x/foo.rs"))
         );
         assert!(parsed.get('b').unwrap().focus.is_none());
+    }
+
+    /// Marks that can't be written leave the file as it is.
+    #[test]
+    fn a_save_that_cant_be_written_empties_nothing() {
+        use std::os::unix::ffi::OsStringExt as _;
+        let tmp = tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let mark = |dir: PathBuf| Mark { dir, focus: None };
+            let mut m = Marks::default();
+            m.set('a', mark("/tmp/x".into()));
+            m.save().unwrap();
+            let odd = std::ffi::OsString::from_vec(b"/tmp/caf\xe9".to_vec());
+            m.set('b', mark(odd.into()));
+            assert!(m.save().is_err());
+            assert!(Marks::load().get('a').is_some());
+        });
     }
 
     #[test]

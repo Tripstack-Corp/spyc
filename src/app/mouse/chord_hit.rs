@@ -11,10 +11,11 @@
 //! drawn, and a click aimed at the menu would land beside it.
 //!
 //! A menu may say who claimed its entry above its rows: [`head`], or in its
-//! top border: [`border`].
+//! top border: [`border`]. A long popup's rows are under headings: [`groups`].
 
 mod border;
 mod fire;
+pub(in crate::app) mod groups;
 pub(in crate::app) mod head;
 
 use ratatui::layout::Rect;
@@ -31,12 +32,42 @@ const LABEL_MAX: usize = 38;
 /// One body line of the popup.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HintLine {
-    /// The entry this line draws: an index into the hint's rows.
-    pub entry: usize,
+    /// The entry this line draws: an index into the hint's rows. `None` for a
+    /// heading and for the blank line over one, which nothing fires.
+    pub entry: Option<usize>,
     /// Whether this is the entry's first line, the one that carries its key.
     pub first: bool,
-    /// This line's part of the entry's word-wrapped label.
+    /// This line's part of the entry's word-wrapped label, or the heading.
     pub label: String,
+}
+
+impl HintLine {
+    /// A line that is no entry's.
+    fn said(words: &str) -> Self {
+        Self {
+            entry: None,
+            first: false,
+            label: words.to_owned(),
+        }
+    }
+}
+
+/// One column of the popup's body.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HintColumn {
+    /// The widest key.
+    pub key_w: usize,
+    /// The widest label, capped at `LABEL_MAX`.
+    pub label_w: usize,
+    /// Top to bottom.
+    pub lines: Vec<HintLine>,
+}
+
+impl HintColumn {
+    /// One cell's width, ` <key>  <label> `.
+    pub const fn width(&self) -> usize {
+        self.key_w + self.label_w + 4
+    }
 }
 
 /// Where the popup is drawn, and what each of its body lines holds.
@@ -44,12 +75,6 @@ pub struct HintLine {
 pub struct ChordHintLayout {
     /// The box, border included.
     pub rect: Rect,
-    /// The widest key.
-    pub key_w: usize,
-    /// The label column: the widest label, capped at `LABEL_MAX`.
-    pub label_w: usize,
-    /// One cell's width, ` <key>  <label> `.
-    pub col_w: usize,
     /// The top border's words, from the cell after its corner. They may be wider
     /// than the box, which ends them.
     pub border: HeadRow,
@@ -57,8 +82,80 @@ pub struct ChordHintLayout {
     pub head: Vec<HeadRow>,
     /// How many of the first entries are the head's, drawn or not.
     said: usize,
-    /// The body's columns, each its lines top to bottom.
-    pub columns: Vec<Vec<HintLine>>,
+    /// The body's columns, left to right.
+    pub columns: Vec<HintColumn>,
+    /// How many of the columns' entries the box has no room for.
+    pub left_out: usize,
+}
+
+/// What the box says of `n` rows it has no room for; `None` where it has them all.
+pub fn not_shown(n: usize) -> Option<String> {
+    match n {
+        0 => None,
+        1 => Some(" 1 key not shown ".to_owned()),
+        n => Some(format!(" {n} keys not shown ")),
+    }
+}
+
+/// The cells inside a box's border.
+#[derive(Debug, Clone, Copy)]
+struct Room {
+    w: usize,
+    h: usize,
+}
+
+impl Room {
+    /// What the largest box in `area` has.
+    fn inside(area: Rect) -> Self {
+        Self {
+            w: usize::from(area.width).saturating_sub(2),
+            h: usize::from(area.height).saturating_sub(2),
+        }
+    }
+}
+
+/// Whether there is something to list and room for a box.
+const fn has_room(rows: &[(&str, &str)], area: Rect) -> bool {
+    !rows.is_empty() && area.width >= 24 && area.height >= 8
+}
+
+/// How many of the `entries` in `columns` have no key on a screen with `room`.
+fn left_out(columns: &[HintColumn], entries: usize, room: Room) -> usize {
+    let mut left = 0;
+    let mut drawn = 0;
+    for column in columns {
+        if left + column.key_w + 1 > room.w {
+            break;
+        }
+        drawn += (column.lines.iter().take(room.h))
+            .filter(|line| line.first)
+            .count();
+        left += column.width();
+    }
+    entries - drawn
+}
+
+/// A box of `inner_w` by `inner_h` cells in its border, centred in `area`. Its
+/// border is nudged off the pane divider's row and the split's column, since a
+/// box edge on a divider merges the two rules into one line that reads as
+/// broken.
+fn placed(
+    inner_w: usize,
+    inner_h: usize,
+    area: Rect,
+    h_divider_row: Option<u16>,
+    v_divider_col: Option<u16>,
+) -> Rect {
+    let width = (inner_w as u16 + 2).min(area.width);
+    let height = (inner_h as u16 + 2).min(area.height);
+    let cx = area.x + area.width.saturating_sub(width) / 2;
+    let cy = area.y + area.height.saturating_sub(height) / 2;
+    Rect {
+        x: place_clear_of_line(cx, width, v_divider_col, area.x, area.right()),
+        y: place_clear_of_line(cy, height, h_divider_row, area.y, area.bottom()),
+        width,
+        height,
+    }
 }
 
 impl ChordHintLayout {
@@ -75,10 +172,7 @@ impl ChordHintLayout {
 /// Lay `rows` (`(keys, label)` per entry) out in a box centred in `area`, under
 /// `head`, whose entries are the first of them. The head takes the tallest of
 /// its [`head::forms`] that leaves every row on the screen, and none where the
-/// rows alone aren't all on it. The box has its
-/// border nudged off the pane divider's row and the split's column, since a box
-/// edge on a divider merges the two rules into one line that reads as broken.
-/// `None` when there is nothing to list or no room for a box: then nothing is
+/// rows alone aren't all on it. `None` when there is nothing to list or no room for a box: then nothing is
 /// drawn, and nothing is there to hit.
 pub fn chord_hint_layout(
     head: &[HeadLine],
@@ -87,14 +181,14 @@ pub fn chord_hint_layout(
     h_divider_row: Option<u16>,
     v_divider_col: Option<u16>,
 ) -> Option<ChordHintLayout> {
-    if rows.is_empty() || area.width < 24 || area.height < 8 {
+    if !has_room(rows, area) {
         return None;
     }
     let said = head::entries(head);
     let keys: Vec<&str> = rows.iter().take(said).map(|(k, _)| *k).collect();
-    let body = Body::new(rows, said);
-    let inside = (area.width as usize).saturating_sub(2);
-    let body_h = (area.height as usize).saturating_sub(2);
+    let body = Body::new(rows, said, LABEL_MAX);
+    let room = Room::inside(area);
+    let (inside, body_h) = (room.w, room.h);
     let max_cols = (inside / body.col_w.max(1)).max(1);
     let flow = |left: usize| flow_columns(body.cells.clone(), left.max(1), max_cols);
     // The rows' columns under a head of `lines`, if all of them are on screen.
@@ -122,21 +216,19 @@ pub fn chord_hint_layout(
     } else {
         0
     };
-    let width = (inner_w as u16 + 2).min(area.width);
-    let height = (rows_tall as u16 + 2).min(area.height);
-    let cx = area.x + area.width.saturating_sub(width) / 2;
-    let cy = area.y + area.height.saturating_sub(height) / 2;
-    let rect = Rect {
-        x: place_clear_of_line(cx, width, v_divider_col, area.x, area.right()),
-        y: place_clear_of_line(cy, height, h_divider_row, area.y, area.bottom()),
-        width,
-        height,
-    };
-    Some(ChordHintLayout {
-        rect,
+    let column = |lines| HintColumn {
         key_w: body.key_w,
         label_w: body.label_w + spare,
-        col_w: body.col_w + spare,
+        lines,
+    };
+    let columns: Vec<HintColumn> = columns.into_iter().map(column).collect();
+    let under_head = Room {
+        h: body_h - head.len(),
+        ..room
+    };
+    Some(ChordHintLayout {
+        rect: placed(inner_w, rows_tall, area, h_divider_row, v_divider_col),
+        left_out: left_out(&columns, rows.len() - said, under_head),
         border: HeadRow::default(),
         head: head::lay_out(&head, &keys, inner_w),
         said,
@@ -154,7 +246,11 @@ impl ChordHint {
         v_divider_col: Option<u16>,
     ) -> Option<ChordHintLayout> {
         let rows = self.row_refs();
-        let mut layout = chord_hint_layout(&self.head, &rows, area, h_divider_row, v_divider_col)?;
+        let mut layout = if self.headings.is_empty() {
+            chord_hint_layout(&self.head, &rows, area, h_divider_row, v_divider_col)?
+        } else {
+            groups::layout(&rows, &self.headings, area, h_divider_row, v_divider_col)?
+        };
         let unsaid: &[HeadLine] = if layout.head.is_empty() {
             &self.head
         } else {
@@ -180,18 +276,19 @@ struct Body {
 }
 
 impl Body {
-    /// Those of `rows` after the first `skipped`.
-    fn new(rows: &[(&str, &str)], skipped: usize) -> Self {
+    /// Those of `rows` after the first `skipped`, their labels wrapped to
+    /// `label_max` where they are wider.
+    fn new(rows: &[(&str, &str)], skipped: usize, label_max: usize) -> Self {
         let own = || rows.iter().enumerate().skip(skipped);
         let width = |text: &str| crate::ui::display_width(text);
         let key_w = own().map(|(_, (k, _))| width(k)).max().unwrap_or(0);
         let label_w = own().map(|(_, (_, l))| width(l)).max().unwrap_or(0);
-        let label_w = label_w.clamp(1, LABEL_MAX);
+        let label_w = label_w.clamp(1, label_max);
         let cell = |(entry, (_, label)): (usize, &(&str, &str))| {
             let lines = wrap_label(label, label_w).into_iter().enumerate();
             lines
                 .map(|(i, label)| HintLine {
-                    entry,
+                    entry: Some(entry),
                     first: i == 0,
                     label,
                 })
@@ -208,8 +305,8 @@ impl Body {
 
 /// The entry drawn at (`col`, `row`): the cell under a click, mapped through
 /// the same columns the renderer stitches. `None` past a column's last
-/// line, on a line of the head or a part of the border that is no entry's, or
-/// outside the box.
+/// line, on a heading, on a line of the head or a part of the border that is no
+/// entry's, or outside the box.
 pub fn entry_at(layout: &ChordHintLayout, col: u16, row: u16) -> Option<usize> {
     let rect = layout.rect;
     let inside = col > rect.x
@@ -223,18 +320,22 @@ pub fn entry_at(layout: &ChordHintLayout, col: u16, row: u16) -> Option<usize> {
     if row == rect.y {
         return layout.border.entry_at(across);
     }
-    let column = across / layout.col_w.max(1);
     let line = usize::from(row - rect.y - 1);
     let Some(line) = line.checked_sub(layout.head.len()) else {
         return layout.head[line].entry_at(across);
     };
-    layout.columns.get(column)?.get(line).map(|l| l.entry)
+    let mut end = 0;
+    let column = layout.columns.iter().find(|column| {
+        end += column.width();
+        across < end
+    })?;
+    column.lines.get(line)?.entry
 }
 
 /// The entry a menu's `→` (`right`) or `←` moves its highlight to from
 /// `selected`: the one drawn on the line where `selected`'s first line is, in
-/// the next or previous column, or that column's last when it ends above. With
-/// nothing highlighted, the first entry. `None` in a one-column menu, at the
+/// the next or previous column, or the nearest one below a heading there, or that
+/// column's last when it ends above. With nothing highlighted, the first entry. `None` in a one-column menu, at the
 /// outer column the arrow points past, or for an entry not drawn.
 pub fn entry_across(
     layout: &ChordHintLayout,
@@ -246,10 +347,11 @@ pub fn entry_across(
         return None;
     }
     let Some(selected) = selected else {
-        return columns.first()?.first().map(|line| line.entry);
+        return columns.first()?.lines.iter().find_map(|line| line.entry);
     };
-    let (column, line) = columns.iter().enumerate().find_map(|(c, lines)| {
-        let line = lines.iter().position(|l| l.entry == selected && l.first)?;
+    let (column, line) = columns.iter().enumerate().find_map(|(c, column)| {
+        let mut lines = column.lines.iter();
+        let line = lines.position(|l| l.entry == Some(selected) && l.first)?;
         Some((c, line))
     })?;
     let target = if right {
@@ -257,8 +359,11 @@ pub fn entry_across(
     } else {
         column.checked_sub(1)?
     };
-    let lines = columns.get(target)?;
-    lines.get(line).or_else(|| lines.last()).map(|l| l.entry)
+    let lines = &columns.get(target)?.lines;
+    let from_there = lines.iter().skip(line);
+    from_there
+        .chain(lines.iter().rev())
+        .find_map(|line| line.entry)
 }
 
 /// Flow cells into columns, balancing by rendered-line count so a tall menu (or
@@ -267,8 +372,11 @@ pub fn entry_across(
 fn flow_columns<T>(cells: Vec<Vec<T>>, body_h: usize, max_cols: usize) -> Vec<Vec<T>> {
     let total_lines: usize = cells.iter().map(Vec::len).sum();
     let n_cols = total_lines.div_ceil(body_h).clamp(1, max_cols);
-    let target = total_lines.div_ceil(n_cols).max(1);
+    fill_columns(cells, total_lines.div_ceil(n_cols).max(1))
+}
 
+/// Fill columns of `target` lines with `cells`, one after the other.
+fn fill_columns<T>(cells: Vec<Vec<T>>, target: usize) -> Vec<Vec<T>> {
     let mut columns = Vec::new();
     let mut cur = Vec::new();
     for cell in cells {
@@ -293,8 +401,9 @@ mod tests {
     #[test]
     fn the_box_is_centred_and_sized_to_its_entries() {
         let layout = chord_hint_layout(&[], &ROWS, AREA, None, None).expect("room for a box");
-        assert_eq!((layout.key_w, layout.label_w), (2, "second entry".len()));
-        assert_eq!(layout.col_w, 2 + 12 + 4);
+        let column = &layout.columns[0];
+        assert_eq!((column.key_w, column.label_w), (2, "second entry".len()));
+        assert_eq!(column.width(), 2 + 12 + 4);
         // One column of two lines, plus the border.
         assert_eq!(layout.rect, Rect::new((120 - 20) / 2, (24 - 4) / 2, 20, 4));
     }
@@ -304,10 +413,10 @@ mod tests {
         let long = "word ".repeat(12);
         let layout =
             chord_hint_layout(&[], &[("x", long.trim())], AREA, None, None).expect("a box");
-        let lines: Vec<&HintLine> = layout.columns.iter().flatten().collect();
+        let lines: Vec<&HintLine> = layout.columns.iter().flat_map(|c| &c.lines).collect();
         assert!(lines.len() > 1, "a label past the cap wraps");
         assert!(lines[0].first);
-        assert!(lines[1..].iter().all(|l| !l.first && l.entry == 0));
+        assert!(lines[1..].iter().all(|l| !l.first && l.entry == Some(0)));
     }
 
     #[test]
@@ -315,12 +424,12 @@ mod tests {
         let label =
             "T=archive_container|archive_name|dsl_parse|render_markdown|highlight|jar_frame";
         let layout = chord_hint_layout(&[], &[("x", label)], AREA, None, None).expect("a box");
-        let lines: Vec<&HintLine> = layout.columns.iter().flatten().collect();
+        let lines: Vec<&HintLine> = layout.columns.iter().flat_map(|c| &c.lines).collect();
         assert!(lines.len() > 1, "the word wraps");
         assert!(
             lines
                 .iter()
-                .all(|l| crate::ui::display_width(&l.label) <= layout.label_w),
+                .all(|l| crate::ui::display_width(&l.label) <= layout.columns[0].label_w),
             "no line runs past the label column: {lines:?}"
         );
     }
@@ -355,11 +464,11 @@ mod tests {
         );
         let r = layout.rect;
         for (c, column) in layout.columns.iter().enumerate() {
-            for (l, line) in column.iter().enumerate() {
-                for dx in 0..layout.col_w {
-                    let x = r.x + 1 + u16::try_from(c * layout.col_w + dx).unwrap();
+            for (l, line) in column.lines.iter().enumerate() {
+                for dx in 0..column.width() {
+                    let x = r.x + 1 + u16::try_from(c * column.width() + dx).unwrap();
                     let y = r.y + 1 + u16::try_from(l).unwrap();
-                    assert_eq!(entry_at(&layout, x, y), Some(line.entry), "({x}, {y})");
+                    assert_eq!(entry_at(&layout, x, y), line.entry, "({x}, {y})");
                 }
             }
         }
@@ -406,12 +515,17 @@ mod tests {
         rows.extend(&own);
         let is_whole = |layout: &ChordHintLayout, lines: usize| {
             let columns = &layout.columns;
-            let tall = columns.iter().map(Vec::len).max().unwrap_or(0);
-            let drawn = columns.len() * layout.col_w <= usize::from(layout.rect.width) - 2
+            let tall = columns.iter().map(|c| c.lines.len()).max().unwrap_or(0);
+            let wide: usize = columns.iter().map(HintColumn::width).sum();
+            let drawn = wide <= usize::from(layout.rect.width) - 2
                 && layout.head.len() + tall <= usize::from(layout.rect.height) - 2;
-            drawn && columns.iter().map(Vec::len).sum::<usize>() == lines
+            drawn && columns.iter().map(|c| c.lines.len()).sum::<usize>() == lines
         };
-        let lines = Body::new(&own, 0).cells.iter().map(Vec::len).sum();
+        let lines = Body::new(&own, 0, LABEL_MAX)
+            .cells
+            .iter()
+            .map(Vec::len)
+            .sum();
         let (mut whole, mut brief) = (0, 0);
         for (w, h) in (45..200).flat_map(|w| (8..60).map(move |h| (w, h))) {
             let area = Rect::new(0, 0, w, h);

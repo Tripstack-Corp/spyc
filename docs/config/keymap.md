@@ -51,6 +51,11 @@ If you bind or `unmap` a key that starts a chord, such as `g`, `y` or `H`, you
 lose all of its chords. Binding any other key leaves the chords that end in it
 alone: `map f unix file %` doesn't change `gf`.
 
+In a list [on another host](../features/pane.md#folders-on-a-host), a `jump` line still
+goes to `~` or a whole path on this machine, unless it names a host. A `command` line
+does what it does when you type it, so `map h command cd ~/src` goes to the host's
+folder there, and `cd :~/src` always to this machine's.
+
 ## Commands with no key
 
 Some features have a `:` command and no key: the graveyard (`:graveyard`), the

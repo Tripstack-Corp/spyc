@@ -92,8 +92,9 @@ Graphics gotchas, each of which cost real debugging time:
 <!-- SPYC-TRAP: iterm-osc1337 -->
 - **iTerm2 (3.5+) answers the Kitty graphics probe**, so
   the image probe detects it as Kitty — but only iTerm2's
-  *native* OSC 1337 actually paints. `detect_image_picker` forces the
-  Iterm2 protocol when `TERM_PROGRAM`/`LC_TERMINAL` says iTerm. Detect
+  *native* OSC 1337 actually paints. `terminal::ask` forces the
+  Iterm2 protocol when `TERM_PROGRAM`/`LC_TERMINAL` says iTerm, whether or
+  not the terminal answered in time. Detect
   at startup, before the input reader spawns, and on attach with it parked
   (the cursor-read SSH rule).
 - **DEC 2026 synchronized update swallows inline-image escapes** —

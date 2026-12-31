@@ -8,7 +8,9 @@
 //! ([`Orphan::held_by`]), to be shown and never restored or discarded: one
 //! stopped past its lease, which answers nothing, or one taking it back. A
 //! spyc's start offers to restore or discard the rest (`app::orphan_jars`); a
-//! discard ends one and its program.
+//! discard ends one and its program. One in a session saved on another machine
+//! is left to that machine and named by it (#2497): the pid that session saved
+//! says nothing here, so no spyc is asked.
 
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -44,13 +46,23 @@ pub struct Orphan {
     /// Its program has ended, as the jar says: it keeps the exit for an
     /// owner to collect (#2050).
     pub ended: bool,
-    /// The running spyc whose saved session lists it and which didn't answer
-    /// that it doesn't hold it: the jar is that spyc's.
-    pub held_by: Option<u32>,
+    /// Whose saved session lists it, where no answer says it isn't held: the
+    /// jar is left to that spyc, or to that machine.
+    pub held_by: Option<Lister>,
     /// That spyc answered that it holds the jar; else it said nothing of it.
     pub holder_answered: bool,
     /// The saved session that lists it, which no spyc runs; empty for none.
     pub session: String,
+}
+
+/// Whose saved session lists a jar.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Lister {
+    /// The running spyc with this pid.
+    Here(u32),
+    /// A session saved on another machine, by where
+    /// (`Manifest::saved_where`).
+    Elsewhere(String),
 }
 
 #[cfg(not(test))]
@@ -95,6 +107,12 @@ pub fn find(place: Option<Place>) -> Vec<Orphan> {
     // after a save lists the jar, and an ownerless jar's spyc has stopped
     // past its lease, so a jar of a running spyc is listed by now. Sessions
     // read first could miss a save made between.
+    with_listers(found)
+}
+
+/// `found`, each jar with who holds it ([`Orphan::held_by`]) by the sessions
+/// saved now and what the spycs that saved them answer.
+fn with_listers(found: Vec<Orphan>) -> Vec<Orphan> {
     let listed = listed_by_running_spycs();
     let sockets: Vec<&Path> = found.iter().map(|o| o.socket.as_path()).collect();
     let asked = asked_of_listers(&sockets, &listed);
@@ -105,9 +123,16 @@ pub fn find(place: Option<Place>) -> Vec<Orphan> {
                 .and_then(|n| listed.get(n))
                 .map_or(&[][..], Vec::as_slice);
             let holder = holder(listers, &asked, &o.socket);
-            o.held_by = holder.map(|(pid, _)| pid);
-            o.holder_answered = holder.is_some_and(|(_, answered)| answered);
-            if let Some(pid) = o.held_by {
+            (o.held_by, o.holder_answered) = match holder {
+                Some((lister, answered)) => (Some(lister), answered),
+                None => (None, false),
+            };
+            if let Some(Lister::Elsewhere(saved)) = &o.held_by {
+                crate::spyc_debug!(
+                    "orphans: {} listed by a session {saved}: left to it",
+                    o.socket.display()
+                );
+            } else if let Some(Lister::Here(pid)) = o.held_by {
                 let why = if o.holder_answered {
                     "says it holds it"
                 } else {
@@ -129,19 +154,20 @@ pub fn find(place: Option<Place>) -> Vec<Orphan> {
 }
 
 /// The jars the saved sessions of spycs still running list, each by its
-/// socket's name, with those spycs' pids: judged as a restore judges a
-/// session (`Manifest::running`). A socket's name is the jar's in any
+/// socket's name, with who lists it: judged as a restore judges a
+/// session (`Manifest::running`), so one saved on another machine counts. A socket's name is the jar's in any
 /// spelling of its directory.
-fn listed_by_running_spycs() -> HashMap<OsString, Vec<u32>> {
-    let mut listed: HashMap<OsString, Vec<u32>> = HashMap::new();
+fn listed_by_running_spycs() -> HashMap<OsString, Vec<Lister>> {
+    let mut listed: HashMap<OsString, Vec<Lister>> = HashMap::new();
     for m in crate::state::sessions::load_manifests() {
         let Some(pid) = m.pid.filter(|_| m.running()) else {
             continue;
         };
+        let lister = (m.saved_where()).map_or(Lister::Here(pid), Lister::Elsewhere);
         for name in m.jar_sockets().filter_map(Path::file_name) {
-            let pids = listed.entry(name.to_os_string()).or_default();
-            if !pids.contains(&pid) {
-                pids.push(pid);
+            let listers = listed.entry(name.to_os_string()).or_default();
+            if !listers.contains(&lister) {
+                listers.push(lister.clone());
             }
         }
     }
@@ -161,15 +187,21 @@ struct Asked {
 
 /// Ask each running spyc in `listed` whether it holds the jars at `found`
 /// its saved session lists (#2037), by its pid. A jar
-/// whose path isn't text isn't asked about, and stays its.
-fn asked_of_listers(found: &[&Path], listed: &HashMap<OsString, Vec<u32>>) -> HashMap<u32, Asked> {
+/// whose path isn't text isn't asked about, and stays its. Another machine's
+/// session is asked nothing: its pid may be a spyc's here that never had it.
+fn asked_of_listers(
+    found: &[&Path],
+    listed: &HashMap<OsString, Vec<Lister>>,
+) -> HashMap<u32, Asked> {
     let mut asks: HashMap<u32, Vec<&str>> = HashMap::new();
     for socket in found {
         let (Some(name), Some(path)) = (socket.file_name(), socket.to_str()) else {
             continue;
         };
-        for pid in listed.get(name).into_iter().flatten() {
-            asks.entry(*pid).or_default().push(path);
+        for lister in listed.get(name).into_iter().flatten() {
+            if let Lister::Here(pid) = lister {
+                asks.entry(*pid).or_default().push(path);
+            }
         }
     }
     asks.into_iter()
@@ -184,19 +216,25 @@ fn asked_of_listers(found: &[&Path], listed: &HashMap<OsString, Vec<u32>>) -> Ha
         .collect()
 }
 
-/// The listing spyc of `listers` that holds the jar at `socket`, and
+/// The one of `listers` that holds the jar at `socket`, and
 /// whether it answered that it does (#2037): one that says it
 /// holds it, else the first that didn't say it doesn't. `None` only once
 /// every one of them has said it doesn't hold the jar.
-fn holder(listers: &[u32], asked: &HashMap<u32, Asked>, socket: &Path) -> Option<(u32, bool)> {
-    let says_mine = |pid: &u32| answer_for(asked.get(pid), socket) == Some(true);
-    let keeps = |pid: &u32| !says_not_mine(asked.get(pid), socket);
-    if let Some(pid) = (listers.iter().copied()).find(says_mine) {
-        return Some((pid, true));
+fn holder(
+    listers: &[Lister],
+    asked: &HashMap<u32, Asked>,
+    socket: &Path,
+) -> Option<(Lister, bool)> {
+    let of = |lister: &Lister| match lister {
+        Lister::Here(pid) => asked.get(pid),
+        Lister::Elsewhere(_) => None,
+    };
+    let says_mine = |l: &&Lister| answer_for(of(l), socket) == Some(true);
+    let keeps = |l: &&Lister| !says_not_mine(of(l), socket);
+    if let Some(lister) = listers.iter().find(says_mine) {
+        return Some((lister.clone(), true));
     }
-    (listers.iter().copied())
-        .find(keeps)
-        .map(|pid| (pid, false))
+    (listers.iter().find(keeps)).map(|lister| (lister.clone(), false))
 }
 
 /// Whether a listing spyc, `asked`, said it doesn't hold the jar at
@@ -290,6 +328,29 @@ pub fn asked_again(orphan: Orphan) -> Option<Orphan> {
     })
 }
 
+/// `found`, offered and asked again since, each with who holds it now, as
+/// [`held_now`] says of one jar: a jar with no owner may be one another spyc
+/// is taking, by its mark in `place` (this user's when `None`), or keeps for a
+/// later restore (#2497). The jars are asked for their owner before this, for
+/// [`find`]'s order, and each spyc is asked once for all of its jars.
+pub fn held_since(place: Option<&Place>, found: Vec<Orphan>) -> Vec<Orphan> {
+    let tokens = super::place::tokens_of(place);
+    let (mut marked, mut unmarked) = (Vec::new(), Vec::new());
+    for mut orphan in found {
+        let starter = (tokens.as_deref())
+            .and_then(|dir| super::start_mark::starter_running_in(dir, &orphan.socket));
+        if let Some(pid) = starter {
+            orphan.held_by = Some(Lister::Here(pid));
+            orphan.holder_answered = true;
+            marked.push(orphan);
+        } else {
+            unmarked.push(orphan);
+        }
+    }
+    marked.extend(with_listers(unmarked));
+    marked
+}
+
 /// Whether a jar that says `fields` has no owner.
 fn unowned(fields: &[(String, String)]) -> bool {
     (fields.iter()).any(|(k, v)| k == "owner" && v.starts_with("none"))
@@ -301,18 +362,18 @@ fn exited(fields: &[(String, String)]) -> bool {
     fields.iter().any(|(k, _)| k == "exit")
 }
 
-/// The running spyc that holds the jar at `socket`, asked as [`find`] asks,
+/// Who holds the jar at `socket`, asked as [`find`] asks,
 /// just before a discard ends it (#2380), with whether it answered that it
 /// does: one whose mark in `place` (this user's when `None`) says it is taking
 /// the jar, as a `-r` pick made since the look does (#2360); else one whose
 /// saved session, read again, lists it and that doesn't answer that it doesn't
 /// hold it. `None` once every listing spyc has said it doesn't hold the jar,
 /// or none lists it. The mark first: the save that takes it lists the jar.
-pub fn held_now(place: Option<&Place>, socket: &Path) -> Option<(u32, bool)> {
+pub fn held_now(place: Option<&Place>, socket: &Path) -> Option<(Lister, bool)> {
     let marked = super::place::tokens_of(place)
         .and_then(|dir| super::start_mark::starter_running_in(&dir, socket));
     if let Some(pid) = marked {
-        return Some((pid, true));
+        return Some((Lister::Here(pid), true));
     }
     let listed = listed_by_running_spycs();
     let listers = (socket.file_name())
@@ -472,13 +533,33 @@ mod tests {
             (holds_a, asked(Ok(vec![true, false]))),
             (gives_a_up, asked(Ok(vec![false, false]))),
         ]);
-        assert_eq!(holder(&[silent, holds_a], &asks, a), Some((holds_a, true)));
-        assert_eq!(holder(&[silent], &asks, a), Some((silent, false)));
+        let held = |pids: &[u32], socket| {
+            let listers: Vec<Lister> = pids.iter().copied().map(Lister::Here).collect();
+            holder(&listers, &asks, socket)
+        };
+        let by = |pid, answered| Some((Lister::Here(pid), answered));
+        assert_eq!(held(&[silent, holds_a], a), by(holds_a, true));
+        assert_eq!(held(&[silent], a), by(silent, false));
         assert_eq!(
-            holder(&[gives_a_up, silent], &asks, a),
-            Some((silent, false)),
+            held(&[gives_a_up, silent], a),
+            by(silent, false),
             "one listing spyc gave it up, another said nothing"
         );
-        assert_eq!(holder(&[gives_a_up, holds_a], &asks, b), None);
+        assert_eq!(held(&[gives_a_up, holds_a], b), None);
+    }
+
+    /// #2497: a session saved on another machine keeps its jar whatever a
+    /// spyc here answers, and no spyc is asked for it.
+    #[test]
+    fn another_machines_session_keeps_its_jar_and_is_asked_nothing() {
+        let socket = Path::new("/j/b.sock");
+        let there = Lister::Elsewhere("saved on far, another machine".to_owned());
+        let listed = HashMap::from([(OsString::from("b.sock"), vec![there.clone()])]);
+        assert!(asked_of_listers(&[socket], &listed).is_empty());
+        let asks = HashMap::from([(3, asked(Ok(vec![false, false])))]);
+        assert_eq!(
+            holder(&[Lister::Here(3), there.clone()], &asks, socket),
+            Some((there, false))
+        );
     }
 }

@@ -3,8 +3,8 @@ source: src/app/render/other_column_tests.rs
 expression: drawing(app)
 ---
 80 columns
- 🌶️   gpu:/data/runs/17  [read only] 
-
+ 🌶️   gpu:/data/runs/17  [read only]                           < buildbox:/srv
+                                                                ~~~~~~~~~~~~~~~
   app/                                 │  lib.rs
   notes.txt                            │  main.rs
 120 columns

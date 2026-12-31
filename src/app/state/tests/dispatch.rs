@@ -182,6 +182,31 @@ fn cmd_marks_with_entries() {
     }
 }
 
+/// A mark on another host is listed as `host:/path`, never as a path here, and
+/// nothing in a mark reaches the screen unseen.
+#[test]
+fn cmd_marks_names_the_host_and_escapes() {
+    let mut s = test_state();
+    for (letter, dir, focus) in [
+        ('a', "/dev/null/spyc-remote/box/srv", Some("a\u{1b}[2J.rs")),
+        ('b', "/tmp/two\nlines", None),
+    ] {
+        let dir = PathBuf::from(dir);
+        let focus = focus.map(|name| dir.join(name));
+        s.marks.set(letter, Mark { dir, focus });
+    }
+    let CommandResult::OpenPager { lines, .. } = s.dispatch_command("marks") else {
+        panic!("expected OpenPager");
+    };
+    assert_eq!(
+        lines,
+        [
+            "  a  box:/srv  → box:/srv/a\\u{1b}[2J.rs",
+            "  b  /tmp/two\\nlines",
+        ]
+    );
+}
+
 #[test]
 fn cmd_set_sort() {
     let mut s = test_state();

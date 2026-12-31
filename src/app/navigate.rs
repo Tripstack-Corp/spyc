@@ -20,6 +20,7 @@ use super::{ActivateIntent, App, Effect, EntryKind, View};
 mod answers;
 mod far;
 mod far_folder;
+mod far_shown;
 mod gone;
 mod opening;
 mod project;
@@ -28,8 +29,9 @@ mod relist;
 mod second;
 mod visits;
 pub(super) use answers::{Asked, FolderAnswer};
-pub(super) use far::{FarFile, FarPlace, FarSeek, FarWant, Sought};
+pub(super) use far::{FarPlace, FarSeek, FarWant, Sought};
 pub(super) use far_folder::{FarOpen, FarOpened};
+pub(super) use far_shown::FarFile;
 pub(super) use reads::ReadOut;
 pub(super) use relist::{Relist, Reread};
 pub(super) use second::{
@@ -91,20 +93,41 @@ fn folder_to_open(path: PathBuf, focus: Option<PathBuf>, after: After) -> Want {
 }
 
 impl App {
-    /// `J`, and a binding that jumps: go to `target`, a folder or a file in
-    /// one, as typed.
+    /// `J`: go to `target`, a folder or a file in one, as typed.
     pub(super) fn jump_to(&mut self, target: &str) -> Vec<Effect> {
         if target.is_empty() {
             return Vec::new();
         }
-        let want = self.far_jump(target).unwrap_or_else(|| {
-            let path = self.state.as_typed(crate::paths::expand(target));
-            Want::new(path, Seek::LeadsTo, "jump")
-        });
-        self.ask_for_folder(want)
-            .map(Effect::FileOp)
-            .into_iter()
-            .collect()
+        let want = match self.far_jump(target).transpose() {
+            Some(want) => want,
+            None => self.typed_want(target, Seek::LeadsTo, "jump"),
+        };
+        self.ask_as_typed(want)
+    }
+
+    /// [`Self::jump_to`] for a `jump` binding. The configuration is this
+    /// machine's, and so is a whole path in it without a host.
+    pub(super) fn jump_to_bound(&mut self, target: &str) -> Vec<Effect> {
+        if target.is_empty() {
+            return Vec::new();
+        }
+        let here = || Want::new(self.state.path_here(target), Seek::LeadsTo, "jump");
+        let want = self.far_jump(target).map(|far| far.unwrap_or_else(here));
+        self.ask_as_typed(want)
+    }
+
+    /// Open what a typed path wants, or say why it can't be asked for.
+    pub(super) fn ask_as_typed(&mut self, want: Result<Want, String>) -> Vec<Effect> {
+        match want {
+            Ok(want) => {
+                let op = self.ask_for_folder(want);
+                op.map(Effect::FileOp).into_iter().collect()
+            }
+            Err(why) => {
+                self.state.flash_error(why);
+                Vec::new()
+            }
+        }
     }
 
     /// What a path printed in the pane is resolved against.

@@ -98,6 +98,11 @@ impl IncrementalAnsiLines {
         }
     }
 
+    /// Whether the last line has text or an escape, and no end yet.
+    pub const fn has_an_open_line(&self) -> bool {
+        self.open
+    }
+
     /// The memory of what is held for the rest of an escape or a character.
     pub const fn held_bytes(&self) -> usize {
         self.held.capacity()

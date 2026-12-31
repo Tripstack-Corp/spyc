@@ -141,9 +141,13 @@ host.
 
 - The shell saves its history and tells its background jobs to end.
 - A job you began with `nohup`, or let go of with `disown`, goes on. spyc doesn't list it.
+- A program inside `$(…)`, as in `x=$(server)`, is asked to end too. The rare one that ignores
+  both a closed terminal and a request to end can go on as well.
 - If you have a program in front of the shell, spyc ends both, so a server that ignores a
-  closed terminal doesn't run on unseen. The shell can't save its history then. End the
-  program first to keep it.
+  closed terminal doesn't run on unseen. The shell can't save its history then, and an editor
+  in front can't save its work. End the program first to keep them.
+- On another host that takes more than about a tenth of a second to answer, spyc can't tell
+  in time what is in front. It ends the shell as it ends any program, and the history is lost.
 - A shell that isn't done after a quarter of a second is killed, as any program is. So is
   one you moved to the tasks and paused.
 
@@ -243,7 +247,8 @@ prompt](#edit-a-line) does, with a history of its own: `Up` and `Down` step thro
 
 - **`:cd <path>`** changes directory. `~` and `$VAR` work, and a relative path starts from
   the column's directory. `:cd` alone goes home. `:cd <host>:<path>` shows a folder
-  [on another host](pane.md#folders-on-a-host).
+  [on another host](pane.md#folders-on-a-host). While the list is there, a path is that
+  host's, and one with a colon in front, `:cd :~/src`, is this machine's.
 - **`:sort <mode>`** sorts by `name`, `size`, `mtime` or `ext`. The order stays when you
   change directory, and the cursor stays on its file. **`:sort reverse`** turns it round, or
   back.
@@ -251,7 +256,7 @@ prompt](#edit-a-line) does, with a history of its own: `Up` and `Down` step thro
   `:limit *.rs`. **`:limit !`** shows only picks, **`:limit git`** or `:limit g` only what
   `git status` lists, and **`:limit h`** or `:limit harpoon` only the files you pinned with
   [harpoon](browsing.md#harpoon--pinned-working-set). **`:limit`** alone clears it.
-- **`:marks`** lists your marks.
+- **`:marks`** lists your marks, one on a host as `host:/path`.
 
 **Search and read**
 
@@ -482,8 +487,8 @@ A value you type in front of a command, such as `!FOO=token npm run dev`, is in 
 your commands. The event log leaves it out where it [can](#the-sessions-event-log).
 
 A tab in a jar never gets `COLUMNS`, `LINES`, `NOTIFY_SOCKET`, `LISTEN_FDS`, `LISTEN_PID`,
-`LISTEN_FDNAMES` or `INVOCATION_ID`, even if you set them. They describe another terminal, or
-the service that spyc runs in.
+`LISTEN_FDNAMES`, `INVOCATION_ID` or `CLAUDECODE`, even if you set them. They describe another
+terminal, the service that spyc runs in, or a Claude Code that started spyc.
 
 ## spyc's stderr
 

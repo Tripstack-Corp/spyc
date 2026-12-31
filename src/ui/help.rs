@@ -109,7 +109,10 @@ const SECTIONS: &[Section] = &[
             ),
             ("u  -", "climb to parent"),
             ("Esc", "give up on a folder that is slow to open"),
-            ("~  Home", "go to home directory ($HOME)"),
+            (
+                "~  Home",
+                "go to home directory ($HOME; in a list on a host, there)",
+            ),
             (
                 "J",
                 "jump to a path (~, $VAR; ? history; offers the pane's last path)",
@@ -148,6 +151,10 @@ const SECTIONS: &[Section] = &[
             (
                 ":yank-lines N",
                 "yank the pane's newest N lines to clipboard",
+            ),
+            (
+                ":copy-answer",
+                "copy the agent's last answer to clipboard, as it wrote it",
             ),
             ("Y", "remove cursor file from inventory"),
             ("p", "put inventory files to current dir"),
@@ -352,9 +359,12 @@ const SECTIONS: &[Section] = &[
             ("^a p  ^a [", "prev tab"),
             (
                 "^a c",
-                "new pane tab (prompt for command; opens in the project home)",
+                "new pane tab (prompt for command; opens in the project home, or on a host in the folder shown)",
             ),
-            ("^a C", "new pane tab (prompt for command + cwd)"),
+            (
+                "^a C",
+                "new pane tab (prompt for command + cwd; on a host, :path is one here)",
+            ),
             (
                 "^a K  ^a x",
                 "close active pane tab, ending its program (confirms if that still runs, or may: [exited ?])",
@@ -429,6 +439,10 @@ const SECTIONS: &[Section] = &[
                 "scroll pane history in the in-app pager (/ ? n/N, :N, V, ^v, y; T swaps capture/transcript, t toggles transcript tool calls; H transcript help)",
             ),
             (
+                "Shift-PgUp",
+                "the same, a page up, unless the program takes the key (Shift-PgDn pages down; many terminals keep it)",
+            ),
+            (
                 ":dump-scrollback",
                 "write the active tab's scrollback to spyc-scrollback.txt in the state dir",
             ),
@@ -436,7 +450,10 @@ const SECTIONS: &[Section] = &[
                 "^a t",
                 "open agy thinking history in the in-app pager (r reload, Esc close)",
             ),
-            ("^a u", "quick select — pick URL/path/SHA/IP from pane"),
+            (
+                "^a u",
+                "quick select a URL/path/SHA/IP: label copies, CAPITAL opens, ^label types it",
+            ),
             (
                 "^a .",
                 "menu for the active pane tab (or right-click the pane or a tab label)",
@@ -562,6 +579,10 @@ const SECTIONS: &[Section] = &[
                 "show a folder on another host in the list, to look only",
             ),
             (
+                ":cd :<path>",
+                "from a list on a host: a folder on this machine",
+            ),
+            (
                 ":remote connect <host>",
                 "connect to a remote host, and put this build there",
             ),
@@ -584,6 +605,10 @@ const SECTIONS: &[Section] = &[
             (
                 ":tab @<host> [cmd]",
                 "a pane tab whose program runs on that host",
+            ),
+            (
+                ":tab [cmd]",
+                "in a folder on a host: a pane tab there, in that folder",
             ),
             (":pause / :pause N", "pause a backgrounded task (SIGSTOP)"),
             (":resume / :resume N", "resume a paused task (SIGCONT)"),

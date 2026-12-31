@@ -22,6 +22,7 @@ use super::landing::spawn_worker;
 use super::{App, Effect, Wake};
 use crate::pane::jar::start_mark::{AskedMarks, mark_asked};
 use crate::state::sessions::{AgentKind, Around, Judged, Manifest, SavedProject};
+use crate::ui::pager::list_keys::ListKeys;
 
 /// The most columns of a `-r` picker row's session name, project path, tab
 /// labels and conversations, and of a several-project row's list: one hostile
@@ -485,11 +486,14 @@ impl App {
 
     /// Show `manifest` as the picker's one row, its jars asked, under a
     /// title that says `what` and that its restore waits on them.
-    fn show_the_one_to_restore(&mut self, what: &str, manifest: Manifest) {
+    pub(super) fn show_the_one_to_restore(&mut self, what: &str, manifest: Manifest) {
         let all = crate::state::sessions::load_manifests();
         let judged = self.judge_rows(std::slice::from_ref(&manifest), &all, true);
-        let title = format!("{what}: checking its jars, then restoring it — q drops it");
+        let title = format!("{what}: checking its jars, then restoring it");
         self.open_session_picker(&title, vec![manifest], judged);
+        if let Some(view) = self.view.project_mut().pager.as_mut() {
+            view.list_keys = Some(ListKeys::SESSION_COMING);
+        }
     }
 
     /// Show `manifests` as the `-r` picker's rows, as `judged` so far, its
@@ -505,6 +509,9 @@ impl App {
         self.state.session_verdicts = judged;
         self.state.session_pick = None;
         let mut view = crate::ui::pager::PagerView::new_plain(title, lines);
+        view.list_keys = Some(ListKeys::SESSIONS);
+        // A row has the number that picks it, which isn't its line's.
+        view.show_line_numbers = false;
         view.picker_cursor = Some(Self::SESSION_PICKER_HEADER_ROWS);
         view.picker = Some(crate::ui::pager::PickerKind::Sessions);
         self.set_pager(view);

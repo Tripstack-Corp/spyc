@@ -7,7 +7,7 @@
 //! stopped. So a wait that took any answer for the end took a stop for one,
 //! and a wait that asked again at once spun.
 //!
-//! [`see_stopped`] is the one that asks for a stop.
+//! [`see_stopped`] and [`is_stopped`] are the ones that ask for a stop.
 
 use std::time::Duration;
 
@@ -38,9 +38,11 @@ pub fn wait(pid: Pid) -> Result<WaitIdStatus, Errno> {
 /// How often [`see_stopped`] looks.
 const STOP_POLL: Duration = Duration::from_millis(1);
 
-/// How long [`see_stopped`] looks. A stop takes a moment to be acted on;
-/// running out says nothing of the child, and the caller goes on.
-const STOP_SEEN: Duration = Duration::from_millis(100);
+/// How long [`see_stopped`] looks. A stop takes a moment to be acted on, and on a
+/// machine short of processors more than the 100 ms it once had: its caller then
+/// stopped a shell's job first, or never asked it to end. Running out says nothing of
+/// the child, and the caller goes on: one held up in the kernel can't stop.
+const STOP_SEEN: Duration = Duration::from_secs(2);
 
 /// Wait a moment for `pid`, a child of this process that was sent a stop, to
 /// have stopped, or ended.
@@ -57,6 +59,12 @@ pub fn see_stopped(pid: Pid) {
     {
         std::thread::sleep(STOP_POLL);
     }
+}
+
+/// Whether `pid`, a child of this process, is stopped now. "Can't tell" is no.
+pub fn is_stopped(pid: Pid) -> bool {
+    let options = WaitIdOptions::STOPPED | WaitIdOptions::NOWAIT | WaitIdOptions::NOHANG;
+    waitid(WaitId::Pid(pid), options).is_ok_and(|seen| seen.is_some_and(|s| s.stopped()))
 }
 
 fn ask(pid: Pid, more: WaitIdOptions) -> Result<Option<WaitIdStatus>, Errno> {
@@ -116,6 +124,28 @@ mod tests {
             matches!(&after, Ok(Some(s)) if ended_by(s) == Some(9)),
             "a look at a child killed while stopped: {after:?}"
         );
+    }
+
+    /// A busy machine takes a while to act on a stop, or to send it: a caller that went
+    /// on first would stop a shell's job before the shell, which then goes past it.
+    #[test]
+    fn a_stop_that_takes_a_while_is_waited_for() {
+        let mut child = std::process::Command::new("/bin/cat")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .expect("run cat");
+        let pid = Pid::from_child(&child);
+        let late = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(400));
+            kill_process(pid, Signal::STOP)
+        });
+        see_stopped(pid);
+        let stopped = is_stopped(pid);
+        late.join().expect("the stop").expect("stop it");
+        child.kill().expect("end it");
+        child.wait().expect("reap it");
+        assert!(stopped, "it went on before the stop");
     }
 
     /// An exit is told with its code, and a child already reaped is an error,

@@ -372,6 +372,7 @@ fn a_page_laid_out_again_keeps_the_place() {
         OtherSide {
             lines: doc.lines.clone(),
             mermaid_blocks: Vec::new(),
+            holds_hidden: false,
             fold: Some(Box::new(outline::MarkdownFold::new(
                 doc.lines,
                 doc.headings,
@@ -441,6 +442,7 @@ fn a_page_that_cant_be_laid_out_again_stays_as_it_is() {
     let side = crate::ui::pager::below::OtherSide {
         lines: Vec::new(),
         mermaid_blocks: Vec::new(),
+        holds_hidden: false,
         fold: view.md_fold.as_ref().map(|fold| {
             Box::new(outline::MarkdownFold::new(
                 Vec::new(),
@@ -468,6 +470,7 @@ fn a_page_laid_out_again_and_again_stays() {
         OtherSide {
             lines: doc.lines.clone(),
             mermaid_blocks: Vec::new(),
+            holds_hidden: false,
             fold: Some(Box::new(outline::MarkdownFold::new(
                 doc.lines,
                 doc.headings,

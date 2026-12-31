@@ -306,3 +306,26 @@ fn a_shell_tab_forks_into_a_copy_at_its_live_cwd() {
         assert_eq!(tabs.tabs()[1].info.cwd, moved);
     });
 }
+
+/// A line that goes to a directory itself (#2843) starts where its tab did:
+/// from where its shell is now, `cd api` would find no `api`.
+#[test]
+fn a_line_with_a_cd_forks_where_its_tab_started() {
+    let tmp = short_dir();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let api = dir.join("api");
+        std::fs::create_dir(&api).unwrap();
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
+        assert!(app.open_landed_tab_in("cd api && cat", &dir));
+        let source = app.runtime.project_mut().pane_tabs.as_mut().unwrap();
+        source.tabs_mut()[0].set_live_cwd(api);
+
+        app.apply(&Action::PaneForkTab).unwrap();
+        app.land_starting_tabs();
+
+        let fork = &tabs(&app).tabs()[1].info;
+        assert_eq!(fork.command, "cd api && cat");
+        assert_eq!(fork.cwd, dir);
+    });
+}

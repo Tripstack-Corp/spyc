@@ -93,10 +93,22 @@ const MEANT: &[(&str, &str, usize, &str)] = &[
         "a command refused inside an archive, never run",
     ),
     (
+        "remote_tab/typed_lines.rs",
+        "sleep 0.3",
+        1,
+        "how long a program takes to clean up once it is asked to end",
+    ),
+    (
         "mouse/make_menu_tests.rs",
         "@sleep 5",
         1,
         "a Makefile's recipe, never run",
+    ),
+    (
+        "harness_tests/lines_of_several.rs",
+        "trap 'sleep 0.2; echo yes",
+        1,
+        "the moment a program takes to clean up once its tab is closed: it lives until then",
     ),
 ];
 

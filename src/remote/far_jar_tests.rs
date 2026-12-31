@@ -34,6 +34,28 @@ fn scripts_hold_nothing_a_login_shell_would_read() {
     }
 }
 
+/// A tab's line of one program is that program, under the pid that is noted
+/// and signalled: dash, the `/bin/sh` of Debian and Ubuntu, would stay as its
+/// parent. A line only a shell can run keeps its shell, which outlives the
+/// `SIGTERM` that asks what it runs to end.
+#[test]
+fn one_program_takes_the_place_of_the_shell_that_starts_it() {
+    let runs = |command| noting_itself(&at(), "0123", command, None).pop();
+    for (typed, run) in [
+        ("claude --resume x", "exec claude --resume x"),
+        ("FOO=1 bash", "FOO=1 exec bash"),
+    ] {
+        assert_eq!(runs(typed).as_deref(), Some(run), "{typed}");
+    }
+    for typed in ["cd api && claude", "make; claude", "exec > log; make"] {
+        let run = runs(typed).expect("a line");
+        assert!(
+            run.starts_with("trap ") && run.ends_with(&format!("; {typed}")),
+            "{run}"
+        );
+    }
+}
+
 /// What a far jar is started with, its flags in version 1's words (#2834).
 fn flags() -> Vec<String> {
     let script = start_script(&at(), "0123").expect("a start");

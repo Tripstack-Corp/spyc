@@ -91,7 +91,7 @@ fn a_spyc_its_full_jar_refuses_says_so_and_spyc_r_brings_the_session_back() {
     });
 
     let again = Attached::start(&dirs, &["-r"]);
-    again.wait_for("the restore picker", "Enter restore");
+    again.wait_for("the restore picker", "[n]");
     // A probe still waiting on its answer may take a key, so Enter goes again.
     let mut looks = 0;
     eventually("the tab taken back, or its program started again", || {

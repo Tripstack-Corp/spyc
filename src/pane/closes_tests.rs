@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use super::{Closes, Unseen};
+use super::{Closes, FarBound, Unseen};
 use crate::pane::pty_host::{PtyHost, PtySpec};
 use crate::test_programs::{ignores_terminate_until, sh_c};
 
@@ -153,4 +153,24 @@ fn the_bound_on_a_slow_host_begins_once_only_far_programs_are_left() {
         }]
     );
     drop(slow);
+}
+
+/// What earlier waits spent of a quit's bound is gone from this one, and the user is told
+/// the whole.
+#[test]
+fn a_bound_already_spent_leaves_a_slow_host_at_the_first_look() {
+    let closes = Closes::default();
+    let _slow = closes.begin("tab slow".into(), Some("slow"));
+    let bound = FarBound {
+        whole: Duration::from_secs(10),
+        rest: Duration::ZERO,
+    };
+    let looks = std::cell::Cell::new(0);
+    let look = || {
+        looks.set(looks.get() + 1);
+        false
+    };
+    let left = closes.wait_out(look, Some(bound));
+    assert_eq!(looks.get(), 1);
+    assert_eq!(left[0].what, "tab slow (not waited for after 10s)");
 }

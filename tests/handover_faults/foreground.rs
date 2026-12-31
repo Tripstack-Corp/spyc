@@ -150,6 +150,23 @@ fn said(at: &Spyc) -> String {
 /// Once attached, the subshell is the user's to end: `exit` gives the
 /// session's spyc its loop back.
 fn recovers(s: &Session, at: &Spyc) {
+    // `spyc attach` drops what is typed before its connection is in use: the
+    // subshell is asked until it answers (each second at most), and then told
+    // to end once. The question, which the terminal echoes, doesn't spell the
+    // answer.
+    let mut polls = 0;
+    eventually(
+        "the subshell answers what is typed at this terminal",
+        || {
+            let answered = at.text().contains("subshell-answers");
+            if !answered && polls % 20 == 0 {
+                at.type_keys(b"echo subshell-''answers\r");
+            }
+            polls += 1;
+            answered
+        },
+        || at.tail(),
+    );
     at.type_keys(b"exit\r");
     eventually(
         "the session's spyc's loop answers again once its subshell has ended",

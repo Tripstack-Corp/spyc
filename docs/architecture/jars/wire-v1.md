@@ -424,9 +424,10 @@ only for a change no capability can express.
   and a signal once the program has ended, unless a process it left still
   holds its terminal: on Linux such a process keeps the terminal open, and
   the signal goes to every process group of the program's session that
-  holds it. The program's `exited` is sent once it is reaped and its
-  terminal has nothing left to read, without waiting for end-of-file. A
-  signal's number, in `exited`, in a description's `exit` (`signal N`) and
+  holds it. A kill is refused all the same once an owner has hung up on the
+  program (from 3.1; a 3.0 jar sends it on). The program's `exited` is sent once
+  it is reaped and its terminal has nothing left to read, without waiting for
+  end-of-file. A signal's number, in `exited`, in a description's `exit` (`signal N`) and
   in the record, is the jar host's own: one signal can have another number
   on another system.
 
@@ -552,9 +553,9 @@ Version 1's start flags from #2182, for a jar started on another host through
   count, NUL-ended, then that many `KEY=VALUE` fields, each NUL-ended, set on
   the program over the jar's own (sshd's, through ssh). `SPYC_JAR_SOCKET` is
   the jar's to set, and `COLUMNS`, `LINES`, `NOTIFY_SOCKET`, `LISTEN_FDS`,
-  `LISTEN_PID`, `LISTEN_FDNAMES` and `INVOCATION_ID` never reach the program,
-  by this flag or from the jar's own environment. Without the flag the fields after the arguments are read
-  past, as before.
+  `LISTEN_PID`, `LISTEN_FDNAMES`, `INVOCATION_ID` and `CLAUDECODE` never reach
+  the program, by this flag or from the jar's own environment. Without the
+  flag the fields after the arguments are read past, as before.
 - `--detach`: the jar starts in a session of its own and the command exits
   once the jar holds its lock and listens, having printed one line,
   `ready PID INSTANCE` (the jar's pid, and its instance as `describe` gives

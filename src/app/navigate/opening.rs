@@ -22,7 +22,6 @@ use crate::Tui;
 use crate::app::file_ops::FileOp;
 use crate::app::file_ops::PagerDest;
 use crate::app::graveyard_ops::GraveyardOp;
-use crate::app::navigate::FarFile;
 use crate::app::pager_handler::{Beside, FoundFile, waits_for};
 use crate::app::route::{InputKind, InputSink, route_input};
 use crate::app::scheduler::Deadline;
@@ -31,6 +30,7 @@ use crate::app::state::folder::{
 };
 use crate::app::state::{Focus, Side};
 use crate::app::{ActivateIntent, App, Effect, ForegroundExec, RunCtx};
+use crate::fs::ops::format_size;
 use crate::mcp_cmd::McpResponse;
 use crate::pane::pathref::PathRef;
 
@@ -372,7 +372,7 @@ impl App {
             row,
             printed,
             said,
-            far,
+            mut far,
             file,
             ..
         } = found;
@@ -398,10 +398,7 @@ impl App {
         };
         let openings = self.state.folders.asked;
         let mut then = match want.after {
-            _ if far.is_some() => {
-                self.far_file_landed(far, here);
-                Vec::new()
-            }
+            _ if let Some(file) = far.take() => self.far_file_landed(file, here, &mut typed),
             After::IfAFile(intent) if !folder => {
                 self.open_landed(&want.path, intent, here, from_lua)
             }
@@ -610,7 +607,7 @@ impl App {
 
     /// The pane leaves its scrollback, a path in it having been opened, if the
     /// user is still `here`.
-    fn leave_scrollback(&mut self, here: bool) {
+    pub(super) fn leave_scrollback(&mut self, here: bool) {
         if here
             && let Some(tabs) = self.runtime.project_mut().pane_tabs.as_mut()
             && tabs.active().is_scrolling()
@@ -619,23 +616,7 @@ impl App {
         }
     }
 
-    /// Show the file read on another host at its line, on the terms of
-    /// [`Self::open_landed`].
-    fn far_file_landed(&mut self, file: Option<Box<FarFile>>, here: bool) {
-        let Some(mut file) = file else { return };
-        self.leave_scrollback(here);
-        if !here || self.keys_go_to() != InputSink::Resolver {
-            self.say_not_opened(Path::new(&file.view.title));
-            return;
-        }
-        if let Some(left) = file.left {
-            self.lay_out_behind(&mut file.view, left);
-        }
-        let scroll = file.line.map(|line| line.saturating_sub(1));
-        self.install_pager_at_dest(file.view, PagerDest::Overlay { scroll });
-    }
-
-    fn say_not_opened(&mut self, path: &Path) {
+    pub(super) fn say_not_opened(&mut self, path: &Path) {
         let name = path.file_name().unwrap_or(path.as_os_str());
         let name = name.to_string_lossy();
         self.state
@@ -963,7 +944,11 @@ impl App {
                 return waits_for(&opening.want.path, opening.to_download);
             }
             let folder = opening.shown_as();
-            format!("opening (Esc gives up): {folder}")
+            let so_far = opening.coming.map_or_else(String::new, |of| {
+                let (came, size) = (format_size(of.came), format_size(of.size));
+                format!(", {came} of {size} so far")
+            });
+            format!("opening{so_far} (Esc gives up): {folder}")
         })
     }
 
@@ -980,7 +965,7 @@ impl App {
         let project = self.view.project();
         let of = |beside: &Beside| (beside.shown, beside.to_download);
         let row = opening
-            .map(|opening| (opening.shown, opening.to_download))
+            .map(|o| (o.shown, o.to_download.or(o.coming.map(|of| of.came))))
             .or_else(|| project.beside.as_ref().map(of));
         [row, project.turning.as_ref().map(of)].map(|notice| notice.filter(|(shown, _)| *shown))
     }

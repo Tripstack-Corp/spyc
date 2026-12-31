@@ -20,6 +20,7 @@ pub mod health;
 pub mod history;
 pub mod ignore;
 pub mod inventory;
+pub mod last_answer;
 pub mod learned;
 pub mod marks;
 pub mod name_hold;

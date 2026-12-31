@@ -33,6 +33,7 @@ docs=(
   size_guard::agents_md_stays_slim
   size_guard::hub_pages_stay_overviews
   style_guard::
+  ui::pager::list_keys::tests::the_documented_boards_name_every_key
 )
 # A library test whose name holds one of these, and none of those, is a `guards` test:
 # one that reads the source, to fail on code wherever it is.

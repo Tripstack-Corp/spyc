@@ -55,9 +55,37 @@ none is dropped or reordered, so ratatui's last frame stays what the terminal
 was sent. A frame is handed over in one flush, from the synchronized update's
 begin to its end: `term_out::frame` holds the flushes ratatui makes on the way.
 A write straight to standard output from the loop waits on such a
-terminal again, and can land between a frame's bytes: code that must write or
-read the terminal itself (a probe, a foreground program, the way out) first
+terminal again, and can land between a frame's bytes: code that must write the
+terminal itself (the probe at a start, a foreground program, the way out) first
 waits for the writer (`term_out::drain`).
+
+**A terminal that attaches and doesn't read is looked at later (#2212).**
+`drain` has no limit, so nothing on an attach's way calls it
+(`src/app/proc/attached.rs`). While the writer still has bytes, the new
+terminal isn't set up: spyc goes on as with none attached, with what it knew of
+the last one, and the writer wakes it. Once the writer has none, the modes and the
+questions go through it, and the wait for answers is the probe's `BACKSTOP`. That
+wait running out says "not looked at yet", never "this terminal has no images"
+(`terminal::Look::Unanswered`): spyc draws with what every terminal has, and
+asks again once the terminal is seen to read. Two things show that: the writer
+has written questions that it still held as the wait ran out, or one of the
+strings the terminal answers with came late to the input reader. The
+questions, set-up and a frame can all fit in the buffers on the way, so a
+write that returned shows nothing. crossterm keeps a late CSI
+answer to itself, so a terminal that answers no question with a string is
+looked at again only at its next attach. A repeat may hold the loop for the wait
+too, so there are two at most for an attach.
+
+A repeat asks for a status report (`CSI 5 n`) first. A terminal answers in
+order, so a DA1 reply before that report's is the earlier probe's, and ends
+nothing; without it the probe would stop there, and the answers to its own
+questions would reach the input reader. The keyboard flag may be on by
+then, so `terminal::typed_early` reads a key's `CSI u` form too.
+
+`^d` in spyc's own jar writes the terminal's reset and waits for the writer, for
+the probe's wait at most: past it the client is ended all the same, and puts its
+terminal back itself. A terminal whose look is put off is sent no reset, which
+would take the shell's own keyboard flags and title.
 
 <!-- SPYC-TRAP: restore-write-never-waits -->
 The SIGTERM/SIGHUP teardown (`src/terminal/signal_end.rs`) writes its restore
@@ -105,7 +133,8 @@ replacement — `Terminal::resize()` to the current size has the same
 clear-and-full-repaint effect but takes the no-cursor-read branch. Any
 detection that *does* need a probe (the graphics-protocol query feeding
 `terminal::ask_at_start`) runs **at startup, before the input reader spawns,
-and on each attach, with the reader parked**, so nothing races it. Fixed 1.58.8.
+and on each attach (again, for a terminal that hadn't answered in time), with
+the reader parked**, so nothing races it. Fixed 1.58.8.
 
 <!-- SPYC-TRAP: probe-reader-ends-with-probe -->
 **No reader outlives its probe.** The image probe
@@ -113,7 +142,9 @@ and on each attach, with the reader parked**, so nothing races it. Fixed 1.58.8.
 thread, a byte at a time, and stops at the reply to DA1 (`ESC[c`), which it
 sends last: a terminal answers in order, so nothing it will answer comes after
 that. A 2 s timer (`BACKSTOP`) ends it for a terminal that answers nothing or
-answers late, and a reply that comes after goes to the input reader. It is
+answers late, and a reply that comes after goes to the input reader. On an attach
+its questions go through the writer, so its write waits for no terminal and the
+timer bounds all of it (#2212). It is
 the only thing spyc asks its terminal, the kitty keyboard flags (`CSI ? u`)
 included. crossterm's own check for those waits on DA1 with no bound once the
 flags have come, so a terminal that answers them and never DA1 got no first

@@ -9,6 +9,12 @@
 //! wait ends at its time limit, at more bytes than were asked for or as soon
 //! as nobody wants it, and its `ssh` with it.
 //!
+//! A picture is of use only whole, so it has a limit of its own, and the host
+//! says its size before its bytes: the wait then lasts while they come, and
+//! fewer than that are no picture. Whether it is one is told here, by its
+//! bytes, as for a file here ([`starts_as_picture`]): the host's word for it
+//! only says how much it was asked to send.
+//!
 //! A start-up file of the login shell there (`.zshenv`, `.bashrc`) may read
 //! from the same input first. So the paths come after a line of the question's
 //! own, its mark, with [`SPARE`] empty lines before it for such a file to take,
@@ -20,12 +26,16 @@
 
 use std::fmt::Write as _;
 use std::fs::File;
+use std::os::unix::fs::FileExt as _;
 use std::path::Path;
 use std::sync::Weak;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow, bail};
+
+use crate::fs::ops::{format_size, starts_as_picture};
+use crate::state::transcript_images::MAX_IMAGE_BYTES;
 
 use super::Link;
 use super::ssh::{ANSWER, last_line};
@@ -35,11 +45,18 @@ use super::ssh::{ANSWER, last_line};
 /// is laid out at once.
 pub const MOST: u64 = 5 * 1024 * 1024;
 
-/// How long a host may take to say what is at a path and send it.
+/// The largest picture that is read: as large as one here may be.
+pub const LARGEST_PICTURE: u64 = MAX_IMAGE_BYTES;
+
+/// How long a host may take to say what is at a path and send it. A picture may
+/// take longer, as long as more of it comes within this time.
 pub const READ_WAIT: Duration = Duration::from_secs(30);
 
 /// How long it may take to say only what is there.
 pub const LOOK_WAIT: Duration = Duration::from_secs(5);
+
+/// How often the user is told how much of a picture has come.
+const TELL_AGAIN: Duration = Duration::from_millis(250);
 
 /// How often a wait looks whether it is over.
 const LOOK_AGAIN: Duration = Duration::from_millis(20);
@@ -69,6 +86,13 @@ pub enum Answer {
         bytes: Vec<u8>,
         /// The file goes on past them.
         more: bool,
+    },
+    /// A picture, all of it.
+    Picture {
+        at: usize,
+        bytes: Vec<u8>,
+        /// Its size, as the host counted it.
+        size: u64,
     },
     Folder(usize),
     /// A device, a pipe or a socket.
@@ -111,6 +135,7 @@ impl Ask {
         }
     }
 
+    /// The most bytes of a file that isn't a picture.
     const fn most(self) -> u64 {
         match self {
             Self::WhatIsThere => 0,
@@ -149,6 +174,10 @@ fn question(paths: &[&Path], mark: &str) -> Result<String> {
     Ok(asked)
 }
 
+/// The first twelve bytes of a PNG, a JPEG, a GIF and a WebP, as the script's
+/// `case` has them.
+const PICTURES: &str = "89504e47*|ffd8ff*|474946*|????????????????57454250";
+
 /// The script that reads paths after `mark` and answers of the first that is a
 /// file it can read, else of the first that is there at all.
 ///
@@ -156,16 +185,24 @@ fn question(paths: &[&Path], mark: &str) -> Result<String> {
 /// shell reads it first. `head` ends at the limit however the file grows.
 fn script(ask: Ask, mark: &str) -> String {
     let read = match ask {
-        Ask::WhatIsThere => "exit 0".to_string(),
-        // One byte more than is kept tells that there are more.
-        Ask::Bytes => format!("exec head -c {} < \"$p\"", MOST + 1),
+        Ask::WhatIsThere => "echo \"$n f $u\"; exit 0".to_string(),
+        // One byte more than is kept tells that there are more. A host with no
+        // `od` sends a picture as any other file. `$(wc)` has no quotes, as its
+        // number may have spaces before it.
+        Ask::Bytes => format!(
+            "case $(od -An -tx1 -N12 < \"$p\" 2>/dev/null | tr -cd 0-9a-f) in {PICTURES}) \
+             echo \"$n i $u\" $(wc -c < \"$p\"); exec head -c {} < \"$p\";; esac; \
+             echo \"$n f $u\"; exec head -c {} < \"$p\"",
+            LARGEST_PICTURE + 1,
+            MOST + 1
+        ),
     };
     format!(
         "p=; until [ \"$p\" = {mark} ]; do \
          IFS= read -r p || {{ echo {UNASKED}; exit 0; }}; done; echo {mark}; \
          at=0; k=n; u=0; while IFS= read -r p; do n=${{p%% *}}; p=${{p#* }}; \
          if [ -f \"$p\" ]; then \
-         if [ -r \"$p\" ]; then echo \"$n f $u\"; {read}; fi; \
+         if [ -r \"$p\" ]; then {read}; fi; \
          if [ $u = 0 ]; then u=$n; fi; fi; \
          if [ $at = 0 ]; then \
          if [ -d \"$p\" ]; then k=d; \
@@ -178,8 +215,16 @@ fn script(ask: Ask, mark: &str) -> String {
 }
 
 /// What `host`, reached by `link`, has at the first of `paths` that is there.
-/// The wait ends once `wanted` has nobody holding it.
-pub fn ask(link: &Link, host: &str, paths: &[&Path], ask: Ask, wanted: &Weak<()>) -> Result<Reply> {
+/// The wait ends once `wanted` has nobody holding it. `tell` hears how much of a
+/// picture has come.
+pub fn ask(
+    link: &Link,
+    host: &str,
+    paths: &[&Path],
+    ask: Ask,
+    wanted: &Weak<()>,
+    tell: &Tell,
+) -> Result<Reply> {
     if paths.is_empty() {
         return Ok(Reply {
             answer: Answer::Nothing,
@@ -188,15 +233,44 @@ pub fn ask(link: &Link, host: &str, paths: &[&Path], ask: Ask, wanted: &Weak<()>
     }
     let mark = new_mark();
     let asked = question(paths, &mark)?;
-    let limits = Limits {
-        most: ask.most() + 1 + NOISE,
-        wait: Some(ask.wait()),
+    let mut coming = Arriving::new(ask, &mark);
+    let mut look = |out: &File, now| {
+        let until = coming.look(out, now);
+        if let Some(so_far) = coming.worth_telling(now) {
+            tell.hear(so_far);
+        }
+        until
     };
-    let ran = run(link, &script(ask, &mark), asked.as_bytes(), limits, wanted)
-        .map_err(|ended| unanswered(ended, host, ask.wait()))?;
+    let ran = run_until(
+        link,
+        &script(ask, &mark),
+        asked.as_bytes(),
+        wanted,
+        &mut look,
+    );
+    let at = coming.number.checked_sub(1).and_then(|at| paths.get(at));
+    if let Some(Coming { size, .. }) = coming.picture
+        && let Some(path) = at.filter(|_| size > LARGEST_PICTURE)
+    {
+        bail!(
+            "{host}:{} isn't shown: it is a picture of {}, and spyc shows none over {} MB",
+            path.display(),
+            format_size(size),
+            LARGEST_PICTURE >> 20
+        );
+    }
+    let ran = ran.map_err(|ended| match (ended, coming.picture) {
+        (Ended::TooLong, Some(Coming { came, size })) => anyhow!(
+            "{host} sent {} of a picture of {} and then nothing for {} s, so spyc stopped waiting",
+            format_size(came),
+            format_size(size),
+            READ_WAIT.as_secs()
+        ),
+        (ended, _) => unanswered(ended, host, ask.wait()),
+    })?;
     match read_reply(&ran.out, paths.len(), ask, &mark) {
         Ok(Reply {
-            answer: Answer::File { at, .. },
+            answer: Answer::File { at, .. } | Answer::Picture { at, .. },
             ..
         }) if ran.code != Some(0) && ask == Ask::Bytes => {
             let path = paths[at].display();
@@ -206,6 +280,15 @@ pub fn ask(link: &Link, host: &str, paths: &[&Path], ask: Ask, wanted: &Weak<()>
             );
             bail!("{host}:{path} couldn't be read: {why}")
         }
+        Ok(Reply {
+            answer: Answer::Picture { at, bytes, size },
+            ..
+        }) if (bytes.len() as u64) < size => bail!(
+            "{host}:{} isn't shown: it came only in part, {} of {}. Try again",
+            paths[at].display(),
+            format_size(bytes.len() as u64),
+            format_size(size)
+        ),
         Ok(reply) => Ok(reply),
         Err(NoReply::Unasked) => bail!(
             "nothing was read: a start-up file on {host} (`.zshenv` or `.bashrc`) reads the input \
@@ -269,6 +352,138 @@ impl<E: Into<anyhow::Error>> From<E> for Ended {
     }
 }
 
+/// How much of a picture has come, of how much there is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Coming {
+    pub came: u64,
+    pub size: u64,
+}
+
+/// Who hears how much of a picture has come, if anybody does.
+#[derive(Default)]
+pub struct Tell(pub Option<Box<dyn Fn(Coming) + Send>>);
+
+impl std::fmt::Debug for Tell {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Tell")
+    }
+}
+
+impl Tell {
+    fn hear(&self, so_far: Coming) {
+        if let Some(tell) = &self.0 {
+            tell(so_far);
+        }
+    }
+}
+
+/// An answer on its way, by what has come of it. Its times are since it was
+/// asked for.
+struct Arriving<'a> {
+    ask: Ask,
+    mark: &'a str,
+    /// The bytes that had come at the last look.
+    len: u64,
+    /// The script has said what is there.
+    said: bool,
+    /// The number of the path it is at, by the script's count from 1.
+    number: usize,
+    /// It is a picture, whose bytes begin at `begins`.
+    picture: Option<Coming>,
+    begins: u64,
+    /// When the wait is over.
+    by: Duration,
+    /// What was told last, and when.
+    told: Option<(Coming, Duration)>,
+}
+
+impl<'a> Arriving<'a> {
+    const fn new(ask: Ask, mark: &'a str) -> Self {
+        Self {
+            ask,
+            mark,
+            len: 0,
+            said: false,
+            number: 0,
+            picture: None,
+            begins: 0,
+            by: ask.wait(),
+            told: None,
+        }
+    }
+
+    /// How far the wait goes, now that `out` is as long as it is.
+    fn look(&mut self, out: &File, now: Duration) -> Until {
+        let len = out.metadata().map_or(self.len, |m| m.len());
+        if len > self.len {
+            self.len = len;
+            if !self.said {
+                self.read_what_is_said(out);
+            }
+            if let Some(picture) = &mut self.picture {
+                picture.came = len.saturating_sub(self.begins).min(picture.size);
+                self.by = now + READ_WAIT;
+            }
+        }
+        let most = match self.picture {
+            // Not worth another byte.
+            Some(picture) if picture.size > LARGEST_PICTURE => 0,
+            Some(_) => LARGEST_PICTURE,
+            None => self.ask.most(),
+        };
+        Until {
+            most: most + 1 + NOISE,
+            by: Some(self.by),
+        }
+    }
+
+    /// Learn what is there from the start of `out`, once the script's line is
+    /// in it. Read in its place: the child writes where the file stands.
+    fn read_what_is_said(&mut self, out: &File) {
+        let mut head = vec![0; (NOISE as usize + LONGEST).min(self.len as usize)];
+        let Ok(read) = out.read_at(&mut head, 0) else {
+            return;
+        };
+        let head = &head[..read];
+        let Some(mut rest) = after_the_mark(head) else {
+            return;
+        };
+        if next_line(&mut rest) != Some(self.mark.as_bytes()) {
+            return;
+        }
+        let Some(line) = next_line(&mut rest) else {
+            return;
+        };
+        self.said = true;
+        self.begins = (head.len() - rest.len()) as u64;
+        if let Some(said) = std::str::from_utf8(line).ok().and_then(Said::read) {
+            self.number = said.number.parse().unwrap_or(0);
+            let size = said.size.filter(|_| self.ask == Ask::Bytes);
+            self.picture = size.map(|size| Coming { came: 0, size });
+        }
+    }
+
+    /// What to tell at `now`, if it is time and more has come.
+    fn worth_telling(&mut self, now: Duration) -> Option<Coming> {
+        let so_far = self.picture?;
+        let due = |(told, at)| told != so_far && now >= at + TELL_AGAIN;
+        if !self.told.is_none_or(due) {
+            return None;
+        }
+        self.told = Some((so_far, now));
+        Some(so_far)
+    }
+}
+
+/// How far a wait goes, as things stand.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Until {
+    /// The most bytes the `ssh` may send.
+    most: u64,
+    /// How long it may take, from its start.
+    by: Option<Duration>,
+}
+
 /// Run `script` on the far side with `input`, for as long as somebody holds
 /// `wanted` and `limits` let it.
 pub(super) fn run(
@@ -277,6 +492,21 @@ pub(super) fn run(
     input: &[u8],
     limits: Limits,
     wanted: &Weak<()>,
+) -> Result<Ran, Ended> {
+    let until = Until {
+        most: limits.most,
+        by: limits.wait,
+    };
+    run_until(link, script, input, wanted, &mut |_, _| until)
+}
+
+/// [`run`], as far as `until` says of what has come each time it is asked.
+fn run_until(
+    link: &Link,
+    script: &str,
+    input: &[u8],
+    wanted: &Weak<()>,
+    until: &mut dyn FnMut(&File, Duration) -> Until,
 ) -> Result<Ran, Ended> {
     let mut command = link.script_command(script).map_err(|why| anyhow!(why))?;
     let (mut out, out_theirs) = crate::child_io::output()?;
@@ -288,12 +518,16 @@ pub(super) fn run(
     let mut child = crate::fork_lock::forking(|| command.spawn())
         .map_err(|e| anyhow!("run {}: {e}", link.program.display()))?;
     drop(command);
-    let until = limits.wait.map(|wait| Instant::now() + wait);
+    let began = Instant::now();
     let status = loop {
         if let Some(status) = child.try_wait()? {
             break status;
         }
-        if let Some(ended) = ended(wanted, &[&out, &err], limits.most, until) {
+        let now = began.elapsed();
+        // Counted before the look, which may allow more by what has come: what
+        // comes after the count is for the next one.
+        let sent = [&out, &err].map(|file| file.metadata().map_or(0, |m| m.len()));
+        if let Some(ended) = ended(wanted, sent, until(&out, now), now) {
             // It is this function's own child, not yet waited for.
             let _ = child.kill();
             let _ = child.wait();
@@ -304,27 +538,28 @@ pub(super) fn run(
     if matches!(status.code(), None | Some(255)) {
         return Err(Ended::Lost);
     }
-    if out.metadata()?.len() > limits.most {
+    let most = until(&out, began.elapsed()).most;
+    if out.metadata()?.len() > most {
         return Err(Ended::TooMuch);
     }
     Ok(Ran {
         code: status.code(),
-        out: crate::child_io::written(&mut out, limits.most)?,
+        out: crate::child_io::written(&mut out, most)?,
         err: crate::child_io::written(&mut err, NOISE)?,
     })
 }
 
 /// Why the wait is over, if it is.
-fn ended(wanted: &Weak<()>, sent: &[&File], most: u64, until: Option<Instant>) -> Option<Ended> {
+fn ended(wanted: &Weak<()>, sent: [u64; 2], until: Until, now: Duration) -> Option<Ended> {
     if wanted.strong_count() == 0 {
         return Some(Ended::NotWanted);
     }
-    let too_much = |file: &&File| file.metadata().is_ok_and(|m| m.len() > most);
-    if sent.iter().any(too_much) {
+    if sent.iter().any(|&bytes| bytes > until.most) {
         return Some(Ended::TooMuch);
     }
     until
-        .is_some_and(|until| Instant::now() >= until)
+        .by
+        .is_some_and(|by| now >= by)
         .then_some(Ended::TooLong)
 }
 
@@ -357,14 +592,42 @@ fn read_reply(out: &[u8], count: usize, ask: Ask, mark: &str) -> Result<Reply, N
         .ok_or(NoReply::Unusable)
 }
 
+/// The script's own line of what is there, as it stands: the number of a path,
+/// a letter, the number of the first that can't be read, and a picture's size.
+struct Said<'a> {
+    number: &'a str,
+    kind: &'a str,
+    shut: &'a str,
+    size: Option<u64>,
+}
+
+impl<'a> Said<'a> {
+    fn read(line: &'a str) -> Option<Self> {
+        let mut words = line.split(' ');
+        let (number, kind, shut) = (words.next()?, words.next()?, words.next()?);
+        let size = match words.next() {
+            Some(size) if kind == "i" => Some(size.parse().ok()?),
+            None if kind != "i" => None,
+            _ => return None,
+        };
+        words.next().is_none().then_some(Self {
+            number,
+            kind,
+            shut,
+            size,
+        })
+    }
+}
+
 /// What `said`, the script's own line about `count` paths, and the `bytes` after
 /// it come to; `None` when they aren't an answer.
 fn answered(said: &str, bytes: &[u8], count: usize, ask: Ask) -> Option<Reply> {
-    let mut words = said.split(' ');
-    let (number, kind, shut) = (words.next()?, words.next()?, words.next()?);
-    if words.next().is_some() {
-        return None;
-    }
+    let Said {
+        number,
+        kind,
+        shut,
+        size,
+    } = Said::read(said)?;
     // None of them is 0.
     let place = |number: &str| match number.parse::<usize>().ok()?.checked_sub(1) {
         Some(at) if at >= count => None,
@@ -378,11 +641,17 @@ fn answered(said: &str, bytes: &[u8], count: usize, ask: Ask) -> Option<Reply> {
         });
     };
     let answer = match kind {
-        "f" => {
+        "f" | "i" => {
             let most = usize::try_from(ask.most()).unwrap_or(usize::MAX);
             let more = bytes.len() > most;
-            let bytes = bytes[..bytes.len().min(most)].to_vec();
-            Answer::File { at, bytes, more }
+            if starts_as_picture(bytes) && (kind == "i" || !more) {
+                let size = size.unwrap_or(bytes.len() as u64);
+                let bytes = bytes.to_vec();
+                Answer::Picture { at, bytes, size }
+            } else {
+                let bytes = bytes[..bytes.len().min(most)].to_vec();
+                Answer::File { at, bytes, more }
+            }
         }
         "d" => Answer::Folder(at),
         "o" => Answer::Other(at),
@@ -536,6 +805,179 @@ mod tests {
     fn replies(input: &str, count: usize) -> Result<Reply, NoReply> {
         let sh = &["/bin/sh"];
         replies_after((sh, ":"), sh, input, count)
+    }
+
+    /// Each kind of picture is told by its bytes in every shell there, and comes
+    /// with its size, whatever its name. What only starts like one a little is
+    /// a file as any other.
+    #[test]
+    fn every_shell_tells_a_picture_and_its_size() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.txt");
+        let starts: [&[u8]; 4] = [
+            b"\x89PNG\r\n\x1a\n",
+            b"\xff\xd8\xff\xe0",
+            b"GIF89a",
+            b"RIFF\x10\0\0\0WEBP",
+        ];
+        let mut wrong = Vec::new();
+        for far in shells() {
+            for start in starts {
+                let mut bytes = start.to_vec();
+                bytes.resize(MOST as usize + 100, 7);
+                std::fs::write(&path, &bytes).unwrap();
+                let asked = question(&[&path], MARK).unwrap();
+                let reply = replies_after((&["/bin/sh"], ":"), far, &asked, 1);
+                let size = bytes.len() as u64;
+                if reply.map(|r| r.answer) != Ok(Answer::Picture { at: 0, bytes, size }) {
+                    wrong.push(format!("{far:?}: {start:?}"));
+                }
+            }
+            std::fs::write(&path, b"RIFF\x10\0\0\0WAVE and on").unwrap();
+            let asked = question(&[&path], MARK).unwrap();
+            let reply = replies_after((&["/bin/sh"], ":"), far, &asked, 1);
+            if !matches!(
+                reply.map(|r| r.answer),
+                Ok(Answer::File { more: false, .. })
+            ) {
+                wrong.push(format!("{far:?}: a sound"));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// The host's word that a file is a picture gets it no more room in the
+    /// pager, and one said to be none is still shown as one.
+    #[test]
+    fn a_picture_is_told_by_its_bytes_here() {
+        let read = |said: &[u8], bytes: &[u8]| {
+            let out = [b"spyc-answers\nspyc-asks-1-2\n", said, bytes].concat();
+            read_reply(&out, 1, Ask::Bytes, MARK).map(|reply| reply.answer)
+        };
+        let long = vec![b'a'; MOST as usize + 9];
+        let Ok(Answer::File { bytes, more, .. }) = read(b"1 i 0 7\n", &long) else {
+            panic!("a text is no picture");
+        };
+        assert_eq!((bytes.len() as u64, more), (MOST, true));
+        let png = b"\x89PNG".to_vec();
+        let picture = |size| {
+            let bytes = png.clone();
+            Ok(Answer::Picture { at: 0, bytes, size })
+        };
+        assert_eq!(read(b"1 f 0\n", &png), picture(4));
+        assert_eq!(read(b"1 i 0 90\n", &png), picture(90));
+        for lie in [
+            &b"1 i 0\n"[..],
+            b"1 i 0 x\n",
+            b"1 i 0 -1\n",
+            b"1 i 0 4 4\n",
+            b"1 f 0 4\n",
+        ] {
+            assert_eq!(read(lie, &png), Err(NoReply::Unusable), "{lie:?}");
+        }
+    }
+
+    /// A picture may take as long as it likes while more of it comes; any other
+    /// file, and one that stops coming, has the time every answer has. How much
+    /// has come is told now and then, not at each look.
+    #[test]
+    fn the_wait_for_a_picture_lasts_while_it_comes() {
+        use std::io::{Seek as _, Write as _};
+        let after = Duration::from_secs;
+        let text = tempfile::tempfile().unwrap();
+        let mut wait = Arriving::new(Ask::Bytes, MARK);
+        for secs in [1, 20, 29] {
+            (&text)
+                .write_all(b"spyc-answers\nspyc-asks-1-2\n1 f 0\na")
+                .unwrap();
+            let until = wait.look(&text, after(secs));
+            assert_eq!(until.by, Some(after(30)), "a text at {secs} s");
+            assert_eq!(until.most, MOST + 1 + NOISE);
+            assert_eq!(wait.worth_telling(after(secs)), None);
+        }
+
+        let out = tempfile::tempfile().unwrap();
+        let mut wait = Arriving::new(Ask::Bytes, MARK);
+        (&out)
+            .write_all(b"hello\nspyc-answers\nspyc-asks-1-2\n2 i 0 9")
+            .unwrap();
+        wait.look(&out, after(1));
+        assert_eq!(wait.picture, None, "its line isn't all there");
+        (&out).write_all(b"0\n").unwrap();
+        let until = wait.look(&out, after(2));
+        assert_eq!((until.by, wait.number), (Some(after(32)), 2));
+        assert_eq!(until.most, LARGEST_PICTURE + 1 + NOISE);
+        let told = |came| Some(Coming { came, size: 90 });
+        assert_eq!(wait.worth_telling(after(2)), told(0));
+        (&out).write_all(&[7; 40]).unwrap();
+        assert_eq!(wait.look(&out, after(31)).by, Some(after(61)));
+        assert_eq!(wait.look(&out, after(50)).by, Some(after(61)), "none came");
+        assert_eq!(wait.worth_telling(after(50)), told(40));
+        assert_eq!(wait.worth_telling(after(60)), None, "nothing new");
+        (&out).write_all(&[7; 10]).unwrap();
+        wait.look(&out, after(50));
+        assert_eq!(wait.worth_telling(after(50)), None, "told a moment ago");
+        assert_eq!(wait.worth_telling(after(51)), told(50));
+        assert_eq!(
+            (&out).stream_position().unwrap(),
+            out.metadata().unwrap().len()
+        );
+
+        let out = tempfile::tempfile().unwrap();
+        let mut wait = Arriving::new(Ask::Bytes, MARK);
+        let said = format!("spyc-answers\n{MARK}\n1 i 0 {}\n", LARGEST_PICTURE + 1);
+        (&out).write_all(said.as_bytes()).unwrap();
+        let until = wait.look(&out, after(0));
+        assert_eq!(until.most, 1 + NOISE, "it goes on reading one too large");
+        let mut asks = Arriving::new(Ask::WhatIsThere, MARK);
+        assert_eq!(asks.look(&out, after(0)).most, 1 + NOISE);
+        assert_eq!(asks.picture, None, "no bytes were asked for");
+    }
+
+    /// What comes between a look at the answer and the count of its bytes isn't
+    /// counted against what that look allowed: a large picture on a fast link
+    /// would be dropped, its size already said.
+    #[test]
+    fn what_comes_after_a_look_is_left_to_the_next_one() {
+        use crate::test_programs::held_until;
+        let dir = tempfile::tempdir().unwrap();
+        let [ssh, looked, go] = ["ssh", "looked", "go"].map(|name| dir.path().join(name));
+        let text = format!(
+            "#!/bin/sh\n{}\nhead -c 100000 /dev/zero\n{}\n",
+            held_until(&looked),
+            held_until(&go)
+        );
+        crate::fork_lock::write_program(&ssh, text).unwrap();
+        let link = Link {
+            program: ssh,
+            args: Vec::new(),
+            env: Vec::new(),
+            control: None,
+            alias: "box".into(),
+        };
+        let mut looks = 0;
+        let mut until = |out: &File, _| {
+            looks += 1;
+            if looks == 1 {
+                std::fs::write(&looked, "").unwrap();
+                let come = || out.metadata().unwrap().len() == 100_000;
+                crate::patience::until("the burst to come", LOOK_AGAIN, come);
+            } else {
+                std::fs::write(&go, "").unwrap();
+            }
+            let most = if looks == 1 { 10 } else { 100_000 };
+            Until { most, by: None }
+        };
+        let wanted = std::sync::Arc::new(());
+        let ran = run_until(
+            &link,
+            "",
+            b"",
+            &std::sync::Arc::downgrade(&wanted),
+            &mut until,
+        );
+        let came = ran.map(|ran| ran.out.len());
+        assert!(matches!(came, Ok(100_000)), "{came:?}");
     }
 
     /// Shells differ in how far ahead they read their input. None takes more

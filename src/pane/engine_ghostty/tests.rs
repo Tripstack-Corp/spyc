@@ -796,12 +796,38 @@ mod child_queries {
         assert_eq!(replies_to(b"\x1b[3;5H\x1b[6n"), b"\x1b[3;5R");
     }
 
+    /// A cursor's place is told as asked, but for the two that begin as a key with
+    /// a modifier does: those have a zero in front, and are the same place.
+    #[test]
+    fn no_cursor_position_begins_as_a_key_does() {
+        for col in 1..=80 {
+            let zero = if col == 3 || col == 5 { "0" } else { "" };
+            let asked = format!("\x1b[1;{col}H\x1b[6n");
+            let told = String::from_utf8(replies_to(asked.as_bytes())).unwrap();
+            assert_eq!(told, format!("\x1b[{zero}1;{col}R"));
+        }
+    }
+
     /// The kitty keyboard flags in force, `0` until a program pushes any
     /// (#1176): spyc encodes keys by them.
     #[test]
     fn kitty_keyboard_flags_are_reported() {
         assert_eq!(replies_to(b"\x1b[?u"), b"\x1b[?0u");
         assert_eq!(replies_to(b"\x1b[>5u\x1b[?u"), b"\x1b[?5u");
+    }
+
+    /// Modified keys (xterm's `modifyOtherKeys` mode 2) are seen as asked for,
+    /// and as given up (#66): a program that asks takes `Shift-PgUp` itself.
+    #[test]
+    fn modified_keys_are_seen_as_asked_for() {
+        let mut e = <GhosttyEngine as Engine>::new(24, 80, 100);
+        assert!(!e.modify_other_keys());
+        e.process(b"\x1b[>4;1m");
+        assert!(!e.modify_other_keys(), "mode 1 leaves Ctrl-. as it is");
+        e.process(b"\x1b[>4;2m");
+        assert!(e.modify_other_keys());
+        e.process(b"\x1b[>4m");
+        assert!(!e.modify_other_keys());
     }
 
     #[test]

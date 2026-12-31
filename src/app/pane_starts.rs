@@ -63,7 +63,9 @@ pub(super) use far::FarStarts;
 #[cfg(test)]
 pub(super) use held::BETWEEN_LOOKS;
 pub(super) use in_flight::ClosedStart;
-use landed::{settle_landed_tab, size_landed_tab, stand_in_of, taken_back_note};
+use landed::{
+    land_in_its_folder, settle_landed_tab, size_landed_tab, stand_in_of, taken_back_note,
+};
 use taking::{SeesItsExit, Taking, carry_over};
 use unseen::{
     LastJar, failed_start, left_behind, restored_beside_survivors, said, unended_refusal,
@@ -79,7 +81,7 @@ pub(super) struct PaneStart {
     /// that stand-in (`Pane::stands_in_for`), never on a later start that
     /// took its tab's id back (#1792). In memory only, never saved.
     start: jar::Watch,
-    pane: anyhow::Result<Pane>,
+    pub(in crate::app) pane: anyhow::Result<Pane>,
     retake: bool,
     /// The jar a restored or lapsed tab takes back.
     socket: Option<std::path::PathBuf>,
@@ -90,9 +92,17 @@ pub(super) struct PaneStart {
     kept: Earlier,
     /// The jar it was to take back or end first, whose program ends with a
     /// tab that wants the start no more (`in_flight`); `None` for a new tab.
-    left: Option<(String, jar::LeftJar)>,
+    pub(in crate::app) left: Option<(String, jar::LeftJar)>,
     /// A start on another host, under way until this drops ([`FarStarts`]).
     _far: Option<std::sync::Arc<str>>,
+}
+
+#[cfg(test)]
+impl PaneStart {
+    /// The pane it landed with, if it did.
+    pub(super) fn landed_pane(&mut self) -> Option<&mut Pane> {
+        self.pane.as_mut().ok()
+    }
 }
 
 /// What a tab's start knows of a jar that may still hold its program: the
@@ -785,6 +795,7 @@ impl App {
             }
         };
         size_landed_tab(&mut entry.info, &mut pane, &start, size);
+        land_in_its_folder(&mut entry.info, &pane);
         // What the tab's start says once it has started the program.
         let ran = started
             && !pane.detached()

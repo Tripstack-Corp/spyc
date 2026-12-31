@@ -2,7 +2,9 @@
 //! log keeps (#2834).
 
 use super::*;
-use crate::pane::jar::fake::{FakeJar, Heard, host_in_fake_jar, host_in_far_jar};
+use crate::pane::jar::fake::{
+    FakeJar, Heard, host_in_fake_jar, host_in_far_jar, host_in_far_jar_on,
+};
 use crate::pane::pty_host::{PtyEvent, PtyHost};
 
 /// The log of a jar this spyc starts on another host.
@@ -37,6 +39,38 @@ impl Copied {
             None => host_in_fake_jar(std::process::id()),
             Some(_) => host_in_far_jar(0),
         };
+        let mut tab = Self::around(jar, host, ring);
+        tab.takes_one("the first snapshot");
+        tab
+    }
+
+    /// A tab whose jar is on `far`, at the end of a link that carries
+    /// `rate` bytes a second (0: no limit), and keeps what a far jar keeps.
+    /// Its first snapshot was sent, and the jar has answered all before it.
+    fn over(far: &str, rate: u64) -> Self {
+        let (jar, host) = host_in_far_jar_on(0, far);
+        jar.reads_at(rate);
+        Self::first_to(jar, host)
+    }
+
+    /// A tab whose far `jar` was sent its first snapshot, as [`Self::over`].
+    fn first_to(jar: FakeJar, host: PtyHost) -> Self {
+        let mut tab = Self::around(jar, host, Some(FAR_RING));
+        // A first snapshot about a ninth of a full one: the time it shows on a
+        // fast link may be a loaded machine's, and the full one goes all the
+        // same.
+        tab.prints(long_lines(1000).as_bytes());
+        tab.takes_one("the first snapshot");
+        assert_eq!(
+            tab.sent_before_resize((30, 100)),
+            0,
+            "premise: one snapshot"
+        );
+        tab
+    }
+
+    /// [`Self::new`] around `jar` and `host`, no snapshot taken yet.
+    fn around(jar: FakeJar, host: PtyHost, ring: Option<u64>) -> Self {
         let sink = host.snapshot_sink().expect("a host around a jar has one");
         if let Some(ring) = ring {
             sink.0.copies.ring.described(&log_of(ring));
@@ -56,8 +90,52 @@ impl Copied {
         tab.prints("a line of output\r\n".repeat(500).as_bytes());
         let noted = tab.snapshotter.note_replay(&tab.parser);
         assert!(noted.is_some(), "premise: nothing was replayed");
-        tab.takes_one("the first snapshot");
         tab
+    }
+
+    /// Resize the tab to `(rows, cols)`, and say the bytes of the snapshots
+    /// the jar was sent before the resize: it reads frames in order, so it
+    /// has answered every ping sent before it, and the tab reads those
+    /// answers before what is printed next.
+    fn sent_before_resize(&mut self, (rows, cols): (u16, u16)) -> u64 {
+        self.host.resize(rows, cols).expect("the jar takes a size");
+        let mut parser = self.parser.lock().expect("the parser");
+        parser.screen_mut().set_size(rows, cols);
+        drop(parser);
+        let mut sent = 0;
+        loop {
+            match self.jar.next() {
+                Msg::Resize { .. } => return sent,
+                Msg::StoreSnapshot(s) => sent += s.blob.len() as u64,
+                _ => {}
+            }
+        }
+    }
+
+    /// The program prints until the scrollback is full.
+    fn fills_scrollback(&mut self) {
+        let lines = long_lines(500);
+        for _ in 0..SCROLLBACK_ROWS / 500 {
+            self.prints(lines.as_bytes());
+        }
+    }
+
+    /// A snapshot is due, and is taken, whether it is sent or not.
+    fn ticks_due(&mut self, what: &str) {
+        assert!(self.is_due(), "{what} isn't due");
+        // Two at a time across every pane: another test's may be under way.
+        crate::patience::until(what, QUIET / 100, || {
+            self.snapshotter.last_taken = self.past;
+            self.snapshotter.tick(&self.parser, true);
+            self.snapshotter.taken == self.snapshotter.parsed
+        });
+    }
+
+    /// The jar goes with what it was sent unread, and the tab hears its end.
+    fn jar_vanishes(self) {
+        self.jar.vanish();
+        let rx = self.host.event_rx.as_ref().expect("the host's output");
+        while let Ok(PtyEvent::Bytes(_)) = rx.recv() {}
     }
 
     /// The program prints `bytes`, and the tab reads them.
@@ -249,4 +327,109 @@ fn a_far_tab_resized_in_a_silence_has_its_snapshot() {
     assert_eq!((s.rows, s.cols), (30, 100));
     jar.vanish();
     drop(pane);
+}
+
+/// What a link the tests call slow carries a second: a snapshot of a full
+/// scrollback takes it many times a jar's lease.
+const SLOW: u64 = 64 << 10;
+
+/// `n` lines of 72 characters.
+fn long_lines(n: usize) -> String {
+    format!("{}\r\n", "a longer line of output ".repeat(3)).repeat(n)
+}
+
+/// A snapshot larger than the link to its host carries well within the jar's
+/// lease isn't sent: every tab there would wait behind it, and its jar let
+/// it go. The jar keeps what was printed since the one it holds.
+#[test]
+fn a_far_tab_sends_no_snapshot_its_link_carries_too_slowly() {
+    let mut tab = Copied::over("slow-link", SLOW);
+    tab.fills_scrollback();
+    tab.ticks_due("a snapshot of a full scrollback");
+    let sent = tab.sent_before_resize((24, 80));
+    assert_eq!(
+        sent, 0,
+        "a snapshot of {sent} bytes sent over a link of {SLOW} a second, after one of {}",
+        tab.held
+    );
+    tab.jar.vanish();
+}
+
+/// The same when the jar's answers come together, as they do when they wait
+/// behind its output on a link busy both ways: how far apart they come says
+/// nothing of how long the snapshot between them took.
+#[test]
+fn a_far_tab_whose_answers_wait_behind_output_sends_no_snapshot_its_link_carries_too_slowly() {
+    let (jar, host) = host_in_far_jar_on(0, "busy-link");
+    jar.reads_at(SLOW);
+    jar.answers_behind_output();
+    let mut tab = Copied::first_to(jar, host);
+    tab.fills_scrollback();
+    tab.ticks_due("a snapshot of a full scrollback");
+    let sent = tab.sent_before_resize((24, 80));
+    assert_eq!(
+        sent, 0,
+        "a snapshot of {sent} bytes sent over a link of {SLOW} a second, after one of {}",
+        tab.held
+    );
+    tab.jar.vanish();
+}
+
+/// The same snapshot over a link that carries it at once is sent.
+#[test]
+fn a_far_tab_sends_its_snapshot_over_a_fast_link() {
+    let mut tab = Copied::over("fast-link", 0);
+    tab.fills_scrollback();
+    tab.ticks_due("a snapshot of a full scrollback");
+    let sent = tab.sent_before_resize((24, 80));
+    eprintln!("snapshots: {} bytes, then {sent} full", tab.held);
+    assert!(
+        sent > 0,
+        "no snapshot of a full scrollback over a fast link"
+    );
+    tab.jar.vanish();
+}
+
+/// On `far`, a snapshot of a full scrollback whose connection was lost before
+/// the jar had read it, as a jar that let its owner go does.
+fn lost_on_the_way(far: &str) {
+    let mut tab = Copied::over(far, 0);
+    tab.fills_scrollback();
+    let _reads = tab.jar.hold();
+    tab.ticks_due("a snapshot of a full scrollback");
+    let sink = tab
+        .host
+        .snapshot_sink()
+        .expect("a host around a jar has one");
+    // The jar reads none of it, so not all of it can be written.
+    let queued = sink.0.out.queued();
+    drop(sink);
+    assert!(queued > 0, "premise: the snapshot was sent");
+    tab.jar_vanishes();
+}
+
+/// A tab taken back after its snapshot was lost on the way has the same one
+/// due, and it isn't sent: it would lose the link again.
+#[test]
+fn a_far_tab_taken_back_sends_no_snapshot_lost_on_the_way() {
+    lost_on_the_way("lost-link");
+    let (jar, host) = host_in_far_jar_on(0, "lost-link");
+    let mut tab = Copied::around(jar, host, Some(FAR_RING));
+    tab.fills_scrollback();
+    tab.ticks_due("the snapshot that was lost");
+    let sent = tab.sent_before_resize((30, 100));
+    assert_eq!(sent, 0, "a snapshot of {sent} bytes sent again");
+    tab.jar.vanish();
+}
+
+/// Once a smaller snapshot crossed that link at once, the larger one goes.
+#[test]
+fn a_snapshot_lost_on_the_way_goes_once_the_link_shows_it_carries_it() {
+    lost_on_the_way("found-link");
+    let mut tab = Copied::over("found-link", 0);
+    tab.fills_scrollback();
+    tab.ticks_due("the snapshot that was lost");
+    let sent = tab.sent_before_resize((24, 80));
+    assert!(sent > 0, "no snapshot once the link carried one at once");
+    tab.jar.vanish();
 }

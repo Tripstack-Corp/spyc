@@ -1707,6 +1707,39 @@ fn a_session_saved_on_another_process_table_keeps_its_token_and_name() {
     });
 }
 
+/// #2090: a jar whose socket a cleaner took still runs while its lock is
+/// held, and may while its lock can't be read: its record, shown or being
+/// trimmed, is neither swept nor listed as a gone jar's. Once it has gone, both
+/// are.
+#[test]
+fn a_jar_that_lost_its_socket_keeps_its_record_until_its_lock_is_free() {
+    let dir = super::super::test_dir::TestDir::new("plr");
+    let place = place_in(dir.path());
+    place.prepare().unwrap();
+    let socket = place.socket("aaaaaaaaaaaaaaaa");
+    let record = spyc_jar::record::path(&socket);
+    let trimmed = PathBuf::from(format!("{}.new", record.display()));
+    std::fs::write(&record, "x\n").unwrap();
+    std::fs::write(&trimmed, "x\n").unwrap();
+    record_shown(&socket);
+    let lock = spyc_jar::lock::path(&socket);
+    let look = || {
+        let listed = lone_records(place.sockets());
+        sweep(&place, Duration::ZERO);
+        (listed.len(), record.exists(), trimmed.exists())
+    };
+
+    let held = super::super::client_rule_tests::HeldLock::of(&socket);
+    assert_eq!(look(), (0, true, true), "its lock held");
+    drop(held);
+    std::fs::remove_file(&lock).unwrap();
+    std::fs::create_dir(&lock).unwrap();
+    assert_eq!(look(), (0, true, true), "its lock not one that can be read");
+    std::fs::remove_dir(&lock).unwrap();
+    std::fs::write(&lock, "").unwrap();
+    assert_eq!(look(), (1, false, false), "its lock free");
+}
+
 /// #1427: a record counts as shown only where the user could see it: a
 /// tab's note on its screen (`link.rs`) or a line of `spyc --jars`
 /// (`listing.rs`). A line in the per-run `:stderr` log the user may never

@@ -52,7 +52,7 @@ fn show(app: &mut App, width: u32) {
     let protocol = crate::app::image_ops::raster_to_protocol(picture, &picker, 1, 1).unwrap();
     app.view.image_view = Some(crate::app::ImageView {
         protocol,
-        encoded: encoded.into_inner(),
+        encoded: encoded.into_inner().into(),
         ext: "png",
         dims: (width, 1),
         origin: crate::app::image_ops::ImageOrigin::Pending { seq: 0 },
@@ -102,12 +102,28 @@ fn y_on_an_image_leaves_the_copy_to_a_worker() {
     });
 }
 
+/// The worker reads the bytes the image on the screen has: `y` copies none of them on
+/// spyc's first thread, however often it is pressed.
+#[test]
+fn y_on_an_image_shares_its_bytes_with_the_worker() {
+    with_clip(|app, clip| {
+        show(app, 3);
+        let bytes = Arc::clone(&app.view.image_view.as_ref().unwrap().encoded);
+        app.handle_key(key('y')).unwrap();
+        assert_eq!(until_it_came(clip), 3);
+        // The test's, the screen's and the worker's.
+        assert_eq!(Arc::strong_count(&bytes), 3);
+        clip.go.send(()).unwrap();
+        until_said(app, COPIED);
+    });
+}
+
 /// The bytes are read on the worker too, so what is wrong with them is said later.
 #[test]
 fn an_image_that_cant_be_read_says_so_once_its_worker_has_tried() {
     with_clip(|app, clip| {
         show(app, 3);
-        app.view.image_view.as_mut().unwrap().encoded = b"no picture".to_vec();
+        app.view.image_view.as_mut().unwrap().encoded = b"no picture".to_vec().into();
         app.handle_key(key('y')).unwrap();
         assert_eq!(said(app), COPIES);
         until_said(app, "clipboard: ");

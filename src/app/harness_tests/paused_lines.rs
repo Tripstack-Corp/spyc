@@ -21,6 +21,14 @@ fn noted(file: &Path) -> Option<u32> {
 /// Each notes its pid in `dir/a.pid` or `dir/b.pid`, then waits for a line. It
 /// reads it itself: macOS loses a SIGSTOP that arrives in an `exec` (#2710).
 fn a_and_b(dir: &Path) -> PathBuf {
+    line_of(dir, BASH, "<a> && <b>")
+}
+
+const BASH: &str = "bash --noprofile --norc -ic";
+
+/// A program that has `shell` run `line`, whose `<a>` and `<b>` are the two that
+/// [`a_and_b`] runs.
+fn line_of(dir: &Path, shell: &str, line: &str) -> PathBuf {
     let [a, b] = ["a", "b"].map(|name| {
         let pid = dir.join(format!("{name}.pid"));
         script(
@@ -29,12 +37,10 @@ fn a_and_b(dir: &Path) -> PathBuf {
             &format!("echo $$ > {}\nread go\n", pid.display()),
         )
     });
-    let line = format!("{} && {}", a.display(), b.display());
-    script(
-        dir,
-        "line",
-        &format!("exec bash --noprofile --norc -ic '{line}'\n"),
-    )
+    let line = line
+        .replace("<a>", &a.display().to_string())
+        .replace("<b>", &b.display().to_string());
+    script(dir, "line", &format!("exec {shell} '{line}'\n"))
 }
 
 /// The pid `name` noted, once it has.
@@ -154,6 +160,88 @@ fn a_program_outside_a_jar_stops_with_what_its_line_runs() {
             shell,
             (
                 |app| signal(app, JarSignal::Stop),
+                |app| signal(app, JarSignal::Continue),
+            ),
+            |app| type_into(app, b"\r"),
+        );
+    });
+}
+
+/// `^z` on a tab in a jar that runs `line` by `shell`.
+fn suspends(shell: &str, line: &str) {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let command = line_of(dir.path(), shell, line).display().to_string();
+        assert!(app.open_pane_tab_in(&command, dir.path()));
+        land(&mut app);
+        let shell = tabs(&mut app).active().process_id().expect("its pid");
+        let ctrl_z = |app: &mut App| {
+            let z = KeyEvent::new(KeyCode::Char('z'), KeyModifiers::CONTROL);
+            let fx = app.handle_key(z).unwrap();
+            run(app, fx);
+        };
+        stops_and_goes_on(&mut app, dir.path(), shell, (ctrl_z, ctrl_z), |app| {
+            type_into(app, b"\r");
+        });
+    });
+}
+
+/// A pipeline, a subshell, a group and an `if` each stop and go on as `a && b`
+/// does.
+#[test]
+fn each_shape_of_a_line_stops_what_it_runs() {
+    for line in [
+        "<a> | cat && <b>",
+        "(<a> && <b>); :",
+        "{ <a>; } && <b>",
+        "if <a>; then <b>; fi",
+    ] {
+        suspends(BASH, line);
+    }
+}
+
+/// zsh runs its line's programs as jobs too.
+#[test]
+fn a_line_that_zsh_runs_stops_what_it_runs() {
+    if !Path::new("/bin/zsh").exists() {
+        return;
+    }
+    for line in ["<a> && <b>; :", "<a> | cat && <b>; :"] {
+        suspends("zsh -f -ic", line);
+    }
+}
+
+/// `sh` does with the job control that a tab's line gives it.
+#[test]
+fn a_line_that_sh_runs_stops_what_it_runs() {
+    for line in ["<a> && <b>", "<a> | cat && <b>"] {
+        suspends("sh -c", &format!("set -m; trap : TERM; {line}"));
+    }
+}
+
+/// A second stop of a line already stopped changes nothing: one continue
+/// brings both back.
+#[test]
+fn a_line_stopped_twice_goes_on_at_one_continue() {
+    use spyc_jar::proto::JarSignal;
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let command = a_and_b(dir.path()).display().to_string();
+        assert!(app.open_pane_tab_in(&command, dir.path()));
+        land(&mut app);
+        let shell = tabs(&mut app).active().process_id().expect("its pid");
+        let signal = |app: &mut App, signal| tabs(app).active().host.signal(signal).unwrap();
+        stops_and_goes_on(
+            &mut app,
+            dir.path(),
+            shell,
+            (
+                |app| {
+                    signal(app, JarSignal::Stop);
+                    signal(app, JarSignal::Stop);
+                },
                 |app| signal(app, JarSignal::Continue),
             ),
             |app| type_into(app, b"\r"),

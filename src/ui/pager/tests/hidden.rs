@@ -284,3 +284,143 @@ fn the_helps_name_the_whitespace_markers_drawn() {
         assert!(drawn.contains(marker), "{marker} isn't drawn: {drawn}");
     }
 }
+
+/// The title row of `view` drawn in a box `w` columns wide, with its borders.
+fn title_of(view: &PagerView, w: u16) -> String {
+    rows(view, w, 5).swap_remove(0)
+}
+
+/// `lines` in a bordered pager as wide as the window, whose top row is its
+/// title.
+fn boxed(lines: &[&str]) -> PagerView {
+    let mut view = bare(lines);
+    view.full_width = false;
+    view.mount = Mount::TopPane;
+    view
+}
+
+/// The title says that a file holds hidden characters, so they show without
+/// scrolling to them, whether `w` is on or not. Only what would be marked
+/// counts: a Windows line break, a tab and the joiners of an emoji or a
+/// Persian word don't.
+#[test]
+fn the_title_says_a_file_holds_hidden_characters() {
+    let says = |lines: &[&str]| title_of(&boxed(lines), 80).contains("hidden characters");
+    assert!(says(&["plain", TROJAN]));
+    assert!(says(&["red\u{1b}[31m"]));
+    assert!(says(&["a\u{FEFF}use"]));
+    let seen = [
+        "one\r",
+        "\ttab",
+        "family 👨\u{200D}👩\u{200D}👧",
+        "می\u{200C}خواهم",
+    ];
+    assert!(!says(&seen));
+    let mut view = boxed(&seen);
+    view.show_whitespace = true;
+    assert!(!title_of(&view, 80).contains("hidden"));
+}
+
+/// In a narrow pager the note is the first thing to go, and goes whole: the
+/// name and the size stay as they were.
+#[test]
+fn the_note_goes_first_and_whole_from_a_narrow_title() {
+    let view = boxed(&[TROJAN, "x"]);
+    // "  f.rs · hidden characters   (2 lines)  " and two corners.
+    let row = title_of(&view, 42);
+    assert!(
+        row.contains("f.rs · hidden characters   (2 lines)"),
+        "{row}"
+    );
+    for w in [24, 30, 41] {
+        let row = title_of(&view, w);
+        assert!(row.contains("f.rs   (2 lines)"), "{w}: {row}");
+        assert!(
+            !row.contains(" · h") && !row.contains("hidden"),
+            "{w}: {row}"
+        );
+    }
+}
+
+/// With a flash beside the title the note stays while both fit, and goes
+/// before the flash takes the title's place.
+#[test]
+fn the_note_goes_before_a_flash_takes_the_titles_place() {
+    let mut view = boxed(&[TROJAN]);
+    view.flash = Some("yanked".to_owned());
+    let row = title_of(&view, 60);
+    assert!(row.contains("f.rs · hidden characters"), "{row}");
+    assert!(row.contains("yanked"), "{row}");
+    // "  f.rs  " and " yanked " and "  ", with corners: 26 columns.
+    let row = title_of(&view, 26);
+    assert!(row.contains("f.rs") && row.contains("yanked"), "{row}");
+    assert!(!row.contains("hidden"), "{row}");
+}
+
+/// A file read in pieces says so once a piece with one has come, without
+/// waiting for the rest.
+#[test]
+fn a_file_read_in_pieces_says_so_once_a_piece_holds_one() {
+    let mut view = boxed(&["first"]);
+    view.append(vec![Line::from("second")], false);
+    assert!(!title_of(&view, 80).contains("hidden"));
+    view.append(vec![Line::from("ad\u{200B}min")], false);
+    assert!(title_of(&view, 80).contains("hidden characters"));
+}
+
+/// A diff says so as a file does, and a layout of it without one doesn't.
+#[test]
+fn a_diff_says_so_too() {
+    let mut view = boxed(&[]);
+    let rows = |row: &str| std::collections::VecDeque::from([Line::from(row.to_owned())]);
+    drop(view.show_rows(None, rows("+if admin\u{202E} {"), false));
+    assert!(title_of(&view, 80).contains("hidden characters"));
+    drop(view.show_rows(None, rows("+if admin {"), false));
+    assert!(!title_of(&view, 80).contains("hidden"));
+}
+
+/// A byte order mark that starts a file is how some editors save UTF-8, and
+/// hides nothing: it is marked where it is, but the title gives no warning.
+/// Anywhere else it does.
+#[test]
+fn a_byte_order_mark_at_a_files_start_gives_no_warning() {
+    let says = |view: &PagerView| title_of(view, 80).contains("hidden characters");
+    assert!(!says(&boxed(&["\u{FEFF}using System;", "class A {}"])));
+    assert!(says(&boxed(&["\u{FEFF}us\u{200B}ing", "class A {}"])));
+    assert!(says(&boxed(&["\u{FEFF}\u{FEFF}using"])));
+    assert!(says(&boxed(&["using", "\u{FEFF}class A {}"])));
+
+    // Read in pieces, as a large file is.
+    let mut view = boxed(&[]);
+    view.append(vec![Line::from("\u{FEFF}using")], false);
+    view.append(vec![Line::from("class A {}")], false);
+    assert!(!says(&view));
+    view.append(vec![Line::from("\u{FEFF}")], false);
+    assert!(says(&view));
+}
+
+/// Output that stops for a moment inside an emoji, or whose line is written
+/// over, holds nothing hidden once it is whole; what a whole line holds is
+/// said, and what the last one holds once the program ends.
+#[test]
+fn output_is_judged_by_its_whole_lines() {
+    let read = |pieces: &[&str]| {
+        let mut view = boxed(&[]);
+        let mut so_far = String::new();
+        for piece in pieces {
+            so_far.push_str(piece);
+            view.read_output(&crate::pane::output_tail::OutputTail::from(
+                so_far.clone().into_bytes(),
+            ));
+        }
+        view
+    };
+    let family = ["a 👨\u{200D}", "👩\u{200D}👧\n", "next\n"];
+    assert!(!read(&family).holds_hidden);
+    assert!(!read(&["10%\u{200B}", "\r100%\n"]).holds_hidden);
+    assert!(read(&["ad\u{200B}", "min\n"]).holds_hidden);
+    assert!(read(&["ad\u{200B}min\n", "x"]).holds_hidden);
+    let mut last = read(&["ad\u{200B}min"]);
+    last.finish_output();
+    assert!(last.holds_hidden);
+}

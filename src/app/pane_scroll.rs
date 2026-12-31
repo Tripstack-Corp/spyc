@@ -350,11 +350,18 @@ impl App {
     }
 
     pub fn open_pane_scroll_pager(&mut self) {
+        self.open_pane_history(false);
+    }
+
+    /// `^a v`'s open, its view a page above the end if `page_up`. Whether there
+    /// is a history to show, as far as can be told before it is read.
+    pub(super) fn open_pane_history(&mut self, page_up: bool) -> bool {
+        self.view.history_key.pages_up = page_up;
         let Some(snap) = self.scroll_snapshot() else {
-            return;
+            return false;
         };
         let Some(tabs) = self.runtime.project().pane_tabs.as_ref() else {
-            return;
+            return false;
         };
         let active_info = tabs.active_info();
         let label = active_info.shown_label();
@@ -391,10 +398,7 @@ impl App {
                 let resolve = spec.resolve;
                 let render = spec.render;
                 let theme = self.view.theme.clone();
-                let miss = spec.miss_message.map_or_else(
-                    || format!("{}: no transcript found for this session", profile.name()),
-                    str::to_string,
-                );
+                let miss = spec.none_found(profile.name());
                 let title = format!(" {label} (transcript)");
                 // Markdown-render width hint, computed on the main thread (the
                 // worker has no terminal handle) and captured into the
@@ -444,7 +448,7 @@ impl App {
                         })
                     },
                 );
-                return;
+                return true;
             }
             ScrollSource::AltScreenDeadEnd => {
                 // A non-agent alt-screen app (vim, less, htop, …) does virtual
@@ -452,7 +456,7 @@ impl App {
                 // memory, not the terminal — so spyc has nothing to show.
                 self.state
                     .flash_info("scroll: alt-screen app — use its own scrollback / history keys");
-                return;
+                return false;
             }
             ScrollSource::Terminal => {}
         }
@@ -478,6 +482,7 @@ impl App {
             std::time::Instant::now() + SCROLL_SETTLE,
             tabs.active_index(),
         ));
+        snap.has_terminal_capture
     }
 
     /// PRE-recv settle for a deferred terminal scrollback snapshot.
@@ -606,6 +611,7 @@ impl App {
     /// `^a t`: the active agy tab's thinking history in the lower-pane
     /// scrollback, read and rendered off-thread from its session's transcript.
     pub fn open_thinking_history(&mut self) {
+        self.view.history_key.pages_up = false;
         let Some(tabs) = self.runtime.project().pane_tabs.as_ref() else {
             self.state
                 .flash_info("no pane tab — open an agy tab with ^a c first");
@@ -720,6 +726,7 @@ impl App {
         // `s` writes the history to a file, as scroll mode's `s` does.
         view.saveable = true;
         view.pending_scroll_to_bottom.set(true);
+        view.page_up_once_settled = std::mem::take(&mut self.view.history_key.pages_up);
         if let Some(id) = stream_id {
             view.stream_id = Some(id);
             view.streaming = true;
@@ -889,6 +896,7 @@ impl PagerStream for TranscriptStream {
                     // or as the most it can hold.
                     let above = part.above.unwrap_or(MAX_LINES);
                     view.line_count_hint = Some(above + part.doc.lines.len());
+                    view.holds_hidden = crate::ui::hidden::any_marked(&part.doc.lines);
                     view.lines = part.doc.lines.into();
                     // The lines are the rendered view (there's no source to toggle
                     // to), so `i` and `o` read the diagram ranges against them.

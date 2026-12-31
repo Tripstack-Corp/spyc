@@ -3,7 +3,8 @@
 // Helpers outside `#[test]` fns, where `.config/clippy.toml`'s test allowance stops.
 #![allow(clippy::unwrap_used)]
 
-use std::io::Write;
+use std::io::{Read, Write};
+use std::os::fd::OwnedFd;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -15,7 +16,8 @@ use portable_pty::PtySize;
 #[path = "../src/fork_lock.rs"]
 mod fork_lock;
 use fork_lock::{
-    Fork, close_unforked, copy_program, openpty_unforked, pipe_unforked, pty_command, spawn_on,
+    Fork, close_unforked, copy_program, hang_up, openpty_unforked, pair_unforked, pipe_unforked,
+    pty_command, spawn_on,
 };
 
 /// Copies of a program made, each started at once.
@@ -23,7 +25,7 @@ const ROUNDS: usize = 40;
 /// Threads starting programs on PTYs beside them, as other tests' spycs start.
 const STARTERS: usize = 4;
 
-/// Readers closed while other threads start programs by a bare name.
+/// Readers closed while other threads start programs.
 const CLOSED: usize = 200;
 
 /// Programs started while another thread opens terminals.
@@ -44,10 +46,8 @@ fn end_if_stuck() -> mpsc::Sender<()> {
 }
 
 /// A reader a test has closed is gone, whatever other tests have just
-/// started (#2561). macOS makes a process for each directory of `PATH` it
-/// looks for a bare name in. One that finds no program there ends a moment
-/// after the start has returned, and until then keeps a copy of every
-/// descriptor.
+/// started (#2561): with glibc a start returns a moment before its program has
+/// let go of its copy of every descriptor.
 #[test]
 fn a_reader_a_test_closes_is_gone_while_other_tests_start_programs() {
     let done = end_if_stuck();
@@ -69,7 +69,7 @@ fn a_reader_a_test_closes_is_gone_while_other_tests_start_programs() {
             let (reader, mut writer) = pipe_unforked().unwrap();
             // Long enough for other threads to start programs meanwhile.
             std::thread::sleep(Duration::from_millis(5));
-            close_unforked(reader);
+            close_unforked(reader, &writer);
             writer.write(b"x").is_ok()
         })
         .count();
@@ -79,6 +79,61 @@ fn a_reader_a_test_closes_is_gone_while_other_tests_start_programs() {
     }
     done.send(()).unwrap();
     assert_eq!(read, 0, "writes of {CLOSED} that found a closed reader");
+}
+
+/// [`close_unforked`] returns once the last copy of what it closes is gone,
+/// not before: the copy here stands for one in a process another test has just
+/// started, held longer than any of those.
+#[test]
+fn an_end_a_test_closes_is_gone_from_whoever_had_a_copy() {
+    let (reader, writer) = pipe_unforked().unwrap();
+    let (ours, theirs) = pair_unforked().unwrap();
+    let ends: [(&str, OwnedFd, OwnedFd); 2] = [
+        ("a pipe's reader", reader.into(), writer.into()),
+        ("a socket's end", ours.into(), theirs.into()),
+    ];
+    for (what, end, other) in ends {
+        let copy = end.try_clone().unwrap();
+        let let_go = Arc::new(AtomicBool::new(false));
+        let lets_go = Arc::clone(&let_go);
+        let holder = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            lets_go.store(true, Ordering::SeqCst);
+            drop(copy);
+        });
+        close_unforked(end, &other);
+        assert!(
+            let_go.load(Ordering::SeqCst),
+            "{what} closed while a copy was held"
+        );
+        assert!(
+            std::fs::File::from(other).write(b"x").is_err(),
+            "{what} still open once closed"
+        );
+        holder.join().unwrap();
+    }
+}
+
+/// A connection a test hangs up has ended for its peer, though a process
+/// another test has just started still has a copy: the peer reads what was
+/// sent and the end, and on Linux its writes fail. On macOS they fail once
+/// the copy has gone.
+#[test]
+fn a_connection_a_test_hangs_up_ends_for_its_peer_though_a_copy_is_left() {
+    let (mut ours, mut peer) = pair_unforked().unwrap();
+    let copy = ours.try_clone().unwrap();
+    ours.write_all(b"last").unwrap();
+    hang_up(ours);
+    // An end that hasn't come is an error here, not a wait.
+    peer.set_nonblocking(true).unwrap();
+    let mut read = Vec::new();
+    let ended = peer.read_to_end(&mut read);
+    assert!(ended.is_ok(), "the peer met no end: {ended:?}");
+    assert_eq!(read, b"last");
+    if cfg!(target_os = "macos") {
+        close_unforked(copy, &peer);
+    }
+    assert!(peer.write(b"x").is_err(), "the peer's write was taken");
 }
 
 /// A program a test starts holds no terminal that another test is opening: the

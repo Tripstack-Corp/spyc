@@ -82,7 +82,7 @@ impl Mcp {
     }
 
     /// Send `method` with `params`, and read frames until its reply.
-    fn request(&mut self, method: &str, params: serde_json::Value) -> serde_json::Value {
+    pub fn request(&mut self, method: &str, params: serde_json::Value) -> serde_json::Value {
         self.next += 1;
         let id = self.next;
         let body =

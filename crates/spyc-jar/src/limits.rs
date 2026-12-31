@@ -56,6 +56,27 @@ pub const SHORTEST_WAIT: Duration = Duration::from_millis(1);
 /// to send pings more often.
 pub const OWNER_DEADLINE: Duration = Duration::from_secs(10);
 
+/// How long an ask to end holds.
+///
+/// A kill within it is the same end's, sent for a program that didn't end in time,
+/// and not for what one that did has left. Past the longest a spyc tries one end
+/// over, connection after connection.
+pub const ASK_HOLDS: Duration = Duration::from_secs(90);
+
+/// [`ASK_HOLDS`], or as many milliseconds as a debug build's
+/// `SPYC_JAR_ASK_HOLDS_MS` says.
+#[cfg(debug_assertions)]
+pub(crate) fn ask_holds() -> Duration {
+    (crate::knobs::var("SPYC_JAR_ASK_HOLDS_MS").ok())
+        .and_then(|ms| ms.parse().ok())
+        .map_or(ASK_HOLDS, Duration::from_millis)
+}
+
+#[cfg(not(debug_assertions))]
+pub(crate) const fn ask_holds() -> Duration {
+    ASK_HOLDS
+}
+
 /// How long a stretched deadline is: past any answer a test could wait for.
 #[cfg(debug_assertions)]
 const STRETCHED: Duration = Duration::from_secs(3600);

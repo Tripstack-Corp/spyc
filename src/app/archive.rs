@@ -31,7 +31,7 @@ mod screen;
 mod writes;
 
 pub(super) use copy_out::CopyOut;
-pub(super) use extracted::Extracted;
+pub(super) use extracted::{Extracted, Tree};
 pub(super) use given::{Placed, Shared};
 pub(super) use held::ReadBack;
 
@@ -650,7 +650,7 @@ impl App {
 
     /// Record a landed mount in the (global) mount table, with the watch on
     /// its staging folder when it has one, handing back the clean-up of
-    /// whatever it evicted. A watch left from an earlier mount of the same
+    /// whatever it evicted, and of what was moved out of its place. A watch left from an earlier mount of the same
     /// archive goes either way: it names nothing about this one. What an editor has
     /// saved goes back first, as an archive with changes isn't evicted; the caller
     /// says which editors' copies went ([`Self::say_what_editors_lost`]).
@@ -672,7 +672,9 @@ impl App {
         let protected = self.protected_archives();
         let evicted = self.state.mounts.insert(mount, &protected);
         self.rejoin_editor_copies(&archive);
-        clean_effects(evicted)
+        let mut effects = clean_effects(evicted);
+        effects.extend(self.clean_left());
+        effects
     }
 
     /// A write-back landed: the journal is clean, and the archive is re-read.

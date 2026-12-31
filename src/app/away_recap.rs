@@ -99,7 +99,7 @@ impl App {
             turns,
             left: at(left),
             done: at(done),
-            cwd: entry.live_cwd(),
+            cwd: entry.cwd_to_read(),
             transcript,
         };
         let results = self

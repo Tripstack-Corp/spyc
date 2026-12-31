@@ -41,7 +41,9 @@ use crate::keymap::menu::{
     DividerFacts, EntryFacts, GitFacts, ProjectFacts, ProjectsFacts, SplitFacts, TabFacts, Target,
     menu_for,
 };
-use crate::keymap::{Action, ChordEntry};
+use crate::keymap::{Action, ChordEntry, Fork, HintGroup, KeyFacts, Resolver};
+use crate::pane::PaneTabs;
+use crate::state::sessions::AgentKind;
 use crate::ui::status_segments::StatusSegment;
 
 /// What the rows of an open menu act on in the focused column: the folder in
@@ -115,6 +117,54 @@ impl App {
             title = format!("{title} · {}", super::attention::reason(info));
         }
         Some((Target::PaneTab(facts), title))
+    }
+
+    /// What the armed chord's popup lists as things stand. A long one leaves
+    /// out the rows an object's menu would, an archive's or a host's refusals
+    /// among them.
+    pub(super) fn chord_groups(&self) -> Vec<HintGroup> {
+        let mut groups = self.state.resolver.popup(&self.key_facts());
+        for group in groups.iter_mut().filter(|group| !group.heading.is_empty()) {
+            group.rows.retain(|row| !self.is_refused_here(&row.entry));
+        }
+        groups
+    }
+
+    /// Whether the folder the user works in refuses `entry`: a submenu, where
+    /// it refuses each of its keys.
+    fn is_refused_here(&self, entry: &ChordEntry) -> bool {
+        match entry {
+            ChordEntry::Act(_, action) => self.state.place_refusal(action).is_some(),
+            ChordEntry::Range(..) => false,
+            ChordEntry::Sub(_, _, seq) => {
+                let mut submenu = Resolver::new();
+                submenu.enter(*seq);
+                let rows = submenu.continuations();
+                rows.iter().all(|row| self.is_refused_here(row))
+            }
+        }
+    }
+
+    /// What the rows of `^a`'s, `^w`'s and `Space`'s popups depend on.
+    fn key_facts(&self) -> KeyFacts {
+        let tabs = self.runtime.project().pane_tabs.as_ref();
+        let info = tabs.map(PaneTabs::active_info);
+        let project = self.state.active_project();
+        KeyFacts {
+            tab: tabs.is_some(),
+            several_tabs: tabs.is_some_and(|tabs| tabs.tabs().len() > 1),
+            agy: info.is_some_and(|info| info.agent().kind() == AgentKind::Agy),
+            fork: info.map_or(Fork::Nothing, super::pane_fork::fork_of),
+            held: tabs.is_some_and(|tabs| {
+                let pane = tabs.active();
+                pane.lines_held().is_some() || pane.holds_a_paste()
+            }),
+            inventory: !self.state.inventory.is_empty(),
+            split: project.vsplit.is_some() || self.split_is_coming(),
+            previews: !self.state.has_col(super::state::Side::Right),
+            several_projects: self.projects_facts().several,
+            home: project.home.is_some(),
+        }
     }
 
     /// Open `target`'s menu, titled `title`. An entry's starts with a line for
@@ -337,6 +387,7 @@ impl App {
             title,
             entries,
             rows,
+            headings: Vec::new(),
             head: Vec::new(),
             prefix: "",
             menu: Some(MenuState::default()),

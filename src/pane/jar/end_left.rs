@@ -5,7 +5,8 @@
 //!
 //! It ends only the program the start was for: a jar that is another process
 //! than the record names is left alone, and so is one another spyc owns. It is
-//! asked, then killed after a grace, as a landed tab's is.
+//! asked, then killed after a grace, as a landed tab's is, a shell too
+//! (`pty_host::ending`).
 //!
 //! A silent jar is asked again for [`END_HELD_WAIT`], past the longest a
 //! running one answers nothing, while spyc runs on; a spyc that leaves waits
@@ -19,6 +20,7 @@ use anyhow::Context;
 use spyc_jar::client::{Client, Refusal, met_in};
 use spyc_jar::proto::{JarSignal, Msg, reason};
 
+use super::Asks;
 use super::link::EXIT_WAIT;
 use super::take::{Holder, LET_GO_POLL, OwnedElsewhere, holder_at_most};
 use super::{END_HELD_WAIT, JarProcess, PING_EVERY, held, place, runs, tokens};
@@ -33,9 +35,17 @@ pub struct LeftJar {
     pub program: Option<JarProcess>,
     /// Where this spyc keeps its jars' tokens.
     pub tokens: PathBuf,
+    /// What asks its program to end (`PtyHost::asks`).
+    pub asks: Asks,
 }
 
 impl LeftJar {
+    /// This jar, its tab running `command`.
+    pub fn running(mut self, command: &str) -> Self {
+        self.asks = Asks::of(command);
+        self
+    }
+
     /// End its program, given `grace` once asked: whether it has ended, and
     /// not when another spyc's or another process's jar was left alone. An
     /// error when its end wasn't seen, and why. `leaving` says since when
@@ -65,7 +75,7 @@ impl LeftJar {
             let wait = left.min(EXIT_WAIT);
             match place::connect_owner_at_most(&self.tokens, &self.socket, wait, &token) {
                 Ok((client, _)) if !self.is_its(&client) => return Ok(false),
-                Ok((client, _)) => match end_through(client, grace) {
+                Ok((client, welcome)) => match end_through(client, &welcome, self.asks, grace) {
                     Ok(()) => return Ok(true),
                     Err(e) if met_in(&e).is_some() => return Err(e),
                     Err(e) => last = Some(e),
@@ -107,27 +117,45 @@ impl LeftJar {
     }
 }
 
-/// End the program of the jar `client` owns, and see its exit.
-fn end_through(mut client: Client, grace: Duration) -> anyhow::Result<()> {
-    client.send(&Msg::Signal {
-        signal: JarSignal::Terminate as i32,
-    })?;
+/// End the program of the jar `client` owns, which `welcome`d it, and see its
+/// exit.
+fn end_through(
+    mut client: Client,
+    welcome: &Msg,
+    asks: Asks,
+    grace: Duration,
+) -> anyhow::Result<()> {
     // From the newest byte: only the exit matters now.
     // SPYC-TRAP(new-owner-caught-up): the ack, which the jar takes as its
     // newest byte, has it read on to that exit.
     client.send(&Msg::Replay { from: u64::MAX })?;
     client.send(&Msg::Ack { offset: u64::MAX })?;
-    let mut sent = Instant::now();
-    let mut kill_at = Some(sent + grace);
-    let until = sent + grace + EXIT_WAIT;
+    let until = Instant::now() + grace + EXIT_WAIT;
     // A jar stopped partway through a frame holds nobody past that.
     client.rest_by(until);
+    let asks = if asks.by_front() {
+        match front_of(&mut client, grace) {
+            Ok(Front::Ended) => return Ok(()),
+            Ok(Front::Group(group)) if group != 0 => asks.given(Some(leads(welcome, group))),
+            Ok(Front::Group(_) | Front::Unsaid) => asks.given(None),
+            Err(e) => {
+                // As below.
+                let _ = tell(&client, JarSignal::Kill);
+                return Err(e);
+            }
+        }
+    } else {
+        asks.given(None)
+    };
+    for signal in asks {
+        tell(&client, *signal)?;
+    }
+    let mut sent = Instant::now();
+    let mut kill_at = Some(sent + grace);
     while Instant::now() < until {
         if kill_at.is_some_and(|at| Instant::now() >= at) {
             kill_at = None;
-            client.send(&Msg::Signal {
-                signal: JarSignal::Kill as i32,
-            })?;
+            tell(&client, JarSignal::Kill)?;
         }
         if sent.elapsed() >= PING_EVERY {
             client.send(&Msg::Ping { n: 0 })?;
@@ -136,23 +164,75 @@ fn end_through(mut client: Client, grace: Duration) -> anyhow::Result<()> {
         let heard = client.recv(LET_GO_POLL);
         if heard.is_err() && kill_at.is_some() {
             // Before the connection goes: a jar that goes on reads it.
-            let _ = client.send(&Msg::Signal {
-                signal: JarSignal::Kill as i32,
-            });
+            let _ = tell(&client, JarSignal::Kill);
         }
-        match heard? {
-            Some(Msg::Exited { .. }) => {
-                // A jar already gone needs no ack.
-                let _ = client.send(&Msg::AckExit);
-                return Ok(());
-            }
-            Some(Msg::Output { offset, bytes }) => client.send(&Msg::Ack {
-                offset: offset + bytes.len() as u64,
-            })?,
-            Some(_) | None => {}
+        if let Some(msg) = heard?
+            && is_the_exit(&client, &msg)?
+        {
+            return Ok(());
         }
     }
     anyhow::bail!("its program was told to end, and no exit came")
+}
+
+fn tell(client: &Client, signal: JarSignal) -> anyhow::Result<()> {
+    Ok(client.send(&Msg::Signal {
+        signal: signal as i32,
+    })?)
+}
+
+/// Whether `msg` is the program's exit, acknowledged; output is too, as read.
+fn is_the_exit(client: &Client, msg: &Msg) -> anyhow::Result<bool> {
+    match msg {
+        Msg::Exited { .. } => {
+            // A jar already gone needs no ack.
+            let _ = client.send(&Msg::AckExit);
+            Ok(true)
+        }
+        Msg::Output { offset, bytes } => {
+            client.send(&Msg::Ack {
+                offset: offset + bytes.len() as u64,
+            })?;
+            Ok(false)
+        }
+        _ => Ok(false),
+    }
+}
+
+/// Whether `group` is the one the program of the jar that `welcome`d leads.
+const fn leads(welcome: &Msg, group: u32) -> bool {
+    matches!(welcome, Msg::Welcome { child_pid, .. } if *child_pid == group && group != 0)
+}
+
+enum Front {
+    Group(u32),
+    /// The jar didn't say in time.
+    Unsaid,
+    /// The program ended first.
+    Ended,
+}
+
+/// Which group is in front of the terminal now, waited for at most `wait`: by
+/// the answer to a second ping, sent once the first is answered, the jar has
+/// said it (`front.rs`).
+fn front_of(client: &mut Client, wait: Duration) -> anyhow::Result<Front> {
+    let until = Instant::now() + wait;
+    let mut group = 0;
+    let mut ping = 1;
+    client.send(&Msg::Ping { n: ping })?;
+    while Instant::now() < until {
+        match client.recv(LET_GO_POLL)? {
+            Some(Msg::Foreground { pgid }) => group = pgid,
+            Some(Msg::Pong { n }) if n == ping && ping == 2 => return Ok(Front::Group(group)),
+            Some(Msg::Pong { n }) if n == ping => {
+                ping = 2;
+                client.send(&Msg::Ping { n: ping })?;
+            }
+            Some(msg) if is_the_exit(client, &msg)? => return Ok(Front::Ended),
+            Some(_) | None => {}
+        }
+    }
+    Ok(Front::Unsaid)
 }
 
 #[cfg(test)]
@@ -269,6 +349,7 @@ mod tests {
             process: None,
             program: None,
             tokens: place.tokens,
+            asks: Asks::ANY,
         };
         let closes = crate::pane::Closes::default();
         closes.end_in_its_jar("tab x".into(), left);

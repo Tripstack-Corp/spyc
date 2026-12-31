@@ -2,7 +2,7 @@
 source: src/ui/pager/tests/diff.rs
 expression: "picture(&view(80), (80, 14))"
 ---
-┌  git diff HEAD   (88 lines)  ────────────────────────────────────────────────┐
+┌  git diff HEAD · hidden characters   (88 lines)  ────────────────────────────┐
 │modified   README.md                                                          │
 │@@ -1,5 +1,5 @@                                                               │
 │   1  the text of line 0 of the hunk  │    1  the text of line 0 of the hunk  │

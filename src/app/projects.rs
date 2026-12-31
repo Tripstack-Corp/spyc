@@ -14,16 +14,10 @@ use super::{App, Mode, Pane, PaneTabs, Prompt, PromptKind, UserKeymap};
 use crate::keymap::ProjectAction;
 use crate::mcp_cmd::McpResponse;
 use crate::state::sessions::{ClosedProject, Held, SavedProject};
+use crate::ui::pager::list_keys::ListKeys;
 use crate::ui::{pager, project_chips};
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
-
-/// The switcher's title, and once closed projects are listed under the open
-/// ones, [`REOPEN_TITLE`].
-const SWITCHER_TITLE: &str =
-    "projects — j/k+Enter or 1-9 to go, K/J to move, / to search, q to close";
-const REOPEN_TITLE: &str =
-    "projects — j/k+Enter or 1-9 to go or reopen, K/J to move, / to search, q to close";
 
 impl App {
     /// The project actions that need more than the model.
@@ -130,7 +124,8 @@ impl App {
             .unwrap_or(0);
         let lines = self.switcher_lines(&rows);
         self.state.pending_projects = Some(rows);
-        let mut view = pager::PagerView::new_styled(SWITCHER_TITLE, lines);
+        let mut view = pager::PagerView::new_styled("projects", lines);
+        view.list_keys = Some(ListKeys::PROJECTS);
         view.picker_cursor = Some(start);
         view.picker = Some(pager::PickerKind::Projects);
         view.no_history = true;
@@ -169,7 +164,7 @@ impl App {
         };
         if let Some(view) = switcher {
             view.lines = lines.into();
-            REOPEN_TITLE.clone_into(&mut view.title);
+            view.list_keys = Some(ListKeys::PROJECTS_AND_CLOSED);
         }
         in_view
     }
@@ -402,7 +397,20 @@ impl App {
         if typed.is_empty() {
             return;
         }
-        let path = crate::paths::expand(typed);
+        const WHAT: &str = "have a project's home";
+        // A name with no colon is one in the list, which may be a host's.
+        let of_the_list = !typed.starts_with(':');
+        let Some(typed) = self.typed_to_make(typed, WHAT) else {
+            return;
+        };
+        let path = crate::paths::expand(&typed);
+        if of_the_list
+            && path.is_relative()
+            && let Some(why) = self.state.refused_there(WHAT)
+        {
+            self.state.flash_error(why);
+            return;
+        }
         let path = if path.is_absolute() {
             path
         } else {

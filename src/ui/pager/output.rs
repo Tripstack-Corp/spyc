@@ -166,11 +166,27 @@ impl PagerView {
         let new = read.unwrap_or_else(|| {
             self.output = None;
             self.lines.clear();
+            self.holds_hidden = false;
             tail
         });
         let output = self.output.get_or_insert_default();
         output.push(new, &mut self.lines);
         output.read = tail.end();
+        // What is new is in the last lines, the one it went on with among them,
+        // however many the cap took from the front. A line with no end yet is
+        // left till it has one: a `\r` may write over it, or the rest of an
+        // emoji be on its way.
+        let unended = usize::from(output.parser.has_an_open_line());
+        let pieces = new.split(|b| *b == b'\n').count();
+        let len = self.lines.len();
+        self.note_hidden_in(len.saturating_sub(pieces)..len.saturating_sub(unended));
+    }
+
+    /// Note whether the lines at `at` hold a character to mark.
+    fn note_hidden_in(&mut self, at: std::ops::Range<usize>) {
+        let at = at.start.min(at.end)..at.end;
+        self.holds_hidden =
+            self.holds_hidden || crate::ui::hidden::any_marked(self.lines.range(at));
     }
 
     /// The output is over: put the lines kept from its start above, where they
@@ -181,7 +197,9 @@ impl PagerView {
         let Some(mut output) = self.output.take() else {
             return false;
         };
+        let changed = self.lines.len().saturating_sub(1);
         output.parser.finish(&mut self.lines);
+        self.note_hidden_in(changed..self.lines.len());
         let is_cut = matches!(output.start, Start::Full(_));
         match output.start {
             Start::Kept { lines, .. } if !lines.is_empty() => {
@@ -189,6 +207,8 @@ impl PagerView {
             }
             Start::Full(lines) => {
                 self.lines = lines.into();
+                self.holds_hidden = false;
+                self.note_hidden_in(0..self.lines.len());
                 self.clamp_state_to_lines();
             }
             Start::Dropped | Start::Kept { .. } => {}

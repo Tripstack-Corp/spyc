@@ -1206,6 +1206,11 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/app/archive/extracted.rs",
+        "remove_unless_saved_in",
+        "what was extracted of an archive now gone, which no handover reads",
+    ),
+    (
+        "src/app/archive/extracted.rs",
         "start",
         "the list of what a read extracts, beside an archive's staging, which no handover reads",
     ),
@@ -1241,6 +1246,11 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/app/archive_ops.rs",
+        "tree_for",
+        "an archive's staging, extraction or repack, under the cache or the user's tree",
+    ),
+    (
+        "src/app/archive_ops.rs",
         "filled",
         "an archive's staging, extraction or repack, under the cache or the user's tree",
     ),
@@ -1268,6 +1278,11 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "src/app/prompt.rs",
         "dispatch_prompt",
         "the file a prompt asks for (a new file or directory) in the user's tree",
+    ),
+    (
+        "src/app/prompt.rs",
+        "make_dir_typed",
+        "the folder a prompt asks for in the user's tree",
     ),
     (
         "src/app/worktree_clean.rs",

@@ -2,14 +2,17 @@
 //! column the keys are in, so without this nothing on the screen says that the
 //! other one shows a folder on another host. It is drawn over that column's own
 //! part of the row, dim, in what the bar's segments leave blank: they are never
-//! cut for it.
+//! cut for it. The bar starts over the left column and often fills that half, so
+//! the left one's host then stands at the bar's right end, over the other column,
+//! with a mark that points left.
 
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 
 use crate::app::{App, FrameLayout, View, state::Side};
 use crate::remote::far_path;
-use crate::ui::other_column::fitted;
+use crate::ui::display_width;
+use crate::ui::other_column::{fitted, marked};
 use crate::ui::status::StatusLine;
 
 /// The columns between it and the segments before it, and those a list's names
@@ -41,12 +44,20 @@ impl App {
         };
         // The `A` overlay is drawn over the row's end, and would cut it.
         let overlay = self.activity_hud_span(frame_area, bar.y);
-        let to = to.min(overlay.map_or(bar.right(), |(x, _)| x.min(bar.right())));
+        let end = overlay.map_or(bar.right(), |(x, _)| x.min(bar.right()));
+        let to = to.min(end);
         let column = |x: u16| usize::from(x.saturating_sub(bar.x));
         let at = column(from).max(line.end) + INDENT;
-        let room = (column(to).saturating_sub(1)).saturating_sub(at);
+        let room = |to: u16| column(to).saturating_sub(1).saturating_sub(at);
         let seen = spyc_jar::clean::seen;
-        let Some(text) = fitted(&seen(host), &seen(&path.to_string_lossy()), room) else {
+        let (host, path) = (seen(host), seen(&path.to_string_lossy()));
+        let (at, text) = if let Some(text) = fitted(&host, &path, room(to)) {
+            (at, text)
+        } else if side == Side::Left
+            && let Some(text) = marked(&host, &path, room(end))
+        {
+            (column(end) - 1 - display_width(&text), text)
+        } else {
             return;
         };
         let theme = &self.view.theme;

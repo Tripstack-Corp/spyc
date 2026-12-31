@@ -44,6 +44,9 @@ use crate::state::transcript_parts::{
 };
 use crate::ui::theme::Theme;
 
+mod answer;
+pub use answer::last_answer;
+
 /// Resolve the conversation JSONL for the Claude session running in the pane.
 ///
 /// Prefers the pane's pinned live session id (`q.session_id`, lifted from the
@@ -67,6 +70,12 @@ pub fn resolve_active_jsonl(q: crate::agent::TranscriptQuery) -> Option<PathBuf>
         q.spawn_epoch_secs,
     )?;
     crate::state::sessions::claude_jsonl_path(home, q.cwd, &chosen)
+}
+
+/// The file of the conversation Claude has named as this pane's, never a guess:
+/// one with no message yet has none.
+pub fn known_jsonl(q: crate::agent::TranscriptQuery) -> Option<PathBuf> {
+    crate::state::sessions::claude_jsonl_path(q.claude_home?, q.cwd, q.session_id?)
 }
 
 /// Choose the Claude session id for a pane: the pinned live id when it names an

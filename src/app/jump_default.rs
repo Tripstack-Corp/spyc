@@ -5,7 +5,7 @@
 //! automounter — can block for seconds. So that half runs on a worker, and
 //! the prompt opens without waiting for it.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use super::landing::spawn_worker;
 use super::navigate::Sought;
@@ -16,8 +16,10 @@ pub(super) struct JumpDefaultAnswer {
     /// Which request this answers (`Latest::jump_default`).
     seq: u64,
     /// The path to offer, `~`-abbreviated, or `<host>:<path>` for one on
-    /// another host; `None` when the pane named none
-    /// that exists. An error when the worker stopped, or none could be started.
+    /// another host; `None` when the pane named none that exists. In a column
+    /// that is on a host one of this machine's has a colon in front, which is
+    /// how it is typed there. An error when the worker stopped, or none could
+    /// be started.
     path: Result<Option<String>, String>,
 }
 
@@ -29,6 +31,7 @@ impl App {
         self.runtime.latest.jump_default += 1;
         let seq = self.runtime.latest.jump_default;
         let col = self.state.cur();
+        let col_is_far = col.is_far();
         let column_dir = col.listing.dir.clone();
         let column_root = col.git_cache.current_repo_root.clone();
         let project_home = self.state.active_project().home.clone();
@@ -44,9 +47,11 @@ impl App {
             (None, None, lines)
         };
         self.runtime.latest.jump_wanted = wanted;
+        let colon = if col_is_far { ":" } else { "" };
+        let here = move |path: &Path| format!("{colon}{}", crate::paths::display_tilde(path));
         let work = move || {
             if let Some(seek) = far {
-                let path = Ok(seek.offer());
+                let path = Ok(seek.offer(here));
                 return JumpDefaultAnswer { seq, path };
             }
             let bases = super::navigate::path_ref_bases(
@@ -55,8 +60,7 @@ impl App {
                 column_root.as_deref(),
                 project_home.as_deref(),
             );
-            let path = super::navigate::find_path_ref(&lines, &bases)
-                .map(|r| crate::paths::display_tilde(&r.path));
+            let path = super::navigate::find_path_ref(&lines, &bases).map(|r| here(&r.path));
             JumpDefaultAnswer {
                 seq,
                 path: Ok(path),

@@ -61,7 +61,7 @@ fn the_librarys_ssh_starts_while_no_test_writes_a_program() {
         connect(&Hosts::default(), &ssh, NAME, "far", &this_build).is_ok()
     });
     let early = Arc::new(AtomicBool::new(false));
-    fork_lock::close_unforked(ConnectsMeanwhile {
+    fork_lock::drop_unforked(ConnectsMeanwhile {
         go,
         ran: ran.clone(),
         early: Arc::clone(&early),

@@ -387,6 +387,15 @@ impl Forget {
         self.0.2.only_back.get().is_some() && self.saw_end()
     }
 
+    /// Whether the start only takes back a tab whose save has its program ended and
+    /// names it: a save made meanwhile says the same (#2788).
+    #[must_use]
+    pub fn takes_back_an_end(&self) -> bool {
+        self.0.2.only_back.get().is_some()
+            && self.restored().is_some()
+            && self.still_goes_by() == Some(Earlier::Ended)
+    }
+
     /// What the tab had, while its start has begun nothing in its place: what
     /// a save made meanwhile says of the tab.
     #[must_use]
@@ -579,12 +588,15 @@ impl super::Pane {
     /// the program it replaces told to end or not, the start's own jar not
     /// yet confirmed. One that only takes the program back is no start: the
     /// program still has that tab, and a handover starts nothing in its place
-    /// (SPYC-TRAP `handover-starts-no-ended-tab`).
+    /// (SPYC-TRAP `handover-starts-no-ended-tab`). One whose end its save saw had
+    /// ended before, and is saved so still (#2788).
     pub fn program_state(&self) -> SavedProgramState {
         let earlier = self.earlier();
         let told = earlier.told();
         let only_back = self.host.forget.0.2.only_back.get().is_some();
+        let had_ended = || self.host.forget.takes_back_an_end();
         match earlier {
+            Earlier::Starting { .. } if had_ended() => SavedProgramState::Ended,
             Earlier::Starting { .. } if only_back && told => SavedProgramState::ToldToEnd,
             Earlier::Starting { .. } if only_back => SavedProgramState::Running,
             Earlier::Starting { .. } if told => SavedProgramState::StartingTold,

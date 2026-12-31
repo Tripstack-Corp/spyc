@@ -3,13 +3,13 @@ source: src/app/render/other_column_tests.rs
 expression: drawing(app)
 ---
 80 columns
- 🌶️   SAFFRON_CUMIN  web  /home/me/web   main* 
-
+ 🌶️   SAFFRON_CUMIN  web  /home/me/web   main*              < buildbox:/srv
+                                                                ~~~~~~~~~~~~~~~
   app/                                 │  lib.rs
   notes.txt                            │  main.rs
 120 columns
- 🌶️   SAFFRON_CUMIN  web  /home/me/web   main* 
-
+ 🌶️   SAFFRON_CUMIN  web  /home/me/web   main*                                                      < buildbox:/srv
+                                                                                                        ~~~~~~~~~~~~~~~
   app/                                                     │  lib.rs
   notes.txt                                                │  main.rs
 200 columns
