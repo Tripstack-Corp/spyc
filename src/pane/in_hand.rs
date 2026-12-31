@@ -100,4 +100,10 @@ impl super::Pane {
         let thread = ParserThread::start().expect("a thread for the parser");
         Self::adopt_on(thread, host, parser, wake)
     }
+
+    /// Whether all that a closed pane was given is on its screen: its parser,
+    /// which ends then, has ended.
+    pub fn has_parsed_all(&self) -> bool {
+        (self.worker.handle.as_ref()).is_none_or(JoinHandle::is_finished)
+    }
 }

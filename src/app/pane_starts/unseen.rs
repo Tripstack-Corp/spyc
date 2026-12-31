@@ -842,7 +842,7 @@ mod tests {
         let program = Some(crate::pane::jar::test_dir::gone_jar());
         for (program, starts) in [(program, true), (None, false)] {
             let forget = super::Forget::default();
-            forget.forget();
+            forget.forget().unwrap();
             let left = crate::pane::earlier::LeftToEnd { jar: None, program };
             forget.leaves(left, "/tmp/j.sock".into());
             let next = super::Next::after(&forget, super::Earlier::None);
