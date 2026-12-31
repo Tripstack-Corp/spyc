@@ -31,6 +31,9 @@ fn by_shells(shells: &[&str], body: impl Fn(&Path)) {
                 let notes = format!("echo $$ >>'{}'\n", dir.join("rc").display());
                 std::fs::write(home.join(rc), notes).unwrap();
             }
+            // Ubuntu's own zshrc sets up completion for each zsh, which asks at a
+            // terminal first where its folders are open to all, as on GitHub's.
+            std::fs::write(home.join(".zshenv"), "skip_global_compinit=1\n").unwrap();
             // By the shell's own name: spyc gives `-i` to one it knows.
             let name = Path::new(shell).file_name().unwrap().to_str().unwrap();
             let home = home.display();

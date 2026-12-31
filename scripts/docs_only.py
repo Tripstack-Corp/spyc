@@ -28,7 +28,7 @@ import sys
 ROOT = Path(__file__).resolve().parent.parent
 
 DOCS_PARTS = ["docs"]
-ALL_PARTS = ["docs", "guards", "lib", "programs"]
+ALL_PARTS = ["docs", "guards", "remote", "lib", "programs"]
 
 # Compiled into spyc, so a change to one changes the program.
 # scripts/test_docs_only.py holds this list to the code's `include_str!`s.
