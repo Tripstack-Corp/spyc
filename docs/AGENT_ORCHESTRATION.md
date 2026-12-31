@@ -83,7 +83,7 @@ one that fails on its first request turns the tab from `waiting` to `blocked`.
 | calm **teal** square `■`, a `◊` in mono | **done** — finished a turn; one that landed while its tab was out of view stays teal until the tab is in view |
 | steady **blue** hollow circle `○` | **waiting** — turn over, but background work the agent started will wake it |
 | `💤` | `^z`-suspended |
-| **grey** or **red** `✕`, **amber** `?` | the program has ended: well, with an error or by a signal, or no one knows how ([what the tab says then](features/pane.md#what-a-tab-says-when-its-program-has-ended)). It takes the place of any mark above |
+| **grey** or **red** `✕`, **amber** `?` | `✕`: the program has ended, well or with an error or by a signal. `?`: spyc doesn't know how it ended, or whether it has ([what the tab says then](features/pane.md#what-a-tab-says-when-its-program-has-ended)). It takes the place of any mark above |
 
 Semantically reported `blocked` is **latched**: it stays red until you settle the prompt in that pane —
 **Enter** to answer it, **Esc** or **`^c`** to dismiss it — or the agent files a

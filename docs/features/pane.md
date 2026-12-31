@@ -345,7 +345,7 @@ When a mark looks wrong:
   set up. The source is one of self-reported, program-reported, scrape-fallback (read
   off the screen), output-timing or process-exit (its program has ended). For a Codex tab
   it also says when spyc doesn't know which conversation the tab is in. spyc can't resume
-  it then: once that codex has ended, a restore starts a new one.
+  it then: when codex starts again, after a crash or by `^a R`, it starts a new one.
 - **`:activity dump`** shows the same for every tab, with the last report of each and
   its recent hook events. An event has its name, tool and ids, and never the arguments,
   prompts or replies. It is what the agent claimed, not proof that a hook ran.
