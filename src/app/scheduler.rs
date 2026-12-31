@@ -154,6 +154,9 @@ pub enum Deadline {
     /// second. Armed only while it is in view and a host on it is connected, or on
     /// its way to be. PRE-recv (`settle_remote_hosts`).
     RemoteHosts,
+    /// When the hint that names `Shift-PgUp` goes (`app/pane_history_key.rs`).
+    /// Armed only while it shows, once in a run. PRE-recv.
+    PaneHistoryHint,
 }
 
 /// Run()-local deadline scheduler. **Advisory** — it only computes the

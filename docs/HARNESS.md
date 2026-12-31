@@ -190,6 +190,13 @@ The gate only applies while a capture *exists*: a pane that hasn't scrolled
 anything off yet is in the same position as an alt-screen one, so it engages the
 transcript too rather than showing you an empty pager.
 
+**`Shift-PgUp`** opens the same history a page up (#66). It used to reach the program as
+`CSI 5;2~`, or by the kitty protocol where the program asked for that, and nothing here
+records an agent using it: codex pages its `^T` transcript with plain `PgUp`/`PgDn`, inline
+agy scrolls on `Shift+Arrow` and inline claude has no scroll key. A program on the alternate
+screen (claude's `/tui fullscreen`, agy's altscreen mode), or one that asked for kitty keyboard
+flags or xterm's modified keys, still gets the key.
+
 Inside either view:
 
 - `T` — swap the source: terminal capture ⇄ agent transcript (says which one is

@@ -235,6 +235,33 @@ fn apply_set_mark() {
     assert!(s.marks.get('a').is_some());
 }
 
+/// `marks.toml` holds text alone. A folder whose path isn't text is refused, and
+/// an entry whose name isn't is left out, rather than the file written empty.
+#[test]
+fn a_name_that_isnt_text_costs_no_other_mark() {
+    use std::os::unix::ffi::OsStrExt as _;
+    let odd = |dir: &str| Path::new(dir).join(std::ffi::OsStr::from_bytes(b"caf\xe9"));
+    let root = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(root.path(), || {
+        let mut s = state_with_rows(&["file.txt"]);
+        s.apply(&Action::SetMark('a'));
+
+        s.cur_mut().rows[0].path = odd("/tmp/test");
+        s.apply(&Action::SetMark('b'));
+        let kept = crate::state::Marks::load();
+        assert!(kept.get('a').is_some(), "the file was emptied");
+        let b = kept.get('b').expect("the folder is marked");
+        assert_eq!((b.dir.as_path(), &b.focus), (Path::new("/tmp/test"), &None));
+
+        s.cur_mut().listing.dir = odd("/tmp");
+        s.apply(&Action::SetMark('c'));
+        let said = &s.flash.as_ref().unwrap().text;
+        assert!(said.contains("can't mark"), "{said}");
+        assert!(s.marks.get('c').is_none());
+        assert_eq!(crate::state::Marks::load().entries.len(), 2);
+    });
+}
+
 #[test]
 fn apply_date_flashes() {
     let mut s = test_state();

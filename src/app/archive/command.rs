@@ -123,12 +123,9 @@ impl App {
             return false;
         };
         // By its path: a rename in this one leaves it where no list shows it.
-        let at = child.strip_prefix(self.state.asked_dir());
-        self.state.flash_error(format!(
-            "archive: unmount {} first — :cd {}, then :archive unmount",
-            display_name(&child),
-            at.unwrap_or(&child).display()
-        ));
+        let at = child.strip_prefix(self.state.asked_dir()).unwrap_or(&child);
+        let said = unmount_first(&display_name(&child), at, self.view.term_size.0.into());
+        self.state.flash_error(said);
         true
     }
 
@@ -551,6 +548,24 @@ impl App {
             }
         }
     }
+}
+
+/// Says that the archive `name`, open at `at`, has to be unmounted first, and how, in
+/// `cols` columns: a path that is cut can't be followed.
+fn unmount_first(name: &str, at: &Path, cols: usize) -> String {
+    let at = at.display();
+    let whole = [
+        format!("archive: unmount {name} first — :cd {at}, then :archive unmount"),
+        format!("archive: first :cd {at}, then :archive unmount"),
+    ];
+    let fits = |said: &String| display_width(said) <= cols;
+    whole.into_iter().find(fits).unwrap_or_else(|| {
+        let listed = |name: &str| {
+            format!("first :archive unmount {name}, inside it (:archive list says where)")
+        };
+        let room = cols.saturating_sub(display_width(&listed("")));
+        listed(&truncate_middle(name, room))
+    })
 }
 
 /// Names `archives` to pick the one to `verb` from, in `cols` columns. The

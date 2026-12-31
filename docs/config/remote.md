@@ -23,6 +23,13 @@ host = "buildbox"
 cwd = "~/src/app"
 ```
 
+If that directory is gone, the tab starts in the project's directory there, by the host's
+[`map`](#files-you-open-from-a-host-map), or else in your home there, and says so.
+
+`[pane] new_tab_cwd` names directories of this machine. When the file list shows a folder on a
+host, `^a c` and `F9` open the tab there, in that folder, whatever it says
+([details](../features/pane.md#a-new-tab-from-a-folder-on-a-host)).
+
 Only you can name a host: in your own config files, or
 [in spyc](#hosts-added-in-spyc). A repository's `.spycrc.toml` with a
 `[remote.hosts]` has it ignored, and one whose startup tab has a `host` has its

@@ -1,7 +1,7 @@
 //! `:start-held`, and its row in a held tab's menu (#2018): start every tab a
 //! restore left unstarted (`TabInfo::held`) in the project in view, as `^a R`
 //! starts one: a copy's, one held for the prompt its command may give, and one
-//! whose command had ended (#2788).
+//! that a restore left ended (#2788).
 //!
 //! It asks once, naming each command, since each may do again what the
 //! original did or still does, or send its prompt again; nothing here can

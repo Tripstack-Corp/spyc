@@ -277,15 +277,23 @@ impl App {
             tab_id: info.id.clone(),
             agent_name: profile.name(),
             spec,
-            query: Box::new(image_ops::TranscriptImageQuery {
-                cwd: info.cwd.clone(),
-                spawn_epoch_secs: info.agent_epoch_secs(),
-                command: info.command.clone(),
-                session_id: info.pinned_session_id().map(str::to_owned),
-                codex_home: info.codex_home.clone(),
-                claude_home: self.active_claude_home_lookup(),
-            }),
+            query: Box::new(self.transcript_query(info)),
         })
+    }
+
+    /// What finds the session file of `info`, the active tab.
+    pub(super) fn transcript_query(
+        &self,
+        info: &crate::pane::tabs::TabInfo,
+    ) -> image_ops::TranscriptImageQuery {
+        image_ops::TranscriptImageQuery {
+            cwd: info.cwd.clone(),
+            spawn_epoch_secs: info.agent_epoch_secs(),
+            command: info.command.clone(),
+            session_id: info.pinned_session_id().map(str::to_owned),
+            codex_home: info.codex_home.clone(),
+            claude_home: self.active_claude_home_lookup(),
+        }
     }
 }
 

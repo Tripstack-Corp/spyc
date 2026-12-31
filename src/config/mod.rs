@@ -242,6 +242,8 @@ struct FileLayout {
 /// to — so a pane opened while browsing a linked worktree lands at that
 /// worktree's root; `BrowseDir` opens "here", the current listing dir.
 /// `WorktreeRoot` falls back to the browse dir when there's no repo.
+/// They are directories of this machine: in a column on another host a new tab
+/// opens there, in the folder shown (`app::remote_tabs`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NewTabCwd {

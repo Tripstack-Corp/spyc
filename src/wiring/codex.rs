@@ -27,11 +27,18 @@ fn spyc_table(doc: &DocumentMut) -> Option<&dyn TableLike> {
         .as_table_like()
 }
 
-/// The command of an MCP server named `spyc` in `text` that doesn't run spyc.
+/// What an MCP server named `spyc` in `text` does, for one that isn't spyc's:
+/// it runs another command, or runs none and connects to a `url` (#2681), left
+/// out of the words as it can hold a key.
 fn foreign_spyc_server(text: &str) -> Option<String> {
     let doc = text.parse::<DocumentMut>().ok()?;
-    let command = spyc_table(&doc)?.get("command")?.as_str()?;
-    (!runs_spyc(command)).then(|| command.to_string())
+    let spyc = spyc_table(&doc)?;
+    let Some(command) = spyc.get("command").and_then(Item::as_str) else {
+        return spyc
+            .contains_key("url")
+            .then(|| "connects to a url".to_string());
+    };
+    (!runs_spyc(command)).then(|| format!("runs {command}"))
 }
 
 /// `existing` with spyc's `[mcp_servers.spyc]` running `command`. A key spyc
@@ -154,7 +161,7 @@ fn with_parts<R>(env: &Env, f: impl FnOnce(&FilePart, &FilePart) -> R) -> R {
         .ok()
         .flatten()
         .and_then(|text| foreign_spyc_server(&text))
-        .map(|command| format!("an MCP server named spyc already runs {command}"));
+        .map(|does| format!("an MCP server named spyc already {does}"));
     let mcp_with = |existing: Option<&str>| mcp_with_spyc(existing, &env.spyc);
     let mcp = FilePart {
         path: config,

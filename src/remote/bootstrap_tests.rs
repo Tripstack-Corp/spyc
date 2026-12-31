@@ -239,6 +239,7 @@ fn push_in(
             .collect()
     };
     let (mut answer, theirs) = pair_unforked().expect("a socketpair");
+    let across = theirs.try_clone().expect("a copy to see its answer closed");
     let mut command = std::process::Command::new(shell);
     command
         .arg0("sh")
@@ -251,7 +252,8 @@ fn push_in(
         command.env("PATH", std::env::join_paths(dirs).expect("a PATH"));
     }
     let mut child = command.fork_spawn().expect("run the script");
-    close_unforked(command);
+    // Its copy of `theirs` goes with it, so `answer` can end.
+    drop(command);
     let mut input = child.stdin.take().expect("its input");
     input.write_all(b"half").expect("half the file");
     let mut patience = crate::patience::Patience::new("half the file to be written");
@@ -263,19 +265,20 @@ fn push_in(
     match ends {
         Ends::Whole => {
             input.write_all(b"half").expect("the other half");
-            close_unforked(input);
+            drop((input, across));
             answer.read_to_string(&mut said).expect("its answer");
         }
         Ends::Cut => {
-            close_unforked(answer);
-            close_unforked(input);
+            // The script meets its input's end with nobody left to answer.
+            close_unforked(answer, across);
+            drop(input);
         }
         Ends::Signals(signals) => {
             let pid = rustix::process::Pid::from_child(&child);
             for &signal in signals {
                 rustix::process::kill_process(pid, signal).expect("signal the far shell");
             }
-            close_unforked(input);
+            drop(input);
         }
     }
     let status = child.wait().expect("the script's end");

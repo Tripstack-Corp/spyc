@@ -474,6 +474,8 @@ impl Client {
                 writing,
                 #[cfg(any(test, feature = "test-support"))]
                 closing: Arc::default(),
+                #[cfg(any(test, feature = "test-support"))]
+                together: Arc::default(),
             },
         ))
     }
@@ -497,6 +499,9 @@ pub struct Outbox {
     /// to read.
     #[cfg(any(test, feature = "test-support"))]
     closing: Arc<std::sync::atomic::AtomicBool>,
+    /// The kinds of the frames of each [`Outbox::send_all`]: a test's to read.
+    #[cfg(any(test, feature = "test-support"))]
+    together: Arc<Mutex<Vec<Vec<u8>>>>,
 }
 
 /// What the writer thread has left to write, by kind, and whether it has
@@ -643,6 +648,11 @@ impl Outbox {
             lens.push(frame.len());
             frames.extend(frame);
         }
+        #[cfg(any(test, feature = "test-support"))]
+        self.together
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(kinds.iter().map(|(kind, _)| *kind).collect());
         let len = frames.len();
         self.queued.fetch_add(len, Ordering::AcqRel);
         let mut writing = self.writing.lock();
@@ -687,6 +697,15 @@ impl Outbox {
     #[cfg(any(test, feature = "test-support"))]
     pub fn queued_kinds(&self) -> Vec<u8> {
         self.writing.lock().kinds.iter().map(|(k, _)| *k).collect()
+    }
+
+    /// The kinds of the frames of each [`Self::send_all`] so far.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn sent_together(&self) -> Vec<Vec<u8>> {
+        self.together
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// Whether the connection has been told to end: [`Self::close`] or
@@ -1333,6 +1352,7 @@ pub mod tests {
             queued: Arc::default(),
             writing: Arc::default(),
             closing: Arc::default(),
+            together: Arc::default(),
         };
         (out, frames)
     }

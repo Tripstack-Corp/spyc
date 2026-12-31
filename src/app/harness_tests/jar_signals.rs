@@ -452,7 +452,7 @@ fn no_number_is_signalled_outside_the_listed_sites() {
     const ALLOWED: &[(&str, &str, &str)] = &[
         (
             "src/pane/pty_host.rs",
-            "kill_group(pid, local_signal(signal));",
+            "kill_group(group, local_signal(signal));",
             OWN_CHILD,
         ),
         (

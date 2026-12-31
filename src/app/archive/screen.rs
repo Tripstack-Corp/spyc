@@ -6,6 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use super::edits::let_changes_go;
+use super::extracted::Tree;
 use super::{archive_ancestor_of, display_name, set_aside};
 use crate::app::archive_ops::{ArchiveOp, MaterializeThen, Unread};
 use crate::app::archive_route::{PendingChange, rewrite_paths, taken_away, told_of_unread};
@@ -279,8 +280,10 @@ impl App {
             // the user's: teardown collects it. A yank or a pipe that still runs reads
             // from it, so it stays in place until that has to be free
             // ([`Self::free_place`]).
-            if let Some(tree) = self.state.mounts.remove(archive) {
-                self.state.mounts.defer_cleanup(tree);
+            if let Some(mount) = self.state.mounts.take(archive) {
+                let left = &mut self.runtime.archive_shared.left;
+                left.in_place.push(Tree::of_taken(&mount));
+                self.state.mounts.defer_cleanup(mount.staging_root);
             }
         }
         true
@@ -288,13 +291,34 @@ impl App {
 
     /// Another archive is to be read into the staging tree `root`: one that an archive
     /// taken from that path left there is moved aside, or it would be read as the new
-    /// one's.
+    /// one's. It goes once that has opened ([`Self::clean_left`]).
     pub(super) fn free_place(&mut self, root: &Path) {
-        if self.state.mounts.take_cleanup(root)
-            && let Some(aside) = set_aside(root.to_path_buf())
-        {
-            self.state.mounts.defer_cleanup(aside);
+        if !self.state.mounts.take_cleanup(root) {
+            return;
         }
+        let left = &mut self.runtime.archive_shared.left;
+        let mut tree = left
+            .in_place
+            .extract_if(.., |tree| tree.root == root)
+            .last();
+        let Some(aside) = set_aside(root.to_path_buf()) else {
+            return;
+        };
+        // One that can't be moved is where the new one's files go too.
+        if aside != root
+            && let Some(mut tree) = tree.take()
+        {
+            tree.root.clone_from(&aside);
+            left.aside.push(tree);
+        }
+        // Whatever stays goes as spyc quits.
+        self.state.mounts.defer_cleanup(aside);
+    }
+
+    /// Clean up the trees that were moved out of a new archive's place.
+    pub(super) fn clean_left(&mut self) -> Option<Effect> {
+        let trees = std::mem::take(&mut self.runtime.archive_shared.left.aside);
+        (!trees.is_empty()).then_some(Effect::Archive(ArchiveOp::CleanLeft { trees }))
     }
 
     /// The extraction op for a batch of members, to run in place of the effect

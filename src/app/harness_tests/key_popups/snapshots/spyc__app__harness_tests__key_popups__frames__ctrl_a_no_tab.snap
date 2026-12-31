@@ -1,0 +1,26 @@
+---
+source: src/app/harness_tests/key_popups/frames.rs
+expression: "drawn(app, ctrl('a'), none, &WINDOWS)"
+---
+60x24
+┌ ^a ─────────────────────────────────────────────────┐
+│ Go                           Tabs                   │
+│     !  agent that needs you    c  new               │
+│ Space  global menu             C  new, asking where │
+│                                                     │
+│ Layout                                              │
+│     |  vertical split                               │
+│     d  dim the inactive one                         │
+└─────────────────────────────────────────────────────┘
+100x30
+┌ ^a ────────────────────────────────────────────────────────────────────────────┐
+│ Go                           Layout                     Tabs                   │
+│     !  agent that needs you    |  vertical split          c  new               │
+│ Space  global menu             d  dim the inactive one    C  new, asking where │
+└────────────────────────────────────────────────────────────────────────────────┘
+160x50
+┌ ^a ────────────────────────────────────────────────────────────────────────────┐
+│ Go                           Layout                     Tabs                   │
+│     !  agent that needs you    |  vertical split          c  new               │
+│ Space  global menu             d  dim the inactive one    C  new, asking where │
+└────────────────────────────────────────────────────────────────────────────────┘

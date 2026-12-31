@@ -99,9 +99,10 @@ impl App {
             self.state.flash_error(why);
             return Vec::new();
         }
-        if let ("cd", Some(want)) = (name, self.cd_to_a_host(args.trim())) {
-            let op = self.ask_for_folder(want);
-            return op.map(Effect::FileOp).into_iter().collect();
+        if name == "cd"
+            && let Some(effects) = self.cd_there(args.trim())
+        {
+            return effects;
         }
         if let ("limit", token) = command_table::split_name_args(input.trim()) {
             self.refresh_harpoon_for_limit(token);

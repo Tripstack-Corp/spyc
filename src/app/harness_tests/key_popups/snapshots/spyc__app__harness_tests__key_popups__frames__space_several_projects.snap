@@ -1,0 +1,53 @@
+---
+source: src/app/harness_tests/key_popups/frames.rs
+expression: "drawn(app, key(' '), all, &WINDOWS)"
+---
+60x24
+┌ leader ─────────────────────────┐
+│ Projects                        │
+│     ]  next                     │
+│     [  previous                 │
+│ Space  the last one you were in │
+│   1-9  project 1 to 9           │
+│     j  list them                │
+│     n  open a directory as one  │
+│     x  close this one           │
+│ This project                    │
+│     w  worktrees                │
+│     p  go to its home           │
+│     P  make this its home       │
+│     m  make targets             │
+│ Agents and hosts                │
+│     !  agent that needs you     │
+│     b  every agent              │
+│     h  remote hosts             │
+│ spyc                            │
+│     ?  every key                │
+│     s  session info             │
+│     d  detach (spyc runs on)    │
+│     a  about                    │
+└─────────────────────────────────┘
+100x30
+┌ leader ──────────────────────────────────────────────────────────────────────────────┐
+│ Projects                         This project             Agents and hosts           │
+│     ]  next                        w  worktrees             !  agent that needs you  │
+│     [  previous                    p  go to its home        b  every agent           │
+│ Space  the last one you were in    P  make this its home    h  remote hosts          │
+│   1-9  project 1 to 9              m  make targets                                   │
+│     j  list them                                          spyc                       │
+│     n  open a directory as one                              ?  every key             │
+│     x  close this one                                       s  session info          │
+│                                                             d  detach (spyc runs on) │
+│                                                             a  about                 │
+└──────────────────────────────────────────────────────────────────────────────────────┘
+160x50
+┌ leader ─────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│ Projects                         This project             Agents and hosts           spyc                       │
+│     ]  next                        w  worktrees             !  agent that needs you    ?  every key             │
+│     [  previous                    p  go to its home        b  every agent             s  session info          │
+│ Space  the last one you were in    P  make this its home    h  remote hosts            d  detach (spyc runs on) │
+│   1-9  project 1 to 9              m  make targets                                     a  about                 │
+│     j  list them                                                                                                │
+│     n  open a directory as one                                                                                  │
+│     x  close this one                                                                                           │
+└─────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘

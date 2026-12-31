@@ -4,8 +4,8 @@
 use super::{TabEntry, TabInfo};
 
 impl TabEntry {
-    /// Whether a restore left this tab ended, as its command isn't run again
-    /// (#2788) or as a handover left it: on a stand-in, or its jar taken back
+    /// Whether a restore left this tab ended, as it isn't started again (#2788)
+    /// or as a handover left it: on a stand-in, or its jar taken back
     /// with the end. It is the user's to start, as one [`TabInfo::held`] is.
     pub fn came_back_ended(&self) -> bool {
         let (info, pane) = (&self.info, &self.pane);

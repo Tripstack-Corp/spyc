@@ -34,6 +34,7 @@ use portable_pty::ExitStatus;
 use spyc_jar::client::{Client, Refusal};
 use spyc_jar::proto::{JarSignal, Msg, reason};
 
+use super::Asks;
 use super::link::{Link, Lost, RESTART_PING};
 use super::place::{SocketState, socket_state};
 use super::take::{Holder, LET_GO_POLL, NoToken, OwnedElsewhere, holder};
@@ -532,18 +533,18 @@ fn end_through(mut client: Client, ending: &mut Ending<'_>) -> anyhow::Result<bo
 pub struct OwnLink {
     link: Arc<Link>,
     handed: bool,
-    /// What the program is asked to end with before it is killed, while it is
-    /// a shell itself in front; empty for any other.
-    at_prompt: &'static [JarSignal],
+    /// What asks the program to end: here only a shell itself in front is asked
+    /// before the kill.
+    asks: Asks,
 }
 
 impl OwnLink {
     /// The connection `signals` is, while no exit or loss has come over it.
-    pub fn of(signals: &super::Signals, at_prompt: &'static [JarSignal]) -> Option<Self> {
+    pub fn of(signals: &super::Signals, asks: Asks) -> Option<Self> {
         let own = Self {
             link: Arc::clone(&signals.0),
             handed: false,
-            at_prompt,
+            asks,
         };
         own.exit().is_none().then_some(own)
     }
@@ -631,17 +632,15 @@ impl OwnLink {
         if !self.answers(ending)? {
             return Ok(false);
         }
-        let asks = !self.at_prompt.is_empty() && self.link.program_is_in_front(HUNG_UP_WAIT);
+        let hangs_up = self.asks.hang_up() && self.link.itself_in_front(HUNG_UP_WAIT) == Some(true);
         crate::pause::at("restart.before-kill");
         // A tab closed, or a spyc ended as a crash, since the jar answered.
         ending.wanted()?;
         // SPYC-TRAP(restart-refuses-before-kill): every check that can
         // refuse the restart is behind it, and the jar has just answered on
         // this connection; only now does the hangup or the kill go.
-        let hung_up = if asks {
-            let went = self
-                .at_prompt
-                .iter()
+        let hung_up = if hangs_up {
+            let went = (self.asks.given(Some(true)).iter())
                 .take_while(|signal| self.link.signal(**signal).is_ok())
                 .count();
             if went == 0 {
@@ -649,7 +648,9 @@ impl OwnLink {
             }
             ending.told_to_end();
             // Nothing leaves this before the kill has gone to a shell that is
-            // still there. None goes to one that ended: its jar would give it
+            // still there. None goes to one whose exit is in. Its jar refuses
+            // one that crosses the exit (SPYC-TRAP
+            // `jar-hangup-leaves-the-rest`), but a 3.0 jar on Linux gives it
             // to what the shell left on its terminal, a disowned job's too.
             self.exit_within(HUNG_UP_WAIT, false)
         } else {

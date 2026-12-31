@@ -604,6 +604,21 @@ pub fn find_claude_sessions(
         .collect()
 }
 
+/// The conversation that the claude whose process is `pid` has now, by its own
+/// record under `home`, which it keeps up as `/clear` and `/resume` change it.
+/// `None` for no such claude, or a record of one from before `since` (epoch
+/// secs), whose number another process has now.
+pub fn running_claude_session(home: &std::path::Path, pid: u32, since: u64) -> Option<String> {
+    /// The two starts are told by different clocks, in whole seconds.
+    const SKEW_SECS: u64 = 5;
+    crate::reads_here::reading();
+    let record = std::fs::read_to_string(home.join(format!("sessions/{pid}.json"))).ok()?;
+    let record: serde_json::Value = serde_json::from_str(&record).ok()?;
+    let started = record["startedAt"].as_u64()? / 1000;
+    let id = record["sessionId"].as_str().filter(|id| is_uuid(id))?;
+    (started + SKEW_SECS >= since).then(|| id.to_owned())
+}
+
 /// What a "session candidate" looks like to the picker — just enough
 /// for the closest-match-with-claim-skip logic. Implemented for
 /// `ClaudeSessionInfo` and `AgySessionInfo`.

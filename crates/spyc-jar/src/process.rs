@@ -31,6 +31,16 @@ pub const fn session_of(_pid: Pid) -> Option<i32> {
     None
 }
 
+/// The process group `pid` is in, by its number. `None` and `Some(0)` as for
+/// [`session_of`].
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[must_use]
+pub fn group_of(pid: Pid) -> Option<i32> {
+    nix::unistd::getpgid(Some(nix::unistd::Pid::from_raw(pid.as_raw_nonzero().get())))
+        .ok()
+        .map(nix::unistd::Pid::as_raw)
+}
+
 /// The session whose controlling terminal `tty` is, as its leader's pid.
 ///
 /// A PTY's master answers for its slave. `None` when it has none (its

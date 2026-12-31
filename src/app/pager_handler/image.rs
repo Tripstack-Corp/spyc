@@ -10,15 +10,62 @@
 //! does the analogous thing for a diagram and for a file (`Y` yanks a diagram's
 //! source or a file's path, `o` re-renders or hands the file to the OS viewer).
 //! `c` is the one origin-specific verb: only a diagram can be re-rendered in
-//! another palette.
+//! another palette. A file on another host has no file here, so what would act
+//! on one says why not, in the far pager's words.
 
 use crossterm::event::{KeyCode, KeyEvent};
 
 use crate::app::clipboard::SaidIn;
 use crate::app::image_ops::ImageOrigin;
-use crate::app::{App, Effect};
+use crate::app::{App, Effect, ImageView};
+
+/// Write the picture to a new file in `dir`: where, or why not, for the footer.
+/// The name is spyc's own, whatever a host calls it.
+fn save_picture(dir: std::io::Result<std::path::PathBuf>, iv: &ImageView) -> String {
+    use std::io::Write as _;
+    let now = crate::sysinfo::format_now().replace([' ', ':'], "_");
+    let stamp = now.trim_end_matches("_UTC");
+    let ext = iv.ext;
+    let kind = if iv.origin.far().is_some() {
+        "spyc_image"
+    } else {
+        "spyc_mermaid"
+    };
+    // `create_new` (O_EXCL): refuse an existing file rather than silently
+    // clobbering it, and don't follow a symlink planted at that name — the
+    // cwd is not always somewhere only the user can write.
+    let result = dir.and_then(|d| {
+        let p = d.join(format!("{kind}_{stamp}.{ext}"));
+        std::fs::File::create_new(&p)
+            .and_then(|mut f| f.write_all(&iv.encoded))
+            .map(|()| p)
+    });
+    match result {
+        Ok(p) => format!("saved: {}", p.display()),
+        Err(e) => format!("save failed: {e:#}"),
+    }
+}
 
 impl App {
+    /// Whether the picture is of a file on another host, for which `what` isn't
+    /// done: it says so.
+    fn refused_for_a_far_picture(&mut self, what: &str) -> bool {
+        let in_column = self.state.refused_there(what);
+        let Some(iv) = self.view.image_view.as_mut() else {
+            return false;
+        };
+        let Some(on) = iv.origin.far() else {
+            return false;
+        };
+        iv.flash = Some(in_column.unwrap_or_else(|| {
+            format!(
+                "this file is on {}, where spyc only reads it: `s` saves this picture here",
+                on.host
+            )
+        }));
+        true
+    }
+
     /// Verbs for the full-screen image overlay (modal — other keys are
     /// swallowed so nothing scrolls underneath): `s` save, `y` copy the image,
     /// `Y` copy the source/path, `c` toggle light/dark, `b` flip to a base64
@@ -47,6 +94,7 @@ impl App {
     /// origin is already on disk, so it reports where instead of writing a
     /// pointless duplicate.
     fn save_image_view(&mut self) {
+        let refused = self.state.refused_there("save a file");
         let Some(iv) = self.view.image_view.as_mut() else {
             return;
         };
@@ -54,23 +102,8 @@ impl App {
             iv.flash = Some(format!("already on disk: {}", path.display()));
             return;
         }
-        let now = crate::sysinfo::format_now().replace([' ', ':'], "_");
-        let stamp = now.trim_end_matches("_UTC");
-        let ext = iv.ext;
-        // `create_new` (O_EXCL): refuse an existing file rather than silently
-        // clobbering it, and don't follow a symlink planted at that name — the
-        // cwd is not always somewhere only the user can write.
-        let result = std::env::current_dir().and_then(|d| {
-            use std::io::Write as _;
-            let p = d.join(format!("spyc_mermaid_{stamp}.{ext}"));
-            std::fs::File::create_new(&p)
-                .and_then(|mut f| f.write_all(&iv.encoded))
-                .map(|()| p)
-        });
-        iv.flash = Some(match result {
-            Ok(p) => format!("saved: {}", p.display()),
-            Err(e) => format!("save failed: {e:#}"),
-        });
+        let refused = refused.filter(|_| iv.origin.far().is_some());
+        iv.flash = Some(refused.unwrap_or_else(|| save_picture(std::env::current_dir(), iv)));
         // Footer-only change: do NOT force a full repaint. The input arm already
         // marks a (diff) draw, which repaints the changed footer cells while
         // leaving the image cells untouched — so the inline image is not
@@ -81,6 +114,9 @@ impl App {
     /// `Y` in the image overlay: copy what's *behind* the image — a diagram's
     /// mermaid source, or a file's path.
     fn yank_image_source(&mut self) {
+        if self.refused_for_a_far_picture("copy a path") {
+            return;
+        }
         let Some((text, label)) = self.view.image_view.as_ref().map(|iv| iv.origin.yankable())
         else {
             return;
@@ -94,9 +130,10 @@ impl App {
     /// `y` in the image overlay: copy the image itself to the system clipboard
     /// (image data, via `arboard`), on a worker.
     fn yank_image_to_clipboard(&mut self) {
-        let Some(encoded) = self.view.image_view.as_ref().map(|iv| iv.encoded.clone()) else {
+        let Some(iv) = &self.view.image_view else {
             return;
         };
+        let encoded = std::sync::Arc::clone(&iv.encoded);
         self.copy_image_and_say(encoded, "image copied to clipboard");
         // Footer-only — no full repaint (see `save_image_view`: avoids flashing
         // the inline image).
@@ -140,6 +177,9 @@ impl App {
     /// inline `that_detached` spawn `quick_select` uses for a URL (it forks and
     /// returns, so there is nothing to move off-thread).
     fn open_image_externally(&mut self) -> Vec<Effect> {
+        if self.refused_for_a_far_picture("open a file elsewhere") {
+            return Vec::new();
+        }
         let Some(iv) = self.view.image_view.as_mut() else {
             return Vec::new();
         };
@@ -159,6 +199,8 @@ impl App {
                 });
                 Vec::new()
             }
+            // Refused above.
+            ImageOrigin::Far { .. } => Vec::new(),
             // Neither a transcript image nor an uncommitted paste has a file of
             // its own — spill it to a temp file first. Bounded write on the main
             // thread, like `s` above.
@@ -192,7 +234,7 @@ impl App {
         let Some(iv) = self.view.image_view.take() else {
             return;
         };
-        let b64 = base64::engine::general_purpose::STANDARD.encode(&iv.encoded);
+        let b64 = base64::engine::general_purpose::STANDARD.encode(iv.encoded.as_slice());
         let lines: Vec<String> = b64
             .as_bytes()
             .chunks(120)
@@ -202,7 +244,63 @@ impl App {
             self.view.project_mut().pager_history.push(prev);
         }
         let title = format!("{} \u{2014} base64", iv.origin.label());
-        self.view.project_mut().pager = Some(crate::ui::pager::PagerView::new_plain(&title, lines));
+        let mut view = crate::ui::pager::PagerView::new_plain(&title, lines);
+        view.far = iv.origin.far().cloned();
+        self.view.project_mut().pager = Some(view);
         self.view.needs_full_repaint = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::image_ops::raster_to_protocol;
+    use crate::ui::pager::OnHost;
+
+    fn far_picture() -> ImageView {
+        let picker = ratatui_image::picker::Picker::halfblocks();
+        let pixels = image::DynamicImage::new_rgb8(1, 1);
+        ImageView {
+            protocol: raster_to_protocol(pixels, &picker, 1, 1).unwrap(),
+            encoded: b"its bytes".to_vec().into(),
+            ext: "png",
+            dims: (1, 1),
+            origin: ImageOrigin::Far {
+                on: OnHost {
+                    production: false,
+                    host: "box".into(),
+                    path: "/srv/$(reboot).sh".into(),
+                },
+                said: None,
+            },
+            dark: false,
+            flash: None,
+        }
+    }
+
+    /// With the list on a folder here, `s` keeps the far picture under a name
+    /// of spyc's, and what needs the file itself says where that is.
+    #[test]
+    fn a_far_picture_is_saved_under_a_name_spyc_makes() {
+        let dir = tempfile::tempdir().unwrap();
+        let said = save_picture(Ok(dir.path().into()), &far_picture());
+        let left: Vec<_> = std::fs::read_dir(dir.path()).unwrap().flatten().collect();
+        assert_eq!(left.len(), 1, "{said}");
+        let name = left[0].file_name().into_string().unwrap();
+        assert!(
+            name.starts_with("spyc_image_") && left[0].path().extension() == Some("png".as_ref()),
+            "{name}"
+        );
+        assert_eq!(std::fs::read(left[0].path()).unwrap(), b"its bytes");
+
+        let mut app = App::test_app(dir.path().into());
+        app.view.image_view = Some(far_picture());
+        for c in ['Y', 'o'] {
+            let effects = app.handle_image_view_key(KeyEvent::from(KeyCode::Char(c)));
+            assert!(effects.is_empty(), "{c} ran {effects:?}");
+            let flash = app.view.image_view.as_mut().unwrap().flash.take();
+            let said = flash.unwrap_or_default();
+            assert!(said.starts_with("this file is on box"), "{c}: {said}");
+        }
     }
 }

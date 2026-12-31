@@ -176,14 +176,148 @@ fn a_yank_out_of_an_archive_removed_meanwhile_has_its_files() {
     });
 }
 
+/// Every file of the staging trees, with what it holds.
+fn staged(t: &Many) -> Vec<(PathBuf, String)> {
+    let mut dirs = vec![t.dir.ancestors().nth(2).unwrap().join("state/archives")];
+    let mut found = Vec::new();
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let at = entry.path();
+            if at.is_dir() {
+                dirs.push(at);
+            } else {
+                let text = std::fs::read(&at).unwrap();
+                found.push((at, String::from_utf8_lossy(&text).into_owned()));
+            }
+        }
+    }
+    found
+}
+
+/// #2777: opened and taken again and again at one path, an archive leaves the files of
+/// one, and that is what an open one has.
+#[test]
+fn what_was_extracted_goes_once_another_archive_has_its_place() {
+    let ways: [(&str, Taken); 2] = [
+        ("removed", removed),
+        ("renamed", |at| {
+            let n = std::fs::read_dir(at.parent().unwrap()).unwrap().count();
+            moved(at, &at.with_file_name(format!("was-{n}")))
+        }),
+    ];
+    for (how, taken) in ways {
+        many(|t| {
+            let archive = t.boxed("pkg.tar.gz");
+            for n in 0..5 {
+                if n > 0 {
+                    std::fs::write(&archive, packed("pkg.tar.gz", OPENED)).unwrap();
+                    t.app.state.refresh_listing();
+                }
+                t.walk(&["pkg.tar.gz"]);
+                let left = staged(t);
+                assert_eq!(left.len(), OPENED.len(), "{how}, {n}: {left:?}");
+                t.leave();
+                let said = t.run(taken(&archive));
+                assert!(!archive.exists(), "{how}, {n}: {said:?}");
+            }
+        });
+    }
+}
+
+/// An agent told of a member's extracted copy may save there once the archive went:
+/// spyc deletes none of that before it quits.
+#[test]
+fn a_save_in_what_an_archive_taken_left_stays_as_another_has_its_place() {
+    many(|t| {
+        let archive = t.boxed("pkg.tar.gz");
+        t.walk(&["pkg.tar.gz"]);
+        let (at, _) = staged(t).pop().unwrap();
+        t.leave();
+        t.run(removed(&archive));
+        std::fs::write(&at, "an hour's work\n").unwrap();
+        std::fs::write(&archive, packed("pkg.tar.gz", OPENED)).unwrap();
+        t.app.state.refresh_listing();
+        t.walk(&["pkg.tar.gz"]);
+        let left = staged(t);
+        let saved = left.iter().any(|(_, text)| text == "an hour's work\n");
+        assert!(saved, "{left:?}");
+    });
+}
+
 /// Do what `said` says of the archive that has to be unmounted.
 fn do_as_told(t: &mut Many, said: &str) {
+    if said.contains(":archive list") {
+        t.command("archive list");
+        let list = t.app.view.project_mut().pager.take().expect("the list");
+        let lines: Vec<String> = list.lines.iter().map(ToString::to_string).collect();
+        let named = |line: &&String| {
+            let (at, _) = line.split_once(" — ").expect("a path, then what it is");
+            said.contains(&*Path::new(at).file_name().unwrap().to_string_lossy())
+        };
+        let line = lines.iter().find(named);
+        let line = line.unwrap_or_else(|| panic!("{said:?} names none of {lines:?}"));
+        let (at, _) = line.split_once(" — ").unwrap();
+        t.command(&format!("cd {at}"));
+        t.command("archive unmount");
+        return;
+    }
     let told = said.split_once(":cd ").map(|(_, told)| told);
     let Some((at, then)) = told.and_then(|told| told.split_once(", then :")) else {
         panic!("nothing to do: {said:?}");
     };
     t.command(&format!("cd {at}"));
     t.command(then);
+}
+
+/// The row of a screen `cols` wide that has `part`, as drawn.
+fn row_with(app: &mut App, cols: u16, part: &str) -> Option<String> {
+    let mut terminal =
+        ratatui::Terminal::new(ratatui::backend::TestBackend::new(cols, 24)).unwrap();
+    terminal.draw(|f| app.render(f)).unwrap();
+    let buffer = terminal.backend().buffer();
+    let row = |y| {
+        (0..cols)
+            .map(|x| buffer[(x, y)].symbol())
+            .collect::<String>()
+    };
+    let row = (0..24).map(row).find(|row| row.contains(part))?;
+    Some(row.trim_end().to_string())
+}
+
+/// #2777: a message row is cut, never wrapped. All of what to do is on it, wherever the
+/// column is and however long the path, and it leads to the write.
+#[test]
+fn what_holds_up_an_outer_archives_write_is_said_whole() {
+    for (cols, long) in [(80, false), (100, false), (80, true), (100, true)] {
+        for from in ["in it", "beside it", "above"] {
+            let how = format!("{cols} columns, long: {long}, {from}");
+            many(|t| {
+                if long {
+                    t.dir.push("a folder with a long name".repeat(4));
+                    std::fs::create_dir(&t.dir).unwrap();
+                    build_zip(&t.at(0));
+                    t.app.state.chdir(&t.dir).unwrap();
+                }
+                let (outer, inner) = t.looked_at_in_sub();
+                t.remove(&outer.join("README.md"));
+                assert!(t.app.mount_is_dirty(&outer), "premise, {how}");
+                let above = t.dir.parent().unwrap().to_path_buf();
+                match from {
+                    "in it" => {}
+                    "beside it" => t.leave(),
+                    _ => t.app.state.chdir(&above).unwrap(),
+                }
+                t.app.handle_resize(cols, 24);
+                let said = t.command("archive write");
+                let row = row_with(&mut t.app, cols, "bundle.zip");
+                assert_eq!(row.as_deref(), Some(&*said), "{how}: cut");
+                do_as_told(t, &said);
+                assert!(!t.mounted(&inner), "{how}: {said:?}");
+                let said = t.command("archive write");
+                assert!(said.starts_with("wrote outer.zip"), "{how}: {said:?}");
+            });
+        }
+    }
 }
 
 /// An archive is looked at, and the folder it is in is renamed or removed in the outer

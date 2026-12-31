@@ -36,7 +36,7 @@ use ratatui::{Terminal, backend::CrosstermBackend};
 
 use crate::term_title;
 
-pub use ask::ask_at_start;
+pub use ask::{Known, Look, ask_at_start, ask_attached};
 pub use named::Named;
 pub use signal_end::{
     install_signal_handlers, interrupts, leave_terminate_to_a_wait, stop_if_ending,
@@ -432,6 +432,10 @@ fn stash_restore() {
 /// `^d` in spyc's own jar: leave the terminal as it was before spyc, the way
 /// quitting does, before the jar ends its client. The next attach sets every
 /// mode again (`reattach`).
+///
+/// A terminal that doesn't read holds this, and so every agent's call, for the
+/// probe's wait at most (#2212): the client puts its terminal back itself as it
+/// ends.
 pub fn detach_reset(terminal: &mut Tui) -> Result<()> {
     use std::io::Write as _;
     record_mouse_capture(false);
@@ -441,7 +445,7 @@ pub fn detach_reset(terminal: &mut Tui) -> Result<()> {
     out.write_all(terminal_restore_seq().as_bytes())?;
     out.flush()?;
     // In the terminal before the jar ends its client.
-    crate::term_out::drain();
+    crate::term_out::drained_within(image_probe::BACKSTOP);
     Ok(())
 }
 
@@ -540,18 +544,10 @@ pub fn continued(terminal: &mut Tui) -> Result<()> {
 /// `setup_terminal` did for the first. Mouse reporting and key event types
 /// come back through their reconciles. The input reader must be parked, since
 /// the probe reads the terminal's replies, and the terminal named
-/// (`named::attached`). The image protocol it found is returned, `None` when
-/// the probe couldn't be written, and what is known of its colours, asked for
-/// `cli`, the `--color` spyc was given; and what was typed at it before it had
-/// answered.
-pub fn reattach(
-    terminal: &mut Tui,
-    cli: crate::config::ColorMode,
-) -> Result<(
-    Option<ratatui_image::picker::Picker>,
-    crate::ui::color_depth::Hints,
-    Vec<crossterm::event::Event>,
-)> {
+/// (`named::attached`). What the look at it found, its colours asked for
+/// `cli`, the `--color` spyc was given. All of it goes through the writer, so
+/// a terminal that doesn't read holds this for the probe's wait at most.
+pub fn reattach(terminal: &mut Tui, cli: crate::config::ColorMode) -> Result<Known> {
     stash_restore();
     record_mouse_capture(false);
     KEY_EVENT_TYPES_ON.store(false, Ordering::Relaxed);
@@ -559,7 +555,7 @@ pub fn reattach(
     set_modes(enable_raw_mode)?;
     // The terminal may hold spyc's keyboard entry on its alternate screen: one that a
     // program just gave back (`resume_tui`), or one whose client came back to the jar
-    // that had dropped it. `ask_at_start` pushes it anew.
+    // that had dropped it. `ask_attached` pushes it anew.
     execute!(
         terminal.backend_mut(),
         EnterAlternateScreen,
@@ -570,7 +566,7 @@ pub fn reattach(
         EnableAlternateScroll,
         HideMousePointer
     )?;
-    let known = ask_at_start(true, cli);
+    let known = ask_attached(cli, false);
     let _ = term_title::push();
     terminal.hide_cursor()?;
     force_full_repaint(terminal)?;

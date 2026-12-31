@@ -7,7 +7,9 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use super::action::{Action, ProjectAction};
 use super::user::{BoundAction, UserKeymap};
 
+mod groups;
 mod hints;
+pub use groups::{Fork, HintGroup, KeyFacts};
 pub use hints::ChordEntry;
 
 /// State carried between keystrokes while we wait for a multi-key sequence

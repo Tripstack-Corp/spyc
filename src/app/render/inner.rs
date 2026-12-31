@@ -794,23 +794,34 @@ impl App {
             .add_modifier(Modifier::BOLD);
         // Footer: transient verb feedback if set, else what this is plus the key
         // hints. `Y` names what it yanks per origin; `c` (theme) is mermaid-only
-        // and is offered only there rather than advertising a key that refuses.
-        let footer = iv.flash.clone().unwrap_or_else(|| {
-            let (yank, theme) = if iv.origin.mermaid_source().is_some() {
-                ("Y copy source", " \u{00b7} c theme")
+        // and is offered only there rather than advertising a key that refuses,
+        // as `Y` and `o` do for a file on another host. That one is named beside
+        // what is said too, and marked if its host is a production one.
+        let far = iv.origin.far();
+        let footer = iv.flash.clone().map(|said| match far {
+            Some(_) => format!(" {said} \u{00b7} {}", iv.origin.label()),
+            None => said,
+        });
+        let footer = footer.unwrap_or_else(|| {
+            let (yank, open) = if iv.origin.mermaid_source().is_some() {
+                ("Y copy source \u{00b7} c theme \u{00b7} ", "o open \u{00b7} ")
+            } else if far.is_some() {
+                ("", "")
             } else {
-                ("Y copy path", "")
+                ("Y copy path \u{00b7} ", "o open \u{00b7} ")
             };
             let (w, h) = iv.dims;
             format!(
-                " {} \u{00b7} {w}\u{00d7}{h} \u{2014} s save \u{00b7} y copy image \u{00b7} {yank}{theme} \u{00b7} b base64 \u{00b7} o open \u{00b7} q/Esc dismiss",
+                " {} \u{00b7} {w}\u{00d7}{h} \u{2014} s save \u{00b7} y copy image \u{00b7} {yank}b base64 \u{00b7} {open}q/Esc dismiss",
                 iv.origin.label()
             )
         });
-        frame.render_widget(
-            Paragraph::new(Line::from(Span::styled(footer, style))),
-            hint_area,
-        );
+        let mut spans = vec![Span::styled(footer, style)];
+        if far.is_some_and(|far| far.production) {
+            let mark = Span::styled(" PRODUCTION ", self.view.theme.production());
+            spans.insert(0, mark);
+        }
+        frame.render_widget(Paragraph::new(Line::from(spans)), hint_area);
     }
 }
 

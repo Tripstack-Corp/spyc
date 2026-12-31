@@ -203,6 +203,7 @@ impl PtyHost {
             process,
             program: self.jar_facts.program().filter(|_| process.is_some()),
             tokens,
+            asks: self.asks,
         })
     }
 
@@ -422,6 +423,12 @@ impl PtyHost {
         self.jar.as_ref().expect("a jar").lapse();
     }
 
+    /// The jar's connection, for a test to end so (`lapse`) once a close has this host.
+    #[cfg(test)]
+    pub(crate) fn jars_connection(&self) -> crate::pane::jar::Signals {
+        self.jar.clone().expect("a jar")
+    }
+
     /// Hold what tells spyc that the jar's connection has ended
     /// (`jar::Signals::hold_end_note`).
     #[cfg(test)]
@@ -452,7 +459,7 @@ impl PtyHost {
     pub fn own_link(&self) -> Option<crate::pane::jar::OwnLink> {
         self.jar
             .as_ref()
-            .and_then(|jar| crate::pane::jar::OwnLink::of(jar, self.at_prompt))
+            .and_then(|jar| crate::pane::jar::OwnLink::of(jar, self.asks))
     }
 
     /// Whether the tab's restart holds its jar's connection: the restart

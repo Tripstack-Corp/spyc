@@ -358,6 +358,12 @@ impl PagerView {
             .get_or_insert_with(|| Box::new(Table::new(separator)));
         let first_new = table.rows();
         let unsure = rows.unsure.map(|record| (table.records + record).max(1));
+        let text = match rows.text().strip_prefix('\u{FEFF}') {
+            // A byte order mark that starts the file hides nothing.
+            Some(rest) if first_new == 0 => rest,
+            _ => rows.text(),
+        };
+        self.holds_hidden = self.holds_hidden || crate::ui::hidden::any_marked_in(text);
         table.append(rows);
         if let Some(row) = unsure.filter(|_| !self.title.ends_with(OPEN_QUOTE)) {
             self.title.push_str(OPEN_QUOTE);

@@ -12,6 +12,8 @@ use std::time::{Duration, Instant};
 use rustix::process::{Pid, WaitOptions};
 
 use super::{PTY_READ, Shared, Who, Woke, readable, wait_for};
+use crate::groups::Group;
+use crate::limits::ask_holds;
 use crate::proto::JarSignal;
 use crate::record::Ended;
 use crate::state::{Event, State};
@@ -296,6 +298,8 @@ fn next_deadline(shared: &Shared, st: &State, exited_at: Option<Instant>) -> Opt
         return None;
     }
     if st.exit.is_none() {
+        // One told to end while stopped waits for no deadline: the reaper looks at
+        // `lingered` each time it wakes, as an owner's going has it do.
         let (linger, since) = (shared.cfg.linger?, st.ownerless_since?);
         if shared.child_pid() == 0 {
             return None;
@@ -402,9 +406,17 @@ pub(super) fn read_foreground(shared: &Shared, st: &mut MutexGuard<'_, State>) {
 }
 
 /// Whether the program has been without an owner for longer than its linger
-/// policy allows.
+/// policy allows. One told to end while it was stopped has none to wait for: its
+/// owner went before the kill that was to follow, and it would stand there for
+/// good (#2843).
 fn lingered(shared: &Shared, st: &State) -> bool {
-    let (Some(linger), Some(since)) = (shared.cfg.linger, st.ownerless_since) else {
+    let Some(since) = st.ownerless_since else {
+        return false;
+    };
+    if shared.told_stopped.load(Ordering::SeqCst) {
+        return true;
+    }
+    let Some(linger) = shared.cfg.linger else {
         return false;
     };
     let allowed = if st.had_owner {
@@ -416,7 +428,9 @@ fn lingered(shared: &Shared, st: &State) -> bool {
 }
 
 /// End the program as closing its terminal would: `SIGHUP` to its process
-/// group, then `SIGKILL` if it hasn't gone within two seconds. The reaper ends
+/// group, then `SIGKILL` if it hasn't gone within two seconds. One told to end
+/// while it was stopped gets the kill its owner owed it, which reaches the job in
+/// front too, and that job has those two seconds to clean up. The reaper ends
 /// the jar once the exit is recorded, no owner being there to collect it.
 /// Each signal goes under the state's lock, and only while no exit is kept,
 /// so the pid is still the program's (issue #2083).
@@ -441,9 +455,15 @@ pub(super) fn end_program(shared: &Shared) {
     }
     // Looked at the exit, the kill not yet sent.
     crate::pause::at("end-kills");
+    // Its members are read from files, so not under the lock.
+    let front = Group::in_front(&shared.master);
     let mut st = shared.lock();
     if st.exit.is_none() {
-        signal_group(&st, pid, Some(pid), Signal::KILL);
+        if shared.told_stopped.load(Ordering::SeqCst) {
+            deliver(shared, &st, JarSignal::Kill, front.as_ref());
+        } else {
+            signal_group(&st, pid, Some(pid), Signal::KILL);
+        }
     }
     // No owner will come for the exit: don't linger for one.
     st.exit_acked = true;
@@ -453,7 +473,8 @@ pub(super) fn end_program(shared: &Shared) {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Sent {
     Yes,
-    /// The program has ended, and nothing it left holds its terminal.
+    /// The program has ended, and nothing it left holds its terminal, or what
+    /// it left isn't the signal's to end.
     NoneLeft,
     /// Its connection no longer holds the lease.
     NotOwner,
@@ -465,34 +486,50 @@ pub(super) enum Sent {
 ///
 /// Once the program has ended, the signal goes to what it left on its
 /// terminal: every process group of the program's session that holds the PTY's
-/// slave, so never a stranger's, even had the program's pid been taken again;
+/// slave, each looked at again as its signal goes ([`Group::is_there`]);
 /// Linux only, as macOS revokes a terminal whose session leader has gone. Those
 /// groups are read from `/proc` before the state's lock, which no file-system
-/// read is made under.
+/// read is made under, and so are the members of the group in front.
+///
+/// But the kill that comes soon after the program was asked to end is for the program
+/// alone: a close asks, and kills what hasn't ended by then, over another connection
+/// when its first has gone, and the program may end in between ([`left_to_kill`]).
+// SPYC-TRAP(jar-hangup-leaves-the-rest): a kill that comes once a program that
+// was asked to end has ended isn't for its jobs, whichever connection it comes
+// over, or it ends what the user meant to keep.
 pub(super) fn deliver_for(shared: &Shared, id: u64, signal: i32) -> Sent {
+    let which = JarSignal::from_wire(signal);
     let exited = shared.lock().exit.is_some();
     // Looked at the exit, the state's lock not yet taken again.
     crate::pause::at("signal-looked");
     let left = exited.then(|| leftover_groups(shared));
+    let front = (!exited).then(|| Group::in_front(&shared.master)).flatten();
     let st = shared.lock();
     if st.owner != Some(id) {
         return Sent::NotOwner;
     }
+    let asked = note_asked(shared, which, st.exit.is_some());
+    let left = match which {
+        Some(JarSignal::Kill) => left.map(|groups| left_to_kill(shared, groups, asked)),
+        _ => left,
+    };
     let sent = match left {
         // The program ended after the look: what it left wasn't read, and its
         // pid may be another process's by now, so nothing is sent.
         None if st.exit.is_some() => Sent::NoneLeft,
-        Some(groups) if st.exit.is_some() => match JarSignal::from_wire(signal).map(as_signal) {
+        Some(groups) if st.exit.is_some() => match which.map(as_signal) {
             Some(sig) if !groups.is_empty() => {
-                for group in &groups {
-                    signal_group(&st, *group, None, sig);
+                for group in groups.iter().filter(|g| g.is_there()) {
+                    signal_group(&st, group.number(), None, sig);
                 }
                 Sent::Yes
             }
             _ => Sent::NoneLeft,
         },
         _ => {
-            deliver(shared, &st, signal);
+            if let Some(which) = which {
+                deliver(shared, &st, which, front.as_ref());
+            }
             Sent::Yes
         }
     };
@@ -500,14 +537,45 @@ pub(super) fn deliver_for(shared: &Shared, id: u64, signal: i32) -> Sent {
     sent
 }
 
+/// How the program was asked to end within [`ask_holds`] before `which` came, if it
+/// was, `which` noted when it is such an ask. A terminate that comes once the program
+/// has `ended` asked it nothing. A hangup is a close's, whose kill is then for the
+/// shell it took to be there.
+fn note_asked(shared: &Shared, which: Option<JarSignal>, ended: bool) -> Option<JarSignal> {
+    let mut asked = shared.asked.lock().unwrap_or_else(PoisonError::into_inner);
+    let before = *asked;
+    if which == Some(JarSignal::Hangup) || (which == Some(JarSignal::Terminate) && !ended) {
+        *asked = which.map(|ask| (ask, Instant::now()));
+    }
+    drop(asked);
+    before
+        .filter(|(_, at)| at.elapsed() < ask_holds())
+        .map(|(ask, _)| ask)
+}
+
+/// Those of `groups`, which the program left on its terminal, that a kill is for,
+/// sent soon after the program was `asked` to end, if it was. A shell hung
+/// up on has ended its own jobs, and what it left is what the user disowned or began
+/// with `nohup`, in its own group too. Any other program's jobs run on when it ends
+/// before the kill is sent, so they do when it ends just after: the kill is for the
+/// program's own group.
+fn left_to_kill(shared: &Shared, mut groups: Vec<Group>, asked: Option<JarSignal>) -> Vec<Group> {
+    match asked {
+        Some(JarSignal::Hangup) => groups.clear(),
+        Some(_) => groups.retain(|group| {
+            u32::try_from(group.number().as_raw_nonzero().get()) == Ok(shared.child_pid())
+        }),
+        None => {}
+    }
+    groups
+}
+
 /// The process groups of the program's session holding the PTY's slave.
 #[cfg(target_os = "linux")]
-fn leftover_groups(shared: &Shared) -> Vec<Pid> {
-    let Some(session) = i32::try_from(shared.child_pid())
-        .ok()
-        .and_then(Pid::from_raw)
-    else {
-        return Vec::new();
+fn leftover_groups(shared: &Shared) -> Vec<Group> {
+    let session = match i32::try_from(shared.child_pid()) {
+        Ok(session) if session != 0 => session,
+        _ => return Vec::new(),
     };
     let Ok(slave) = rustix::pty::ptsname(&shared.master, Vec::new()) else {
         return Vec::new();
@@ -515,58 +583,11 @@ fn leftover_groups(shared: &Shared) -> Vec<Pid> {
     let slave = std::path::PathBuf::from(
         <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(slave.as_bytes()),
     );
-    let mut groups = Vec::new();
-    let Ok(procs) = std::fs::read_dir("/proc") else {
-        return groups;
-    };
-    for entry in procs.flatten() {
-        // A process's own directory, named by its pid.
-        if entry
-            .file_name()
-            .to_str()
-            .and_then(|n| n.parse::<i32>().ok())
-            .is_none()
-        {
-            continue;
-        }
-        // Read from `/proc`, never asked of the kernel by pid: `getsid` and
-        // `getpgid` answer 0 for a kernel thread, which no `Pid` can hold.
-        let Some((group, sid)) = std::fs::read_to_string(entry.path().join("stat"))
-            .ok()
-            .and_then(|stat| group_and_session(&stat))
-        else {
-            continue;
-        };
-        if sid != session.as_raw_nonzero().get() {
-            continue;
-        }
-        let holds = std::fs::read_dir(entry.path().join("fd")).is_ok_and(|fds| {
-            fds.flatten()
-                .any(|fd| std::fs::read_link(fd.path()).is_ok_and(|p| p == slave))
-        });
-        if holds
-            && let Some(group) = Pid::from_raw(group)
-            && !groups.contains(&group)
-        {
-            groups.push(group);
-        }
-    }
-    groups
-}
-
-/// A process's group and session from its `/proc/PID/stat` line, read after
-/// the last `)`, since its name may hold any bytes.
-#[cfg(target_os = "linux")]
-fn group_and_session(stat: &str) -> Option<(i32, i32)> {
-    let mut fields = stat.get(stat.rfind(')')? + 1..)?.split_whitespace();
-    // State, parent, group, session.
-    let group = fields.nth(2)?.parse().ok()?;
-    let session = fields.next()?.parse().ok()?;
-    Some((group, session))
+    Group::holding(&slave, session)
 }
 
 #[cfg(not(target_os = "linux"))]
-const fn leftover_groups(_: &Shared) -> Vec<Pid> {
+const fn leftover_groups(_: &Shared) -> Vec<Group> {
     Vec::new()
 }
 
@@ -592,13 +613,25 @@ const fn as_signal(which: JarSignal) -> rustix::process::Signal {
 /// A stop goes to both too (#2789), the program's first, and the other only
 /// once that has stopped: a shell that saw its job stop would act on it, and
 /// go past `a` in `a && b`. A continue goes the other way round, so the shell
-/// wakes to a job that runs. The foreground group is read from the PTY, which
-/// only this jar holds, so it is always one of the program's session, never a
-/// stranger's.
-fn deliver(shared: &Shared, held: &MutexGuard<'_, State>, signal: i32) {
-    let Some(which) = JarSignal::from_wire(signal) else {
-        return;
-    };
+/// wakes to a job that runs.
+///
+/// A terminate goes to the program's, and to the other only while the program
+/// is stopped (#2843): a shell that runs would go on to `b` in `a; b` once `a`
+/// ended. The other is continued too, as a stop holds a signal back. So an
+/// owner that sends a stop and a terminate asks what a line runs to end, and
+/// nothing after it starts. The program ends by its kill alone then, so where the
+/// owner goes before it sends that, the jar does ([`lingered`]).
+///
+/// The foreground group is read from the PTY, which
+/// only this jar holds, and gets nothing once it has gone, since its number may
+/// be a stranger's by then: `crate::groups` says what small window is left.
+/// `looked` is that group before the state's lock, with its members.
+fn deliver(
+    shared: &Shared,
+    held: &MutexGuard<'_, State>,
+    which: JarSignal,
+    looked: Option<&Group>,
+) {
     let sig = as_signal(which);
     let program = i32::try_from(shared.child_pid())
         .ok()
@@ -609,19 +642,46 @@ fn deliver(shared: &Shared, held: &MutexGuard<'_, State>, signal: i32) {
         signal_group(held, program, Some(program), sig);
         crate::child_end::see_stopped(program);
     }
+    match which {
+        JarSignal::Terminate if program.is_some_and(crate::child_end::is_stopped) => {
+            shared.told_stopped.store(true, Ordering::SeqCst);
+        }
+        JarSignal::Continue => shared.told_stopped.store(false, Ordering::SeqCst),
+        _ => {}
+    }
     // Read once a shell told to stop has: it starts no other job from then on.
-    let foreground = rustix::termios::tcgetpgrp(&shared.master)
-        .ok()
-        .filter(|fg| Some(*fg) != program);
-    let groups = match which {
+    let front =
+        Group::in_front_now(&shared.master, looked).filter(|front| Some(front.number()) != program);
+    // Looked at before the program's kill, which may end its leader.
+    let gone = front.as_ref().filter(|front| !front.is_there());
+    let gone = gone.map(Group::number);
+    let foreground = front.as_ref().map(Group::number);
+    for group in in_turn(which, program, foreground).into_iter().flatten() {
+        // An interrupt for a group that has gone isn't the program's instead:
+        // the terminal's own `^C` reaches nobody then.
+        if Some(group) == gone {
+            continue;
+        }
+        signal_group(held, group, program, sig);
+        if which == JarSignal::Terminate && Some(group) == foreground {
+            signal_group(held, group, program, rustix::process::Signal::CONT);
+        }
+    }
+}
+
+/// The groups [`deliver`] sends `which` to, in turn, of the `program`'s and the
+/// `foreground` one when that is another. A stop's first, the program's, has
+/// had it by then.
+fn in_turn(which: JarSignal, program: Option<Pid>, foreground: Option<Pid>) -> [Option<Pid>; 2] {
+    match which {
         JarSignal::Interrupt => [foreground.or(program), None],
         JarSignal::Kill => [program, foreground],
         JarSignal::Stop => [foreground, None],
         JarSignal::Continue => [foreground, program],
+        JarSignal::Terminate if program.is_some_and(crate::child_end::is_stopped) => {
+            [program, foreground]
+        }
         JarSignal::Terminate | JarSignal::Hangup => [program, None],
-    };
-    for group in groups.into_iter().flatten() {
-        signal_group(held, group, program, sig);
     }
 }
 
@@ -645,24 +705,30 @@ fn signal_group(
     }
 }
 
-#[cfg(all(test, target_os = "linux"))]
-mod tests {
-    use super::group_and_session;
+#[cfg(test)]
+mod turn_tests {
+    use super::{JarSignal, Pid, in_turn};
 
-    /// A process's group and session come from its `stat` line, a kernel
-    /// thread's 0s with them, never from a `getsid` whose 0 no `Pid` holds
-    /// (a debug build panicked on one; CI's Linux runners list kernel
-    /// threads in `/proc`). A name with spaces and parentheses is read past.
+    /// A program continued before the job in front of it can see that job
+    /// still stopped, and go past it. The two go microseconds apart, so no run
+    /// of a shell shows the order.
     #[test]
-    fn a_stat_line_gives_its_group_and_session() {
-        assert_eq!(
-            group_and_session("2 (kthreadd) S 0 0 0 0 -1 2129984 0 0"),
-            Some((0, 0))
-        );
-        assert_eq!(
-            group_and_session("4242 (a (b) c) S 1 4242 4200 34816 4242 4194560"),
-            Some((4242, 4200))
-        );
-        assert_eq!(group_and_session("4242 (no end"), None);
+    fn a_continue_reaches_the_job_in_front_before_the_program() {
+        let [program, job] = [41, 42].map(Pid::from_raw);
+        assert_eq!(in_turn(JarSignal::Continue, program, job), [job, program]);
+        assert_eq!(in_turn(JarSignal::Continue, program, None), [None, program]);
+    }
+
+    /// Only a kill, a stop and a continue reach both; no other signal of an
+    /// owner's goes to a job its shell would be asked about.
+    #[test]
+    fn a_term_and_a_hangup_go_to_the_program_alone() {
+        let [program, job] = [41, 42].map(Pid::from_raw);
+        for which in [JarSignal::Terminate, JarSignal::Hangup] {
+            assert_eq!(in_turn(which, program, job), [program, None], "{which:?}");
+        }
+        assert_eq!(in_turn(JarSignal::Interrupt, program, job), [job, None]);
+        assert_eq!(in_turn(JarSignal::Kill, program, job), [program, job]);
+        assert_eq!(in_turn(JarSignal::Stop, program, job), [job, None]);
     }
 }

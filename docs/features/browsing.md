@@ -29,7 +29,8 @@ symlinks and files each have a colour. `hjkl` or the arrows move the cursor.
 - **`e`** or **`v`** goes into a directory, or opens a file in your editor over the whole
   screen. That is `$VISUAL`, then `$EDITOR`, then `vi`.
 - **`u`** or **`-`** goes up to the parent directory, with the cursor on the one you left.
-- **`~`** or **`Home`** goes to your home directory.
+- **`~`** or **`Home`** goes to your home directory. In a list on another host that is
+  [your home there](pane.md#folders-on-a-host).
 - **`dd`** removes your picks, or the file under the cursor, once you answer `y`. `3dd`
   removes the entry under the cursor and the two below it, picks or no picks. What you
   remove goes to the [graveyard](#graveyard--soft-delete-recovery). Another key after the
@@ -56,6 +57,8 @@ and copies, the right way up.
 | `s` | Says where the file is, since it is on your disk already |
 | `q` | Closes it |
 
+A picture [on another host](pane.md#files-on-a-host) shows the same way.
+
 A large photo takes a moment to copy. The keys work meanwhile, and spyc says
 `image copied to clipboard` once it is there.
 
@@ -77,7 +80,8 @@ it switches a [mask](#ignore-masks--filtering).
 
 ### Go to a path or find a file
 
-- **`J`** asks for any path, `~` and `$VAR` included. `Tab` completes it from the disk.
+- **`J`** asks for any path, `~` and `$VAR` included. In a list on another host it is
+  [a path there](pane.md#folders-on-a-host). `Tab` completes it from the disk.
   If nothing there matches, `Tab` tries the directories you have visited, those you use
   most and latest first.
 - **`J` with nothing typed** offers the newest path that the active tab printed, dimmed.

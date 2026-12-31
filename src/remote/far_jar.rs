@@ -123,18 +123,39 @@ const FATE: &str = "lv() { if test -d /proc/self; then test -d \"/proc/$1\" || {
      test \"$x\" = no && test \"$2\" = free && x=$(kin \"$q\") && test -n \"$x\" && { echo \"left $x\"; return 0; }; \
      echo gone; }; ";
 
-/// The arguments of a program that notes itself, then runs `command`.
+/// Before a line of several commands. The `SIGTERM` that asks a tab to end reaches
+/// what the line runs too, as this shell has no job control. The shell would be gone
+/// at once and its jar with it, whose hangup cuts a server's clean-up short and whose
+/// kill never comes for what ignores both. So it waits: a trap runs once the command
+/// in front has ended, and the sleep is longer than any grace spyc gives (2 s). Only a
+/// `SIGTERM` from elsewhere is left to end it. `exec` and every program get the
+/// signal's own way back.
+const WAITS_FOR_THE_KILL: &str = "trap \"sleep 3; trap - TERM; kill $$\" TERM; ";
+
+/// The arguments of a program that notes itself, then runs `command`, having
+/// printed the line `said` first when there is one.
 ///
 /// It writes its own pid and when it started in the record of the start
 /// `name`, and `exec` keeps both. One that can't be noted isn't run, as
-/// nothing could tell afterwards whether it still does.
-pub fn noting_itself(at: &Ready, name: &str, command: &str) -> Vec<String> {
+/// nothing could tell afterwards whether it still does. A line of one program
+/// is given an `exec` as here ([`crate::shell::exec_command`]): some shells,
+/// dash for one, stay as the parent of what they run last, and it is that
+/// shell that a signal would end. Any other line keeps its shell, which
+/// [waits for the kill](WAITS_FOR_THE_KILL).
+pub fn noting_itself(at: &Ready, name: &str, command: &str, said: Option<&str>) -> Vec<String> {
+    let says = said.map_or_else(String::new, |line| {
+        format!("printf '%s\\n' {}; ", crate::shell::shell_quote(line))
+    });
     let note = format!(
         "{STARTED}echo \"$$ $(st $$)\" > \"$1\" || {{ echo \"spyc: nothing was started, as $1 can't be written\"; \
-         exit 126; }}; exec /bin/sh -c \"$2\""
+         exit 126; }}; {says}exec /bin/sh -c \"$2\""
     );
     let record = format!("{}/{STARTS}/{name}/program", at.state);
-    ["/bin/sh", "-c", &note, "spyc", &record, command]
+    let mut line = crate::shell::exec_command(command);
+    if line == command {
+        line.insert_str(0, WAITS_FOR_THE_KILL);
+    }
+    ["/bin/sh", "-c", &note, "spyc", &record, &line]
         .map(str::to_string)
         .to_vec()
 }

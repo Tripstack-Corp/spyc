@@ -121,7 +121,8 @@ new_tab_cwd = "project_home"   # where a new tab starts: the project's home dire
                                # if it has none, its start directory;
                                # "worktree_root": the root of the worktree or repo you are in, or the
                                # directory you are in outside one;
-                               # "browse_dir": the directory you are in
+                               # "browse_dir": the directory you are in,
+                               # also on a host
 claude_transcript_scrollback = false # true: `^a v` in a Claude tab opens its transcript, not the terminal's text
 agy_transcript_scrollback = true     # the same for Antigravity. In `^a v`, `T` swaps the two
 codex_mcp = true               # give codex spyc's MCP tools (~/.spycrc.toml only)
@@ -456,12 +457,13 @@ several, their patterns add up.
 
 `^a u` puts a letter on each URL, path, SHA and IPv4 address in the pane. The small letter copies
 it. The capital opens a URL, takes the file list to a path, shows a SHA's commit and only copies an
-address. With many matches, a label has two letters. `Esc` leaves. You can add patterns of your own:
+address. `Ctrl` with the letter types it into the tab. With many matches, some labels have two
+letters. `Esc` leaves. Your own patterns:
 
 ```toml
 [[scan.patterns]]
 name  = "ticket"                # what to call it
-regex = "TICKET-[0-9]+"         # what to look for, within one row of the screen
+regex = "TICKET-[0-9]+"         # what to look for, within one line
 url   = "https://tracker.example.com/browse/{}"   # what the capital opens; {} is the text found
 ```
 

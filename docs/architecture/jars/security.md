@@ -83,6 +83,30 @@ user can find already: the owner's MCP socket, which lives in the same
 directory as every other spyc's, the program's command line, which `ps`
 shows, and the labels spyc wrote. The token is never among it.
 
+## Core dumps
+
+A jar's memory holds its program's output and its token, so a jar sets its
+own soft core limit to 0 and a crash writes no core file (#1855). Its program
+keeps the limit the jar was started with. How is in
+[jar.md](../jar.md) (`jar-no-core`).
+
+What it doesn't cover:
+
+- **A crash handler on Linux.** Where `core_pattern` names a program, the
+  kernel hands it the core whatever the limit, and tells it the limit.
+  `systemd-coredump` stores nothing at a limit of 0; another handler may.
+- **A debugger or `gcore`** run as the same user, or as root. The threat model
+  above doesn't cover those either.
+- **A jar that already runs.** One from an older build keeps its limit until
+  it is upgraded.
+- **spyc, `spyc attach` and the process that starts a jar over ssh.** Each
+  holds a token and keeps the limit it was started with. spyc starts programs
+  in many ways (editors, `!` without a jar, Lua's `os.execute`), and each
+  would inherit a 0 that spyc could give back in only some of them. A core of
+  spyc is also what a crash outside Rust, as in its terminal engine, leaves to
+  look into, as only a panic writes a crash report. Someone who wants none
+  runs `ulimit -c 0` before spyc, and spyc's programs get that limit too.
+
 ## Sharing
 
 Everything that reaches beyond one user on one machine goes through a

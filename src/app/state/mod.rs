@@ -59,6 +59,7 @@ mod roots;
 pub(super) use roots::find_repo_root;
 mod selection;
 mod stderr;
+pub mod typed;
 pub mod worked_on;
 pub use stderr::{StderrLog, StderrSnapshot};
 

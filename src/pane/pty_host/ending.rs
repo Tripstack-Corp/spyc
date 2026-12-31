@@ -8,7 +8,18 @@
 //! program in front the shell isn't hung up on: that program, should it ignore
 //! the hangup its shell passes on, would run on where nobody sees it. The
 //! `SIGTERM` and the kill that reach them both end it. The `SIGTERM` before a
-//! hangup is for what a shell runs in its own group, as in `x=$(server)`.
+//! hangup is for what a shell runs in its own group, as in `x=$(server)`. One
+//! that ignores both goes on where the shell doesn't wait for it, as bash 5
+//! doesn't: a job the user let go of may be in that group too, so nothing is
+//! killed there once the shell has ended.
+//!
+//! A line of several commands (`cd api && npm run dev; b`) has a shell that
+//! ignores the `SIGTERM` too, and what it runs is a group of its own. That is
+//! asked, so a server can clean up (#2843), with the shell stopped first: it
+//! would go on to `b`. A stopped shell doesn't end, so the kill always follows,
+//! at once where the user leaves the wait for it; where spyc or the link goes
+//! first, the jar sends it (`spyc_jar`'s `life`).
+//! Only a jar does this: a tab runs in one.
 //!
 //! The loop alone takes a capture's and a task's output, and at a quit it has
 //! stopped; a tab being closed has lost its parser. Left at a full channel,
@@ -22,25 +33,74 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::task::Poll;
 use std::time::{Duration, Instant};
 
 use spyc_jar::proto::JarSignal;
 
 use super::reap::END_GRACE;
 use super::{ProgramEnd, PtyHost};
-use crate::pane::jar::Lost;
+use crate::pane::jar::{FrontAsked, Lost};
 
-/// What asks the program of a pane that runs `command` to end while it is a
-/// shell itself in front of its terminal: empty when it is no shell at a
-/// prompt. fish, which a `SIGTERM` ends before it hangs up its jobs, gets the
-/// hangup alone.
-pub(in crate::pane) fn asks_at_prompt(command: &str) -> &'static [JarSignal] {
-    if !crate::shell::command_is_shell_prompt(command) {
-        &[]
-    } else if crate::shell::command_is_fish(command) {
-        &[JarSignal::Hangup]
-    } else {
-        &[JarSignal::Terminate, JarSignal::Hangup]
+/// What asks a pane's program to end, by which process group is in front of its
+/// terminal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Asks {
+    /// The program's own.
+    itself: &'static [JarSignal],
+    /// Another: what a shell runs, with job control.
+    another: &'static [JarSignal],
+}
+
+impl Asks {
+    /// The same whichever is in front.
+    pub const ANY: Self = Self {
+        itself: &[JarSignal::Terminate],
+        another: &[JarSignal::Terminate],
+    };
+
+    /// Of a tab that runs `command`. A shell at a prompt is hung up on; fish,
+    /// which a `SIGTERM` ends before it hangs up its jobs, gets the hangup
+    /// alone. The shell of a line only it can run is stopped first.
+    pub fn of(command: &str) -> Self {
+        if crate::shell::command_is_shell_prompt(command) {
+            let itself: &[JarSignal] = if crate::shell::command_is_fish(command) {
+                &[JarSignal::Hangup]
+            } else {
+                &[JarSignal::Terminate, JarSignal::Hangup]
+            };
+            Self {
+                itself,
+                ..Self::ANY
+            }
+        } else if crate::shell::assignments::is_one_program(command) {
+            Self::ANY
+        } else {
+            Self {
+                another: &[JarSignal::Stop, JarSignal::Terminate],
+                ..Self::ANY
+            }
+        }
+    }
+
+    /// Whether they differ by which group is in front.
+    pub fn by_front(self) -> bool {
+        self.itself != self.another
+    }
+
+    /// Whether the program is hung up on while it is itself in front.
+    pub fn hang_up(self) -> bool {
+        self.itself.contains(&JarSignal::Hangup)
+    }
+
+    /// Those for a program that is `itself` in front, or isn't; `None` where
+    /// that can't be told.
+    pub const fn given(self, itself: Option<bool>) -> &'static [JarSignal] {
+        match itself {
+            Some(true) => self.itself,
+            Some(false) => self.another,
+            None => Self::ANY.itself,
+        }
     }
 }
 
@@ -174,20 +234,16 @@ impl PtyHost {
         let _reads_on = self.drop_output();
         let asks: &[JarSignal] = if outlived {
             &[JarSignal::Hangup]
-        } else if self.shell_is_in_front(grace) {
-            self.at_prompt
+        } else if self.asks.by_front() {
+            self.asks.given(self.itself_in_front(grace))
         } else {
-            &[JarSignal::Terminate]
+            self.asks.given(None)
         };
-        #[cfg(unix)]
-        for signal in asks {
-            self.signal_group(pid, *signal);
-        }
+        self.ask(pid, asks);
         if self.ends_within(grace, on_linger) {
             return;
         }
-        #[cfg(unix)]
-        self.signal_group(pid, JarSignal::Kill);
+        self.ask(pid, &[JarSignal::Kill]);
         if self.jar.is_none()
             && let Some(wait) = killed_wait
         {
@@ -200,18 +256,88 @@ impl PtyHost {
         self.closed = true;
     }
 
-    /// Whether the program is a shell the user types at and is itself in front
-    /// of its terminal, as its jar, asked for at most `wait`, says it is now.
-    /// "Can't tell" is no.
-    fn shell_is_in_front(&self, wait: Duration) -> bool {
-        if self.at_prompt.is_empty() {
-            return false;
-        }
+    /// The pid of a program of spyc's own whose exit hasn't been taken: once
+    /// it has, the pid may be another process's.
+    pub(super) fn unreaped(&self) -> anyhow::Result<u32> {
+        anyhow::ensure!(self.exit_status.is_none(), "the program has ended");
+        self.process_id()
+            .ok_or_else(|| anyhow::anyhow!("no process to signal"))
+    }
+
+    /// The groups `signal` goes to for a program of spyc's own, led by `pid`:
+    /// its own, and for a kill the one in front too, as from a jar, so a job
+    /// that ignores its shell's hangup doesn't outlive it. None once its exit
+    /// was taken.
+    pub(super) fn groups_for(
+        &self,
+        signal: JarSignal,
+        pid: Option<u32>,
+    ) -> impl Iterator<Item = u32> + use<> {
+        let pid = pid.filter(|_| self.exit_status.is_none());
+        let front = self
+            .foreground_pgrp()
+            .filter(|front| signal == JarSignal::Kill && pid.is_some_and(|pid| pid != *front))
+            .filter(|front| self.front_is_there(*front));
+        pid.into_iter().chain(front)
+    }
+
+    /// Whether the program's own group is in front of its terminal, as its jar,
+    /// asked for at most `wait`, says it is now. `None` where that can't be
+    /// told, and for another group in front of a PTY of spyc's own.
+    fn itself_in_front(&self, wait: Duration) -> Option<bool> {
         if let Some(jar) = &self.jar {
-            return jar.program_is_in_front(wait);
+            return jar.itself_in_front(wait);
         }
         let front = self.foreground_pgrp();
-        front.is_some() && front == self.process_id()
+        (front.is_some() && front == self.process_id()).then_some(true)
+    }
+
+    /// Ask a jarred program to end, as [`Self::shutdown`] does first, and wait for
+    /// nothing: [`end_asked`] does. A shell is asked only there, once its jar has
+    /// said whether it is itself in front. `None` where there is none to ask over
+    /// a jar's connection.
+    pub(crate) fn ask_to_end(&mut self) -> Option<Asking> {
+        if self.jar.is_none() || self.closed || self.handed_to_restart() {
+            return None;
+        }
+        // A jarred program's output is dropped until its connection ends: a
+        // jar's answer comes behind it.
+        drop(self.drop_output());
+        if self.asks.by_front() {
+            return self.jar.as_ref().map(|jar| Asking::Front(jar.ask_front()));
+        }
+        self.ask(None, self.asks.given(None));
+        Some(Asking::Told {
+            until: None,
+            stopped: false,
+        })
+    }
+
+    /// Whether nothing more is to be waited for: the exit is in, and kept.
+    fn exit_is_in(&mut self) -> bool {
+        match self.child.try_wait() {
+            Ok(status) => {
+                self.exit_status = self.exit_status.take().or(status);
+                self.exit_status.is_some()
+            }
+            Err(_) => true,
+        }
+    }
+
+    /// Send the program each of `signals`, to end it: its jar all of them at once.
+    fn ask(&self, pid: Option<u32>, signals: &[JarSignal]) {
+        #[cfg(test)]
+        ASKED.with_borrow_mut(|asked| asked.extend(signals));
+        #[cfg(unix)]
+        if let Some(jar) = &self.jar {
+            if !jar.handed_over() {
+                let _ = jar.send_each(signals);
+            }
+        } else {
+            for signal in signals {
+                self.signal_group(pid, *signal);
+            }
+        }
     }
 
     /// Whether the program's exit comes within `wait`, which closes the host;
@@ -267,6 +393,159 @@ impl PtyHost {
     }
 }
 
+/// How far the end of a program [asked to end](PtyHost::ask_to_end) is.
+pub enum Asking {
+    /// A shell's: its jar was asked whether it is itself in front, and it
+    /// isn't told to end before that is known.
+    Front(FrontAsked),
+    /// It was told to end, and has until then to; `None` before that wait begins.
+    /// One that was `stopped` first ends by its kill alone.
+    Told {
+        until: Option<Instant>,
+        stopped: bool,
+    },
+    /// It was killed, and is waited for until then.
+    Killed { until: Instant },
+}
+
+/// A program [`end_asked`] sees out.
+pub struct Asked<'a> {
+    pub name: String,
+    pub host: &'a mut PtyHost,
+    pub asking: Asking,
+}
+
+impl Asked<'_> {
+    /// Whether it was told to end, by any signal.
+    pub const fn was_told(&self) -> bool {
+        !matches!(self.asking, Asking::Front(_))
+    }
+
+    /// How long it has to say who is in front, and to end once told.
+    const fn grace(&self) -> Duration {
+        #[cfg(test)]
+        if let Some(grace) = self.host.end_grace {
+            return grace;
+        }
+        ASKED_GRACE
+    }
+
+    /// Tell it to end, if its jar was asked who is in front and has said so by `now`,
+    /// or has had its time to, in a wait of `time` that began at `start`: half of a
+    /// short one, so the other half is left to end in.
+    fn tell_once_known(&mut self, start: Instant, now: Instant, time: Duration) {
+        let grace = self.grace();
+        let Asking::Front(front) = &mut self.asking else {
+            return;
+        };
+        let jar = self.host.jar.as_ref();
+        let itself = match jar.map(|jar| jar.front_answer(front)) {
+            Some(Poll::Ready(itself)) => itself,
+            Some(Poll::Pending) if now < start + grace.min(time / 2) => return,
+            Some(Poll::Pending) | None => None,
+        };
+        let asks = self.host.asks.given(itself);
+        self.host.ask(None, asks);
+        self.asking = Asking::Told {
+            until: Some(now + grace),
+            stopped: asks.contains(&JarSignal::Stop),
+        };
+    }
+
+    /// Kill it if it was told to end and its time to is up at `now`, or the wait that
+    /// began at `start` is `over`: whether there is more to wait for.
+    fn goes_on(&mut self, start: Instant, now: Instant, over: bool) -> bool {
+        let grace = self.grace();
+        if matches!(self.asking, Asking::Front(_)) {
+            return true;
+        }
+        if let Asking::Told { until, .. } = self.asking {
+            if !over && now < until.unwrap_or(start + grace) {
+                return true;
+            }
+            self.host.ask(None, &[JarSignal::Kill]);
+            let until = now + KILLED_WAIT;
+            self.asking = Asking::Killed { until };
+        }
+        matches!(self.asking, Asking::Killed { until } if now < until)
+    }
+
+    /// The user leaves the wait for it. It is told nothing more, unless it was
+    /// stopped to be told: it would stand there for good.
+    fn leave(&mut self) {
+        if matches!(self.asking, Asking::Told { stopped: true, .. }) {
+            self.host.ask(None, &[JarSignal::Kill]);
+            let until = Instant::now();
+            self.asking = Asking::Killed { until };
+        }
+    }
+}
+
+/// See out the programs of `asked` side by side, so that none waits for another's
+/// jar: a shell's has [`ASKED_GRACE`] to say who is in front, or half of a shorter
+/// `time`, each has as long to end once told, and is then killed and waited for as one
+/// is. Those due are all told before one is killed. That takes `time` at most, or until
+/// `left`, after which none is told, and only a shell that was stopped is killed.
+/// `on_linger` is told once who holds the caller up.
+pub fn end_asked(
+    asked: &mut [Asked<'_>],
+    time: Duration,
+    left: &dyn Fn() -> bool,
+    on_linger: impl FnOnce(&[&str]),
+) {
+    let start = Instant::now();
+    let mut on_linger = Some(on_linger);
+    loop {
+        let left = left();
+        let now = Instant::now();
+        let over = now >= start + time;
+        let mut going = Vec::new();
+        for one in &mut *asked {
+            if !left && !one.host.exit_is_in() {
+                one.tell_once_known(start, now, time);
+            }
+        }
+        for one in &mut *asked {
+            if one.host.exit_is_in() {
+                continue;
+            }
+            if left {
+                one.leave();
+            } else if one.goes_on(start, now, over) {
+                going.push(one.name.as_str());
+            }
+        }
+        if going.is_empty() || over {
+            break;
+        }
+        if start.elapsed() >= LINGER_NARRATE_AFTER
+            && let Some(notify) = on_linger.take()
+        {
+            notify(&going);
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    for one in asked {
+        one.host.closed = true;
+    }
+}
+
+/// How long a program [asked to end](PtyHost::ask_to_end) has to, as a quit gives any.
+const ASKED_GRACE: Duration = Duration::from_millis(250);
+
+#[cfg(test)]
+thread_local! {
+    /// What this thread has sent to end programs, in order.
+    static ASKED: std::cell::RefCell<Vec<JarSignal>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// What this thread has sent to end programs since last asked, in order.
+#[cfg(test)]
+pub fn take_asked() -> Vec<JarSignal> {
+    ASKED.take()
+}
+
 /// How long a child may linger after SIGTERM before
 /// [`PtyHost::shutdown_reporting`] fires its `on_linger` hook. Above the
 /// common case (well-behaved children exit within a few ms of SIGTERM) so a
@@ -277,3 +556,153 @@ const LINGER_NARRATE_AFTER: Duration = Duration::from_millis(50);
 /// How long [`PtyHost::shutdown_or_leave`] waits for the exit of a program it
 /// killed: as long as a jar's host does (`jar::link`'s `EXIT_WAIT`).
 const KILLED_WAIT: Duration = Duration::from_secs(2);
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::process::CommandExt;
+    use std::process::{Child, Command, Stdio};
+
+    use super::*;
+    use crate::fork_lock::Fork;
+    use crate::patience::Patience;
+
+    /// A host whose program, `cat`, is this process's own child on a PTY.
+    fn host() -> PtyHost {
+        let mut spec = super::super::stray_tests::spec();
+        spec.command = "exec cat";
+        PtyHost::spawn(spec).expect("cat on a PTY")
+    }
+
+    /// A process that leads a group of its own, and stands for whatever was
+    /// given a number that a host's program had.
+    struct Stranger(Child);
+
+    impl Stranger {
+        fn new() -> Self {
+            let mut cat = Command::new("cat");
+            cat.stdin(Stdio::piped()).stdout(Stdio::null());
+            Self(cat.process_group(0).fork_spawn().expect("a stranger"))
+        }
+    }
+
+    impl Drop for Stranger {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    /// A job of a test's own, killed as the test ends if it still runs.
+    struct Job(u32);
+
+    impl Drop for Job {
+        fn drop(&mut self) {
+            if crate::sysinfo::pid_alive(self.0) {
+                super::super::kill_group(self.0, rustix::process::Signal::KILL);
+            }
+        }
+    }
+
+    /// A child whose exit was taken, its pid another process's since.
+    #[derive(Debug)]
+    struct Reaped(u32);
+
+    impl portable_pty::ChildKiller for Reaped {
+        fn kill(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+        fn clone_killer(&self) -> Box<dyn portable_pty::ChildKiller + Send + Sync> {
+            Box::new(Self(self.0))
+        }
+    }
+
+    impl portable_pty::Child for Reaped {
+        fn try_wait(&mut self) -> std::io::Result<Option<portable_pty::ExitStatus>> {
+            Ok(Some(portable_pty::ExitStatus::with_exit_code(0)))
+        }
+        fn wait(&mut self) -> std::io::Result<portable_pty::ExitStatus> {
+            Ok(portable_pty::ExitStatus::with_exit_code(0))
+        }
+        fn process_id(&self) -> Option<u32> {
+            Some(self.0)
+        }
+    }
+
+    /// fish ends at a `SIGTERM` before it hangs up its jobs, so it is never
+    /// sent one with the hangup; any other shell at a prompt is, for what it
+    /// runs in its own group. A program that is no such shell gets no hangup.
+    #[test]
+    fn each_shell_is_asked_to_end_in_its_own_way() {
+        use JarSignal::{Hangup, Terminate};
+        let asks_at_prompt = |command| Asks::of(command).given(Some(true));
+        for fish in ["fish", "/usr/bin/fish -l", "FOO=1 fish"] {
+            assert_eq!(asks_at_prompt(fish), [Hangup], "{fish}");
+        }
+        for shell in ["bash", "zsh -l", "sh", "/bin/dash"] {
+            assert_eq!(asks_at_prompt(shell), [Terminate, Hangup], "{shell}");
+        }
+        for other in ["claude", "fish -c x", "sudo -s", "bash run.sh"] {
+            assert_eq!(asks_at_prompt(other), [Terminate], "{other}");
+        }
+    }
+
+    /// Once a program's exit was taken, its pid may be another process's: no
+    /// signal goes to it, by `:pause`, by `^C` or as the host is dropped.
+    #[test]
+    fn a_program_whose_exit_was_taken_is_signalled_no_more() {
+        let mut stranger = Stranger::new();
+        let mut host = host();
+        let mut own = std::mem::replace(&mut host.child, Box::new(Reaped(stranger.0.id())));
+        own.kill().expect("end cat");
+        own.wait().expect("reap cat");
+        host.exit_status = Some(portable_pty::ExitStatus::with_exit_code(0));
+
+        let paused = host.signal(JarSignal::Stop);
+        let stopped = crate::proc_group::has_stopped(stranger.0.id());
+        let interrupted = host.signal_foreground(JarSignal::Interrupt);
+        drop(host);
+        let killed = stranger.0.try_wait().expect("look at the stranger");
+        assert!(!stopped, "the pause stopped another program");
+        assert!(killed.is_none(), "another program was ended: {killed:?}");
+        assert!(paused.is_err() && interrupted.is_err(), "it said it went");
+    }
+
+    /// A kill reaches the job in front too, as a jar's does: one that ignores
+    /// the hangup its shell's end sends would run on unseen.
+    #[test]
+    fn a_kill_reaches_the_job_in_front_of_the_program() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let (up, job) = (dir.path().join("up"), dir.path().join("job"));
+        let body = format!(
+            "trap '' HUP TERM\necho $$ > {}\nexec tail -f /dev/null\n",
+            up.display()
+        );
+        crate::fork_lock::write_file(&job, body).expect("write the job");
+        let command = format!("exec bash --noprofile --norc -ic 'sh {}; :'", job.display());
+        let mut spec = super::super::stray_tests::spec();
+        spec.command = &command;
+        let mut host = PtyHost::spawn(spec).expect("a shell on a PTY");
+        let mut patience = Patience::new("the job to run");
+        let job = loop {
+            let noted = std::fs::read_to_string(&up).unwrap_or_default();
+            if let Some(pid) = noted.strip_suffix('\n').and_then(|p| p.parse().ok()) {
+                break pid;
+            }
+            patience.tick(|| format!("it noted {noted:?}"));
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        let _ends = Job(job);
+        assert_ne!(Some(job), host.process_id(), "premise: a job of its own");
+        assert_eq!(host.foreground_pgrp(), Some(job), "premise: in front");
+        host.shutdown(Duration::from_millis(50));
+        let mut patience = Patience::new("the job in front to end with its shell");
+        while crate::sysinfo::pid_alive(job) {
+            patience.tick(|| format!("{job} runs on"));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "asked_tests.rs"]
+mod asked_tests;

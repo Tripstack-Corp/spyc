@@ -74,7 +74,7 @@ fn restored(dirs: &Dirs, left: &mut Leftovers, program: i32) -> (Spyc, Vec<i32>)
     assert_eq!(noted(&dirs.pidfile), [program], "premise: it ran once");
     let back = Spyc::start(dirs, &["-r"]);
     left.0.push(back.pid());
-    back.eventually("the restore picker", || back.shows("Enter restore"));
+    back.eventually("the restore picker", || back.shows("[n]"));
     // A startup probe still waiting may take a key: again, while the picker is up.
     let mut looks = 0;
     back.eventually("the tab back, ended, or its command run again", || {

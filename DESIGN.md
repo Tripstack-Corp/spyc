@@ -78,6 +78,10 @@ These are the names. Use them in code and when writing.
   mono), on no segment. It takes only what the segments leave blank, so none
   is cut for it. The host is whole or absent; the path gives way first, from
   its start: `buildbox:/srv/app`, `buildbox:…/app`, `buildbox:…`, nothing.
+  Where the left column's half has no room for any of these, its host is at
+  the bar's right end instead, never in both places. It has a mark there that
+  points left, `< buildbox:/srv/app`, as it is over the other column, and the
+  mark stays while anything of the name does.
 - **List** — the file area. Vi-navigated. Each row is a gutter of two
   cells, then the name with its kind's suffix (`/`, `*`). The gutter holds
   Git's pair, staged then unstaged, or `*` for a picked row or `+` for one
@@ -159,6 +163,32 @@ These are the names. Use them in code and when writing.
 - **Session picker** — startup `-r` view, j/k navigation, Enter to
   restore, `n` for fresh.
 
+A **list** in the pager (hosts, projects, agents, worktrees, sessions,
+histories) has its name in its title and nothing else there but what the
+name is of ("programs on studio"). Its keys are in a section of their own
+at the top, over a rule that meets the borders:
+
+```text
+┌  remote hosts  ──────────────────────────────────────────────┐
+│ Enter programs   t shell tab   c connect   D disconnect      │
+│ a add   P production   x take off   / search   q close       │
+├──────────────────────────────────────────────────────────────┤
+│This project's hosts                                          │
+```
+
+- The key is bold in the pick colour and its words are dim, so the two
+  part without colour as well. A word or two each, the most used first
+  and the one that leaves the list last. A key is never parted from its
+  words at the end of a row.
+- The section doesn't scroll, isn't copied and isn't searched. Where the
+  keys go by the row, it is as high as the highest set needs, so the rows
+  don't move with the highlight.
+- The rows come first in a short window: all the keys where the list
+  keeps 8 rows, else one row of them where it keeps 4, else none. The key
+  that leaves is the last to go from that row.
+- The keys are data in `src/ui/pager/list_keys.rs`, which draws them. No
+  list writes keys into its title or draws its own.
+
 Only one overlay is visible at a time. Pager is the primary; new
 overlay-shaped features should generally render *into* the pager
 rather than create a new modal type.
@@ -203,6 +233,18 @@ rather than create a new modal type.
 
 ### Menus
 
+- **Which-key popup** — what can follow the first key of a chord, after a short
+  wait. The long ones, of `^a`, `^w` and `Space`, are in groups under short
+  headings, side by side where the window has the room. A heading says what its
+  rows have in common, so a label says only the rest: `next` under `Tabs`. Rows
+  are in the order of use. A row whose key can do nothing just then is left out
+  (`t` but in an agy tab, `>` and `Del` with no lines held), while the key stays
+  bound; one of a pair (`j` and `k`) stays with the other, and `!` stays, as
+  "nobody needs you" is an answer. A group is never parted between columns, and
+  a heading takes no click. In a small window the blank lines go first, then the
+  labels wrap, then the headings go, and the bottom border counts the rows that
+  still have no room: `12 keys not shown`. A popup of a dozen rows or so has no
+  headings.
 - **Menu** — an object's actions, each with its key. It is the which-key
   popup with no chord armed: the same box and row format, titled with the
   object (the entry's name, the tab's label, `pane tabs`, `split`, a

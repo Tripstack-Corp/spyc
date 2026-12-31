@@ -6,7 +6,7 @@ use super::*;
 
 /// The input reader about to look for a key, and spyc having asked it to leave
 /// the terminal be.
-const LOOKS: &str = "input.looks";
+pub const LOOKS: &str = "input.looks";
 pub const PARKS: &str = "input.parks";
 /// A program about to take the terminal, the input reader not yet asked.
 const TAKES: &str = "foreground.parks";
@@ -38,7 +38,7 @@ pub fn hold_the_reader(jar: &Jar, pause: &Path) -> spyc_jar::pause::Gate {
 }
 
 /// The keys spyc has taken in, in order, once `last` is one.
-fn taken_until(dirs: &Dirs, last: &str) -> Vec<String> {
+pub fn taken_until(dirs: &Dirs, last: &str) -> Vec<String> {
     let codes = || {
         let keys = late_reply::traced_keys(dirs).into_iter();
         keys.filter_map(|line| {

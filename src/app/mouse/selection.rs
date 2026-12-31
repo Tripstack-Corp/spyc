@@ -202,7 +202,7 @@ impl super::super::App {
             return Vec::new();
         };
         if let Some(asked) = view.copy_waits(Copied::Drag) {
-            self.view.asked_copy = Some(asked);
+            self.wait_to_copy(asked);
             return Vec::new();
         }
         // Captured before `visual_yank_text` consumes it (exits visual mode — the

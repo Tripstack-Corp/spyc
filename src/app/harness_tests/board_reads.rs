@@ -14,10 +14,14 @@ use serde_json::{Value, json};
 use super::agent_board::{THREE, board, highlight, highlighted, lines, press, settle, under};
 use super::board_files::files;
 use super::board_posts::{pane_id, posts};
+use super::list_headers::keys;
 use super::many_agents::{Many, with_projects};
 use super::*;
 use crate::mcp::test_support::Conn;
 use crate::mcp_cmd::McpRequest;
+
+/// The key that lets a thread take more answers, as the list says it.
+const GO_ON: &str = "+ let it go on";
 
 /// An agent's connection.
 struct Agent {
@@ -591,8 +595,7 @@ fn plus_lets_a_stopped_thread_go_on() {
             let more = json!({"text": "more", "answers": 3});
             assert!(agent.posts(t, more.clone()).is_err(), "kept: {kept}");
             settle(t, 1, &mut RunCtx::for_test());
-            let title = |t: &Many| t.app.view.project().pager.as_ref().unwrap().title.clone();
-            assert!(title(t).contains("+ lets it go on"), "{}", title(t));
+            assert!(keys(&t.app).contains(GO_ON), "{}", keys(&t.app));
             assert!(highlighted(t).ends_with("stopped at 6 answers"));
             press(t, KeyCode::Enter);
             let page = lines(&t.app).unwrap();
@@ -601,11 +604,11 @@ fn plus_lets_a_stopped_thread_go_on() {
                 last, "stopped at 6 answers: + lets 6 more come",
                 "{page:#?}"
             );
-            assert!(title(t).contains("+ lets it go on"), "{}", title(t));
+            assert!(keys(&t.app).contains(GO_ON), "{}", keys(&t.app));
             press(t, KeyCode::Char('+'));
             crate::patience::until("it goes on", Duration::from_millis(5), || {
                 settle(t, 1, &mut RunCtx::for_test());
-                !title(t).contains("+ lets")
+                !keys(&t.app).contains(GO_ON)
             });
             assert!(!lines(&t.app).unwrap().concat().contains("stopped"));
             agent.posts(t, more).unwrap();

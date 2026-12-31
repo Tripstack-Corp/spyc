@@ -869,8 +869,12 @@ pub fn is_decodable_image(path: &Path) -> bool {
     if !fs::metadata(path).is_ok_and(|m| m.is_file()) {
         return false;
     }
-    let head = read_head(path, 512).unwrap_or_default();
-    infer::get(&head).is_some_and(|k| {
+    starts_as_picture(&read_head(path, 512).unwrap_or_default())
+}
+
+/// Whether a file that starts with `head` is one of those images.
+pub fn starts_as_picture(head: &[u8]) -> bool {
+    infer::get(head).is_some_and(|k| {
         matches!(
             k.mime_type(),
             "image/png" | "image/jpeg" | "image/gif" | "image/webp"

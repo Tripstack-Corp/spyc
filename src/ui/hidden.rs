@@ -174,6 +174,32 @@ pub fn in_line(line: &Line<'_>) -> Vec<usize> {
     out
 }
 
+/// Whether any of `lines` has a character [`in_line`] marks.
+pub fn any_marked<'a, 'b: 'a>(lines: impl IntoIterator<Item = &'a Line<'b>>) -> bool {
+    lines.into_iter().any(|line| !in_line(line).is_empty())
+}
+
+/// [`any_marked`] of a text's first lines, but for a byte order mark that
+/// starts them: it says how the file was saved, and hides nothing.
+pub fn any_marked_from_the_start(lines: &[Line<'_>]) -> bool {
+    let Some((first, rest)) = lines.split_first() else {
+        return false;
+    };
+    let mut chars = first.spans.iter().flat_map(|s| s.content.chars());
+    let order_mark = usize::from(chars.next() == Some('\u{FEFF}'));
+    in_line(first).len() > order_mark || any_marked(rest)
+}
+
+/// Whether any line of `text` has a character to mark, as [`any_marked`] says
+/// of lines. A table's cell marks a tab too, but a tab isn't hidden.
+pub fn any_marked_in(text: &str) -> bool {
+    let marked = |l: &str| {
+        let l = l.strip_suffix('\r').unwrap_or(l);
+        suspect(l) && !hidden(l).is_empty()
+    };
+    suspect(text) && text.split('\n').any(marked)
+}
+
 /// The characters of `text` to mark in a table's cell, by index: a tab and a
 /// line's end too, since a cell lays none out.
 pub fn in_cell(text: &str) -> Vec<usize> {

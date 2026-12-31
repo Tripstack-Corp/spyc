@@ -802,6 +802,7 @@ fn end_over_another(place: &Place, socket: PathBuf, left: LeftToEnd) {
         process: left.jar,
         program: left.program,
         tokens: place.tokens.clone(),
+        asks: crate::pane::pty_host::Asks::ANY,
     };
     if let Err(e) = jar.end_its_program(std::time::Duration::ZERO, || None) {
         crate::spyc_debug!("jar start: {} not seen to end: {e:#}", jar.socket.display());

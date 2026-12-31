@@ -163,6 +163,8 @@ impl App {
             && self.runtime.pending_capture.is_none()
             && !matches!(self.state.mode, Mode::Prompting(_))
             && !pane_has_focus
+            // There it types what the label `c` is on.
+            && self.view.quick_select.is_none()
             && self.view.project().pager.is_none()
         {
             self.state.flash_info(
@@ -242,20 +244,7 @@ impl App {
                     }
                     PaneKeyAction::Forward => {}
                 }
-                if let Some(effects) = self.image_key(key) {
-                    return Ok(effects);
-                }
-                // The agent reads the system clipboard itself on its paste key
-                // (the terminal can't carry image bytes), so this is spyc's one
-                // chance to keep a copy of what it just took. Purely additive:
-                // the key still forwards below, unmodified.
-                let capture = self.plan_clipboard_capture(key);
-                // Commit prompt tracking only after the input queue accepts it.
-                // Clipboard capture rides alongside the key forward, which the
-                // Claude vim `Esc` guard may drop (`esc_guard`).
-                let mut effects = self.send_pane_key(key);
-                effects.extend(capture);
-                return Ok(effects);
+                return Ok(self.pane_key(key));
             }
             route::InputSink::Prompt => {
                 return Ok(self.handle_prompt_key(key));
@@ -293,6 +282,28 @@ impl App {
             ResolverOutcome::Ignored => self.clear_chord_hint(),
         }
         Ok(Vec::new())
+    }
+
+    /// A key for the pane's program, not suspended: `Shift-PgUp` to the
+    /// history or an image key if spyc takes it, else forwarded.
+    fn pane_key(&mut self, key: KeyEvent) -> Vec<Effect> {
+        if let Some(effects) = self.shift_page_up_into_history(key) {
+            return effects;
+        }
+        if let Some(effects) = self.image_key(key) {
+            return effects;
+        }
+        // The agent reads the system clipboard itself on its paste key
+        // (the terminal can't carry image bytes), so this is spyc's one
+        // chance to keep a copy of what it just took. Purely additive:
+        // the key still forwards below, unmodified.
+        let capture = self.plan_clipboard_capture(key);
+        // Commit prompt tracking only after the input queue accepts it.
+        // Clipboard capture rides alongside the key forward, which the
+        // Claude vim `Esc` guard may drop (`esc_guard`).
+        let mut effects = self.send_pane_key(key);
+        effects.extend(capture);
+        effects
     }
 
     /// A key held for a folder on its way in ([`Self::held_for_folder`]) or for
@@ -645,6 +656,9 @@ impl App {
         if self.about_is_open() {
             self.reopen_in_place(Self::open_about);
         }
+        if let Some(list) = self.view.project_mut().pager.as_mut() {
+            list.fit_list(area);
+        }
         // A git-view pager (diff/show) bakes its side-by-side columns and
         // wrapped long lines to a fixed body width — re-lay-out at the new
         // width so it reflows. No-op when no git-view pager is open; the syntax
@@ -693,7 +707,7 @@ impl App {
                         self.state.cur().list_generation.wrapping_add(1);
                 }
             }
-            BoundAction::Jump(path) => return Ok(self.jump_to(path)),
+            BoundAction::Jump(path) => return Ok(self.jump_to_bound(path)),
             BoundAction::Command(cmd) => {
                 // Dispatch exactly like typed `:` input (table commands +
                 // `:!`/`:;` shell). Gated to $HOME config via `is_executing`.

@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use super::agent_board::{THREE, board, highlight, highlighted, lines, press, settle, under};
 use super::board_files::files;
 use super::board_posts::{pane_id, posts, refusal};
+use super::list_headers::keys;
 use super::many_agents::{Many, with_projects};
 use super::projects_open::leader;
 use super::*;
@@ -182,9 +183,10 @@ fn a_board_with_no_post_is_as_it_was() {
         assert_eq!(now.len(), was.0.len(), "{now:#?}");
         assert_eq!(now[1], was.0[1]);
         assert_eq!(t.app.view.project().pager.as_ref().unwrap().title, was.1);
+        assert_eq!(was.1, "agents");
         assert_eq!(
-            was.1,
-            "agents \u{2014} Enter to go, s seen, < later, u posts, / search, q to close"
+            keys(&t.app),
+            "Enter go, s seen, < later, u posts, / search, q close"
         );
     });
 }
@@ -571,8 +573,7 @@ fn the_highlight_stays_on_its_thread() {
             !settle(t, 1, &mut RunCtx::for_test()),
             "a frame for another project's board"
         );
-        let title = |t: &Many| t.app.view.project().pager.as_ref().unwrap().title.clone();
-        assert!(title(t).contains("x takes off"), "{}", title(t));
+        assert!(keys(&t.app).contains("x take off"), "{}", keys(&t.app));
         posts(t, 0, tab, json!({"text": "three"}));
         assert!(settle(t, 1, &mut RunCtx::for_test()));
         assert!(highlighted(t).contains(" #1 "), "{}", highlighted(t));
@@ -586,10 +587,10 @@ fn the_highlight_stays_on_its_thread() {
             settle(t, 1, &mut RunCtx::for_test());
         }
         // From the first thread to the agent over it, and back and forth.
-        for (key, says) in [('k', "s seen"), ('j', "x takes off"), ('k', "s seen")] {
+        for (key, says) in [('k', "s seen"), ('j', "x take off"), ('k', "s seen")] {
             press(t, KeyCode::Char(key));
             settle(t, 1, &mut RunCtx::for_test());
-            assert!(title(t).contains(says), "{key}: {}", title(t));
+            assert!(keys(&t.app).contains(says), "{key}: {}", keys(&t.app));
         }
     });
 }

@@ -10,7 +10,7 @@ impl FarTab {
     /// `cwd`, its program `ran` so.
     pub fn from_saved(id: &str, saved: &SavedRemote, cwd: &Path, ran: SavedProgramState) -> Self {
         use SavedProgramState::{Running, StartingTold, ToldToEnd};
-        let tab = Self::new(id, &saved.host, cwd.to_str());
+        let tab = Self::new(id, &saved.host, None).in_folder(cwd);
         *tab.lock() = FarJar {
             socket: saved.socket.clone(),
             instance: saved.instance.clone(),

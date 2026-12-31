@@ -270,11 +270,32 @@ const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
 /// How often a change asks for a lock a peer holds.
 const LOCK_RETRY: std::time::Duration = std::time::Duration::from_millis(2);
 
-/// Take the lock every change to a saved list is made under, let go when the
-/// file drops: one `flock` for every worktree's list, which the kernel lets go
-/// when its spyc dies. `WouldBlock` when another spyc holds it past
-/// [`LOCK_WAIT`]; `None` with no state directory, or no locks in it.
-fn lock_lists() -> std::io::Result<Option<std::fs::File>> {
+/// A lock [`locked`] took, let go when dropped.
+#[derive(Debug)]
+pub(super) struct Locked(std::fs::File);
+
+#[cfg(test)]
+impl Locked {
+    /// Another handle on its file, as a child being started has one until it
+    /// execs.
+    pub(super) fn copy(&self) -> std::fs::File {
+        self.0.try_clone().expect("a copy of the file")
+    }
+}
+
+impl Drop for Locked {
+    fn drop(&mut self) {
+        // A child forked meanwhile and not yet exec'd has a copy of the file,
+        // and with it the lock (#2661).
+        let _ = rustix::fs::flock(&self.0, rustix::fs::FlockOperation::Unlock);
+    }
+}
+
+/// Take the lock every change to a saved list is made under: one `flock` for
+/// every worktree's list, which the kernel lets go when its spyc dies.
+/// `WouldBlock` when another spyc holds it past [`LOCK_WAIT`]; `None` with no
+/// state directory, or no locks in it.
+fn lock_lists() -> std::io::Result<Option<Locked>> {
     use rustix::fs::{FlockOperation, OFlags, flock};
     let Some(dir) = state_dir() else {
         return Ok(None);
@@ -291,12 +312,12 @@ fn lock_lists() -> std::io::Result<Option<std::fs::File>> {
 pub(super) fn locked(
     file: std::fs::File,
     lock: impl Fn(&std::fs::File) -> rustix::io::Result<()>,
-) -> std::io::Result<Option<std::fs::File>> {
+) -> std::io::Result<Option<Locked>> {
     use rustix::io::Errno;
     let until = std::time::Instant::now() + LOCK_WAIT;
     loop {
         match lock(&file) {
-            Ok(()) => return Ok(Some(file)),
+            Ok(()) => return Ok(Some(Locked(file))),
             Err(Errno::WOULDBLOCK) if std::time::Instant::now() < until => {
                 std::thread::sleep(LOCK_RETRY);
             }
@@ -521,11 +542,55 @@ mod tests {
             let refused = h.change(|h| h.append(PathBuf::from("/a"))).unwrap_err();
             assert_eq!(refused.kind(), std::io::ErrorKind::WouldBlock);
             assert!(h.slots.is_empty(), "nothing changed: {:?}", h.slots);
-            // Unlocked, not closed: a process another test starts can hold a
-            // copy of the file, and with it the lock, until it execs.
-            rustix::fs::flock(&held, rustix::fs::FlockOperation::Unlock).unwrap();
+            drop(held);
             h.change(|h| h.append(PathBuf::from("/a"))).unwrap();
             assert_eq!(Harpoon::load(project).slots, [PathBuf::from("/a")]);
+        });
+    }
+
+    /// #2661: a lock let go is free at once, though a copy of its file is
+    /// open, as a program being started holds one until it runs.
+    #[test]
+    fn a_lock_let_go_is_free_while_a_copy_of_its_file_is_open() {
+        let root = fresh_root();
+        crate::state::with_state_root(root.path(), || {
+            let held = lock_lists().unwrap().expect("a lock");
+            let copy = held.copy();
+            drop(held);
+            let mut h = Harpoon::load(Path::new("/tmp/myproj"));
+            let changed = h.change(|h| h.append(PathBuf::from("/a")));
+            drop(copy);
+            assert!(changed.is_ok(), "refused: {changed:?}");
+        });
+    }
+
+    /// #2661: one that already waits for the lock gets it as it is let go, a copy
+    /// of its file still open.
+    #[test]
+    fn a_lock_let_go_goes_to_the_one_that_waits_for_it() {
+        use rustix::fs::{FlockOperation, flock};
+        let root = fresh_root();
+        crate::state::with_state_root(root.path(), || {
+            let held = lock_lists().unwrap().expect("a lock");
+            let copy = held.copy();
+            let path = root.path().join("harpoon/changing.lock");
+            let (refused, waits) = std::sync::mpsc::channel();
+            let waiter = std::thread::spawn(move || {
+                let file = std::fs::File::open(path).expect("the lists' lock");
+                locked(file, |file| {
+                    let asked = flock(file, FlockOperation::NonBlockingLockExclusive);
+                    if asked.is_err() {
+                        let _ = refused.send(());
+                    }
+                    asked
+                })
+                .map(|lock| lock.is_some())
+            });
+            waits.recv().expect("it is refused while the lock is held");
+            drop(held);
+            let got = waiter.join().unwrap();
+            drop(copy);
+            assert!(matches!(got, Ok(true)), "{got:?}");
         });
     }
 

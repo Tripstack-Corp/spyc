@@ -33,11 +33,12 @@ use super::{App, Effect, Mode, PagerView, Prompt, PromptKind, Wake};
 use crate::pane::TabEntry;
 use crate::remote::{Failure, Standing, ssh};
 use crate::state::remote_hosts as kept;
+use crate::ui::pager::list_keys::ListKeys;
 use crate::ui::pager::{PickerKind, pager_inner_area};
 use crate::ui::remote_hosts::{Board, Row, State};
 use crate::ui::remote_programs::Programs;
 
-const TITLE: &str = "remote hosts — Enter what runs there, t tab, c connect, D disconnect, a add, P production, x take off, q close";
+const TITLE: &str = "remote hosts";
 
 const USAGE: &str = "usage: :remote connect|disconnect|remove <host>, :remote add <host> \
                      [ssh alias], :remote production <host> [off] or :remote list";
@@ -517,6 +518,14 @@ impl App {
             .collect()
     }
 
+    /// Whether `name` is a host's: one spyc knows, or one it has forgotten that a
+    /// tab or a list is still on.
+    pub(super) fn is_a_host(&self, name: &str) -> bool {
+        self.alias_of(name).is_some()
+            || self.state.columns_on(name) > 0
+            || self.known_hosts().contains(name)
+    }
+
     /// The board at `now`, and when it next reads differently. A host that can't
     /// be looked at this moment keeps what `old` says of it.
     fn hosts_board(&self, old: Option<&Board>, now: Instant) -> (Board, Option<Instant>) {
@@ -568,7 +577,7 @@ impl App {
     /// `:remote list`: the picker's rows, to read.
     fn list_hosts(&mut self) {
         self.read_added_hosts();
-        let mut view = Self::hosts_view("remote hosts");
+        let mut view = Self::hosts_view(TITLE);
         let (board, _) = self.hosts_board(None, Instant::now());
         view.lines = board.lines(self.hosts_room(&view), &self.view.theme).into();
         view.remote_hosts = Some(board);
@@ -600,6 +609,7 @@ impl App {
     fn show_remote_hosts(&mut self) {
         self.read_added_hosts();
         let mut view = Self::hosts_view(TITLE);
+        view.list_keys = Some(ListKeys::HOSTS);
         view.picker = Some(PickerKind::Hosts);
         view.remote_hosts = Some(Board::default());
         self.set_pager(view);
@@ -666,8 +676,8 @@ impl App {
 
     /// `Enter`: what runs on `host`, in the picker's place.
     fn show_programs_on(&mut self, host: &str) {
-        let title = format!("programs on {} — Enter open in a tab, q back", shown(host));
-        let mut view = Self::hosts_view(&title);
+        let mut view = Self::hosts_view(&format!("programs on {}", shown(host)));
+        view.list_keys = Some(ListKeys::PROGRAMS);
         view.picker = Some(PickerKind::Hosts);
         view.remote_programs = Some(Programs::new(host.to_string(), Vec::new(), String::new()));
         self.set_pager(view);

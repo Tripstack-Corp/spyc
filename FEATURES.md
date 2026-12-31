@@ -44,7 +44,8 @@ its own.
 You don't have to learn the keys first:
 
 - **Press the first key of several and wait.** Many keys take a second one, such as `g`, `^a`,
-  `H`, `W`, `y` and `m`. A popup lists most of what can follow. Press the next key or click its row.
+  `H`, `W`, `y` and `m`. A popup lists most of what can follow, in groups after `^a` and `Space`,
+  without the keys that can do nothing just then. Press the next key or click its row.
   `Esc` or a click outside closes it. After `^a`, `Esc` also goes to the pane's program, and may
   interrupt an agent, so click instead.
 - **Press `.`** for what you can do to the entry under the cursor, or **`^a .`** for the active
@@ -86,7 +87,8 @@ by printing an escape sequence, [OSC 7501](docs/features/pane.md#activity-dots).
 
 - `^a s` types the paths of the files you picked.
 - `^a v` scrolls back through the tab's output, or through an agent's transcript with times.
-- `^a u` puts letters on the URLs, paths and SHAs on the screen, to copy or open them.
+- `^a u` puts letters on the URLs, paths and SHAs on the screen, to copy, open or
+  type them.
 - `^a z` gives the pane the whole screen, and `^z` suspends the tab's program.
 - `^a F` forks a Claude or Codex conversation into a new tab.
 - `:tab @host` runs a program on another machine, over SSH. There, `gf` shows a file of that
@@ -107,7 +109,8 @@ agents call tools. The first time you start one, spyc offers to connect it: pres
 
 A strip below an agent shows its model, usage and more (`:agent hud off` hides it). `^a g` shows
 the images an agent received, and one you pasted shows small above its prompt till you send it.
-In an Antigravity (`agy`) tab, `^a t` shows its thinking.
+In an Antigravity (`agy`) tab, `^a t` shows its thinking. `:copy-answer` copies the agent's last
+answer to the clipboard.
 
 See [Agents and MCP](docs/features/agents.md).
 

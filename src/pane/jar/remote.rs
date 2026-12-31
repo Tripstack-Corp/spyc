@@ -67,7 +67,12 @@ pub struct FarTab {
     pub host: String,
     /// The directory there its program starts in: `~`, one under it, or an
     /// absolute one.
-    pub cwd: String,
+    pub cwd: PathBuf,
+    /// The project's own directory there, for a tab whose `cwd` can't be entered.
+    pub project_there: Option<PathBuf>,
+    /// The directory its start went to in place of `cwd`, until the tab has it
+    /// ([`folder`]).
+    instead: Arc<Mutex<Option<PathBuf>>>,
     /// Where its forwards, tokens and marks are, when not this user's own
     /// place: a test's.
     pub place: Option<Place>,
@@ -174,9 +179,9 @@ impl FarTab {
         Self {
             id: id.to_string(),
             host: host.to_string(),
-            cwd: cwd
-                .filter(|cwd| !cwd.is_empty())
-                .map_or_else(|| FAR_HOME.to_string(), str::to_string),
+            cwd: cwd.filter(|cwd| !cwd.is_empty()).unwrap_or(FAR_HOME).into(),
+            project_there: None,
+            instead: Arc::default(),
             place: None,
             jar: Arc::default(),
             made: Arc::default(),
@@ -202,6 +207,7 @@ impl FarTab {
         Self {
             jar: Arc::new(Mutex::new(next)),
             made: Arc::default(),
+            instead: Arc::default(),
             tools: self.tools.anew(),
             ..self.clone()
         }
@@ -340,6 +346,9 @@ impl FarTab {
 
     /// Go by what its last start kept, which a save may be older than.
     fn read_mark(&self, place: &Place) {
+        if let Some(folder) = mark::folder_of(place, &self.id, &self.host) {
+            self.was_put_in(&folder);
+        }
         if let Some(kept) = mark::of(place, &self.id, &self.host) {
             let mut jar = self.lock();
             if jar.socket != kept.socket {
@@ -371,15 +380,15 @@ impl FarTab {
 
     /// The directory there its program starts in, `home` being the far one.
     fn far_dir(&self, home: &str) -> anyhow::Result<PathBuf> {
-        let under_home = match self.cwd.strip_prefix('~') {
-            _ if self.cwd.starts_with('/') => return Ok(PathBuf::from(&self.cwd)),
-            Some("") => "",
-            Some(rest) if rest.starts_with('/') => rest.trim_start_matches('/'),
-            _ => anyhow::bail!(
+        if self.cwd.is_absolute() {
+            return Ok(self.cwd.clone());
+        }
+        let Ok(under_home) = self.cwd.strip_prefix("~") else {
+            anyhow::bail!(
                 "{} isn't a directory on {} spyc can name: give one from / or from ~/",
-                self.cwd,
+                self.cwd.display(),
                 self.host
-            ),
+            )
         };
         anyhow::ensure!(
             home.starts_with('/'),
@@ -403,7 +412,7 @@ pub enum Why {
     /// is started in its place once it has gone. A start the last spyc never
     /// got to is made.
     TakenOver,
-    /// A restored one whose command isn't run again (#2788): as `TakenOver`.
+    /// A restored one that isn't started again (#2788): as `TakenOver`.
     LeftEnded,
     /// One opened from what its host lists: taken back while it runs, and never
     /// started, whatever its tab's mark names by now.
@@ -565,10 +574,11 @@ impl Reached<'_> {
         let socket = format!("{}/{name}.sock", self.at.sockets.trim_end_matches('/'));
         forwards::fits_there(&tab.host, &self.at, &socket)?;
         self.forward_of(&socket)?;
+        let (cwd, said) = tab.goes_into(&self.link, &self.at.home, cwd);
         let token = tokens::new()?;
         self.keep_named(&socket, &token)?;
         let env = far_env(self.tools().as_deref(), &tab.id);
-        let input = self.start_bytes(&name, &socket, token, cwd, &env);
+        let input = self.start_bytes(&name, &socket, token, (cwd, said.as_deref()), &env);
         crate::pause::at("remote.start-named");
         match far_jar::start(&self.link, &self.at, &name, &input) {
             Began::Ready(instance) => {
@@ -609,13 +619,14 @@ impl Reached<'_> {
         kept
     }
 
-    /// The start `spyc-jar --wire 1 --detach --env` reads.
+    /// The start `spyc-jar --wire 1 --detach --env` reads: in `cwd`, `said` on
+    /// the screen first.
     fn start_bytes(
         &self,
         name: &str,
         socket: &str,
         token: Vec<u8>,
-        cwd: PathBuf,
+        (cwd, said): (PathBuf, Option<&str>),
         env: &[(OsString, OsString)],
     ) -> Vec<u8> {
         let (rows, cols) = self.start.size;
@@ -634,7 +645,7 @@ impl Reached<'_> {
             cols,
             hold: Some(self.start.place.hold),
             exit_linger: None,
-            argv: far_jar::noting_itself(&self.at, name, command),
+            argv: far_jar::noting_itself(&self.at, name, command, said),
         }
         .encode();
         input.extend(spyc_jar::cli::Start::env_bytes(env));

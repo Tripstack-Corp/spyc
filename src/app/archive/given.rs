@@ -23,6 +23,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use super::display_name;
 use super::edits::{AUTO_SCAN_MAX, stat_file};
+use super::extracted::Tree;
 use crate::app::App;
 use crate::archive::given::{Owner, folded};
 use crate::archive::index::ArchiveEntryKind;
@@ -70,6 +71,17 @@ pub struct Shared {
     pub copies: super::writes::CopiesIn,
     /// What is being copied out (`App::copy_out`).
     pub copied_out: super::copy_out::CopiesOut,
+    /// What archives that spyc moved or removed left in their staging trees.
+    pub left: Left,
+}
+
+/// The staging trees of archives that spyc moved or removed.
+#[derive(Debug, Default)]
+pub struct Left {
+    /// Those still at their path, which a yank may read.
+    pub in_place: Vec<Tree>,
+    /// Those moved out of it for another archive: no path anybody has leads there.
+    pub aside: Vec<Tree>,
 }
 
 /// Whether `stat`, of the file at `at` that is `mount`'s member `inner` and

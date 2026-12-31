@@ -38,6 +38,8 @@ mod input_writer;
 mod jarred;
 #[cfg(test)]
 mod late_end_tests;
+#[cfg(test)]
+mod line_tests;
 pub(super) mod native;
 #[cfg(target_os = "macos")]
 pub mod own_fds;
@@ -50,7 +52,9 @@ mod reap_tests;
 mod shell_tests;
 #[cfg(test)]
 mod stray_tests;
-pub(super) use ending::asks_at_prompt;
+#[cfg(test)]
+pub use ending::take_asked;
+pub use ending::{Asked, Asks, end_asked};
 pub use exit::ExitOutcome;
 use exit::digest_exit;
 use input_writer::InputWriter;
@@ -228,9 +232,8 @@ pub struct PtyHost {
     /// The host is being ended and nobody takes its output: the reader reads
     /// on all the same (`ending.rs`).
     untaken: Arc<AtomicBool>,
-    /// What asks its program to end while that is a shell itself in front of
-    /// its terminal; empty for any other program (`ending.rs`).
-    pub(super) at_prompt: &'static [JarSignal],
+    /// What asks its program to end (`ending.rs`).
+    pub(super) asks: Asks,
     /// How long a test gives the program to end once asked, in place of the
     /// grace its caller gives.
     #[cfg(test)]
@@ -335,7 +338,7 @@ impl PtyHost {
         host.launch_env = launch_env;
         host.forget = spec.forget.clone();
         if spec.exec_replace {
-            host.at_prompt = ending::asks_at_prompt(spec.command);
+            host.asks = Asks::of(spec.command);
         }
         if let Some(jar) = jar {
             host.set_jar(jar);
@@ -455,7 +458,7 @@ impl PtyHost {
             bell,
             closed_atomic,
             untaken,
-            at_prompt: &[],
+            asks: Asks::ANY,
             #[cfg(test)]
             end_grace: None,
             closed: false,
@@ -727,8 +730,8 @@ impl PtyHost {
             }
             return;
         }
-        if let Some(pid) = pid {
-            kill_group(pid, local_signal(signal));
+        for group in self.groups_for(signal, pid) {
+            kill_group(group, local_signal(signal));
         }
     }
 
@@ -739,9 +742,7 @@ impl PtyHost {
         if let Some(jar) = &self.jar {
             return Ok(jar.send(signal)?);
         }
-        let pid = self
-            .process_id()
-            .ok_or_else(|| anyhow::anyhow!("no process to signal"))?;
+        let pid = self.unreaped()?;
         match signal {
             JarSignal::Stop | JarSignal::Continue => self.stop_or_continue(pid, signal),
             _ => kill_group_checked(pid, local_signal(signal)),
@@ -755,7 +756,10 @@ impl PtyHost {
     #[cfg(unix)]
     fn stop_or_continue(&self, program: u32, signal: JarSignal) -> anyhow::Result<()> {
         let send = |group| kill_group_checked(group, local_signal(signal));
-        let front = || self.foreground_pgrp().filter(|group| *group != program);
+        let front = || {
+            self.foreground_pgrp()
+                .filter(|group| *group != program && self.front_is_there(*group))
+        };
         let (own, other) = if signal == JarSignal::Continue {
             let other = front().map(send);
             (send(program), other)
@@ -786,10 +790,12 @@ impl PtyHost {
         if let Some(jar) = &self.jar {
             return Ok(jar.send(signal)?);
         }
-        let pgrp = self
-            .foreground_pgrp()
-            .or_else(|| self.process_id())
-            .ok_or_else(|| anyhow::anyhow!("no process group to signal"))?;
+        let pid = self.unreaped()?;
+        let pgrp = self.foreground_pgrp().unwrap_or(pid);
+        anyhow::ensure!(
+            pgrp == pid || self.front_is_there(pgrp),
+            "what was in front has ended"
+        );
         kill_group_checked(pgrp, local_signal(signal))
     }
 

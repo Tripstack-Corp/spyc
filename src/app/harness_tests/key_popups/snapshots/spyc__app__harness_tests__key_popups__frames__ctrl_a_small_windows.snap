@@ -1,0 +1,101 @@
+---
+source: src/app/harness_tests/key_popups/frames.rs
+expression: frames
+---
+80x24
+┌ ^a ────────────────────────────────────────────────────────┐
+│ Go                           Tabs                          │
+│     j  the pane              n ]  next                     │
+│     k  the list              p [  previous                 │
+│   a h  column a (left)       1-9  tab 1 to 9               │
+│   b l  column b (right)        c  new                      │
+│     !  agent that needs you    C  new, asking where        │
+│ Space  global menu             r  rename                   │
+│                                R  restart                  │
+│ Layout                         F  fork the conversation    │
+│     z  zoom the pane           x  close                    │
+│     +  taller pane             .  this tab's menu          │
+│     -  shorter pane                                        │
+│     \  show or hide pane     Send to the pane              │
+│     |  vertical split          s  the selection            │
+│     f  split's height          P  the file's contents      │
+│     d  dim the inactive one    i  the inventory's contents │
+│                              Esc  a plain Esc              │
+│ Read the pane                  ↓  a plain ^a               │
+│     v  scroll its history      >  the held lines           │
+│     u  pick a URL or path    Del  drop the held lines      │
+│     g  images it received                                  │
+│     t  agy's thinking                                      │
+└────────────────────────────────────────────────────────────┘
+60x18
+┌ ^a ──────────────────────────────────────────────────────┐
+│     j  the pane                  t  agy's thinking       │
+│     k  the list                n ]  next                 │
+│   a h  column a (left)         p [  previous             │
+│   b l  column b (right)        1-9  tab 1 to 9           │
+│     !  agent that needs you      c  new                  │
+│ Space  global menu               C  new, asking where    │
+│     z  zoom the pane             r  rename               │
+│     +  taller pane               R  restart              │
+│     -  shorter pane              F  fork the             │
+│     \  show or hide pane            conversation         │
+│     |  vertical split            x  close                │
+│     f  split's height            .  this tab's menu      │
+│     d  dim the inactive one      s  the selection        │
+│     v  scroll its history        P  the file's contents  │
+│     u  pick a URL or path        i  the inventory's      │
+│     g  images it received           contents             │
+└ 4 keys not shown ────────────────────────────────────────┘
+100x14
+┌ ^a ────────────────────────────────────────────────────────────────────────────────────────────┐
+│     j  the pane                     d  dim the inactive one         F  fork the conversation   │
+│     k  the list                     v  scroll its history           x  close                   │
+│   a h  column a (left)              u  pick a URL or path           .  this tab's menu         │
+│   b l  column b (right)             g  images it received           s  the selection           │
+│     !  agent that needs you         t  agy's thinking               P  the file's contents     │
+│ Space  global menu                n ]  next                         i  the inventory's         │
+│     z  zoom the pane              p [  previous                        contents                │
+│     +  taller pane                1-9  tab 1 to 9                 Esc  a plain Esc             │
+│     -  shorter pane                 c  new                          ↓  a plain ^a              │
+│     \  show or hide pane            C  new, asking where            >  the held lines          │
+│     |  vertical split               r  rename                     Del  drop the held lines     │
+│     f  split's height               R  restart                                                 │
+└────────────────────────────────────────────────────────────────────────────────────────────────┘
+40x24
+┌ ^a ─────────────────────────────┐
+│     j  the pane                 │
+│     k  the list                 │
+│   a h  column a (left)          │
+│   b l  column b (right)         │
+│     !  agent that needs you     │
+│ Space  global menu              │
+│     z  zoom the pane            │
+│     +  taller pane              │
+│     -  shorter pane             │
+│     \  show or hide pane        │
+│     |  vertical split           │
+│     f  split's height           │
+│     d  dim the inactive one     │
+│     v  scroll its history       │
+│     u  pick a URL or path       │
+│     g  images it received       │
+│     t  agy's thinking           │
+│   n ]  next                     │
+│   p [  previous                 │
+│   1-9  tab 1 to 9               │
+│     c  new                      │
+│     C  new, asking where        │
+└ 12 keys not shown ──────────────┘
+30x12
+┌ ^a ────────────────────────┐
+│     j  the pane            │
+│     k  the list            │
+│   a h  column a (left)     │
+│   b l  column b (right)    │
+│     !  agent that needs you│
+│ Space  global menu         │
+│     z  zoom the pane       │
+│     +  taller pane         │
+│     -  shorter pane        │
+│     \  show or hide pane   │
+└ 24 keys not shown ─────────┘

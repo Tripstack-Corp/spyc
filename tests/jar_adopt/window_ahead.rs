@@ -66,7 +66,7 @@ fn spyc_r_takes_back_a_tab_a_window_ahead_and_its_program_prints_on() {
 
     let second = Spyc::start(&dirs, &["-r"]);
     left.0.push(second.pid());
-    second.eventually("the restore picker", || second.shows("Enter restore"));
+    second.eventually("the restore picker", || second.shows("[n]"));
     // Typed again only now and then: a second Enter can reach the restored tab.
     let mut looks = 0_u32;
     second.eventually("the new spyc owns the jar", || {

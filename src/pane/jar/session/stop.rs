@@ -37,6 +37,7 @@ pub(super) fn stop_running(
         process: process_of(jar.id()),
         program: None,
         tokens: place.tokens.clone(),
+        asks: crate::pane::pty_host::Asks::ANY,
     };
     let ended = left.end_its_program(STOP_GRACE, || None);
     let stopped = stop_own(jar, name);

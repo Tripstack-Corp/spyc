@@ -2,7 +2,7 @@
 source: src/ui/pager/tests/diff.rs
 expression: "picture(&view, (100, 20))"
 ---
-┌  git diff HEAD   (50 lines)  ────────────────────────────────────────────────────────────────────┐
+┌  git diff HEAD · hidden characters   (50 lines)  ────────────────────────────────────────────────┐
 │modified   crates/a-crate/src/one/directory/and/another/the_module.rs  +4 │ M README.md      +2 -1│
 │modified   logo.png                                                       │     1            +2 -1│
 │Binary file differs.                                                      │     40           +0 -0│

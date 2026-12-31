@@ -119,6 +119,12 @@ impl App {
         }
     }
 
+    /// Whether a split opens once its file is read.
+    pub(in crate::app) fn split_is_coming(&self) -> bool {
+        let beside = self.view.project().beside.as_ref();
+        beside.is_some_and(|beside| beside.split_to_open().is_some()) && !self.split_is_taken()
+    }
+
     /// Whether the split that is to open has the keys already (`^a l`).
     pub(in crate::app) fn coming_split_has_the_keys(&self) -> bool {
         let beside = self.view.project().beside.as_ref();

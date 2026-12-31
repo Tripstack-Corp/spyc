@@ -216,6 +216,7 @@ pub(super) fn markdown_laid_out(
         width,
     ));
     Ok(OtherSide {
+        holds_hidden: crate::ui::hidden::any_marked_from_the_start(&doc.lines),
         lines: doc.lines,
         mermaid_blocks: doc.mermaid_blocks,
         fold: Some(fold),

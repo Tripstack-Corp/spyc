@@ -47,7 +47,7 @@ mod checks {
     ];
 
     /// The rest, by file and name, with what running out costs.
-    const SHORTER: [(&str, &str, &str); 74] = [
+    const SHORTER: [(&str, &str, &str); 75] = [
         (
             "src/pane/jar/end_held.rs",
             "HUNG_UP_WAIT",
@@ -293,6 +293,11 @@ mod checks {
             "src/pane/jar/snapshots.rs",
             "WHILE_FLOWING",
             "when a snapshot is taken, not a wait",
+        ),
+        (
+            "src/pane/jar/snapshots/carried.rs",
+            "BUDGET",
+            "whether a far jar is sent a snapshot, not a wait: one passed over leaves a take-back more of the jar's log to replay, and one sent that takes longer can cost its host's tabs their leases, as before #2834",
         ),
         (
             "src/pane/jar/store.rs",

@@ -92,14 +92,15 @@ impl App {
                     let on = self.view.history_asked_on.take();
                     let op = snapshot.get(cursor).and_then(|typed| {
                         self.answering(on, |app| {
-                            let path = app.state.as_typed(crate::paths::expand(typed));
-                            app.ask_for_folder(Want {
+                            let want = app.folder_typed(typed);
+                            let want = want.map(|want| Want {
                                 after: After::Remember(typed.clone()),
-                                ..Want::new(path, Seek::Folder, "cd")
-                            })
+                                ..want
+                            });
+                            app.ask_as_typed(want).pop()
                         })
                     });
-                    return Some(op.map(Effect::FileOp).into_iter().collect());
+                    return Some(op.into_iter().collect());
                 }
                 KeyCode::Char('x') if !key.modifiers.contains(KeyModifiers::CONTROL) => {
                     // `x` deletes the entry at the cursor. Matches

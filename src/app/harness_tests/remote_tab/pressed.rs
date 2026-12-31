@@ -7,7 +7,7 @@ use std::sync::mpsc;
 
 use spyc_jar::proto::{self, Msg, Role};
 
-use super::stall::{keeping, let_go, lines_in, turn};
+use super::stall::{keeping_in_the_loop, let_go, lines_in, turn};
 use super::*;
 use crate::handover_fault::Point;
 
@@ -142,7 +142,7 @@ fn a_quit_in_a_login_is_left_by_ctrl_c() {
     };
     scene.run(|scene| {
         let mut app = scene.app();
-        let (pid, _) = keeping(scene, &mut app);
+        let (pid, _) = keeping_in_the_loop(scene, &mut app);
         let held = HeldLogin::dropped_into(scene, &mut app);
         let (manifest, _) = saved(&mut app);
         let ctrl_c = pressing_ctrl_c(&app);
@@ -162,7 +162,7 @@ fn a_handover_in_a_login_goes_at_once_and_leaves_one_program() {
     };
     scene.run(|scene| {
         let mut app = scene.app();
-        let (pid, _) = keeping(scene, &mut app);
+        let (pid, _) = keeping_in_the_loop(scene, &mut app);
         let held = HeldLogin::dropped_into(scene, &mut app);
         let manifest = with_no_answer(&held, || {
             let done = app.save_released(Point::DetachSaved).expect("saved");
@@ -197,7 +197,7 @@ fn a_tab_closed_in_a_login_ends_its_program() {
     };
     scene.run(|scene| {
         let mut app = scene.app();
-        let (pid, _) = keeping(scene, &mut app);
+        let (pid, _) = keeping_in_the_loop(scene, &mut app);
         let held = HeldLogin::dropped_into(scene, &mut app);
         app.close_active_tab_now();
         held.go();
@@ -217,7 +217,7 @@ fn a_project_closed_in_a_login_leaves_the_others_tab() {
     };
     scene.run(|scene| {
         let mut app = scene.app();
-        let (pid, typed) = keeping(scene, &mut app);
+        let (pid, typed) = keeping_in_the_loop(scene, &mut app);
         let first = app.state.active;
         second_project(scene, &mut app);
         app.dispatch_command("tab @rt-pp exec cat");
@@ -275,7 +275,7 @@ fn just_as_it_is_taken(name: &'static str, out: Out) {
     };
     scene.run(|scene| {
         let mut app = scene.app();
-        let (pid, _) = keeping(scene, &mut app);
+        let (pid, _) = keeping_in_the_loop(scene, &mut app);
         let held = HeldLogin::dropped_into(scene, &mut app);
         held.go();
         eventually("the pane, for the loop to take in", || {
@@ -349,7 +349,7 @@ fn a_link_that_drops_before_the_jar_has_spycs_name_is_no_terminals() {
     scene.keepalive = 60;
     scene.run(|scene| {
         let mut app = scene.app();
-        let (pid, _) = keeping(scene, &mut app);
+        let (pid, _) = keeping_in_the_loop(scene, &mut app);
         let link = scene.ssh.stall_link();
         let_go(&mut app);
         let cut = cuts_after_the_welcome(&mut app);

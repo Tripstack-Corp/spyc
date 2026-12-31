@@ -54,9 +54,133 @@ fn exec_never_goes_before_an_assignment() {
         assert_eq!(exec_command(line), with_exec);
     }
     // Only a line that opens with one: the rest take their `exec` as ever.
-    for line in ["pp A=1", "pp x; A=1", "env A=1 pp", "--a=b", "a/b=c"] {
+    for line in ["pp A=1", "env A=1 pp", "--a=b", "a/b=c"] {
         assert_eq!(exec_command(line), format!("exec {line}"));
     }
+}
+
+/// One program keeps the words it is started with: `exec` and the line.
+#[test]
+fn one_program_is_given_the_shells_place() {
+    for line in [
+        "pp",
+        "  pp x ",
+        "pp x;",
+        "pp x\n",
+        "pp x\\\ny",
+        "/a/pp --x=1 -- y",
+        "~/bin/pp",
+        "$EDITOR x",
+        "$(which pp) x",
+        "\"a b/pp\" x",
+        "pp 'a && b; c' \"d | e\" f\\;g h\\&i",
+        "pp $(a; b | c) `d && e` ${f:-g;h} $((1|2))",
+        "pp \"$(a \"b;c\"; d)\"",
+        "pp <in >out 2>&1",
+        "pp &>out",
+        "pp &>>out <&-",
+        "pp >|out",
+        "pp <(a; b) >(c | d)",
+        "pp <<<x",
+        "pp # a note",
+        "pp a#b",
+        "cdx",
+        "log stream",
+        "sudo cd",
+        "env x",
+        "2048 >out",
+        "2048",
+    ] {
+        assert_eq!(exec_command(line), format!("exec {line}"));
+    }
+    assert_eq!(exec_command("A=1 pp x >out"), "A=1 exec pp x >out");
+}
+
+/// Whatever only the shell can run, or may be, is run as it was typed.
+#[test]
+fn a_line_only_the_shell_can_run_gets_no_exec() {
+    for line in [
+        "a && b",
+        "a&&b",
+        "a || b",
+        "a; b",
+        "a;b",
+        "a & b",
+        "a &",
+        "a >&2 & b",
+        "a \\>&b",
+        "a | b",
+        "a |& b",
+        "a\nb",
+        "\na",
+        "(a; b)",
+        "a() { b; }",
+        "ls *(.)",
+        "{ a; b; }",
+        "if a; then b; fi",
+        "! a",
+        "cd d",
+        "\\cd d",
+        "'cd' d",
+        "cd>x",
+        "A=1 cd d",
+        "A=1 a; b",
+        "A=1 B+=2 a",
+        "A[0]=1 a",
+        "source f",
+        ". f",
+        "export A=1",
+        "echo x",
+        "exec a",
+        ">out a",
+        "2>out a",
+        // Its end can't be told.
+        "a 'x",
+        "a $'it\\'s' b",
+        "a # it's",
+        "a $(case x in x) b;; esac)",
+        "a #x; b",
+        // The quotes of two comments are no quote around the newline.
+        "a # it's\nb # it's",
+        // zsh reads a group, bash a program named `{a`.
+        "{a}",
+        "{a b}",
+        "help cd",
+    ] {
+        assert_eq!(exec_command(line), line);
+    }
+}
+
+/// Every builtin and reserved word that bash and zsh say they have is run as
+/// typed, but for the few that name a program (`log`, R's `r`), those of
+/// zsh's completion, and the words that only go on with a line.
+#[test]
+fn every_builtin_of_the_shells_is_the_shells_own() {
+    const PROGRAMS: [&str; 2] = ["log", "r"];
+    const GO_ON: [&str; 11] = [
+        "do", "done", "elif", "else", "end", "esac", "fi", "in", "then", "]]", "}",
+    ];
+    let dir = tempfile::tempdir().unwrap();
+    let mut missing = Vec::new();
+    for (shell, lists) in [
+        ("/bin/bash", "compgen -bk"),
+        ("/bin/zsh", "print -l ${(k)builtins} ${(k)reswords}"),
+    ] {
+        if !std::path::Path::new(shell).exists() {
+            continue;
+        }
+        let (_, listed) = run(shell, lists, dir.path());
+        assert!(listed.lines().any(|word| word == "cd"), "{shell}: {listed}");
+        missing.extend(
+            listed
+                .lines()
+                .filter(|word| !PROGRAMS.contains(word) && !GO_ON.contains(word))
+                .filter(|word| !(shell.ends_with("zsh") && word.starts_with("comp")))
+                .filter(|word| exec_command(word) != *word)
+                .map(|word| format!("{shell} {word}")),
+        );
+    }
+    assert!(missing.is_empty(), "{missing:?}");
 }
 
 /// Each line has the output and the exit code in a tab that it has typed at

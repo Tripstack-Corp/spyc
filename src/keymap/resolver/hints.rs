@@ -1,8 +1,10 @@
 //! The which-key popup's rows: for each pending chord, the keys that complete
 //! it and what each does. One table, read by the popup, by a click on one of
 //! its rows, and by the guards that feed every listed key back through the
-//! resolver.
+//! resolver. The long ones, the pane prefix's and the leader's, are in groups
+//! ([`groups`]).
 
+use super::groups::{self, HintGroup, HintRow, KeyFacts};
 use super::{BRACKET_JUMPS, PanePrefix, PendingSeq, Resolver};
 use crate::keymap::action::{Action, ProjectAction};
 
@@ -41,80 +43,6 @@ impl ChordEntry {
     }
 }
 
-/// The leader's rows, `Space` from the list and `^a Space` from the pane: the
-/// workspace, its projects, and spyc itself.
-fn leader_rows() -> Vec<ChordEntry> {
-    use Action as A;
-    use ChordEntry::{Act, Range, Sub};
-    vec![
-        Sub("w", "worktree", PendingSeq::Worktree),
-        Act("p", A::Project(ProjectAction::JumpHome)),
-        Act("P", A::Project(ProjectAction::SetHomeHere)),
-        Act("n", A::Project(ProjectAction::Open)),
-        Act("x", A::Project(ProjectAction::Close)),
-        Act("j", A::Project(ProjectAction::List)),
-        Act("Space", A::Project(ProjectAction::Last)),
-        Range("1-9", A::Project(ProjectAction::ByIndex(1))),
-        Act("]", A::Project(ProjectAction::Next)),
-        Act("[", A::Project(ProjectAction::Prev)),
-        Act("!", A::Project(ProjectAction::Attention)),
-        Act("b", A::Project(ProjectAction::Board)),
-        Act("h", A::Project(ProjectAction::Hosts)),
-        Act("m", A::MakeMenu),
-        Act("s", A::ShowMemory),
-        Act("d", A::Detach),
-        Act("?", A::Help),
-        Act("a", A::About),
-    ]
-}
-
-/// The pane prefix's rows, `^a`'s or `^w`'s: the pane, its tabs and the split.
-/// The two differ only in the keys that send the prefix itself to the pane.
-fn pane_rows(prefix: PanePrefix) -> Vec<ChordEntry> {
-    use Action as A;
-    use ChordEntry::{Act, Range, Sub};
-    let send_prefix = match prefix {
-        PanePrefix::CtrlA => Act("↓", A::PaneSendPrefix),
-        PanePrefix::CtrlW => Act("↓ ^w", A::PaneSendCtrlW),
-    };
-    vec![
-        Act("j", A::PaneFocusDown),
-        Act("k", A::PaneFocusUp),
-        Act("a h", A::VsplitFocusLeft),
-        Act("b l", A::VsplitFocusRight),
-        Act("|", A::VsplitToggle),
-        Act("f", A::VsplitToggleHeight),
-        Act("d", A::ToggleDim),
-        Act("n ]", A::PaneNextTab),
-        Act("p [", A::PanePrevTab),
-        Act("c", A::PaneNewTab),
-        Act("C", A::PaneNewTabAskCwd),
-        Range("1-9", A::PaneTabByIndex(1)),
-        Act("x", A::PaneCloseTab),
-        Act("r", A::PaneRenameTab),
-        Act("R", A::PaneRestartTab),
-        Act("F", A::PaneForkTab),
-        Act("z", A::TogglePaneZoom),
-        Act("v", A::PaneScrollEnter),
-        Act("t", A::OpenThinkingHistory),
-        Act("+", A::PaneGrow),
-        Act("-", A::PaneShrink),
-        Act("s", A::PaneSendSelection),
-        send_prefix,
-        Act("Esc", A::PaneSendEsc),
-        Act("P", A::PanePipeContent),
-        Act("i", A::PanePipeInventory),
-        Act(">", A::PaneSendHeld),
-        Act("Del", A::PaneDropHeld),
-        Act("u", A::QuickSelectOpen),
-        Act(".", A::PaneContextMenu),
-        Act("g", A::OpenImageGallery),
-        Act("\\", A::TogglePane),
-        Act("!", A::Project(ProjectAction::Attention)),
-        Sub("Space", "global menu", PendingSeq::Leader),
-    ]
-}
-
 /// The chord hint's rows for a pending `]` (`next`) or `[`.
 fn bracket_rows(next: bool) -> Vec<ChordEntry> {
     BRACKET_JUMPS
@@ -147,10 +75,37 @@ impl Resolver {
         })
     }
 
+    /// The popup of the current pending chord: [`Self::continuations`], and for
+    /// the pane prefix and the leader under headings, in the popup's own words
+    /// and without the rows whose key can do nothing under `facts`. Any other
+    /// chord's are one group with no heading, each row its action's
+    /// `describe()`. The user's own bindings are for one key and never complete
+    /// a chord, so none is here.
+    pub fn popup(&self, facts: &KeyFacts) -> Vec<HintGroup> {
+        self.long_popup(facts).unwrap_or_else(|| {
+            let row = |entry: ChordEntry| HintRow {
+                label: entry.label(),
+                entry,
+            };
+            vec![HintGroup {
+                heading: "",
+                rows: self.continuations().into_iter().map(row).collect(),
+            }]
+        })
+    }
+
+    /// The popup of the pane prefix or the leader; `None` for another chord.
+    fn long_popup(&self, facts: &KeyFacts) -> Option<Vec<HintGroup>> {
+        match self.pending {
+            PendingSeq::Leader => Some(groups::leader(facts)),
+            PendingSeq::W(prefix) => Some(groups::pane(prefix, facts)),
+            _ => None,
+        }
+    }
+
     /// The built-in keys that complete the current pending chord, each paired
-    /// with the `Action` it fires. This is the data behind the which-key hint
-    /// popup (rendered as `keys → action.describe()`); user-keymap bindings
-    /// under the prefix are merged on top by the popup builder.
+    /// with the `Action` it fires: all of them, whether the key can do anything
+    /// just now or not.
     ///
     /// Authored alongside `feed`'s chord arms — the exhaustive match means a
     /// new `PendingSeq` variant *must* get an entry here (a build error
@@ -168,11 +123,12 @@ impl Resolver {
     pub fn continuations(&self) -> Vec<ChordEntry> {
         use Action as A;
         use ChordEntry::{Act, Range};
+        if let Some(groups) = self.long_popup(&KeyFacts::ALL) {
+            let rows = groups.into_iter().flat_map(|group| group.rows);
+            return rows.map(|row| row.entry).collect();
+        }
         match self.pending {
-            PendingSeq::Normal => Vec::new(),
-            // Leader (global / workspace): `Space` in list focus, `^a Space`
-            // from pane focus.
-            PendingSeq::Leader => leader_rows(),
+            PendingSeq::Normal | PendingSeq::Leader | PendingSeq::W(_) => Vec::new(),
             PendingSeq::G => vec![
                 Act("g", A::GotoFirst),
                 Act("d", A::GitDiff),
@@ -191,7 +147,6 @@ impl Resolver {
                 Act("B", A::OpenTaskViewer),
                 Act("V", A::Version),
             ],
-            PendingSeq::W(prefix) => pane_rows(prefix),
             PendingSeq::CtrlS => vec![
                 Act("|", A::VsplitToggle),
                 Act("r", A::VsplitReopen),

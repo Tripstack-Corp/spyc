@@ -1,7 +1,7 @@
 //! `spyc shutdown [NAME]`: end a session that runs in its own jar, as `:q`
 //! in it would, from outside it. The session is chosen as `spyc attach`
-//! chooses one. It names the tabs that end with it, the pane jars whose owner
-//! is the session's spyc, and what that spyc says of itself (`spyc/unwritten`):
+//! chooses one. It names the tabs and tasks that end with it, the jars whose
+//! owner is the session's spyc, and what that spyc says of itself (`spyc/unwritten`):
 //! the archives whose unwritten changes it would drop, and what isn't finished,
 //! such as a copy or an open editor, in `:q`'s words (#2785). It asks first
 //! unless `-y`, and again for what began while it asked (`agreed`). The
@@ -74,7 +74,7 @@ pub fn run(name: Option<&str>, yes: bool) -> anyhow::Result<()> {
     let pid = program_pid(&chosen.socket)
         .with_context(|| format!("{}'s jar names no spyc", chosen.name))?;
     let asked = Asked::at(&chosen.socket, pid);
-    let tabs = tabs_of(pid);
+    let owned = owned_by(pid);
     let token = super::session::token_of(&chosen.socket)
         .ok_or_else(|| anyhow::Error::msg(super::attach::no_token("shutdown", &chosen)))?;
     let unwritten = match crate::mcp::ask_unwritten(pid, &token) {
@@ -89,7 +89,7 @@ pub fn run(name: Option<&str>, yes: bool) -> anyhow::Result<()> {
         ));
     } else if !agreed(
         &chosen,
-        &tabs,
+        &owned,
         &unwritten,
         || Unwritten::from(crate::mcp::ask_unwritten(pid, &token)),
         &mut std::io::stdin().lock(),
@@ -405,13 +405,13 @@ fn held_by(socket: &Path) -> Option<u32> {
 /// what it was told of.
 fn agreed(
     session: &Running,
-    tabs: &[String],
+    owned: &Owned,
     unwritten: &Unwritten,
     mut look: impl FnMut() -> Unwritten,
     input: &mut impl BufRead,
     output: &mut impl Write,
 ) -> anyhow::Result<bool> {
-    if !confirmed(session, tabs, unwritten, input, output)? {
+    if !confirmed(session, owned, unwritten, input, output)? {
         return Ok(false);
     }
     let mut named = unwritten.not_finished().to_vec();
@@ -434,12 +434,12 @@ fn agreed(
 /// Say what ends with `session` and ask: no unless the answer starts with `y`.
 fn confirmed(
     session: &Running,
-    tabs: &[String],
+    owned: &Owned,
     unwritten: &Unwritten,
     input: &mut impl BufRead,
     output: &mut impl Write,
 ) -> anyhow::Result<bool> {
-    write!(output, "{}", what_ends(session, tabs, unwritten))?;
+    write!(output, "{}", what_ends(session, owned, unwritten))?;
     says_yes(input, output)
 }
 
@@ -453,20 +453,22 @@ fn says_yes(input: &mut impl BufRead, output: &mut impl Write) -> anyhow::Result
 }
 
 /// The lines that name what a shutdown of `session` ends.
-fn what_ends(session: &Running, tabs: &[String], unwritten: &Unwritten) -> String {
-    let count = match tabs.len() {
-        1 => "1 tab".to_string(),
-        n => format!("{n} tabs"),
+fn what_ends(session: &Running, owned: &Owned, unwritten: &Unwritten) -> String {
+    let Owned { tabs, tasks } = owned;
+    let count = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
+    let ends = match (tabs.len(), tasks.len()) {
+        (n, 0) => format!(" and {}", count(n, "tab")),
+        (0, n) => format!(" and {}", count(n, "task")),
+        (n, m) => format!(", {} and {}", count(n, "tab"), count(m, "task")),
     };
-    let mut out = format!(
-        "spyc: shutting down {} ends its spyc and {count}",
-        session.name
-    );
+    let mut out = format!("spyc: shutting down {} ends its spyc{ends}", session.name);
     if session.client.is_some() {
         out.push_str(", and leaves the terminal attached to it");
     }
-    out.push_str(if tabs.is_empty() { ".\n" } else { ":\n" });
+    let none = tabs.is_empty() && tasks.is_empty();
+    out.push_str(if none { ".\n" } else { ":\n" });
     out.extend(tabs.iter().map(|tab| format!("  {tab}\n")));
+    out.extend(tasks.iter().map(|task| format!("  {task} (task)\n")));
     if !unwritten.named().is_empty() {
         out.push_str("It drops the unwritten changes to:\n");
         out.push_str(&listed(unwritten.named()));
@@ -484,9 +486,16 @@ pub fn program_pid(socket: &Path) -> Option<i32> {
         .ok()
 }
 
-/// The tabs spyc `pid` owns: each pane jar whose owner it is, by what the jar
-/// says it holds.
-fn tabs_of(pid: i32) -> Vec<String> {
+/// What a spyc owns, each by what its jar says it holds: its tabs, and its
+/// tasks, a `!` command's capture among them.
+#[derive(Debug, Default)]
+pub struct Owned {
+    pub tabs: Vec<String>,
+    pub tasks: Vec<String>,
+}
+
+/// What spyc `pid` owns: each jar whose owner it is.
+fn owned_by(pid: i32) -> Owned {
     let dir = socket_dirs(
         std::env::var_os("XDG_RUNTIME_DIR"),
         std::env::var_os("TMPDIR"),
@@ -494,32 +503,44 @@ fn tabs_of(pid: i32) -> Vec<String> {
     )
     .pop()
     .unwrap_or_default();
-    tabs_in(&dir, pid)
+    owned_in(&dir, pid)
 }
 
-/// [`tabs_of`], the jars' sockets in `dir`.
-pub fn tabs_in(dir: &Path, pid: i32) -> Vec<String> {
+/// [`owned_by`], the jars' sockets in `dir`.
+pub fn owned_in(dir: &Path, pid: i32) -> Owned {
     let owner = pid.to_string();
-    super::place::sockets_in(dir)
-        .unwrap_or_default()
-        .iter()
+    let mut owned = Owned::default();
+    let sockets = super::place::sockets_in(dir).unwrap_or_default();
+    for fields in (sockets.iter())
         .filter(|socket| socket_state(socket) == SocketState::Live)
         .filter_map(|socket| super::place::describe(socket).ok())
         .filter(|fields| field(fields, "owner_pid") == Some(owner.as_str()))
-        .map(|fields| tab_line(&fields))
-        .collect()
+    {
+        let kind = match field(&fields, "is") {
+            Some("task" | "capture") => &mut owned.tasks,
+            _ => &mut owned.tabs,
+        };
+        kind.push(tab_line(&fields));
+    }
+    owned
 }
 
-/// A tab as its jar describes it: its label, else its program, and its
-/// project.
+/// A tab or a task as its jar describes it, on one line that a terminal can be
+/// sent: its label as `spyc --jars` shows it, else its command, else the
+/// program its jar runs, and its project.
 fn tab_line(fields: &[(String, String)]) -> String {
-    let what = field(fields, "label")
-        .filter(|l| !l.is_empty())
-        .or_else(|| field(fields, "program"))
-        .unwrap_or("a tab");
-    match field(fields, "project").filter(|p| !p.is_empty()) {
-        Some(project) => format!("{what}  in {project}"),
-        None => what.to_string(),
+    use crate::pane::tabs::{restored_label, shown_label};
+    let get = |key| field(fields, key).unwrap_or_default();
+    let run = ["command", "program"].into_iter().map(get);
+    let run =
+        run.map(|run| spyc_jar::clean::shown_name(&crate::shell::assignments::without_values(run)));
+    let what = std::iter::once(shown_label(&restored_label(get("label"), get("command"))))
+        .chain(run)
+        .find(|what| !what.is_empty())
+        .unwrap_or_else(|| "a tab".to_owned());
+    match spyc_jar::clean::shown_name(get("project")) {
+        project if !project.is_empty() => format!("{what}  in {project}"),
+        _ => what,
     }
 }
 
@@ -663,7 +684,7 @@ mod tests {
         let mut out = Vec::new();
         confirmed(
             &session(None),
-            &[],
+            &Owned::default(),
             &nothing(),
             &mut std::io::Cursor::new(text),
             &mut out,
@@ -682,18 +703,100 @@ mod tests {
 
     #[test]
     fn it_names_each_tab_and_a_terminal_still_attached() {
-        let tabs = ["claude  in spyc".to_string(), "zsh".to_string()];
+        let owned = Owned {
+            tabs: vec!["claude  in spyc".to_string(), "zsh".to_string()],
+            tasks: Vec::new(),
+        };
         let nothing = nothing();
-        let said = what_ends(&session(Some(42)), &tabs, &nothing);
+        let said = what_ends(&session(Some(42)), &owned, &nothing);
         assert_eq!(
             said,
             "spyc: shutting down CORIANDER_CLOVE ends its spyc and 2 tabs, \
              and leaves the terminal attached to it:\n  claude  in spyc\n  zsh\n"
         );
         assert_eq!(
-            what_ends(&session(None), &[], &nothing),
+            what_ends(&session(None), &Owned::default(), &nothing),
             "spyc: shutting down CORIANDER_CLOVE ends its spyc and 0 tabs.\n"
         );
+    }
+
+    /// #2559: what runs in the background ends as a task, not as a tab.
+    #[test]
+    fn it_counts_a_task_as_a_task() {
+        use super::super::fake::MetJar;
+        let dir = super::super::test_dir::TestDir::new("sdt");
+        let place = super::super::tests::place_in(dir.path(), dir.path().join("spyc-jar"));
+        place.prepare().unwrap();
+        let jars = [("aaaa", "task"), ("bbbb", "pane"), ("cccc", "capture")];
+        let _jars = jars.map(|(id, is)| MetJar::owned_by(&place.socket(id), is, "4242"));
+        let ends = owned_in(place.sockets(), 4242);
+        assert_eq!(
+            what_ends(&session(None), &ends, &nothing()),
+            "spyc: shutting down CORIANDER_CLOVE ends its spyc, 1 tab and 2 tasks:\n  \
+             later  in p\n  later  in p (task)\n  later  in p (task)\n"
+        );
+    }
+
+    /// Each count in its own words, `tab` and `task` alone where there is one.
+    #[test]
+    fn it_counts_none_one_and_many_of_each() {
+        let many = |n: usize| vec!["x".to_string(); n];
+        for (tabs, tasks, want) in [
+            (0, 0, " and 0 tabs."),
+            (1, 0, " and 1 tab:"),
+            (12, 0, " and 12 tabs:"),
+            (0, 1, " and 1 task:"),
+            (0, 12, " and 12 tasks:"),
+            (1, 1, ", 1 tab and 1 task:"),
+            (12, 1, ", 12 tabs and 1 task:"),
+            (1, 12, ", 1 tab and 12 tasks:"),
+        ] {
+            let owned = Owned {
+                tabs: many(tabs),
+                tasks: many(tasks),
+            };
+            let said = what_ends(&session(None), &owned, &nothing());
+            let first = said.lines().next().unwrap();
+            assert!(
+                first.ends_with(&format!("ends its spyc{want}")),
+                "{tabs}, {tasks}: {first}"
+            );
+            assert_eq!(said.lines().count(), 1 + tabs + tasks, "{said}");
+        }
+    }
+
+    /// A tab and a task are named as `spyc --jars` names them: on one line
+    /// each, nothing in it acting on the terminal, and no value of a setting.
+    #[test]
+    fn a_tab_or_task_is_named_as_the_list_of_jars_names_it() {
+        let wrapper = "/bin/sh -c command KEY=hunter2 make > /tmp/spyc-launch-0123";
+        for (told, want) in [
+            (vec![("label", "zsh"), ("project", "web")], "zsh  in web"),
+            (vec![("label", "! KEY=hunter2 make")], "! KEY=… make"),
+            (vec![("command", "KEY=hunter2 make")], "KEY=… make"),
+            (
+                vec![("label", "KEY=hunter2;"), ("command", "KEY=hunter2; cat")],
+                "KEY=…",
+            ),
+            // A jar told nothing yet.
+            (
+                vec![],
+                "/bin/sh -c command KEY=… make > /tmp/spyc-launch-0123",
+            ),
+        ] {
+            let fields: Vec<(String, String)> = std::iter::once(&("program", wrapper))
+                .chain(&told)
+                .map(|&(k, v)| (k.to_owned(), v.to_owned()))
+                .collect();
+            assert_eq!(tab_line(&fields), want, "{told:?}");
+        }
+        let hostile = "a\n  b\u{1b}[2J\u{202e}".to_string();
+        let said = tab_line(&[
+            ("label".into(), hostile.clone()),
+            ("project".into(), hostile),
+        ]);
+        let raw = |c: char| c.is_control() || c == '\u{202e}';
+        assert!(!said.contains(raw), "{said:?}");
     }
 
     /// #2464: the question names each archive whose unwritten changes go; and
@@ -709,16 +812,16 @@ mod tests {
             archives: vec![archive("/w/pkg.zip"), archive("/w/\u{1b}[2Jlogs.tar")],
             unfinished: Some(Vec::new()),
         })));
-        let said = what_ends(&session(None), &[], &named);
+        let said = what_ends(&session(None), &Owned::default(), &named);
         assert!(
             said.contains("It drops the unwritten changes to:\n  /w/pkg.zip\n"),
             "{said}"
         );
         assert!(!said.contains('\u{1b}'), "a path reached the terminal raw");
         let old = Unwritten::from(Ok(None));
-        assert!(what_ends(&session(None), &[], &old).contains("drops any there are"));
+        assert!(what_ends(&session(None), &Owned::default(), &old).contains("drops any there are"));
         let silent = Unwritten::from(Err(anyhow::anyhow!("no answer")));
-        let said = what_ends(&session(None), &[], &silent);
+        let said = what_ends(&session(None), &Owned::default(), &silent);
         assert!(
             said.contains("no answer") && said.contains("will be kept"),
             "{said}"
@@ -737,7 +840,7 @@ mod tests {
                 unfinished: unfinished.map(own),
             })))
         };
-        let said = |unwritten: &Unwritten| what_ends(&session(None), &[], unwritten);
+        let said = |unwritten: &Unwritten| what_ends(&session(None), &Owned::default(), unwritten);
         let named = said(&ends(Some(&[
             "a.txt is still open",
             "the copy to \u{1b}[2Jb",
@@ -773,7 +876,15 @@ mod tests {
         let silent = || Unwritten::from(Err(anyhow::anyhow!("no answer")));
         let asks = |first: &Unwritten, then: &dyn Fn() -> Unwritten, answers: &str| {
             let (mut said, mut typed) = (Vec::new(), std::io::Cursor::new(answers));
-            let yes = agreed(&session(None), &[], first, then, &mut typed, &mut said).unwrap();
+            let yes = agreed(
+                &session(None),
+                &Owned::default(),
+                first,
+                then,
+                &mut typed,
+                &mut said,
+            )
+            .unwrap();
             (yes, String::from_utf8(said).unwrap())
         };
         let count = |said: &str| said.matches("[y/N]").count();

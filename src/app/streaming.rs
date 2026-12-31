@@ -419,7 +419,7 @@ impl App {
         // settle step, so reading the clock here is fine (render is the pure
         // half). The Working↔Idle derive is `settle_agent_activity`.
         let now = std::time::Instant::now();
-        // What a jar refused of what its tab sent: said, never dropped.
+        // What a jar refused of what its tab sent, by tab: said, never dropped.
         let mut refused = Vec::new();
         // What was typed for a program that ended before it had it.
         let mut never_read = Vec::new();
@@ -427,7 +427,6 @@ impl App {
         for (project, tabs) in self.runtime.every_tab_set_mut() {
             let active_idx = tabs.active_index();
             for (i, entry) in tabs.tabs_mut().iter_mut().enumerate() {
-                refused.extend(entry.pane.take_jar_notes());
                 let relabelled = entry.pane.take_answering_change() | entry.take_away_change();
                 if relabelled && project == in_view {
                     needs_draw = true;
@@ -437,7 +436,7 @@ impl App {
                 // SOLE clear site — see the fn doc.
                 entry.pane.clear_wake();
                 let (drained, sent) = drain_held(entry, &mut never_read);
-                refused.extend(entry.pane.take_input_notes());
+                refused.extend(said_of_input(entry));
                 if sent && project == in_view {
                     needs_draw = true;
                     draw_reason = 1;
@@ -513,7 +512,7 @@ impl App {
             }
         }
         self.runtime.attach.shown |= shown;
-        if self.say_not_sent(never_read, refused.pop()) {
+        if self.say_not_sent(never_read, refused) {
             needs_draw = true;
             draw_reason = 1;
         }
@@ -549,6 +548,17 @@ fn drain_held(entry: &mut TabEntry, never_read: &mut Vec<(String, usize)>) -> (b
         never_read.push((entry.info.id.clone(), bytes));
     }
     (drained, held && !entry.pane.holds_input())
+}
+
+/// What `entry` says of input its program did not get, by tab: each once,
+/// however many times it was refused since the last look.
+fn said_of_input(entry: &mut TabEntry) -> Vec<(String, String)> {
+    let mut said = entry.pane.take_jar_notes();
+    said.extend(entry.pane.take_input_notes());
+    let mut seen = std::collections::HashSet::new();
+    said.retain(|note| seen.insert(note.clone()));
+    let tab = entry.info.id.clone();
+    said.into_iter().map(|note| (tab.clone(), note)).collect()
 }
 
 #[cfg(test)]

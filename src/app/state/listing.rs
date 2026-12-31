@@ -659,7 +659,7 @@ impl AppState {
         let target = if arg == "." {
             self.asked_dir().to_path_buf()
         } else {
-            crate::paths::expand(arg)
+            self.path_here(arg)
         };
         let abs = if target.is_absolute() {
             target

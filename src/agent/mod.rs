@@ -42,19 +42,20 @@ pub mod resume;
 mod shell_words;
 pub mod status_hook;
 pub mod tail;
+mod transcript_spec;
 pub mod turn_facts;
 pub mod unlearned;
 pub mod waiting;
 
 use std::borrow::Cow;
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::state::sessions::{AgentKind, SessionCandidate};
-use crate::state::transcript_parts::{TranscriptLook, TranscriptPart};
 use detect_rules::DetectionRule;
 
 pub use claude_profile::ClaudeProfile;
+pub use transcript_spec::{TranscriptImageSpec, TranscriptQuery, TranscriptSpec};
 
 /// How a restored pane re-establishes its conversation.
 pub enum ResumeAction {
@@ -97,68 +98,6 @@ pub enum ExitSummaryMode {
     Names,
     /// Count tabs that captured a session id (codex / agy).
     Count,
-}
-
-/// Everything a resolver needs to find the transcript file belonging to a
-/// *specific* live pane. Passed to [`TranscriptSpec::resolve`]. `command` lets
-/// a resolver use an explicit session id baked into the spawn command (codex's
-/// `resume <uuid>`) for an exact match; resolvers that don't need it ignore it.
-#[derive(Clone, Copy)]
-pub struct TranscriptQuery<'a> {
-    /// The pane's working directory.
-    pub cwd: &'a Path,
-    /// When the pane's subprocess was spawned (epoch seconds).
-    pub spawn_epoch_secs: u64,
-    /// The command the pane was spawned with (e.g. `codex resume <uuid>`).
-    pub command: &'a str,
-    /// The session id pinned to this pane at spawn (codex — Option B), if
-    /// resolved. The strongest signal: an exact match on the session's rollout.
-    /// `None` until pinned (or for agents that don't pin).
-    pub session_id: Option<&'a str>,
-    /// Codex home captured from this pane's launch environment, never the
-    /// current spyc environment. Other agents ignore this field.
-    pub codex_home: Option<&'a Path>,
-    /// The tab's Claude Code configuration directory, where claude files its
-    /// transcripts. Other agents ignore this field.
-    pub claude_home: Option<&'a Path>,
-}
-
-/// How a transcript file becomes the view's lines, on a worker: the file, how it
-/// is to look, whether the view is still there, and where each part goes, from
-/// the newest messages back. It ends early once the view is gone.
-pub type RenderParts =
-    fn(&Path, &TranscriptLook<'_>, &dyn Fn() -> bool, &mut dyn FnMut(TranscriptPart));
-
-/// Describes an agent's on-disk transcript view for `^a v`.
-pub struct TranscriptSpec {
-    /// Locate the transcript file for the pane (see [`TranscriptQuery`]).
-    pub resolve: fn(TranscriptQuery) -> Option<PathBuf>,
-    /// Render that file into pager lines, with the diagrams among them.
-    pub render: RenderParts,
-    /// Config key gating the view; `None` = always-on (codex).
-    pub config_key: Option<&'static str>,
-    /// Default when the config key is unset.
-    pub default_enabled: bool,
-    /// Flash text when no transcript is found. Either way `^a v` flashes and
-    /// closes back to the pane (`pane_scroll`'s `TranscriptStream`): `Some(msg)`
-    /// uses `msg`, `None` uses a generic "`<agent>`: no transcript found for this
-    /// session". There is no fall-through to terminal capture — that only
-    /// runs when the agent has no transcript spec at all, or the view is disabled.
-    pub miss_message: Option<&'static str>,
-}
-
-/// How to find the images an agent received, for the `^a g` gallery.
-///
-/// Deliberately separate from [`TranscriptSpec`] rather than a field on it: the
-/// `^a v` scrollback view is opt-in per agent (`config_key`), and the gallery
-/// must not inherit that gate — reading the images is useful whether or not the
-/// user wants the structured conversation replacing terminal capture.
-#[derive(Debug, Clone, Copy)]
-pub struct TranscriptImageSpec {
-    /// Locate the transcript file for the pane (same contract as
-    /// [`TranscriptSpec::resolve`], and in practice the same function).
-    pub resolve: fn(TranscriptQuery) -> Option<PathBuf>,
-    pub format: crate::state::transcript_images::Format,
 }
 
 /// An agent's activity-status lifecycle hooks (the ones that call
@@ -330,6 +269,13 @@ pub trait AgentProfile: Sync {
     /// Default: all of them.
     fn output_len(&self, lines: &[String]) -> usize {
         lines.len()
+    }
+
+    /// Whether text put in now lands in the message being typed, as far as
+    /// `lines`, its screen, tells. Default: yes, for an agent whose questions
+    /// [`Self::detection_rules`] know or that asks none.
+    fn takes_text(&self, _lines: &[String]) -> bool {
+        true
     }
 
     /// The numbers of the images named in the message being typed, `[Image #N]`,
@@ -690,7 +636,10 @@ impl AgentProfile for CodexProfile {
     fn transcript(&self) -> Option<TranscriptSpec> {
         Some(TranscriptSpec {
             resolve: crate::state::codex_transcript::resolve_active_rollout,
+            known: crate::state::codex_transcript::resolve_active_rollout,
+            running_session: None,
             render: crate::state::codex_transcript::render_parts,
+            last_answer: crate::state::codex_transcript::last_answer,
             config_key: None,
             default_enabled: true,
             miss_message: Some(
@@ -793,7 +742,9 @@ impl AgentProfile for AgyProfile {
     ) -> RestorePlan {
         let base = resume::command_without_agy_resume(cmd);
         let command = match sid {
-            Some(s) if crate::state::sessions::agy_jsonl_exists(cwd, s) => {
+            Some(s)
+                if !resume::goes_on(&base) && crate::state::sessions::agy_jsonl_exists(cwd, s) =>
+            {
                 format!("{base} --conversation {s}")
             }
             _ => base,
@@ -823,7 +774,10 @@ impl AgentProfile for AgyProfile {
     fn transcript(&self) -> Option<TranscriptSpec> {
         Some(TranscriptSpec {
             resolve: crate::state::agy_transcript::resolve_active_jsonl,
+            known: crate::state::agy_transcript::known_jsonl,
+            running_session: None,
             render: crate::state::agy_transcript::render_parts,
+            last_answer: crate::state::agy_transcript::last_answer,
             config_key: Some("agy_transcript_scrollback"),
             default_enabled: true,
             miss_message: None,
@@ -1476,6 +1430,26 @@ mod tests {
         assert_eq!(plan.command, format!("codex -m o3 resume {SID}"));
     }
 
+    /// A fork's flags go at the end of the line, so a line that goes on past
+    /// claude has none: they would be another program's.
+    #[test]
+    fn a_line_that_runs_more_than_claude_isnt_forked() {
+        const SID: &str = "11111111-1111-4111-8111-111111111111";
+        for line in [
+            "claude && make",
+            "claude; make",
+            "claude | tee log",
+            "claude;",
+        ] {
+            let fork = resume::claude_fork_command(line, SID);
+            assert!(fork.is_err(), "{line}: {fork:?}");
+        }
+        for line in ["claude", "A=1 claude 'a && b; c'", "claude 2>err"] {
+            let fork = resume::claude_fork_command(line, SID).unwrap();
+            assert_eq!(fork, format!("{line} --resume {SID} --fork-session"));
+        }
+    }
+
     /// Agy: `--conversation <sid>` for a conversation agy wrote. One it never
     /// wrote, or no id at all, starts fresh: `--continue` would resume the
     /// workspace's newest conversation, which another tab may own (#589).
@@ -1497,6 +1471,11 @@ mod tests {
             std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
             std::fs::write(&transcript, "{}\n").unwrap();
             assert_eq!(restore(Some(SID)), format!("agy -m x --conversation {SID}"));
+            // At the end of such a line the flag is another program's.
+            for line in ["agy && make", "agy; make", "agy | tee log", "agy;"] {
+                let plan = AgyProfile.reconstruct_restore(line, Some(SID), cwd, None);
+                assert_eq!(plan.command, line);
+            }
         });
     }
 

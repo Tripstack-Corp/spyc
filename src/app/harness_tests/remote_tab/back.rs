@@ -4,7 +4,7 @@
 
 use spyc_jar::proto::Msg;
 
-use super::stall::{far_socket, keeping, keeping_in_the_loop, lines_in, taken_by_a_terminal, turn};
+use super::stall::{far_socket, keeping_in_the_loop, lines_in, taken_by_a_terminal, turn};
 use super::*;
 
 /// Go round the loop until the active tab's screen says `words`.
@@ -327,7 +327,7 @@ fn a_program_another_spyc_took_while_its_host_was_away_is_left_to_it() {
 
 /// A tab away with what was typed since, its host out of reach.
 fn typed_while_away(scene: &Scene, app: &mut App) -> (i32, PathBuf) {
-    let program = keeping(scene, app);
+    let program = keeping_in_the_loop(scene, app);
     eventually("the jar to have what was typed", || {
         !tabs(app).active().host.input_writing()
     });
@@ -353,7 +353,7 @@ fn goes_to(scene: &Scene, manifest: &Manifest, program: &(i32, PathBuf)) {
 /// the tab go, and the next spyc alone takes the program back.
 #[test]
 fn a_tab_handed_over_while_its_host_is_away_is_the_next_spycs() {
-    let Some(scene) = Scene::new("rt-back-over").map(Scene::giving_up_soon) else {
+    let Some(scene) = Scene::new("rt-back-over") else {
         return;
     };
     scene.run(|scene| {

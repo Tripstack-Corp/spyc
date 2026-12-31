@@ -22,7 +22,9 @@ use crate::pane::tabs::AsGiven;
 use crate::spyc_debug;
 use crate::state::Harpoon;
 
+use super::remote_tabs::RESUME;
 use super::state;
+use super::state::folder::Seek;
 use super::{
     ActivateIntent, App, ClipMsg, Effect, Mode, PaneTextKind, PaneTextSink, Prompt, PromptKind,
     View,
@@ -286,7 +288,11 @@ impl App {
             Action::ReloadConfig => self.reload_config(),
 
             Action::TogglePane => self.toggle_pane(),
-            Action::ResumePane => self.open_built_pane_tab("claude --resume"),
+            Action::ResumePane => {
+                if !self.opens_there(RESUME) {
+                    self.open_built_pane_tab(RESUME);
+                }
+            }
             Action::PaneFocusDown => self.set_pane_focus(true),
             Action::PaneFocusUp => self.set_pane_focus(false),
             Action::PaneSendSelection => effects = self.send_selection_to_pane(),
@@ -450,6 +456,12 @@ impl App {
     /// literal `^w`. `None` for the rest, which go on to `AppState::apply`.
     fn apply_before_the_model(&mut self, action: &Action) -> Option<Vec<Effect>> {
         Some(match action {
+            Action::JumpMark(letter) => return self.jump_to_far_mark(*letter),
+            // The user's home on the host the column is on.
+            Action::Home if self.state.cur().is_far() => {
+                let want = self.typed_want("~", Seek::Folder, "chdir");
+                self.ask_as_typed(want)
+            }
             // In dir view, `p` (Drop) means "put inventory to cwd".
             Action::Drop if self.state.cur().view == View::Dir => self.put_inventory_to_cwd(),
             // yp — yank visible pane output to system clipboard: emit a

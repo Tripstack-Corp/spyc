@@ -2,7 +2,7 @@
 source: src/ui/pager/tests/panel.rs
 expression: "picture(&page(200), (200, 20))"
 ---
-┌  guide.md   (23 lines)  ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+┌  guide.md · hidden characters   (23 lines)  ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
 │ 1 # The guide                                                                                                                             │ The guide                                                │
 │ 2                                                                                                                                         │   Before you start                                       │
 │ 3 What this is about, in one line.                                                                                                        │     Tools you need and where they come from              │

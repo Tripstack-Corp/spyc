@@ -65,6 +65,7 @@ mod offsets;
 pub mod orphans;
 mod owner_word;
 pub mod place;
+mod pongs;
 mod ps_name;
 mod quit_ended;
 mod refused;
@@ -165,6 +166,7 @@ use spyc_jar::client::Client;
 use spyc_jar::proto::{JarSignal, Msg, Snapshot};
 use std::path::PathBuf;
 
+pub use super::pty_host::Asks;
 pub use crate::state::sessions::JarProcess;
 use attach::TAKEOVER_WAIT;
 #[cfg(test)]
@@ -175,6 +177,7 @@ pub use end_held::{GoneFirst, GoneUnseen, OwnLink, ToldToEnd, end_held, wait_to_
 pub use end_left::LeftJar;
 pub use exit_watch::ExitWatch;
 pub use facts::JarFacts;
+pub use front::FrontAsked;
 pub use kitty_owner::{KittyOwnerAnswer, KittyWake, SuspendedAnswer};
 pub use link::bytes_of;
 pub use link::{EXIT_UNKNOWN, Lost, note_of_record, note_was_shown};
@@ -458,15 +461,21 @@ impl Signals {
     /// leaves a program shown stopped that runs, which one `^z` mends. Shown
     /// running while stopped, it would take two.
     pub fn send(&self, signal: JarSignal) -> std::io::Result<()> {
+        self.send_each(&[signal])
+    }
+
+    /// [`Self::send`] for each of `signals`, in one write: a spyc that dies, or a
+    /// link that drops, has sent all of them or none. A stop whose terminate never
+    /// came is `^z`'s to the jar, which would keep a closed tab's shell stopped.
+    pub(in crate::pane) fn send_each(&self, signals: &[JarSignal]) -> std::io::Result<()> {
         let suspended = |word| self.tell(&[(kitty_owner::SUSPENDED, word)]);
-        if signal == JarSignal::Stop {
+        let stops = signals.contains(&JarSignal::Stop);
+        if stops {
             suspended("yes");
         }
-        let sent = self.0.signal(signal);
-        if matches!(
-            (signal, &sent),
-            (JarSignal::Continue, Ok(())) | (JarSignal::Stop, Err(_))
-        ) {
+        let sent = self.0.signal_each(signals);
+        let goes_on = signals.contains(&JarSignal::Continue);
+        if (goes_on && sent.is_ok()) || (stops && sent.is_err()) {
             suspended("");
         }
         sent
@@ -587,6 +596,8 @@ const END_HELD_WAIT: Duration = ADOPT_WAIT;
 /// minute off, and then has a restart's usual wait. Running out starts
 /// nothing.
 const REBIND_WAIT: Duration = spyc_jar::jar::SOCKET_CHECK.saturating_add(END_HELD_WAIT);
+// A jar takes the last kill of one end for that end's still.
+const _: () = assert!(REBIND_WAIT.as_millis() < spyc_jar::limits::ASK_HOLDS.as_millis());
 /// How long a connection's end waits for its jar's held lock to go, or the
 /// jar to describe itself: past the longest a live jar answers nothing.
 /// Running out reads the jar as live, as its lock says.

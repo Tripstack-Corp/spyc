@@ -13,6 +13,7 @@ fn left(app: &App, saved: &crate::state::sessions::SavedTab) -> LeftJar {
         process: saved.jar_process,
         program: None,
         tokens: app.runtime.jar_place.as_ref().unwrap().tokens.clone(),
+        asks: crate::pane::jar::Asks::ANY,
     }
 }
 
@@ -24,7 +25,16 @@ fn ends(left: &LeftJar, ended: bool) {
 /// A tab whose spyc crashed: its program, and its save, the jar's process in
 /// it.
 fn crashed(app: &mut App, dir: &Path) -> (i32, crate::state::sessions::SavedTab) {
-    let (program, socket) = marked_tab(app, dir);
+    crashed_running(app, dir, &marking(dir))
+}
+
+/// [`crashed`], its tab running `program`, which adds its pid to `dir/pid`.
+fn crashed_running(
+    app: &mut App,
+    dir: &Path,
+    program: &str,
+) -> (i32, crate::state::sessions::SavedTab) {
+    let (program, socket) = tab_noting_its_pid(app, dir, program);
     let mut saved = saved_tab(app, dir, &socket);
     let jar = jar_says(&socket, "pid").unwrap().parse().unwrap();
     saved.jar_process = crate::pane::jar::process_of(jar);
@@ -224,5 +234,109 @@ fn a_restart_after_a_start_that_failed_ends_what_it_left_in_its_jar() {
         let _ends = Ends(vec![first]);
         super::survivors::starts_one_copy(&mut app, dir.path(), first);
         assert!(!runs(first), "started beside it");
+    });
+}
+
+/// A bash whose history gets a line at its first prompt, and which then runs
+/// `runs`, noted in `dir/ready`.
+fn bash_at_its_prompt(dir: &Path, runs: &str) -> String {
+    let rc = dir.join("rc");
+    let [history, pid, ready] = ["history", "pid", "ready"].map(|f| dir.join(f));
+    let text = format!(
+        "HISTFILE={}\necho $$ >> {}\n\
+         PROMPT_COMMAND='PROMPT_COMMAND=; history -s kept-line; echo $$ > {}; {runs}'\n",
+        history.display(),
+        pid.display(),
+        ready.display()
+    );
+    std::fs::write(&rc, text).unwrap();
+    format!("bash --noprofile --rcfile {}", rc.display())
+}
+
+/// What the start of a tab running `command` leaves to end, its tab closed
+/// and its jar stopped until that start has given up.
+fn left_by_a_closed_tab(app: &mut App, dir: &Path, command: &str) -> (i32, LeftJar) {
+    let (program, saved) = crashed_running(app, dir, command);
+    eventually("bash's prompt", || dir.join("ready").exists());
+    let jar = jar_of(&saved);
+    stop(jar);
+    restore(app, dir, &saved);
+    assert!(tabs(app).active().starting(), "premise: it waits");
+    close(app);
+    app.runtime.pane_starts.wait_for_one();
+    rustix::process::kill_process(jar, rustix::process::Signal::CONT).unwrap();
+    let start = app.runtime.pane_starts.drain().pop().expect("it landed");
+    assert!(start.pane.is_err(), "premise: the start gave up");
+    (program, start.left.expect("a jar it was to take back").1)
+}
+
+/// How long a loaded machine's bash has to end once asked.
+const WHILE_LOADED: Duration = Duration::from_secs(20);
+
+/// #2650: a shell whose tab closes, or whose spyc quits, while it is still
+/// being taken back, as by a `spyc shutdown` just after a `^d`.
+#[test]
+fn a_shell_still_being_taken_back_as_its_tab_closes_keeps_its_history() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let bash = bash_at_its_prompt(dir.path(), "");
+        let (shell, left) = left_by_a_closed_tab(&mut app, dir.path(), &bash);
+        assert!(left.end_its_program(WHILE_LOADED, || None).unwrap());
+        assert!(!alive(shell), "the shell runs on");
+        let history = std::fs::read_to_string(dir.path().join("history")).unwrap_or_default();
+        assert!(history.contains("kept-line"), "it was lost: {history:?}");
+    });
+}
+
+/// The program in front of such a shell ends with it, though it ignores a
+/// hangup.
+#[test]
+fn what_ignores_a_hangup_in_front_of_a_shell_still_being_taken_back_ends() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let front = dir.path().join("front");
+        let runs = format!(
+            "sh -c \"trap \\\"\\\" HUP; echo \\$\\$ > {}; exec tail -f /dev/null\"",
+            front.display()
+        );
+        let bash = bash_at_its_prompt(dir.path(), &runs);
+        let (shell, left) = left_by_a_closed_tab(&mut app, dir.path(), &bash);
+        let mut in_front = None;
+        eventually("the program in front to run", || {
+            let pid = std::fs::read_to_string(&front).unwrap_or_default();
+            in_front = pid.strip_suffix('\n').and_then(|pid| pid.parse().ok());
+            in_front.is_some()
+        });
+        assert!(left.end_its_program(END, || None).unwrap());
+        assert!(!alive(shell), "the shell runs on");
+        let in_front: i32 = in_front.expect("the wait saw it");
+        eventually("the program in front to end", || !alive(in_front));
+    });
+}
+
+/// What the line of several such a tab runs has in front is asked to end
+/// (#2843), and the shell doesn't go on to the next command.
+#[test]
+fn what_a_line_runs_as_its_tab_closes_while_taken_back_is_asked_to_end() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let [asked, ready, pid, next] =
+            ["asked", "ready", "pid", "next"].map(|f| dir.path().join(f).display().to_string());
+        let server = format!(
+            "trap \"echo yes >{asked}; exit 0\" TERM; echo $$ >{ready}; tail -f /dev/null & wait"
+        );
+        // As an interactive shell: a group for each command, and no end at a `TERM`.
+        let line = format!("echo $$ >>{pid}; set -m; trap : TERM; sh -c '{server}'; echo >{next}");
+        let (shell, left) = left_by_a_closed_tab(&mut app, dir.path(), &line);
+        assert!(
+            left.end_its_program(Duration::from_secs(5), || None)
+                .unwrap()
+        );
+        assert!(!alive(shell), "the shell runs on");
+        assert!(dir.path().join("asked").exists(), "it was only killed");
+        assert!(!dir.path().join("next").exists(), "the shell went on");
     });
 }

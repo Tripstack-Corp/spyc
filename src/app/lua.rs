@@ -446,6 +446,7 @@ impl App {
     fn apply_lua_request(&mut self, req: LuaRequest) -> Result<Vec<Effect>, String> {
         Ok(match req {
             LuaRequest::Action { name, count } => self.run_lua_action(&name, count),
+            LuaRequest::Command(line) if self.script_opens_no_tab_there(&line) => Vec::new(),
             LuaRequest::Command(line) => self.dispatch_command(&line),
             LuaRequest::Navigate(path) => {
                 let cmd = McpCommand::NavigateTo { path };
@@ -505,6 +506,9 @@ impl App {
         let mut fx = Vec::new();
         for done in 1..=repeats {
             let asked = self.state.folders.asked;
+            if self.script_opens_here(&action) {
+                continue;
+            }
             match self.apply(&action) {
                 Ok(e) => fx.extend(e),
                 Err(e) => {

@@ -202,19 +202,37 @@ impl AppState {
         crate::shell::expand_percent(template, &self.selection_paths(), cwd)
     }
 
+    /// `template`, a command for the host the column is on, `%` the selection as
+    /// that host names it, by whole paths: the tab may start in another folder than
+    /// it was to, and a relative name would be another file there. One with no `%` is
+    /// left as it is.
+    pub fn expand_percent_there(
+        &self,
+        template: &str,
+    ) -> Result<String, crate::shell::expand::NonUtf8Path> {
+        if !template.contains('%') {
+            return Ok(template.to_string());
+        }
+        let split = |path: &&Path| crate::remote::far_path::split(path).map(|(_, there)| there);
+        let there: Vec<PathBuf> = self.selection_paths().iter().filter_map(split).collect();
+        let there: Vec<&Path> = there.iter().map(PathBuf::as_path).collect();
+        crate::shell::expand_percent(template, &there, None)
+    }
+
+    /// `m<letter>`: mark the folder and the entry under the cursor. The marks'
+    /// file holds text alone, and one path that isn't would keep every mark
+    /// from being saved.
     pub fn set_mark(&mut self, letter: char) {
-        let focus = self
-            .cur()
-            .rows
-            .get(self.cur().cursor.index)
-            .map(|r| r.path.clone());
-        self.marks.set(
-            letter,
-            Mark {
-                dir: self.cur().listing.dir.clone(),
-                focus,
-            },
-        );
+        let dir = self.cur().listing.dir.clone();
+        if dir.to_str().is_none() {
+            self.flash_error("can't mark this folder: its path isn't all text (UTF-8)");
+            return;
+        }
+        let row = self.cur().rows.get(self.cur().cursor.index);
+        let focus = row
+            .map(|r| r.path.clone())
+            .filter(|path| path.to_str().is_some());
+        self.marks.set(letter, Mark { dir, focus });
         match self.marks.save() {
             Ok(()) => self.flash_info(format!("mark '{letter}' set")),
             Err(e) => self.flash_error(format!("mark saved in-memory only: {e:#}")),

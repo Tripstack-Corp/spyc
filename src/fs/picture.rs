@@ -40,6 +40,44 @@ fn decode_within_limits(encoded: &[u8], format: ImageFormat) -> image::ImageResu
     Ok(picture)
 }
 
+/// Whether `encoded` goes on to where its picture ends, as far as its format
+/// says it outside the picture's own data. The decoders fill in what a JPEG
+/// lacks rather than fail.
+pub fn is_whole(encoded: &[u8]) -> bool {
+    if encoded.starts_with(b"\xff\xd8") {
+        return jpeg_ends(encoded);
+    }
+    if let Some((head, _)) = encoded.split_first_chunk::<8>()
+        && let [b'R', b'I', b'F', b'F', size @ ..] = head
+    {
+        let whole = u64::from(u32::from_le_bytes(*size)) + 8;
+        return encoded.len() as u64 >= whole;
+    }
+    true
+}
+
+/// Whether a JPEG has its end marker. One in a thumbnail, which a segment
+/// holds, isn't it.
+fn jpeg_ends(jpeg: &[u8]) -> bool {
+    const END: u8 = 0xd9;
+    let mut at = 2;
+    while let Some(rest) = jpeg.get(at..) {
+        // In the picture's data 0xff is followed by 0 or by a restart marker.
+        let marker = |two: &[u8]| two[0] == 0xff && !matches!(two[1], 0 | 0xff | 0xd0..=0xd7);
+        let Some(found) = rest.windows(2).position(marker) else {
+            return false;
+        };
+        if rest[found + 1] == END {
+            return true;
+        }
+        let Some(&[high, low]) = rest.get(found + 2..found + 4) else {
+            return false;
+        };
+        at += found + 2 + usize::from(u16::from_be_bytes([high, low]));
+    }
+    false
+}
+
 /// Made-up pictures with an EXIF orientation, for the tests of what shows and
 /// copies them.
 #[cfg(test)]
@@ -170,6 +208,27 @@ mod tests {
         let picture = picture.to_rgb8();
         assert_eq!(picture.dimensions(), stored(6).dimensions());
         assert_eq!(quarters(&picture), quarters(&stored(6)));
+    }
+
+    /// A JPEG or WebP cut anywhere in its picture is told from a whole one, and
+    /// the end of a thumbnail in it from its own.
+    #[test]
+    fn a_picture_cut_short_is_told_from_a_whole_one() {
+        let mut thumbnail = exif(1);
+        thumbnail.extend_from_slice(&jpeg(1, exif(1)));
+        let photo = jpeg(1, thumbnail);
+        let mut more = photo.clone();
+        more.extend_from_slice(b"what a phone puts after it");
+        for whole in [&photo, &more, &webp(1), &png(1)] {
+            assert!(is_whole(whole));
+        }
+        for cut in 2..photo.len() {
+            assert!(!is_whole(&photo[..cut]), "a JPEG's first {cut} bytes");
+        }
+        let web = webp(1);
+        for cut in 8..web.len() {
+            assert!(!is_whole(&web[..cut]), "a WebP's first {cut} bytes");
+        }
     }
 
     /// A side longer than the limit is refused, however few pixels there are.

@@ -576,12 +576,10 @@ fn describe(held: &Held) -> Vec<(String, String)> {
 /// would, kill it if it lingers, and go.
 fn end(held: &Held) -> ! {
     use rustix::process::{Signal, kill_process_group};
-    if let Some(group) = held
-        .master
-        .as_ref()
-        .and_then(|m| rustix::termios::tcgetpgrp(m).ok())
-    {
-        let _ = kill_process_group(group, Signal::HUP);
+    if let Some(mut group) = (held.master.as_ref()).and_then(crate::groups::Group::in_front) {
+        if group.is_there() {
+            let _ = kill_process_group(group.number(), Signal::HUP);
+        }
         let gone = *held
             .childless_cv
             .wait_timeout_while(
@@ -593,8 +591,9 @@ fn end(held: &Held) -> ! {
             )
             .unwrap_or_else(PoisonError::into_inner)
             .0;
-        if !gone {
-            let _ = kill_process_group(group, Signal::KILL);
+        // Its leader may have ended at the hangup, and the rest not.
+        if !gone && group.look() {
+            let _ = kill_process_group(group.number(), Signal::KILL);
         }
     }
     finish(held)

@@ -27,6 +27,7 @@ use crate::app::{ActivateIntent, Effect};
 use crate::fs::entry::Seen;
 use crate::lua::LuaRequest;
 use crate::pane::pathref::PathRef;
+use crate::remote::files::{self, Coming};
 use crate::state::sessions::SavedColumn;
 
 /// A folder to open, and what to do there.
@@ -108,6 +109,8 @@ pub(in crate::app) struct Opening {
     pub shown: bool,
     /// It is a file that has to be downloaded first, this large.
     pub to_download: Option<u64>,
+    /// It is a picture on another host, of which this much has come.
+    pub coming: Option<Coming>,
     /// Something changed on disk since, or the user was in another project,
     /// whose folders alone are watched. The read may lack it.
     pub unheard: bool,
@@ -219,7 +222,7 @@ pub struct Found {
     /// What to say of it.
     pub said: Option<String>,
     /// The file it is on another host.
-    pub(in crate::app) far: Option<Box<FarFile>>,
+    pub(in crate::app) far: Option<FarFile>,
     /// The file it is here.
     pub(in crate::app) file: Option<Box<FoundFile>>,
 }
@@ -272,6 +275,15 @@ impl FolderOpen {
     pub(in crate::app) fn tells(&mut self, tell: Tell) {
         if let Seek::File(seek) = &mut self.seek {
             seek.tells(tell);
+        }
+    }
+
+    /// Have the read of a file on another host `tell` how much of it has come.
+    pub(in crate::app) fn tells_far(&mut self, tell: files::Tell) {
+        match &mut self.seek {
+            Seek::Far(seek) => seek.tells(tell),
+            Seek::FarFolder(open) => open.tells(tell),
+            _ => {}
         }
     }
 
@@ -369,6 +381,7 @@ impl AppState {
             asked,
             shown: false,
             to_download: None,
+            coming: None,
             unheard: false,
             relisted: false,
             typed: Vec::new(),

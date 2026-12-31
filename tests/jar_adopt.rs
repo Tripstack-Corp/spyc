@@ -595,7 +595,7 @@ fn spyc_r_after_a_kill_takes_the_running_program_back() {
 
     let second = Spyc::start(&dirs, &["-r"]);
     left.0.push(second.pid());
-    eventually("the restore picker", || second.shows("Enter restore"));
+    eventually("the restore picker", || second.shows("[n]"));
     // Enter restores the newest session. A startup probe still waiting on
     // its answer may take a key typed meanwhile, so Enter goes again until
     // the restore shows; once restored, a stray one reaches the tab's `cat`.
@@ -778,7 +778,7 @@ fn an_agents_mcp_proxy_follows_its_jar_to_the_spyc_that_takes_it_back() {
     first.crash();
     let second = Spyc::start(&dirs, &["-r"]);
     left.0.push(second.pid());
-    eventually("the restore picker", || second.shows("Enter restore"));
+    eventually("the restore picker", || second.shows("[n]"));
     let mut typed: Option<Instant> = None;
     eventually("the new spyc owns the jar", || {
         if typed.is_none_or(|t| t.elapsed() >= Duration::from_secs(2)) {
@@ -2074,7 +2074,7 @@ fn spyc_upgrades_the_jars_it_takes_back_to_its_own_build() {
     install_jar(b"build-b");
     let second = Spyc::start_from(&spyc, &dirs, &["-r"]);
     left.0.push(second.pid());
-    second.eventually("the restore picker", || second.shows("Enter restore"));
+    second.eventually("the restore picker", || second.shows("[n]"));
     let mut typed: Option<Instant> = None;
     second.eventually("the new spyc owns the jar", || {
         if typed.is_none_or(|t| t.elapsed() >= Duration::from_secs(2)) {
@@ -2217,7 +2217,7 @@ fn a_flash_is_in_the_sessions_event_log_and_outlives_spyc() {
     first.crash();
     let second = Spyc::start(&dirs, &["-r"]);
     left.0.push(second.pid());
-    second.eventually("the restore picker", || second.shows("Enter restore"));
+    second.eventually("the restore picker", || second.shows("[n]"));
     second.type_keys(b"\r");
     second.eventually("the session restored", || second.shows("ready-mark"));
     second.type_keys(b":events\r");
@@ -2527,7 +2527,7 @@ fn spyc_r_after_a_kill_takes_a_running_capture_back() {
 
     let second = Spyc::start(&dirs, &["-r"]);
     left.0.push(second.pid());
-    eventually("the restore picker", || second.shows("Enter restore"));
+    eventually("the restore picker", || second.shows("[n]"));
     let mut typed: Option<Instant> = None;
     eventually("the new spyc owns the capture's jar", || {
         if typed.is_none_or(|t| t.elapsed() >= Duration::from_secs(2)) {

@@ -7,7 +7,7 @@
 
 use std::time::{Duration, Instant};
 
-use super::{App, ChordHint, Deadline, HintEntry, RunCtx, arm_resume_deadlines, state};
+use super::{App, ChordHint, Deadline, RunCtx, arm_resume_deadlines, state};
 
 impl App {
     /// One-shot full-repaint bookkeeping at the top of each iteration.
@@ -168,7 +168,7 @@ impl App {
 
     /// Settle the which-key chord-hint popup. When the hint delay has elapsed
     /// (`chord_hint_due` reached) and a chord is *still* pending, build the
-    /// popup from the resolver's continuations and dirty the frame; then
+    /// popup from the resolver's rows and dirty the frame; then
     /// arm/disarm the `ChordHint` wake from `chord_hint_due` so the loop sleeps
     /// exactly until the popup is due (and not at all once it has shown or the
     /// chord resolved). POST-recv, alongside the other advisory deadlines.
@@ -183,20 +183,10 @@ impl App {
                     .resolver
                     .pending_display()
                     .map_or_default(|s| s.trim_end_matches('-').to_string());
-                let entries = self.state.resolver.continuations();
-                let rows: Vec<(String, String)> = entries
-                    .iter()
-                    .map(|e| (e.keys().to_string(), e.label().to_string()))
-                    .collect();
-                if !rows.is_empty() {
-                    self.view.chord_hint = Some(ChordHint {
-                        title,
-                        entries: entries.into_iter().map(HintEntry::Chord).collect(),
-                        rows,
-                        head: Vec::new(),
-                        prefix: self.state.resolver.prefix_keys().unwrap_or(""),
-                        menu: None,
-                    });
+                let prefix = self.state.resolver.prefix_keys().unwrap_or("");
+                let hint = ChordHint::of_chord(title, prefix, self.chord_groups());
+                if hint.is_some() {
+                    self.view.chord_hint = hint;
                     ctx.draw.mark(3);
                 }
             }

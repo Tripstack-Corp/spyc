@@ -4,7 +4,7 @@
 //! session as no running spyc's, synced (`prepare_handover`), and starts the
 //! session's own jar, with a spyc running there at once told this spyc's pid,
 //! on a worker so the loop runs on (`apply_handover_starts` takes its answer).
-//! Meanwhile keys are dropped, or for a `^d` that waited for a tab kept and
+//! Meanwhile keys are dropped, or for a detach that waited for a tab kept and
 //! spyc stays (`at_work`), and nothing saves the session again
 //! (`session_out_of_hand`), so the session the new spyc restores is the one
 //! saved. When either fails it stays, and says why. Only then does it leave the
@@ -149,7 +149,7 @@ impl App {
         if !detach {
             self.request_quit();
         } else if !self.awaits_reads() {
-            self.detach_asked(true);
+            self.detach();
         }
     }
 
@@ -159,21 +159,16 @@ impl App {
         self.runtime.handed_save = id;
     }
 
-    /// `:detach`.
+    /// `^d` / `:detach`, which wait in the loop for what their programs haven't
+    /// read (`read_wait`).
     pub(super) fn detach(&mut self) {
-        self.detach_asked(false);
-    }
-
-    /// `^d` / `:detach`: `by_key` for the first, which waits in the loop for
-    /// what its programs haven't read (`read_wait`).
-    fn detach_asked(&mut self, by_key: bool) {
         if self.runtime.own_jar.is_some() {
             self.runtime.detach_pending = true;
             return;
         }
         // The user's own, whatever a wait had begun.
         let _ = self.call_off();
-        self.asks_anew(by_key);
+        self.asks_anew(true);
         self.detach_unless_held_up();
     }
 
@@ -759,6 +754,8 @@ impl App {
     /// point after each jar let go (`handover_fault`).
     pub(super) fn release_jars(&mut self, _saved: SavedReleased, released: Point) {
         let _step = crate::handover_fault::step();
+        // Before the wait for reads: a `^c` in it leaves other hosts as one after it does.
+        self.ctrl_c_leaves_far();
         if self.leave_far_starts() {
             handover_fault::reached(released);
         }
@@ -796,7 +793,8 @@ impl App {
 
     /// `:upgrade`, and in spyc's own jar a `^d`: it writes the terminal's
     /// reset, then has the jar end the client, which the jar does once the
-    /// reset has reached it. Whether there is anything to draw.
+    /// reset has reached it; or without the reset, for a terminal that doesn't
+    /// read or was never set up (#2212). Whether there is anything to draw.
     pub(super) fn settle_detach(&mut self, terminal: &mut Tui) -> bool {
         let upgrade =
             self.runtime.upgrade_pending && self.upgrade_answers_written(std::time::Instant::now());
@@ -813,7 +811,14 @@ impl App {
         let Some(jar) = &self.runtime.own_jar else {
             return settled;
         };
-        let reset = crate::terminal::detach_reset(terminal);
+        // One whose look is put off has none of spyc's modes: taken back,
+        // they would be the shell's (its keyboard's flags, its title).
+        let set_up = jar.attaches() == self.runtime.attach.seen;
+        let reset = if set_up {
+            crate::terminal::detach_reset(terminal)
+        } else {
+            Ok(())
+        };
         if !jar.detach_client() {
             self.state.flash_error("detach: spyc's jar didn't answer");
         } else if let Err(e) = reset {

@@ -98,3 +98,101 @@ fn a_check_of_a_new_binary_stopped_for_a_moment_rejects_nothing() {
         "a good binary whose check was stopped for a moment takes over: {answer:?}"
     );
 }
+
+/// A shell with job control whose line runs `a`, then `b`, stopped and then told
+/// to end as a closed tab's is (#2843), once its jar has acted on both. `a` notes
+/// in `asked` that it was, and `b` in `went-on` that it ran.
+fn line_told_to_end(dir: &std::path::Path, env: &[(&str, &std::path::Path)]) -> (Jar, Client) {
+    let [asked, went_on] = ["asked", "went-on"].map(|f| dir.join(f).display().to_string());
+    let a = dir.join("a");
+    let body = format!(
+        "trap 'echo yes >\"{asked}\"; exit 0' TERM\necho ready\ntail -f /dev/null &\nwait\n"
+    );
+    crate::fork_lock::write_file(&a, body).expect("write a");
+    let line = format!("/bin/sh '{}'; echo yes >'{went_on}'", a.display());
+    let shell = ["/bin/bash", "--noprofile", "--norc", "-ic", &line];
+    let mut jar = Jar::start_env(env, &["--deadline-ms", "600000"], &shell);
+    let mut owner = jar.connect(Role::Owner);
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    read_until(&mut owner, true, |s| s.contains("ready"));
+    told(&mut owner, &[4, 2]);
+    (jar, owner)
+}
+
+/// Send `signals`, and wait until the jar has acted on them.
+fn told(owner: &mut Client, signals: &[i32]) {
+    for signal in signals {
+        owner
+            .send(&Msg::Signal { signal: *signal })
+            .expect("signal");
+    }
+    owner.send(&Msg::Ping { n: 2843 }).expect("ping");
+    recv_matching(owner, |m| matches!(m, Msg::Pong { n: 2843 }));
+}
+
+/// An owner that stopped a line's shell, told it to end and went before its kill,
+/// as a spyc that is killed or a link that drops, leaves no shell stopped for
+/// good: the jar ends it, and nothing after `a` runs.
+#[test]
+fn a_stopped_shell_told_to_end_ends_once_its_owner_has_gone() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (mut jar, owner) = line_told_to_end(dir.path(), &[]);
+    owner.drop_connection();
+    let program = jar.program.expect("the program's pid");
+    eventually("the stopped shell to end", || !running(program));
+    eventually("its jar to go", || {
+        jar.process.try_wait().expect("try_wait").is_some()
+    });
+    assert!(dir.path().join("asked").exists(), "`a` was only killed");
+    assert!(!dir.path().join("went-on").exists(), "it went past `a`");
+}
+
+/// So it does when its jar is upgraded before the kill, asked by the owner that told
+/// the shell or, as the jar is about to send that kill itself, by the next one: the new
+/// image wouldn't know that a kill is owed.
+#[test]
+fn a_stopped_shell_told_to_end_ends_though_its_jar_is_upgraded_first() {
+    for by_the_next_owner in [false, true] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let next = next_binary(dir.path());
+        let pause = Pause::new(&["end-kills"]);
+        let (mut jar, mut owner) = line_told_to_end(dir.path(), &pause.env());
+        let mut at_its_kill = None;
+        if by_the_next_owner {
+            owner.drop_connection();
+            at_its_kill = Some(pause.reached("end-kills"));
+            owner = jar.connect(Role::Owner);
+        }
+        upgrade_answer(&mut owner, &mut Seen::default(), &next, UPGRADE_AT_MOST);
+        owner.drop_connection();
+        drop(at_its_kill.unwrap_or_else(|| pause.reached("end-kills")));
+        let program = jar.program.expect("the program's pid");
+        eventually("the stopped shell to end", || !running(program));
+        assert!(dir.path().join("asked").exists(), "`a` was only killed");
+        assert!(!dir.path().join("went-on").exists(), "it went past `a`");
+    }
+}
+
+/// Only a stop and a terminate together mean that: a program that is stopped
+/// alone, as `^z` leaves it, or that went on after both, waits for an owner.
+#[test]
+fn a_program_only_stopped_or_gone_on_since_waits_for_an_owner() {
+    for signals in [&[4][..], &[4, 2, 5][..]] {
+        let program = sh("trap '' TERM HUP; echo ready; read -r line");
+        let mut jar = Jar::start(&[], &program);
+        let mut owner = jar.connect(Role::Owner);
+        owner.send(&Msg::Replay { from: 0 }).expect("replay");
+        read_until(&mut owner, true, |s| s.contains("ready"));
+        told(&mut owner, signals);
+        owner.drop_connection();
+        // One left later, which its jar does end: this one would have by then.
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (mut ends, owner) = line_told_to_end(dir.path(), &[]);
+        owner.drop_connection();
+        eventually("the other jar to go", || {
+            ends.process.try_wait().expect("try_wait").is_some()
+        });
+        let program = jar.program.expect("the program's pid");
+        assert!(running(program), "it was ended after {signals:?}");
+    }
+}

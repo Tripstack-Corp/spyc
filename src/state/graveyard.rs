@@ -299,17 +299,17 @@ impl Graveyard {
 
     /// [`Self::restore`], and the entry leaves the graveyard. One that another restore or
     /// a purge has is left to it.
-    pub fn take_back(entry: &Entry, dest_dir: &Path) -> std::io::Result<()> {
+    pub fn take_back(entry: &Entry, dest_dir: &Path) -> Result<(), NotBack> {
         let _on_its_way = OnItsWay::begin_as(entry, Way::Back).map_err(|way| {
-            std::io::Error::other(match way {
+            NotBack::Taken(match way {
                 Way::Back => "it is being restored already",
                 Way::ToTrash => "it is on its way to the system trash",
             })
         })?;
         if Self::stored(entry).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
-            return Err(std::io::Error::other("it has left the graveyard already"));
+            return Err(NotBack::Taken("it has left the graveyard already"));
         }
-        Self::restore(entry, dest_dir)?;
+        Self::restore(entry, dest_dir).map_err(NotBack::Failed)?;
         Self::delete_entry(entry);
         Ok(())
     }
@@ -445,6 +445,24 @@ pub enum Purge {
     Restoring,
     /// It had left the graveyard.
     Gone,
+}
+
+/// Why [`Graveyard::take_back`] brought nothing back.
+#[derive(Debug)]
+pub enum NotBack {
+    /// Another act has the entry, or had it: no restore anywhere would bring it.
+    Taken(&'static str),
+    /// It wouldn't go to that folder. It is in the graveyard still.
+    Failed(std::io::Error),
+}
+
+impl std::fmt::Display for NotBack {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Taken(why) => f.write_str(why),
+            Self::Failed(e) => write!(f, "{e:#}"),
+        }
+    }
 }
 
 /// Where an entry goes from the graveyard.

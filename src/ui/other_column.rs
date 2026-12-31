@@ -9,6 +9,15 @@ use super::{display_truncate_tail, display_width};
 /// The fewest columns of a folder's name that still tell something.
 const LEAST_NAME: usize = 4;
 
+/// Before the name where it isn't over its own column: that one is to the left.
+const MARK: &str = "< ";
+
+/// [`fitted`] with the mark before it, `< host:/srv/app`, in `room` columns.
+pub fn marked(host: &str, path: &str, room: usize) -> Option<String> {
+    let room = room.checked_sub(display_width(MARK))?;
+    Some(format!("{MARK}{}", fitted(host, path, room)?))
+}
+
 /// `path` on `host` in `room` columns: `host:/srv/app`, else `host:…/app`, else
 /// `host:…`; `None` where not even that fits.
 pub fn fitted(host: &str, path: &str, room: usize) -> Option<String> {
@@ -51,6 +60,24 @@ mod tests {
             assert_eq!(got.as_deref(), want, "in {room}");
         }
         assert_eq!(fitted("box", "/", 5).as_deref(), Some("box:/"));
+    }
+
+    /// The mark is within the room, and there whenever anything of the name is.
+    #[test]
+    fn the_mark_stays_while_anything_of_the_name_does() {
+        for (room, want) in [
+            (14, Some("< box:/srv/app")),
+            (13, Some("< box:…/app")),
+            (11, Some("< box:…/app")),
+            (10, Some("< box:…")),
+            (7, Some("< box:…")),
+            (6, None),
+            (1, None),
+            (0, None),
+        ] {
+            let got = marked("box", "/srv/app", room);
+            assert_eq!(got.as_deref(), want, "in {room}");
+        }
     }
 
     /// It never takes more than its room, also where a character is two wide.

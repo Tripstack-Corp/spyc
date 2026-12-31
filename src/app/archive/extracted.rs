@@ -17,6 +17,7 @@ use std::time::SystemTime;
 
 use super::kept::beside;
 use crate::archive::journal::StagedStat;
+use crate::archive::mount::ArchiveMount;
 use crate::state::private;
 
 /// What a staging tree's name is followed by in the list of its files, while
@@ -26,9 +27,10 @@ pub(super) const READING: &str = ".reading";
 /// Files spyc put in a staging tree, by their path in it.
 pub(in crate::app) type Extracted = HashMap<PathBuf, StagedStat>;
 
-/// The staging tree of an archive being read again.
+/// The staging tree of an archive being read again, or of one that spyc moved or
+/// removed.
 #[derive(Debug)]
-pub(super) struct Tree {
+pub struct Tree {
     pub root: PathBuf,
     /// The archive's path.
     pub archive: PathBuf,
@@ -104,6 +106,30 @@ impl Tree {
             archive,
             files,
             list: None,
+        }
+    }
+
+    /// The tree of `mount`, which has no changes, as its archive is taken away.
+    pub(super) fn of_taken(mount: &ArchiveMount) -> Self {
+        let members = mount.staged.iter().filter_map(|(inner, stat)| {
+            let entry = mount.index.get(inner)?;
+            Some((entry.staging_rel(), *stat))
+        });
+        let given = mount.given.iter();
+        let given = given.filter_map(|(rel, given)| Some((rel.clone(), given.taken?)));
+        Self {
+            root: mount.staging_root.clone(),
+            archive: mount.archive().to_path_buf(),
+            files: given.chain(members).collect(),
+            list: None,
+        }
+    }
+
+    /// Remove it (BLOCKING), unless it has a file that isn't as spyc put it there: that
+    /// may be somebody's only copy.
+    pub fn remove_unless_saved_in(&self) {
+        if self.saved().is_empty() {
+            let _ = private::remove_tree(&self.root);
         }
     }
 

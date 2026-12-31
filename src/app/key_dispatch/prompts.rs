@@ -77,10 +77,7 @@ impl App {
                     self.state.cur_mut().temp_filter = Some(format!("{buffer}*"));
                     self.state.rebuild_rows_keeping_cursor();
                 }
-            } else if matches!(
-                &self.state.mode,
-                Mode::Prompting(p) if p.kind.wants_path_completion()
-            ) {
+            } else if self.completes_at_prompt() {
                 return self.tab_completes();
             }
             return Vec::new();
@@ -222,11 +219,7 @@ impl App {
         // don't depend on the editor's Tab handling (which varies by
         // terminal key delivery).
         if matches!(key.code, KeyCode::Tab | KeyCode::Char('\t')) {
-            let wants_path = matches!(
-                &self.state.mode,
-                Mode::Prompting(p) if p.kind.wants_path_completion()
-            );
-            if wants_path {
+            if self.completes_at_prompt() {
                 return self.tab_completes();
             }
             return Vec::new();

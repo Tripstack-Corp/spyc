@@ -36,6 +36,7 @@ use crate::agent::status_hook::Background;
 use crate::pane::{AgentActivity, PaneTabs, TabEntry, TabInfo};
 use crate::state::sessions::AgentKind;
 use crate::ui::agent_board::{At, Board, Dot, Group, Row, Says, age, next_age};
+use crate::ui::pager::list_keys::ListKeys;
 use crate::ui::pager::{PickerKind, pager_inner_area};
 use crate::ui::project_chips::ProjectAttention;
 
@@ -44,11 +45,6 @@ pub(super) mod places;
 mod posts;
 mod reads;
 mod thread;
-
-/// The title with an agent highlighted, and with a thread, whose keys are others.
-const TITLE: &str = "agents — Enter to go, s seen, < later, u posts, / search, q to close";
-const THREAD_TITLE: &str = "agents — Enter opens it, x takes off, / search, q to close";
-const STOPPED_TITLE: &str = "agents — Enter opens it, + lets it go on, x takes off, q to close";
 
 /// What of the boards isn't the Model's.
 #[derive(Default)]
@@ -192,12 +188,12 @@ impl Rows<'_> {
     }
 }
 
-/// The title of `board` with the highlight on `line`.
-fn title(board: &Board, line: Option<usize>) -> &'static str {
+/// The keys of `board` with the highlight on `line`.
+fn keys(board: &Board, line: Option<usize>) -> ListKeys {
     match board.at(line.unwrap_or(0)) {
-        Some(At::Thread(row)) if row.stopped => STOPPED_TITLE,
-        Some(At::Thread(_)) => THREAD_TITLE,
-        _ => TITLE,
+        Some(At::Thread(row)) if row.stopped => ListKeys::ON_A_STOPPED_THREAD,
+        Some(At::Thread(_)) => ListKeys::ON_A_THREAD,
+        _ => ListKeys::ON_AN_AGENT,
     }
 }
 
@@ -260,7 +256,7 @@ impl App {
     /// the first thread, or say that no agent runs.
     pub(super) fn open_agent_board(&mut self) {
         let now = Instant::now();
-        let mut view = PagerView::new_styled(TITLE, Vec::new());
+        let mut view = PagerView::new_styled("agents", Vec::new());
         let room = self.board_room(&view);
         let (board, _) = self.agent_board(now);
         let board = board.with(self.board_threads(room, None, now).0);
@@ -275,7 +271,7 @@ impl App {
         view.wrap = false;
         view.lines = board.lines(room, &self.view.theme).into();
         view.picker_cursor = board.step(0, false);
-        title(&board, view.picker_cursor).clone_into(&mut view.title);
+        view.list_keys = Some(keys(&board, view.picker_cursor));
         view.agent_board = Some(board);
         self.set_pager(view);
     }
@@ -331,13 +327,13 @@ impl App {
             None => (board, None),
         };
         let line = line.or_else(|| board.step(0, false));
-        let title = title(&board, line);
+        let keys = Some(keys(&board, line));
         // The threads' lines are equal where the boards are: there may be
         // thousands, and this runs at each pass.
         let agents = board.agent_lines(room, &self.view.theme);
         if old == Some(&board)
             && view.picker_cursor == line
-            && view.title == title
+            && view.list_keys == keys
             && agents.iter().eq(view.lines.iter().take(agents.len()))
         {
             // Kept all the same: it knows until when its rows are right.
@@ -348,7 +344,7 @@ impl App {
         }
         let lines = board.with_threads(agents);
         if let Some(view) = self.view.project_mut().pager.as_mut() {
-            title.clone_into(&mut view.title);
+            view.list_keys = keys;
             view.lines = lines.into();
             view.agent_board = Some(board);
             view.picker_cursor = line;

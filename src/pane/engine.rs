@@ -255,6 +255,9 @@ pub trait Engine: Send {
     /// The kitty keyboard flags the program pushed on the current screen, `0`
     /// while it has asked for none (#1176).
     fn kitty_keyboard_flags(&self) -> u8;
+    /// Whether the program asked for modified keys, xterm's `modifyOtherKeys`
+    /// mode 2.
+    fn modify_other_keys(&self) -> bool;
     /// `key` encoded by the kitty keyboard protocol, with the flags and modes
     /// in force; `None` for a key the engine has no name for.
     fn encode_kitty_key(&self, key: crossterm::event::KeyEvent) -> Option<Vec<u8>>;

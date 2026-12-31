@@ -5,13 +5,13 @@
 //! By then the teardown has ended each tab's stand-in, which tells its start
 //! the tab wants nothing (`jar::Watch::wanted`): a start not yet past its
 //! jar's welcome gives up and ends that jar itself. The teardown then waits
-//! for every start to land, with no clock of its own: each wait a start makes
-//! ends once its tab is gone or at that wait's own bound, one for an `ssh` at
-//! once (`remote::given_up`), and `landing::spawn_worker` lands what every
-//! start returns, a panic's included. A pane that lands is ended as a landed
-//! tab's is, and its jar is sent what spyc queued for it. The quit saved the
-//! session before any of this, so what a start is then found to have begun is
-//! saved after it (`App::save_what_a_quit_ended`).
+//! for every start to land, with no clock of its own for one here: each wait
+//! a start makes ends once its tab is gone or at that wait's own bound, one
+//! for an `ssh` at once (`remote::given_up`), and `landing::spawn_worker` lands
+//! what every start returns, a panic's included. A pane that lands is ended as
+//! a landed tab's is, and its jar is sent what spyc queued for it. The quit
+//! saved the session before any of this, so what a start is then found to have
+//! begun is saved after it (`App::save_what_a_quit_ended`).
 //!
 //! A start that lands no pane may leave a program running: one it was to take
 //! back from its old jar, or a restart's to end first, as while it waits for
@@ -20,9 +20,10 @@
 //! an open tab has that jar since. A quit and a handover wait for it, and name
 //! one whose jar doesn't answer (`App::see_closes_out`).
 //!
-//! A `^c` leaves the starts on other hosts once no start here is waited for.
-//! With its tab closed none asks its jar for anything more, and one that has
-//! asked by then lets its jar go as this process ends: the next spyc takes it.
+//! A `^c`, or the end of the quit's time for other hosts, leaves the starts there
+//! once no start here is waited for. With its tab closed none asks its jar for
+//! anything more, and one that has asked by then lets its jar go as this process
+//! ends: the next spyc takes it.
 //!
 //! A closed project's tab is saved as it started too, and what its start began
 //! is noted for the project to be opened again with (`ClosedStart`): until then
@@ -33,7 +34,7 @@
 //! (`remote::given_up`), and the tab, opened again, asks its host.
 
 use super::{App, Earlier, Pane, PaneStart, ProjectId, Taking, jar};
-use crate::app::closes::{FAR_POLL, leaves_far};
+use crate::app::closes::{AtQuit, FAR_POLL, end_each_at_quit, leaves_far};
 use crate::pane::earlier::Forget;
 use crate::state::sessions::{SavedProgramState, SavedProject, SavedTab};
 
@@ -117,16 +118,25 @@ impl App {
         let mut left: Vec<(String, Began)> = Vec::new();
         let mut said = false;
         loop {
-            for mut start in self.runtime.pane_starts.drain() {
-                left.extend(self.what_began(&mut start).map(|b| (start.tab.clone(), b)));
-                ended.extend(self.end_landed_start(start));
+            let far = |start: &PaneStart| start.pane.as_ref().is_ok_and(|p| p.host.runs_far());
+            let (far, here): (Vec<_>, Vec<_>) =
+                self.runtime.pane_starts.drain().into_iter().partition(far);
+            // One here is ended before the next is looked at, those elsewhere at once.
+            for starts in here.into_iter().map(|start| vec![start]).chain([far]) {
+                let mut landed = Vec::new();
+                for mut start in starts {
+                    left.extend(self.what_began(&mut start).map(|b| (start.tab.clone(), b)));
+                    landed.extend(self.landed_at_quit(start));
+                }
+                self.end_landed(&mut landed);
+                ended.extend(landed);
             }
             let waiting = self.runtime.pane_starts.awaited();
             if waiting == 0 {
                 break;
             }
             let far = self.runtime.handover_state.far_starts.hosts();
-            if self.far_left() && waiting <= far.len() {
+            if self.far_is_over() && waiting <= far.len() {
                 self.runtime.pane_starts.leave();
                 break;
             }
@@ -135,12 +145,16 @@ impl App {
                 let what = format!("{waiting} tab(s) still starting, to end them{leave}");
                 self.say_it_waits("quit", &what);
             }
+            let began = std::time::Instant::now();
             self.wait_for_a_start(!far.is_empty());
+            if waiting <= far.len() {
+                self.waited_far(began.elapsed());
+            }
         }
         self.save_what_a_quit_ended(&left);
         let until = std::time::Instant::now() + crate::pane::jar::WRITE_STALL;
         for (label, pane) in &ended {
-            super::super::run::send_its_queue(label, &pane.host, until, &mut std::io::stderr());
+            self.send_at_quit(label, &pane.host, until, &mut std::io::stderr());
         }
         ended.len()
     }
@@ -415,7 +429,7 @@ impl App {
         };
         // The program is that jar's only where the record names both.
         let program = known.1.filter(|_| process.is_some());
-        let left = self.left_jar(socket, process, program)?;
+        let left = self.left_jar(socket, process, program)?.running(command);
         let command = crate::shell::assignments::without_values(command);
         Some((
             format!("tab {}", spyc_jar::clean::shown_name(&command)),
@@ -439,6 +453,7 @@ impl App {
             process,
             program,
             tokens,
+            asks: jar::Asks::ANY,
         })
     }
 
@@ -468,10 +483,9 @@ impl App {
         }
     }
 
-    /// End the program `start` started, as the teardown ends a landed
-    /// tab's: the pane, named for its tab, when it started one. One it was to
-    /// take back, and didn't, is ended in its own jar meanwhile.
-    fn end_landed_start(&mut self, start: PaneStart) -> Option<(String, Pane)> {
+    /// The pane `start` landed with, named for its tab, for [`Self::end_landed`]. A
+    /// program it was to take back, and didn't, is ended in its own jar meanwhile.
+    fn landed_at_quit(&mut self, start: PaneStart) -> Option<(String, Pane)> {
         let label = self.starting_label(start.project, &start.tab);
         let named = label.as_ref().map(|label| format!("tab {label}"));
         let label = label.unwrap_or_else(|| "a closed tab".to_string());
@@ -484,15 +498,29 @@ impl App {
             ));
             self.closes().end_in_its_jar(named.unwrap_or(what), left);
         }
-        let mut pane = start.pane.ok()?;
-        super::super::run::end_at_quit(&label, &mut pane.host);
-        let how = pane.exit_status().map_or_else(
-            || "no exit came".to_string(),
-            |s| crate::pane::pty_host::ProgramEnd::of(s).to_string(),
-        );
-        self.state
-            .note_event(&format!("quit: {label}, still starting, ended — {how}"));
-        Some((label, pane))
+        Some((label, start.pane.ok()?))
+    }
+
+    /// End the programs of `landed`, by their labels, as the teardown ends the tabs'.
+    fn end_landed(&mut self, landed: &mut [(String, Pane)]) {
+        let ending = (landed.iter_mut())
+            .map(|(label, pane)| AtQuit {
+                tab: String::new(),
+                label: label.clone(),
+                pane,
+            })
+            .collect();
+        let end = end_each_at_quit(ending, &self.far_leaver(), self.far_time_left());
+        self.waited_far(end.waited);
+        for (label, pane) in landed {
+            let shown = spyc_jar::clean::shown_name(label);
+            let how = pane.exit_status().map_or_else(
+                || "no exit came".to_string(),
+                |s| crate::pane::pty_host::ProgramEnd::of(s).to_string(),
+            );
+            self.state
+                .note_event(&format!("quit: {shown}, still starting, ended — {how}"));
+        }
     }
 
     /// The label of `project`'s tab `tab`, as the teardown names it; `None`

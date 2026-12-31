@@ -168,7 +168,7 @@ impl App {
                     looks.push(Look {
                         pane: info.id.clone(),
                         pid: entry.pane.process_id(),
-                        cwd: entry.live_cwd(),
+                        cwd: entry.cwd_to_read(),
                         project: project.anchor().to_path_buf(),
                     });
                 }

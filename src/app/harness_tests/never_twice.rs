@@ -1075,7 +1075,7 @@ fn pausing_at(dir: &Path, point: &str) -> PathBuf {
 }
 
 /// Make a FIFO at `path`.
-fn fifo(path: &Path) {
+pub(super) fn fifo(path: &Path) {
     assert!(
         std::process::Command::new("mkfifo")
             .arg(path)
@@ -1088,7 +1088,7 @@ fn fifo(path: &Path) {
 /// A `spyc-jar` run with `env` set that stops once at its pause point
 /// `point` when the test has made its FIFO by then ([`fifo`]), and notes
 /// each start's pid in `dir/jars` before it runs ([`jars_started`]).
-fn pausing_jar(dir: &Path, point: &str, env: &str) -> PathBuf {
+pub(super) fn pausing_jar(dir: &Path, point: &str, env: &str) -> PathBuf {
     super::jar_start::script(
         dir,
         "pausing-jar",
@@ -1153,7 +1153,7 @@ fn jars_started(dir: &Path) -> usize {
 /// Wait for a jar to reach the pause point the FIFO at `fifo` names: it
 /// stays there until the returned file is dropped. Only that jar stops
 /// there: the FIFO goes, so a jar started after it finds none.
-fn reached(fifo: &Path) -> spyc_jar::pause::Gate {
+pub(super) fn reached(fifo: &Path) -> spyc_jar::pause::Gate {
     let (tx, rx) = std::sync::mpsc::channel();
     let opening = fifo.to_path_buf();
     std::thread::spawn(move || {

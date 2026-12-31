@@ -8,7 +8,9 @@
 //! [`BACKSTOP`] ends it for a terminal that answers nothing or late. It reads a
 //! byte at a time, so a key typed after the DA1 reply stays for spyc's input
 //! reader, and it reads only while it runs. What was typed before that reply
-//! it gives back (`typed_early`). `ratatui-image`'s own probe reads
+//! it gives back (`typed_early`). A terminal asked again, which hadn't
+//! answered in time (#2212), may still give its first answers: a status
+//! report (`CSI 5 n`) asked first tells the one DA1 reply from the other. `ratatui-image`'s own probe reads
 //! on a thread that outlives its timer, which took a later terminal's first
 //! keys; its parser and `Picker` are kept.
 
@@ -40,6 +42,8 @@ pub struct Steer {
     /// `Tc` (XTGETTCAP), and a 24-bit colour set and asked back from the pen
     /// (DECRQSS). Never asked through tmux.
     pub truecolor: bool,
+    /// It was asked before, and those answers may still come.
+    pub again: bool,
 }
 
 /// What the terminal answered.
@@ -53,8 +57,21 @@ pub struct Probed {
     /// DCS and APC questions', and DA1's, which comes last of all (#1863).
     /// None once DA1 was answered, since a terminal answers in order (#2208).
     pub owed: Owed,
+    /// Every string asked for came, from this probe or the one before it.
+    every_string: bool,
+    /// DA1's reply to this probe came.
+    answered: bool,
     /// What was typed before the last answer read (#2617).
     pub typed: Vec<crossterm::event::Event>,
+}
+
+impl Probed {
+    /// The wait ran out with questions open, which says nothing of what the
+    /// terminal has. A terminal answers in order, so every string in and only
+    /// DA1's missing is an answer.
+    pub const fn unanswered(&self) -> bool {
+        !self.answered && !self.every_string
+    }
 }
 
 /// The colour the truecolor query sets, as a terminal that keeps it reports it.
@@ -88,18 +105,22 @@ pub fn probe(
     output.write_all(query(steer).as_bytes())?;
     output.flush()?;
     let deadline = Instant::now() + backstop;
-    let mut replies = Replies::default();
+    let mut replies = Replies {
+        earlier: steer.again,
+        ..Replies::default()
+    };
     let mut byte = [0u8; 1];
     let mut late = 0;
     let mut answered = false;
     loop {
         let left = deadline.saturating_duration_since(Instant::now());
-        // Past the backstop, a reply begun is read on to its end while its
-        // bytes are there (a spyc stalled as it asked wakes to find them):
-        // left half read, its rest reaches the input reader as keys (#2208).
+        // Past the backstop, a reply or a paste begun is read on to its end
+        // while its bytes are there (a spyc stalled as it asked wakes to find
+        // them): left half read, its rest reaches the input reader as keys
+        // (#2208).
         if left.is_zero() {
             late += 1;
-            if !replies.open.begun() || late > MAX_LATE {
+            if !replies.begun() || late > MAX_LATE {
                 break;
             }
         }
@@ -117,14 +138,19 @@ pub fn probe(
             Ok(_) | Err(_) => break,
         }
     }
+    let asked = strings_asked(steer);
     Ok(Probed {
+        every_string: asked > 0 && replies.strings >= asked,
+        answered,
         picker: picker(&replies.responses, steer, window_cell(&*output)),
         keyboard: replies.keyboard,
         truecolor: replies.truecolor,
         owed: if answered {
             Owed::default()
         } else {
-            still_owed(steer, replies.strings)
+            // Strings read before the mark were the earlier probe's.
+            let unmarked = steer.again && !replies.marked;
+            still_owed(steer, if unmarked { 0 } else { replies.strings })
         },
         typed: replies.typed.into_events(),
     })
@@ -157,10 +183,16 @@ fn strings_asked(steer: Steer) -> usize {
 /// Which kitty keyboard flags are set: only a terminal that has them answers.
 const KEYBOARD_QUERY: &str = "\x1b[?u";
 
+/// A status report: what is answered after its reply was asked after it.
+const MARK_QUERY: &str = "[5n";
+
+/// The reply to [`MARK_QUERY`].
+const MARK: &[u8] = b"\x1b[0n";
+
 /// The queries, DA1 last. The keyboard's goes to the terminal spyc is in, tmux
 /// itself when that is tmux, since that one sends the keys. It has no wait of
 /// its own: crossterm's check for it waits on DA1 with no bound once the
-/// keyboard has answered (#2254).
+/// keyboard has answered (#2254). Asked again, the mark goes the way DA1 does.
 fn query(steer: Steer) -> String {
     let (start, esc, end) = Parser::tmux_start_escape_end(steer.tmux);
     let kitty = if steer.no_kitty_or_sixel {
@@ -176,7 +208,12 @@ fn query(steer: Steer) -> String {
     } else {
         ""
     };
-    format!("{KEYBOARD_QUERY}{start}{kitty}{esc}[16t{truecolor}{esc}[c{end}")
+    let mark = if steer.again {
+        format!("{esc}{MARK_QUERY}")
+    } else {
+        String::new()
+    };
+    format!("{KEYBOARD_QUERY}{start}{mark}{kitty}{esc}[16t{truecolor}{esc}[c{end}")
 }
 
 /// Whether `fd` has a byte to read within `wait`.
@@ -230,6 +267,12 @@ struct Replies {
     strings: usize,
     /// What isn't an answer: keys, and pastes.
     typed: Typed,
+    /// What comes may answer an earlier probe: until the mark, or one DA1
+    /// reply from a terminal that gives no mark. What such an answer says of
+    /// the terminal counts all the same.
+    earlier: bool,
+    /// The mark has come: every answer from here is this probe's.
+    marked: bool,
 }
 
 /// Where a terminal's reply stands, a byte at a time: none begun, or in an
@@ -263,7 +306,12 @@ impl Open {
 }
 
 impl Replies {
-    /// Takes one byte; true once it ends the DA1 reply.
+    /// A reply is under way, or a paste.
+    const fn begun(&self) -> bool {
+        self.open.begun() || self.typed.in_a_paste()
+    }
+
+    /// Takes one byte; true once it ends the DA1 reply to this probe.
     fn push(&mut self, byte: u8) -> bool {
         let before = self.open;
         self.open = before.after(byte);
@@ -284,7 +332,12 @@ impl Replies {
             self.seq.clear();
         }
         self.keyboard |= is_private_csi(&self.seq, b'u');
-        is_private_csi(&self.seq, b'c')
+        if self.seq == MARK {
+            self.earlier = false;
+            self.marked = true;
+            self.strings = 0;
+        }
+        is_private_csi(&self.seq, b'c') && !std::mem::take(&mut self.earlier)
     }
 }
 
@@ -740,6 +793,99 @@ mod tests {
             read_all(&mut replies, answers);
             assert_eq!(replies.keyboard, keyboard, "{answers:?}");
         }
+    }
+
+    /// #2212: asked again, a terminal's DA1 reply to the first probe ends
+    /// nothing, what came with it counts, and its strings pay for none.
+    #[test]
+    fn an_earlier_probes_answers_dont_end_the_one_asked_again() {
+        let again = || Replies {
+            earlier: true,
+            ..Replies::default()
+        };
+        let mut replies = again();
+        let answers = b"\x1b_Gi=31;OK\x1b\\\x1b[?62;22c\x1b[?0u\x1b[0n\x1b[6;15;7t\x1b[?62;22ck";
+        let end = read_all(&mut replies, answers).expect("the second DA1 reply ends it");
+        assert_eq!(&answers[end + 1..], b"k");
+        assert!(replies.keyboard && replies.responses.contains(&Response::Kitty));
+        assert_eq!(replies.strings, 0, "the first probe's string");
+        assert_eq!(
+            replies.typed.into_events(),
+            [] as [crossterm::event::Event; 0]
+        );
+
+        // The first answers were gone, or the terminal gives no mark.
+        for (answers, ends) in [
+            (&b"\x1b[0n\x1b[?62;22c"[..], true),
+            (b"\x1b[?62;22c", false),
+            (b"\x1b[?62;22c\x1b[?62;22c", true),
+        ] {
+            let end = read_all(&mut again(), answers);
+            assert_eq!(end.is_some(), ends, "{answers:?}");
+        }
+    }
+
+    /// #2212: the wait of a second look runs out with only the first's answers
+    /// in. They say what the terminal has, and none of the second's strings
+    /// has come: counted as come, one that a slow link splits types keys.
+    #[test]
+    fn an_earlier_probes_strings_pay_for_none_of_the_one_asked_again() {
+        use std::os::unix::net::UnixStream;
+        let again = Steer {
+            again: true,
+            ..Steer::default()
+        };
+        let first = "\x1b[?0u\x1b_Gi=31;OK\x1b\\\x1b[6;15;7t";
+        for (answers, owed) in [
+            (first.to_string(), Owed::before_da1(1, 0)),
+            (format!("{first}\x1b[?62;22c"), Owed::before_da1(1, 0)),
+            // The mark, and the second's string: DA1's is the next to come.
+            (
+                format!("{first}\x1b[?62;22c\x1b[?0u\x1b[0n\x1b_Gi=31;OK\x1b\\"),
+                Owed::before_da1(1, 1),
+            ),
+        ] {
+            let (mut spyc, mut terminal) = UnixStream::pair().unwrap();
+            terminal.write_all(answers.as_bytes()).unwrap();
+            let input = spyc.try_clone().unwrap();
+            terminal.shutdown(std::net::Shutdown::Write).unwrap();
+            let probed = probe(input, &mut spyc, again, BACKSTOP).unwrap();
+            assert_eq!(probed.owed, owed, "{answers:?}");
+            assert!(!probed.unanswered(), "every string came: {answers:?}");
+        }
+    }
+
+    /// What the probe reads on for past its wait, while its bytes are there: a
+    /// paste under way too. Cut, its rest would be typed, a command a key.
+    #[test]
+    fn a_paste_is_begun_until_its_last_byte() {
+        let mut replies = Replies::default();
+        let paste = b"\x1b[200~dd\r\x1b[C words\x1b[201~";
+        for (i, &byte) in paste.iter().enumerate() {
+            assert!(!replies.push(byte));
+            assert_eq!(replies.begun(), i + 1 < paste.len(), "at {i}");
+        }
+        replies.push(b'j');
+        assert!(!replies.begun(), "a key is whole");
+    }
+
+    /// The mark goes the way DA1 does, through a tmux too.
+    #[test]
+    fn a_terminal_asked_again_is_asked_for_the_mark_first() {
+        let again = Steer {
+            no_kitty_or_sixel: true,
+            again: true,
+            ..Steer::default()
+        };
+        assert_eq!(query(again), "\x1b[?u\x1b[5n\x1b[16t\x1b[c");
+        let tmux = Steer {
+            tmux: true,
+            ..again
+        };
+        assert_eq!(
+            query(tmux),
+            "\x1b[?u\x1bPtmux;\x1b\x1b[5n\x1b\x1b[16t\x1b\x1b[c\x1b\\"
+        );
     }
 
     #[test]

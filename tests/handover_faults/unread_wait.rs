@@ -56,6 +56,11 @@ fn waits_in(path: &str) -> u64 {
 /// A plain spyc with a tab whose program reads nothing until it is let, the
 /// paste typed at it, `^d` typed in the list and its question up.
 fn detach_asks() -> Pasted {
+    asks_by(b"\x04")
+}
+
+/// [`detach_asks`], `keys` typed for the `^d`.
+fn asks_by(keys: &[u8]) -> Pasted {
     let world = World::new();
     CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
     let at = |name: &str| world.root.join(name);
@@ -89,7 +94,7 @@ fn detach_asks() -> Pasted {
         || waits_in(std::fs::read_to_string(&tty).unwrap().trim()) > 512,
         || a.tail(),
     );
-    a.type_keys(b"\x01k\x04");
+    a.type_keys(&[b"\x01k", keys].concat());
     let pasted = Pasted { world, a, before };
     pasted.says(0, "hasn't read all its input");
     pasted
@@ -99,8 +104,18 @@ fn detach_asks() -> Pasted {
 /// losing nothing.
 #[test]
 fn ctrl_c_ends_the_wait_for_an_unread_paste_and_nothing_is_lost() {
+    stopped_by_ctrl_c(b"\x04");
+}
+
+/// So it does when the detach was typed as `:detach`.
+#[test]
+fn ctrl_c_ends_a_detach_commands_wait_and_nothing_is_lost() {
+    stopped_by_ctrl_c(b":detach\r");
+}
+
+fn stopped_by_ctrl_c(keys: &[u8]) {
     let _turn = Turn::take();
-    let mut p = detach_asks();
+    let mut p = asks_by(keys);
     let at = p.seen();
     p.a.type_keys(b"y");
     p.says(at, "detach (^c stops): waiting for");

@@ -239,7 +239,7 @@ fn arrange(app: &mut App, layout: Layout, dir: &Path, names: &[&str]) {
             .expect("a protocol for an 8x8 image");
             app.view.image_view = Some(crate::app::ImageView {
                 protocol,
-                encoded: Vec::new(),
+                encoded: Vec::new().into(),
                 ext: "png",
                 dims: (8, 8),
                 origin: crate::app::image_ops::ImageOrigin::Pending { seq: 0 },

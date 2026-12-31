@@ -646,7 +646,8 @@ impl StandIn {
     /// Signal the program as a jar does, its exit not kept yet: an interrupt
     /// to the terminal's foreground group, a kill to that and the program's, a
     /// stop to the program's and then that one, a continue the other way
-    /// round, any other to the program's.
+    /// round, a terminate to the program's and, while that is stopped, the
+    /// other's, which it wakes, any other to the program's.
     fn signal(&self, signal: i32) {
         let Some(which) = JarSignal::from_wire(signal) else {
             return;
@@ -661,6 +662,9 @@ impl StandIn {
         let (groups, sent) = match which {
             JarSignal::Interrupt => ([front.or(Some(self.pid)), None], Signal::INT),
             JarSignal::Kill => ([Some(self.pid), front], Signal::KILL),
+            JarSignal::Terminate if spyc_jar::child_end::is_stopped(self.pid) => {
+                ([Some(self.pid), front], Signal::TERM)
+            }
             JarSignal::Terminate => ([Some(self.pid), None], Signal::TERM),
             JarSignal::Stop => ([front, None], Signal::STOP),
             JarSignal::Continue => ([front, Some(self.pid)], Signal::CONT),
@@ -668,6 +672,9 @@ impl StandIn {
         };
         for group in groups.into_iter().flatten() {
             let _ = kill_process_group(group, sent);
+            if which == JarSignal::Terminate && Some(group) == front {
+                let _ = kill_process_group(group, Signal::CONT);
+            }
         }
     }
 
@@ -853,6 +860,9 @@ mod checks {
         /// A signal that ends the program is its exit's.
         fn a_signal_reaches_the_program(place, dir) {
             let mut host = spawn_in(place, "exec cat", dir.path()).unwrap();
+            // The shell before it is interactive, and lets a TERM go by.
+            host.write_all(b"cat\n").unwrap();
+            read_until(&host, "cat\r\ncat");
             host.signal(JarSignal::Terminate).unwrap();
             assert_eq!(recorded_exit(&mut host).signal(), Some("signal 15"));
         }

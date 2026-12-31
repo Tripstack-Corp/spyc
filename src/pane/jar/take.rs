@@ -833,6 +833,7 @@ pub(super) fn take(
     else {
         anyhow::bail!("expected a welcome, got {welcome:?}");
     };
+    let fetching = Instant::now();
     client.send(&Msg::FetchSnapshot)?;
     let mut fetched = Vec::new();
     loop {
@@ -843,6 +844,7 @@ pub(super) fn take(
             None => anyhow::bail!("{} listed no snapshots", socket.display()),
         }
     }
+    let fetch = (far, fetching.elapsed());
     let snapshot = choose(&fetched, head, |blob| {
         snapshots::unstamp(blob).is_some_and(crate::pane::engine_ghostty::snapshot_decodes)
     })
@@ -872,7 +874,7 @@ pub(super) fn take(
     };
     let jarred = connect(client, resume, socket, (rows, cols), place.repaint_hold)?;
     if let Some(sink) = &jarred.snapshots {
-        sink.0.copies.taken_back(snapshot.as_ref(), &fetched);
+        sink.0.copies.taken_back(snapshot.as_ref(), &fetched, fetch);
     }
     if (had_rows, had_cols) != (rows, cols) {
         jarred.master.resize(PtySize {

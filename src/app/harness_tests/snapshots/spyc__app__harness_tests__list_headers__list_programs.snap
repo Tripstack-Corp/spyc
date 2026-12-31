@@ -1,0 +1,97 @@
+---
+source: src/app/harness_tests/list_headers.rs
+expression: out
+---
+60 by 24
+┌  programs on studio  ──────────────────────────────┐
+│ Enter open in a tab   / search   q back            │
+├────────────────────────────────────────────────────┤
+│  claude  no tab has it         web  /srv/web       │
+│  zsh     in a tab here         api  /srv/api       │
+│  make    starte…rom elsewhere  web  /srv/web       │
+│[EOF]                                               │
+│~                                                   │
+│~                                                   │
+│~                                                   │
+│~                                                   │
+│~                                                   │
+│~                                                   │
+│~                                                   │
+│~                                                   │
+│~                                                   │
+│~                                                   │
+│~                                                   │
+│~                                                   │
+│~                                                   │
+│~                                                   │
+└─────────────────────────────────────────────  All  ┘
+
+100 by 24
+┌  programs on studio  ──────────────────────────────────────────────────────────────────┐
+│ Enter open in a tab   / search   q back                                                │
+├────────────────────────────────────────────────────────────────────────────────────────┤
+│  claude  no tab has it           web  /srv/web                                         │
+│  zsh     in a tab here           api  /srv/api                                         │
+│  make    started from elsewhere  web  /srv/web                                         │
+│[EOF]                                                                                   │
+│~                                                                                       │
+│~                                                                                       │
+│~                                                                                       │
+│~                                                                                       │
+│~                                                                                       │
+│~                                                                                       │
+│~                                                                                       │
+│~                                                                                       │
+│~                                                                                       │
+│~                                                                                       │
+│~                                                                                       │
+│~                                                                                       │
+│~                                                                                       │
+│~                                                                                       │
+└─────────────────────────────────────────────────────────────────────────────────  All  ┘
+
+160 by 24
+┌  programs on studio  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│ Enter open in a tab   / search   q back                                                                                                      │
+├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+│  claude  no tab has it           web  /srv/web                                                                                               │
+│  zsh     in a tab here           api  /srv/api                                                                                               │
+│  make    started from elsewhere  web  /srv/web                                                                                               │
+│[EOF]                                                                                                                                         │
+│~                                                                                                                                             │
+│~                                                                                                                                             │
+│~                                                                                                                                             │
+│~                                                                                                                                             │
+│~                                                                                                                                             │
+│~                                                                                                                                             │
+│~                                                                                                                                             │
+│~                                                                                                                                             │
+│~                                                                                                                                             │
+│~                                                                                                                                             │
+│~                                                                                                                                             │
+│~                                                                                                                                             │
+│~                                                                                                                                             │
+│~                                                                                                                                             │
+└───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────  All  ┘
+
+100 by 12
+┌  programs on studio  ──────────────────────────────────────────────────────────────────┐
+│ Enter open in a tab   / search   q back                                                │
+├────────────────────────────────────────────────────────────────────────────────────────┤
+│  claude  no tab has it           web  /srv/web                                         │
+│  zsh     in a tab here           api  /srv/api                                         │
+│  make    started from elsewhere  web  /srv/web                                         │
+│[EOF]                                                                                   │
+│~                                                                                       │
+│~                                                                                       │
+│~                                                                                       │
+└─────────────────────────────────────────────────────────────────────────────────  All  ┘
+
+100 by 8
+┌  programs on studio  ──────────────────────────────────────────────────────────────────┐
+│  claude  no tab has it           web  /srv/web                                         │
+│  zsh     in a tab here           api  /srv/api                                         │
+│  make    started from elsewhere  web  /srv/web                                         │
+│[EOF]                                                                                   │
+│~                                                                                       │
+└─────────────────────────────────────────────────────────────────────────────────  All  ┘

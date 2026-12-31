@@ -641,7 +641,7 @@ fn a_which_key_rows_message_gets_its_key_in_front() {
             std::time::Instant::now() + std::time::Duration::from_secs(60),
             &mut crate::app::RunCtx::for_test(),
         );
-        let row = drawn_row(&mut app, "^a", "zoom pane");
+        let row = drawn_row(&mut app, "^a", "zoom the pane");
 
         click(&mut app, row);
 

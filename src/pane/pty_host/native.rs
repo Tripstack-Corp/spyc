@@ -64,6 +64,15 @@ impl super::PtyHost {
         let master = master.downcast_ref::<NativeMaster>()?;
         Some(Front(Arc::downgrade(&master.fd)))
     }
+
+    /// Whether a signal may go to the group `pgid`, read as the one in front of a
+    /// PTY of spyc's own: one that has gone may be a stranger's by its number
+    /// (`spyc_jar::groups`).
+    pub(super) fn front_is_there(&self, pgid: u32) -> bool {
+        let master: &dyn MasterPty = &*self.master;
+        (master.downcast_ref::<NativeMaster>())
+            .is_none_or(|master| spyc_jar::groups::Group::still_in_front(&master.fd, pgid))
+    }
 }
 
 /// Open a PTY of `size`: its master, and its slave for [`spawn`].

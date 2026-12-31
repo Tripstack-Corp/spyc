@@ -87,7 +87,7 @@ fn a_session_restored_leaves_a_shared_names_log() {
     let (stays, mut goes) = two_of_one_name(&dirs, config);
     goes.quit_spyc();
     let back = Attached::start(&dirs, &["-r"]);
-    back.wait_for("the picker", "Enter restore");
+    back.wait_for("the picker", "[n]");
     // A key typed as its startup probe still waits is dropped: again.
     let mut looks = 0;
     eventually("the restored session in the name's log", || {

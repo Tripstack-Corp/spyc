@@ -4,7 +4,7 @@
 //! them, whether the folder can be written to by then or not. Nor does it
 //! offer a way to end them: they are the original's.
 
-use super::super::jar_orphans::{drawn, look, offering, typed};
+use super::super::jar_orphans::{drawn, look, offering, takes_the_offer, typed};
 use super::super::sessions_elsewhere::unstarted;
 use super::survivors::end_it;
 use super::*;
@@ -518,7 +518,7 @@ fn a_jar_offered_by_hand_is_named_by_the_session_that_lists_it() {
 
         assert!(offering(&app), "premise: back at the offer");
         drawn(&mut app);
-        typed(&mut app, 'r');
+        takes_the_offer(&mut app);
         assert_eq!(
             app.flash_text(),
             Some("jars: taking back 2 no spyc owned, of session SAGE_OAK")

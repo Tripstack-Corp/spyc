@@ -89,7 +89,9 @@ script is running. Cursor moves and a pane's output have no event.
   Mac, a search passes over what is in iCloud only, and the table's
   `not_on_this_mac` is then `{ files, folders }`, how many.
 - **Change the view:** `spyc.navigate(path)`, `spyc.pick(...)`,
-  `spyc.clear_picks()`, `spyc.filter(...)`, `spyc.report_status(state)`.
+  `spyc.clear_picks()`, `spyc.filter(...)`, `spyc.report_status(state)`. A path from
+  `~` or `/` is this machine's, also in `spyc.cmd("cd ~/src")` and while the list is
+  [on another host](../features/pane.md#folders-on-a-host).
 - **Do what a key does:** `spyc.action("<snake_case_name>")`, or with a count,
   `spyc.action("down", 3)`.
 - **Run a command:** `spyc.cmd("<:command>")`.

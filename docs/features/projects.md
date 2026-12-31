@@ -659,8 +659,9 @@ start:
 - a tab held [for its prompt](#tabs-that-were-given-a-prompt)
 - a tab held in [a copy of another machine's
   session](#a-session-saved-on-another-machine)
-- a tab that came back ended, such as `[exit unknown]`. After a crash or a restart of the
-  machine, that is each command that was running, your dev servers too
+- a tab that came back ended, such as `[exit unknown]`: each command, shell or agent that
+  had ended before. After a crash or a restart of the machine, it is also each command
+  that was running, your dev servers too
 
 It names each command and asks first, since each may do again what it did. `y` starts
 them, and any other key starts none. A tab whose program may still run is left out, and
@@ -901,9 +902,7 @@ What doesn't:
 - the last screen of a tab whose program has ended, and how it ended. The tab shows
   `[exit unknown]`, or `[not started]` if its command would send an agent a prompt
   again. `^a R` starts it. The same goes for `:upgrade`, `:detach project` and
-  `:attach`. After a quit, `spyc -r` does start a shell or an agent that had ended,
-  unless that would [send a prompt again](#tabs-that-were-given-a-prompt). A command
-  stays ended there too.
+  `:attach`. After a quit, `spyc -r` leaves a tab that had ended before it ended too.
 
 ### When `^d` asks first
 
@@ -938,8 +937,8 @@ tab it waits for. Nothing has changed until that wait is over.
 - If the connection to another host fails meanwhile, spyc asks again before it leaves
   behind what never got there.
 
-`:detach` and `:upgrade` wait as long, but only once spyc has left the screen, and you
-can't stop them there.
+`:detach` waits in the same way, and the same keys stop it. `:upgrade` waits as long, but
+only once spyc has left the screen, and you can't stop it there.
 
 ### When `^d` waits for a tab
 

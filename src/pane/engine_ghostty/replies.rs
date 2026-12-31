@@ -103,6 +103,21 @@ pub(super) fn answered(reply: &[u8]) -> bool {
         || reply.starts_with(b"\x1b]7501;?")
 }
 
+/// `reply`, or for a cursor in columns 3 and 5 of the first line the same place
+/// with a zero ahead of the line's number: plain, `ESC [ 1 ; 5 R` begins as a key
+/// with a modifier does.
+// SPYC-TRAP(cursor-report-no-key): without the zero busybox's `ash` takes what is
+// typed within 50 ms behind the report, up to ten characters, for the rest of a
+// key, and runs what is left of the line.
+fn no_key(reply: &[u8]) -> std::borrow::Cow<'_, [u8]> {
+    match reply {
+        [0x1b, b'[', b'1', b';', col @ (b'3' | b'5'), b'R'] => {
+            vec![0x1b, b'[', b'0', b'1', b';', *col, b'R'].into()
+        }
+        _ => reply.into(),
+    }
+}
+
 /// Point `t`'s replies at `sink`, and switch off the image protocols spyc can't
 /// draw, so the engine doesn't claim them by answering their queries.
 pub(super) fn install(t: ffi::GhosttyTerminal, sink: *mut Sink) {
@@ -180,8 +195,9 @@ unsafe extern "C" fn write_pty(
     // SAFETY: libghostty-vt passes `len` readable bytes at `data`, non-null
     // as checked above, valid until the callback returns.
     let reply = unsafe { std::slice::from_raw_parts(data, len) };
-    if answered(reply) && sink.buf.len() + reply.len() <= MAX_PENDING {
-        sink.buf.extend_from_slice(reply);
+    let reply = no_key(reply);
+    if answered(&reply) && sink.buf.len() + reply.len() <= MAX_PENDING {
+        sink.buf.extend_from_slice(&reply);
     }
 }
 
@@ -306,7 +322,56 @@ const unsafe extern "C" fn device_attributes(
 
 #[cfg(test)]
 mod tests {
+    use std::io::{Read, Write};
+
     use super::answered;
+    use crate::fork_lock::{openpty_unforked, pty_command, spawn_on};
+    use crate::pane::engine::Engine as _;
+
+    /// What busybox's `ash` at the prompt `ps1` says of a line typed right behind
+    /// the answer to its question where the cursor is.
+    fn ash_says(ps1: &str) -> String {
+        let pair = openpty_unforked(portable_pty::PtySize::default()).unwrap();
+        let mut ash = pty_command("/bin/busybox");
+        ash.arg("sh");
+        ash.env_clear();
+        ash.env("PS1", ps1);
+        ash.env("PATH", "/usr/bin:/bin");
+        let mut ash = spawn_on(&*pair.slave, ash).unwrap();
+        let mut out = pair.master.try_clone_reader().unwrap();
+        let mut typed = pair.master.take_writer().unwrap();
+        let mut engine = crate::pane::engine_ghostty::GhosttyEngine::new(24, 80, 100);
+        let mut said = Vec::new();
+        for line in ["echo one two three\r", "exit\r"] {
+            let mut answer = Vec::new();
+            while answer.is_empty() {
+                let mut buf = [0; 1024];
+                let n = out.read(&mut buf).expect("ash asks where the cursor is");
+                engine.process(&buf[..n]);
+                said.extend(&buf[..n]);
+                answer = engine.take_replies();
+            }
+            answer.extend(line.as_bytes());
+            typed.write_all(&answer).unwrap();
+        }
+        ash.wait().unwrap();
+        String::from_utf8(said).unwrap()
+    }
+
+    /// `ash` took the ten characters typed behind `ESC [ 1 ; 5 R` for the rest of
+    /// a key, and ran what was left of the line. Alpine's asks where the cursor is
+    /// at each prompt.
+    #[test]
+    fn ash_loses_nothing_typed_behind_its_answer() {
+        if !std::path::Path::new("/etc/alpine-release").exists() {
+            eprintln!("skipped: only Alpine is sure to have an ash that asks");
+            return;
+        }
+        for ps1 in ["$ ", "~ $ ", "/tmp $ "] {
+            let said = ash_says(ps1);
+            assert!(said.contains("\r\none two three\r\n"), "{ps1:?}: {said:?}");
+        }
+    }
 
     #[test]
     fn the_allowlist_admits_only_true_answers() {

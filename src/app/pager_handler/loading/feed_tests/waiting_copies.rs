@@ -45,6 +45,29 @@ fn a_later_copy_takes_the_place_of_one_that_waits() {
     });
 }
 
+/// A copy that waits is newer than an answer that `:copy-answer` still reads,
+/// which would drop it as it lands.
+#[test]
+fn a_copy_that_waits_gives_up_an_answer_that_is_being_read() {
+    let text = numbered(4_000);
+    for pressed in ["y", "Y", "VVGy", "a drag"] {
+        with_feed("a.log", text.as_bytes(), 32 * 1024, BIG, |app, feed| {
+            feed.next(app);
+            app.runtime.copies.answers.await_one(app.state.active);
+            let effects = if pressed == "a drag" {
+                keys(app, "VVG");
+                app.copy_dragged(app.active_pager_slot())
+            } else {
+                keys(app, pressed)
+            };
+            assert!(effects.is_empty(), "{pressed}: not all is in");
+            assert!(!app.runtime.copies.answers.awaits_one(), "{pressed}");
+            while feed.next(app) {}
+            assert!(!app.take_due_copy().is_empty(), "{pressed}");
+        });
+    }
+}
+
 /// `q` right after the copy closes the view: the user hears that nothing was
 /// copied, at once and where they are.
 #[test]

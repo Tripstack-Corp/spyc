@@ -19,6 +19,11 @@ impl PagerView {
     pub fn new_styled(title: impl Into<String>, lines: Vec<Line<'static>>) -> Self {
         Self {
             title: title.into(),
+            list_keys: None,
+            last_keys_h: std::cell::Cell::new(0),
+            holds_hidden: crate::ui::hidden::any_marked_from_the_start(&lines),
+            page_up_once_settled: false,
+            page_up_short: None,
             lines: lines.into(),
             scroll: 0,
             inside: None,

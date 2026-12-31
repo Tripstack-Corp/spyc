@@ -84,6 +84,9 @@ pub struct OtherSide {
     pub lines: Vec<Line<'static>>,
     pub mermaid_blocks: Vec<MermaidBlock>,
     pub fold: Option<Box<super::outline::MarkdownFold>>,
+    /// [`PagerView::holds_hidden`] of `lines`, looked for where they are laid
+    /// out: there can be a million, too many for the main thread.
+    pub holds_hidden: bool,
 }
 
 impl PagerView {
@@ -139,6 +142,12 @@ impl PagerView {
             matches.append(hits_in(&lines, query, tabs), above);
             *cursor = (*cursor).min(matches.len().saturating_sub(1));
         }
+        self.holds_hidden = self.holds_hidden
+            || if above == 0 {
+                crate::ui::hidden::any_marked_from_the_start(&lines)
+            } else {
+                crate::ui::hidden::any_marked(&lines)
+            };
         self.lines.extend(lines);
         let to_its_end = |sel: VisualSelection| VisualSelection {
             cursor_col: self.placement_row_len(sel.cursor).saturating_sub(1),
@@ -239,6 +248,8 @@ impl PagerView {
     /// The view's other side is in. It is shown if it was the one asked for
     /// and the user has done nothing with this one yet.
     pub fn add_other_side(&mut self, side: OtherSide) {
+        // A laid-out JSON string shows what its escapes stand for.
+        self.holds_hidden |= side.holds_hidden;
         self.alt_lines = Some(side.lines);
         self.markdown_rendered = false;
         self.mermaid_blocks = side.mermaid_blocks;
@@ -699,6 +710,7 @@ impl PagerView {
     pub fn show_instead(&mut self, other: Self) {
         self.title = other.title;
         self.lines = other.lines;
+        self.holds_hidden = other.holds_hidden;
         self.table = None;
         self.source_path = other.source_path;
         self.display_only = DisplayOnly::default();

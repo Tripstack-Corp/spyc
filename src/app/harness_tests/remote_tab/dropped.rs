@@ -182,7 +182,10 @@ fn keys_typed_in_a_stall_that_ends_in_a_drop_are_said_or_sent_once() {
         }
         says(&mut app, "of input may not have reached");
         let said = app.flash_text().unwrap_or_default().to_string();
-        let lost: usize = (said.split(' ').next())
+        // "3 bytes …", or "web tab 1: 3 of 4 bytes …".
+        let count = said.split(" byte").next().unwrap_or_default();
+        let count = count.rsplit(": ").next().unwrap_or_default();
+        let lost: usize = (count.split(' ').next())
             .and_then(|n| n.parse().ok())
             .unwrap_or_else(|| panic!("no count in {said:?}"));
         type_into(&mut app, b"after\r");
@@ -229,7 +232,7 @@ fn a_link_that_drops_as_its_tab_is_taken_back_loses_no_key() {
 /// `:detach project` asking about it, and goes once the tab is back.
 #[test]
 fn a_key_typed_into_a_tab_whose_host_is_away_is_kept() {
-    let Some(scene) = Scene::new("rt-drop-key").map(Scene::giving_up_soon) else {
+    let Some(scene) = Scene::new("rt-drop-key") else {
         return;
     };
     scene.run(|scene| {
@@ -260,7 +263,7 @@ fn a_key_typed_into_a_tab_whose_host_is_away_is_kept() {
 /// meanwhile. It goes to the same program, once, after the tab is back.
 #[test]
 fn what_a_started_tab_holds_as_its_link_drops_goes_once_it_is_back() {
-    let Some(scene) = Scene::new("rt-drop-early").map(Scene::giving_up_soon) else {
+    let Some(scene) = Scene::new("rt-drop-early") else {
         return;
     };
     scene.run(|scene| {

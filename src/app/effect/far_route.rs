@@ -133,6 +133,7 @@ fn names_far(effect: &Effect) -> bool {
         | Effect::ReadPaneText { .. }
         | Effect::RenderMermaid(_)
         | Effect::IndexTranscriptImages(_)
+        | Effect::CopyAnswer(_)
         | Effect::CaptureClipboardImage(_)
         | Effect::ShowImageBytes(_)
         | Effect::OpenTranscriptImage(_)

@@ -566,6 +566,19 @@ time.
   The program gets its starter's umask back, through `pty-child --umask`;
   an upgrade is refused until the program has started, so the umask never
   has to cross one.
+<!-- SPYC-TRAP: jar-no-core -->
+- **A jar leaves no core file, and its program keeps its own limit** (issue
+  #1855). `clean_slate::settle` sets the jar's soft `RLIMIT_CORE` to 0, before
+  the jar reads its token and again in every new image. Only the soft limit
+  moves: a process can't raise its hard one again, and the program needs its
+  starter's back. It gets it from `pty-child --core`, a process of its own by
+  then, so nothing runs between a `fork` and an `exec`. An upgrade's validator
+  and holder are handed the jar's state and keep its 0. The jar isn't marked
+  not dumpable (`PR_SET_DUMPABLE`): Linux then gives root alone its
+  `/proc/<pid>/exe`, `fd` and `cwd`, and spyc reads `exe` to tell whether a
+  jar took an upgrade (`pane/jar/image.rs`). What that leaves out, and why
+  spyc's own limit stays, is in
+  [jars/security.md](jars/security.md#core-dumps).
 <!-- SPYC-TRAP: new-owner-caught-up -->
 - **A client that asks for output from the newest byte says it is caught up**
   (issue #2521). While an owner is connected, a jar reads its program's
@@ -670,8 +683,33 @@ time.
   signal, and a capture's jar, kept until its exit was read, never ended.
   The PTY pump now ends the output once the exit is recorded and nothing is
   left to read, and a signal after the exit goes to every process group of
-  the program's session that holds the slave (`life::deliver_to_leftovers`,
+  the program's session that holds the slave (`life::deliver_for`,
   read from `/proc`). `a_program_that_leaves_a_process_on_its_terminal_is_reported_ended`.
+<!-- SPYC-TRAP: jar-hangup-leaves-the-rest -->
+- **A kill behind a hangup ends nothing the program left, and one behind a
+  terminate none of its jobs.** The exception to the rule above. A close hangs up
+  on a shell and kills it if no exit has come a quarter of a second later (#2650).
+  A shell that takes just over that has ended by the time the kill reaches its jar, and on Linux the kill went to all
+  that held the terminal: what the user had disowned or begun with `nohup`, for
+  a shell hung up on has seen to its other jobs. So the jar remembers how its
+  program was last asked to end (`Shared::asked`). A kill that comes once the program
+  has ended is refused behind a hangup, as one with nothing left to reach is. Behind
+  a terminate, what a program that is no shell at its prompt is asked with, it goes to
+  the program's own group alone: a program that ends in time leaves its jobs running,
+  so one that ends just late does too. That holds over any connection: a close whose
+  own has failed ends the program over another, and a kill there names nobody. It
+  holds for as long as one end may be tried (`limits::ASK_HOLDS`), and until an owner
+  types: a program that outlived the ask, and ended by itself since, has what it left
+  killed as one that nobody asked does. Another ask is let through to what is left,
+  since the user's yes to ending a jar that no tab has comes as a hangup. No frame says more than it
+  did, and the handover's blob, whose bytes are version 1's, doesn't carry it: a jar
+  that is upgraded between the two forgets it. A 3.0 jar still ends what is left.
+  `a_kill_behind_a_hangup_ends_nothing_that_the_program_left`,
+  `a_kill_behind_a_terminate_ends_nothing_that_the_program_left`,
+  `an_end_over_another_connection_ends_nothing_that_the_program_left`,
+  `a_hangup_of_a_later_owner_reaches_what_the_program_left`,
+  `a_kill_long_after_the_ask_ends_what_the_program_left` and
+  `a_kill_of_a_later_owner_ends_what_the_program_left`.
 <!-- SPYC-TRAP: jar-idle-sleeps -->
 - **An idle jar sleeps** (issue #1425, review finding B4). Every thread of
   a jar waited on a timer (100 ms, 50 ms, 200 ms, 500 ms) rather than on

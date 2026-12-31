@@ -138,29 +138,80 @@ fn pane_invocation_for(
 ) -> (String, Vec<String>) {
     // `exec` so the rc-sourcing shell replaces itself with the command and no
     // job-control wrapper survives to fight `^z`. Empty command → bare shell.
-    let exec = exec_replace && !command.trim().is_empty();
-    let cmd = if exec {
+    let cmd = if exec_replace {
         exec_command(command)
     } else {
         command.to_string()
     };
+    let exec = cmd != command;
     // When the target sources its own rc, the wrapper's would be the second
     // pass under one pid — see the trap rationale on `pane_invocation`.
     let interactive_rc = !(exec && command_is_interactive_shell(command));
+    let last_in_place =
+        shell.is_some_and(|shell| matches!(shell_name(shell), "zsh" | "bash" | "ksh"));
+    if exec_replace && !exec && last_in_place && names_an_rc_shell(command) {
+        return user_shell_invocation_for(shell, &never_in_place(command), interactive_rc);
+    }
+    let posix = shell.is_none_or(|shell| shell.is_empty() || is_posix_sh(shell_name(shell)));
+    if posix && !command.trim().is_empty() && !assignments::is_one_program(command) {
+        return user_shell_invocation_for(shell, &format!("{JOB_CONTROL}{cmd}"), interactive_rc);
+    }
     user_shell_invocation_for(shell, &cmd, interactive_rc)
+}
+
+/// Before a line that a shell with no `-i` stays to run. It does what `-i` does for the
+/// others: what the line runs is a group of its own, and the shell outlives the
+/// `SIGTERM` that asks a tab to end. Without it the shell was gone at once: its
+/// terminal's hangup cut a server's clean-up short, and what ignores both ran on, no
+/// kill to come (#2843). A trap, as what the line runs doesn't inherit it. Never `-i`
+/// itself, with which a `^c` leaves dash at a prompt, nor `-m`: bash 3.2, macOS's
+/// `sh`, forgets that before it runs the line, and with the trap alone it goes on to
+/// the next command once the first is told to end.
+///
+/// Only what runs gets a `^c` then. dash ends with it, and bash 5 too, but bash 3.2 goes
+/// on to what comes next, so it looks before each command whether the last ended by one.
+const JOB_CONTROL: &str = "set -m; trap : TERM; \
+    case $BASH_VERSION in [34].*) trap '[ $? != 130 ] || exit 130' DEBUG;; esac; ";
+
+/// The shells that [`user_shell_invocation_for`] gives no `-i` and that know `set -m`.
+fn is_posix_sh(basename: &str) -> bool {
+    matches!(basename, "sh" | "dash" | "ash" | "yash")
 }
 
 /// `command` with `exec` before its program, after any assignments it opens
 /// with: `exec FOO=1 claude` would have the shell look for a program named
-/// `FOO=1`. Where they end can't always be told (`FOO=$(case …) claude`), and
-/// such a line runs as it was typed, with no `exec`: its shell stays as the
-/// program's parent (SPYC-TRAP `pane-shell-rc-double-source`).
-fn exec_command(command: &str) -> String {
+/// `FOO=1`. Any line but one program with its arguments runs as it was typed
+/// (`assignments::is_one_program`), so its shell stays to run it: `exec a && b`
+/// never comes to `b`, and `exec cd api` moves nothing (#2843). SPYC-TRAP
+/// `pane-shell-rc-double-source` says what differs then.
+pub fn exec_command(command: &str) -> String {
+    if !assignments::is_one_program(command) {
+        return command.to_string();
+    }
     match assignments::split_assignments(command) {
-        ("", _) if !assignments::opens_with_assignment(command) => format!("exec {command}"),
-        ("", _) | (_, "") => command.to_string(),
+        ("", _) => format!("exec {command}"),
         (assignments, program) => format!("{assignments} exec {program}"),
     }
+}
+
+/// `line` with a last command of its own that only hands on the exit code: zsh
+/// and bash 5 start the last command of a line in their own place, and in
+/// `cd api && zsh` that is a second rc pass under one pid (SPYC-TRAP
+/// `pane-shell-rc-double-source`). The empty line is for a `\` at the end.
+fn never_in_place(line: &str) -> String {
+    format!("{line}\n\n(exit $?)")
+}
+
+/// Whether a word of `line` names a shell that sources an interactive startup
+/// file, wherever it stands.
+fn names_an_rc_shell(line: &str) -> bool {
+    line.split(|c: char| c.is_whitespace() || ";&|<>(){}`'\"\\$".contains(c))
+        .any(|word| word == "SHELL" || sources_interactive_rc(shell_name(word)))
+}
+
+/// The last component of a shell's path.
+fn shell_name(shell: &str) -> &str {
+    shell.rsplit('/').next().unwrap_or(shell)
 }
 
 /// True when a command is itself a shell that sources an interactive startup
@@ -350,6 +401,24 @@ mod tests {
         assert_eq!(args, vec!["-c", "ls"]);
     }
 
+    /// A shell that reads no rc file has job control for a line it stays to run, and
+    /// nothing else: one program takes its place, and the others have `-i`.
+    #[test]
+    fn a_posix_shell_that_runs_a_line_has_job_control() {
+        for shell in [Some("/bin/sh"), Some("/bin/dash"), Some(""), None] {
+            for exec_replace in [true, false] {
+                let args = |command| pane_invocation_for(shell, command, exec_replace).1;
+                let line = format!("{JOB_CONTROL}a; b");
+                assert_eq!(args("a; b"), ["-c", &line], "{shell:?}");
+                assert_eq!(args("a x").len(), 2, "{shell:?}");
+            }
+        }
+        for shell in ["/bin/bash", "/bin/zsh"] {
+            let (_, args) = pane_invocation_for(Some(shell), "a; b", true);
+            assert_eq!(args, ["-i", "-c", "a; b"]);
+        }
+    }
+
     #[test]
     fn user_shell_unset_falls_back_to_sh() {
         let (sh, args) = user_shell_invocation_for(None, "ls", true);
@@ -457,6 +526,27 @@ mod tests {
         assert_eq!(args, vec!["-i", "-c", "zsh"]);
     }
 
+    /// A line that runs as typed keeps the wrapper's rc pass, which its aliases
+    /// and `PATH` come from, and a shell in it never takes the wrapper's place,
+    /// which zsh and bash 5 would give the last one.
+    #[test]
+    fn a_line_of_several_keeps_its_shell() {
+        let given = |shell, line| pane_invocation_for(Some(shell), line, true).1;
+        for shell in ["/bin/bash", "/bin/zsh"] {
+            for line in ["cd x && claude", "cd x && make", "cd bash-it"] {
+                assert_eq!(given(shell, line), ["-i", "-c", line]);
+            }
+        }
+        for line in ["cd x && zsh", "cd x; /bin/bash -l", "cd x && ${SHELL}"] {
+            let handed_on = format!("{line}\n\n(exit $?)");
+            assert_eq!(given("/bin/zsh", line), ["-i", "-c", &handed_on]);
+            assert_eq!(given("/bin/bash", line), ["-i", "-c", &handed_on]);
+        }
+        // As `:!` runs it.
+        let (_, args) = pane_invocation_for(Some("/bin/zsh"), "cd x && zsh", false);
+        assert_eq!(args, ["-i", "-c", "cd x && zsh"]);
+    }
+
     #[test]
     fn pane_empty_command_spawns_a_bare_shell() {
         let (_, args) = pane_invocation_for(Some("/bin/zsh"), "", true);
@@ -508,6 +598,7 @@ mod tests {
             "bash -o",
             "fish --command=claude",
             "fish -C claude",
+            "fish -Cdeploy",
             "bash; claude",
             "bash && claude",
             "bash\nclaude",
@@ -516,6 +607,26 @@ mod tests {
             "sudo zsh",
         ] {
             assert!(!command_is_shell_prompt(cmd), "{cmd}");
+        }
+    }
+
+    /// A bare shell is always one at a prompt. One at a prompt may still run
+    /// something by itself, an assignment's or an rc file's, so a restore asks
+    /// before it starts that again (#2788) and an end hangs up on it.
+    #[test]
+    fn a_shell_at_a_prompt_may_not_be_bare_and_a_bare_one_is_at_a_prompt() {
+        for both in ["", "zsh", "/bin/bash -l", "bash --login", " fish  -i "] {
+            assert!(is_a_bare_shell(both), "{both:?}");
+            assert!(command_is_shell_prompt(both), "{both:?}");
+        }
+        for prompt_alone in [
+            "FOO=1 zsh",
+            "FOO=$(deploy) zsh",
+            "zsh -f",
+            "bash --rcfile f",
+        ] {
+            assert!(!is_a_bare_shell(prompt_alone), "{prompt_alone:?}");
+            assert!(command_is_shell_prompt(prompt_alone), "{prompt_alone:?}");
         }
     }
 

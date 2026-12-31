@@ -1,13 +1,15 @@
-//! The folder on its host that a remote tab's program is in (#2182), which a
-//! relative path the program printed goes by.
+//! The folder on its host that a remote tab's program is in (#2182): the one it
+//! starts in, and the one it is in now, which a relative path it printed goes by.
 
 use std::path::{Path, PathBuf};
+use std::sync::PoisonError;
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, ensure};
 
 use super::{FarTab, forwards, place};
 use crate::remote::files::askable;
+use crate::remote::{Link, first_folder};
 
 /// How long the tab's jar may take to say where its program is.
 const WAIT: Duration = Duration::from_secs(5);
@@ -37,6 +39,81 @@ impl FarTab {
             dirs: self.place.as_ref().map(|place| place.dirs.clone()),
         }
     }
+
+    /// The tab, to start in `folder`: whole, or from `~`, the home there; the
+    /// home for an empty one.
+    #[must_use]
+    pub fn in_folder(mut self, folder: &Path) -> Self {
+        if !folder.as_os_str().is_empty() {
+            self.cwd = folder.to_path_buf();
+        }
+        self
+    }
+
+    /// The folder this start's program goes into, `cwd` being the tab's own,
+    /// whole: that one, else the project's there, else the `home` there, the
+    /// first that can be entered. What the tab's screen says when it isn't its
+    /// own. With none of them, or no answer, the start tries its own. Blocks.
+    pub(super) fn goes_into(
+        &self,
+        link: &Link,
+        home: &str,
+        cwd: PathBuf,
+    ) -> (PathBuf, Option<String>) {
+        *self.instead() = None;
+        if self.cwd == Path::new(super::FAR_HOME) {
+            return (cwd, None);
+        }
+        let mut folders = vec![cwd.clone()];
+        folders.extend(self.project_there.clone());
+        folders.extend(home.starts_with('/').then(|| PathBuf::from(home)));
+        let first = first_folder::first_entered(link, &folders).unwrap_or(0);
+        let went = folders.swap_remove(first);
+        if went == cwd {
+            return (cwd, None);
+        }
+        let said = format!("spyc: {}", went_instead(&self.host, &cwd, &went));
+        *self.instead() = Some(went.clone());
+        (went, Some(said))
+    }
+
+    /// Where its last start puts its program.
+    pub(super) fn starts_in(&self) -> PathBuf {
+        self.instead().clone().unwrap_or_else(|| self.cwd.clone())
+    }
+
+    /// Its last start put its program in `folder`, as was kept of it.
+    pub(super) fn was_put_in(&self, folder: &str) {
+        let known = self.starts_in().to_string_lossy() == folder;
+        // Text that lost a byte names another folder.
+        if !known && !folder.is_empty() && !folder.contains(char::REPLACEMENT_CHARACTER) {
+            *self.instead() = Some(PathBuf::from(folder));
+        }
+    }
+
+    /// Its program has landed: the tab is in the folder that start went into, its
+    /// own from here on. What to say when that is another than it was.
+    pub fn lands_in_its_folder(&mut self) -> Option<String> {
+        let went = self.instead().take()?;
+        let was = std::mem::replace(&mut self.cwd, went);
+        Some(went_instead(&self.host, &was, &self.cwd))
+    }
+
+    fn instead(&self) -> std::sync::MutexGuard<'_, Option<PathBuf>> {
+        (self.instead.lock()).unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+fn went_instead(host: &str, was: &Path, went: &Path) -> String {
+    let shown = |path: &Path| {
+        let path = path.to_string_lossy();
+        spyc_jar::clean::shown_path(&path, spyc_jar::clean::NAME_AT_MOST)
+    };
+    format!(
+        "can't enter {} on {host}, so this tab is in {}",
+        shown(was),
+        shown(went)
+    )
 }
 
 impl FarFolder {

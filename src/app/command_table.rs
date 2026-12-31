@@ -15,8 +15,8 @@
 //! Extracted from `app/state.rs` (MVU last-mile, Part A).
 
 use super::{
-    App, Effect, activity_diagnostics, agent_board, commands, events, lua, make_menu, menu_hints,
-    pane_tabs, project_move, projects, remote_hosts, remote_tabs, stderr_log,
+    App, Effect, activity_diagnostics, agent_board, clipboard, commands, events, lua, make_menu,
+    menu_hints, pane_tabs, project_move, projects, remote_hosts, remote_tabs, stderr_log,
 };
 
 /// Which dispatch layer owns a named `:command`. An `App`-free routing
@@ -108,6 +108,7 @@ pub const COMMAND_TABLE: &[CommandSpec] = &[
     app("bprev", commands::cmd_bprev),
     pure("cd"),
     app("chmod", commands::cmd_chmod),
+    app("copy-answer", clipboard::answer::cmd_copy_answer),
     app("date", commands::cmd_date),
     app("detach", project_move::cmd_detach),
     app("diff", App::cmd_diff),

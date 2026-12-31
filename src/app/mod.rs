@@ -178,6 +178,7 @@ mod pager_handler;
 mod pager_history;
 mod pager_stream;
 mod pane_fork;
+mod pane_history_key;
 mod pane_input;
 mod pane_resize;
 mod pane_restart;

@@ -136,7 +136,7 @@ def main():
             started = False
             (root / "child-pid").unlink()
             launch(resume=True)
-            wait("sessions — j/k navigate")
+            wait("Enter restore")
             key("1")
             wait("NON_READING_CHILD_READY")
             child_pid = int((root / "child-pid").read_text())

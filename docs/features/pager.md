@@ -41,6 +41,10 @@ Settings such as `[pager] tab_width` go in `~/.spycrc.toml`. The
 A line taller than the screen, such as a minified file's only one, scrolls like any other
 text. A search goes to each match in it.
 
+A list to choose from, such as your projects or your worktrees, shows its keys above its
+rows. They stay there while the rows scroll. In a low window you see one row of the most
+used ones, or none, so that the list has room.
+
 ### A large file
 
 The first screen shows while spyc reads the rest, and the title counts the lines `so far`.
@@ -173,6 +177,12 @@ names, in reverse:
 A file's name, the pager's messages and your search are marked too. A copy, a save
 and a search get the characters themselves. The joiners that a family emoji, a flag or a
 Persian or Hindi word needs are left alone.
+
+When a file, a diff or a command's output holds any of them, its title says
+`hidden characters`, so you know before you scroll to them. A large file says so as soon as
+the part read so far has one, and a running command's output once the line has ended. In a
+narrow window that note is the first thing to go, and it goes whole. The byte order mark that
+some editors put at the very start of a file is marked (`<U+FEFF>`) but gets no note.
 
 A Windows line break shows when you press `w`, but only in a file that has syntax colours. It also shows in a side-by-side diff where only one side has it.
 

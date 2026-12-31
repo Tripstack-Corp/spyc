@@ -1,9 +1,8 @@
 //! Process I/O machinery for the event loop: the parkable crossterm
 //! input-reader thread (`ReaderHandle` / `spawn_input_reader`) and the
 //! TUI-teardown foreground-exec runner (`ForegroundExec` /
-//! `run_child_in_foreground`). And a terminal attaching to spyc's own jar,
-//! which is set up with the reader parked as a foreground child's return is
-//! (`settle_own_jar`).
+//! `run_child_in_foreground`). A terminal attaching to spyc's own jar is set
+//! up with the reader parked as a foreground child's return is (`attached`).
 
 use std::time::Duration;
 
@@ -16,6 +15,7 @@ use crate::{Tui, resume_tui, suspend_tui};
 use super::subshell_banner;
 use super::{Message, Wake};
 
+mod attached;
 mod endings;
 mod typed;
 
@@ -258,6 +258,10 @@ impl Reader {
                 Ok(false) => {
                     if std::mem::take(&mut heard) {
                         crate::terminal::stranded::tell_again();
+                    }
+                    if strings.took_one() {
+                        reply_strings::came_late();
+                        let _ = self.tx.send(Message::Wake(Wake::Terminal));
                     }
                     Ok(Vec::new())
                 }
@@ -751,18 +755,6 @@ const fn over_ssh(attached: bool, told: Option<bool>, at_start: bool) -> bool {
     }
 }
 
-/// The event noted as the terminal leaves spyc's own jar, saying why when
-/// it didn't detach.
-fn detached_note(why: Option<spyc_jar::state::OwnerLeft>) -> String {
-    use spyc_jar::state::OwnerLeft;
-    let how = match why {
-        Some(OwnerLeft::Silent) => ", silent past the jar's deadline",
-        Some(OwnerLeft::Closed) => ", its connection closed",
-        Some(OwnerLeft::Detached) | None => "",
-    };
-    format!("terminal detached{how}: spyc runs on")
-}
-
 impl super::App {
     /// Hear spyc's own jar's attaches and detaches, waking the loop for each.
     pub(super) fn watch_own_jar(&mut self) {
@@ -774,79 +766,6 @@ impl super::App {
                 let _ = tx.send(Message::Wake(Wake::OwnJar));
             });
         }
-    }
-
-    /// A terminal attached to spyc's own jar since the last pass: set it up
-    /// and probe it with the input reader parked, then repaint in full. A
-    /// terminal that attached and left again before this pass is set up on
-    /// the next attach.
-    fn settle_own_jar(&mut self, terminal: &mut Tui, foreground_exec: &ForegroundExec) -> bool {
-        let settled = self.settle_detach(terminal);
-        let Some(jar) = &self.runtime.own_jar else {
-            return settled;
-        };
-        let attached = jar.attached();
-        let attaches = jar.attaches();
-        // The first terminal may have attached before spyc heard the jar, so
-        // whether one is attached is what the log follows, as well as each
-        // new attach.
-        let new_client = attached && attaches != self.runtime.attach.seen;
-        if attached && (new_client || !self.runtime.terminal_noted) {
-            let (cols, rows) = crossterm::terminal::size().unwrap_or_default();
-            self.state
-                .note_event(&format!("terminal attached, {cols}x{rows}"));
-        } else if !attached && self.runtime.terminal_noted {
-            self.state.note_event(&detached_note(jar.why_left()));
-            // OSC 9 and 52 would reach no one.
-            self.view.is_ssh = over_ssh(false, None, self.view.ssh_at_start);
-        }
-        self.runtime.terminal_noted = attached;
-        if !new_client {
-            return settled;
-        }
-        self.runtime.attach.seen = attaches;
-        self.follow_attached_agent();
-        self.hold_question_for_new_terminal();
-        let own_jar = self.runtime.own_jar.as_ref();
-        let left = own_jar.and_then(crate::pane::jar::session::OwnJar::follow_terminal);
-        let line = self.runtime.attach.line(left);
-        let cli = self.view.cli_color;
-        let set_up = foreground_exec.with_reader_parked(|| {
-            let (picker, colour, typed) = crate::terminal::reattach(terminal, cli)?;
-            self.take_typed(typed);
-            anyhow::Ok((picker, colour))
-        });
-        match set_up {
-            Ok((picker, colour)) => {
-                self.set_picker(picker);
-                let config = self.state.active_project().config.layout.color_depth;
-                self.view.set_colours(colour.colours(cli, config));
-            }
-            Err(e) => self
-                .state
-                .flash_error(format!("the terminal that attached: {e:#}")),
-        }
-        // An error is newer than the line, or came while no one was here to see it.
-        match line {
-            Some(line) if self.state.error_shows() => self.state.note_event(&line),
-            Some(line) => self.state.flash_info(line),
-            None => {}
-        }
-        self.mark_own_screen(terminal);
-        self.set_shift_esc(crate::terminal::keyboard_enhancement_supported());
-        // Read after the probe: its reply came through the client after the
-        // client named its terminal.
-        let told = self
-            .runtime
-            .own_jar
-            .as_ref()
-            .and_then(crate::pane::jar::session::OwnJar::terminal_over_ssh);
-        self.view.is_ssh = over_ssh(true, told, self.view.ssh_at_start);
-        self.view.last_term_title = None;
-        self.view.needs_full_repaint = true;
-        // The parked reader heard no change of the window.
-        self.follow_window(None);
-        true
     }
 
     /// Count each `SIGCONT` spyc gets, on a thread of its own, and wake the

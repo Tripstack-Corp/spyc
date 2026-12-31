@@ -59,6 +59,11 @@ fn at_a_shell(name: &'static str, test: impl FnOnce(&mut App, &Shell)) {
         let shell = Shell(scene);
         shell.open(&mut app, "");
         shows(&mut app, "ready");
+        // Until then no line counts as held.
+        eventually("the jar's replay to be over", || {
+            app.drain_pane_output();
+            tabs(&mut app).active().host.replay_ended()
+        });
         test(&mut app, &shell);
         app.close_active_tab_now();
         app.see_closes_out("test");

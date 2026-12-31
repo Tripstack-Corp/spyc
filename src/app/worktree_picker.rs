@@ -22,6 +22,7 @@ use crossterm::event::{Event, KeyCode};
 
 use crate::git::dating::{Dating, Said, Tree, Wanted};
 use crate::git::worktree::Worktree;
+use crate::ui::pager::list_keys::ListKeys;
 use crate::ui::pager::{self, PagerView, PickerKind};
 
 use super::landing::{Landing, spawn_worker};
@@ -32,12 +33,10 @@ use super::state::{ProjectId, Side};
 use super::view_state::ProjectView;
 use super::{App, RunCtx, Wake};
 
-const TITLE: &str =
-    "git worktrees — j/k or a number, then Enter to switch; / to search, q to close";
+const TITLE: &str = "git worktrees";
 
 /// [`TITLE`] of a list whose rows aren't in the order of their times.
-const TITLE_UNSORTED: &str = "git worktrees — not by time: s to sort — j/k or a number, then \
-     Enter to switch; / to search, q to close";
+const TITLE_UNSORTED: &str = "git worktrees — not by time";
 
 /// The key that puts the rows in the order of their times.
 pub(super) const SORT_KEY: char = 's';
@@ -337,20 +336,22 @@ impl WorktreeList {
         worktree_rows(&entries, &self.dir)
     }
 
-    /// Its title. That the rows are out of order waits for the times that will
-    /// come, so that one [`SORT_KEY`] puts them right.
-    fn title(&self) -> &'static str {
+    /// Its title and its keys. That the rows are out of order waits for the times
+    /// that will come, so that one [`SORT_KEY`] puts them right.
+    fn title_and_keys(&self) -> (&'static str, ListKeys) {
         if self.settled && self.is_out_of_order() {
-            TITLE_UNSORTED
+            (TITLE_UNSORTED, ListKeys::WORKTREES_UNSORTED)
         } else {
-            TITLE
+            (TITLE, ListKeys::WORKTREES)
         }
     }
 
     /// Show what is known now in `view`, the list's own pager, each row where
     /// it is.
     fn show_in(&self, view: &mut PagerView) {
-        self.title().clone_into(&mut view.title);
+        let (title, keys) = self.title_and_keys();
+        title.clone_into(&mut view.title);
+        view.list_keys = Some(keys);
         view.lines = PagerView::new_plain(TITLE, self.lines()).lines;
         view.find_matches_again();
     }
@@ -756,6 +757,7 @@ impl App {
         let here = |row: &Row| row.wt.path == list.dir;
         let start = list.rows.iter().position(here).unwrap_or(0);
         let mut view = PagerView::new_plain(TITLE, list.lines());
+        view.list_keys = Some(ListKeys::WORKTREES);
         // A highlighted picker row (j/k move it, Enter switches to it); `/`
         // search syncs the cursor to its match (see
         // `handle_pager_search_typing`). Mirrors the jump-history popup.
@@ -938,6 +940,36 @@ mod tests {
             let at = |path: &&Path| wt(&path.display().to_string(), "b", false);
             let worktrees = paths.iter().map(at).collect();
             self.open_undated(self.state.cur().listing.dir.clone(), worktrees);
+        }
+
+        /// Open the picker on `trees`, the main one first: each its path, its
+        /// branch and how many minutes ago it was updated. Asked for in `here`,
+        /// every time in, and out of their order unless `by_time`.
+        pub(crate) fn open_dated_worktrees(
+            &mut self,
+            here: &str,
+            trees: &[(&str, &str, u64)],
+            by_time: bool,
+        ) {
+            let now = SystemTime::UNIX_EPOCH + Duration::from_mins(29_977_345);
+            let of = |(i, (path, branch, ago)): (usize, &(&str, &str, u64))| {
+                let at = now - Duration::from_secs(ago * 60);
+                dated(wt(path, branch, i == 0), Some(at))
+            };
+            let mut list =
+                WorktreeList::new(0, here.into(), found(Vec::new()), &mut LastTimes::default());
+            list.now = now;
+            list.rows = trees.iter().enumerate().map(of).collect();
+            list.settled = true;
+            self.open_worktree_list(list);
+            if by_time {
+                return;
+            }
+            let project = self.view.project_mut();
+            let mut list = project.worktree_list.take().expect("the list just opened");
+            list.rows[1..].reverse();
+            list.show_in(project.pager.as_mut().expect("its pager"));
+            project.worktree_list = Some(list);
         }
 
         /// Open the picker on `worktrees`, asked for in `dir`, before any time

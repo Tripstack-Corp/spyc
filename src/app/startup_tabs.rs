@@ -258,8 +258,7 @@ impl App {
         let mut bad_cwds = Vec::new();
         for tab in tabs {
             if let Some(host) = &tab.host {
-                let cwd = tab.cwd.as_ref().map(|c| c.to_string_lossy());
-                if self.open_remote_tab(host, &tab.command, cwd.as_deref()) {
+                if self.open_remote_tab(host, &tab.command, tab.cwd.as_deref()) {
                     opened += 1;
                     self.name_last_tab(tab.label.as_deref());
                 }

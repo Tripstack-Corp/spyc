@@ -374,32 +374,21 @@ impl Link {
         self.input.end();
     }
 
-    /// A pong the jar sent: the restart's, one of the front's or of the input's.
-    fn heard_pong(&self, n: u64) {
-        if n == RESTART_PING {
-            self.heard_answer();
-        } else {
-            self.heard_front_pong(n);
-            self.input.pong(n);
-        }
-    }
-
-    /// The jar answered the restart's ping: told under the exit's lock, which
-    /// the restart waits on.
-    fn heard_answer(&self) {
-        let _exit = self.exit.lock().unwrap_or_else(PoisonError::into_inner);
-        self.answered.store(true, Ordering::Release);
-        self.exited.notify_all();
-    }
-
     pub(super) fn signal(&self, signal: JarSignal) -> io::Result<()> {
+        self.signal_each(&[signal])
+    }
+
+    /// Have the jar signal its program with each of `signals`, in one write.
+    pub(super) fn signal_each(&self, signals: &[JarSignal]) -> io::Result<()> {
         // The outbox may take one for a moment after the connection ended.
         if self.has_ended() && !self.program_ended() {
             return Err(io::Error::other("the connection to its jar has ended"));
         }
-        self.out.send(&Msg::Signal {
-            signal: signal as i32,
-        })
+        let frame = |signal: &JarSignal| Msg::Signal {
+            signal: *signal as i32,
+        };
+        self.out
+            .send_all(&signals.iter().map(frame).collect::<Vec<_>>())
     }
 }
 
@@ -517,6 +506,7 @@ pub(super) fn read_frames(
             }
         }
     }
+    (link.copies).ended(link.far.as_deref(), link.lost.load(Ordering::Acquire));
     // Every way out above has an exit, but one that ended the loop without
     // one still mustn't leave a `wait` hanging.
     link.set_exit(ExitStatus::with_signal(Lost::Gone.label()));

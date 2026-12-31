@@ -61,7 +61,7 @@
 //! instead: a reply that never ends types nothing, and the characters typed
 //! into its body while it was held go with it.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
@@ -167,9 +167,25 @@ static OWED: Mutex<Owed> = Mutex::new(Owed {
 /// How many times [`OWED`] was set: the reader takes each setting once.
 static POSTED: AtomicU64 = AtomicU64::new(0);
 
+/// A string came to the input reader since the latest probe stopped.
+static CAME_LATE: AtomicBool = AtomicBool::new(false);
+
+/// The input reader dropped a terminal's string, and nothing has followed it:
+/// the terminal reads, and answers.
+pub fn came_late() {
+    CAME_LATE.store(true, Ordering::Release);
+}
+
+/// Whether one [`came_late`] since the latest probe.
+pub fn has_come_late() -> bool {
+    CAME_LATE.load(Ordering::Acquire)
+}
+
 /// The probe stopped reading: what it is `owed` may still come to the input
 /// reader. The default: nothing is due.
 pub fn post_owed(owed: Owed) {
+    // The input reader is parked, or not yet started.
+    CAME_LATE.store(false, Ordering::Release);
     *OWED.lock().unwrap_or_else(PoisonError::into_inner) = owed;
     POSTED.fetch_add(1, Ordering::AcqRel);
 }
@@ -308,6 +324,8 @@ pub struct ReplyStrings {
     owed: Owed,
     /// The last event passed on was a lone `Esc`.
     esc_went: bool,
+    /// A whole string was dropped since [`Self::took_one`] last said so.
+    dropped: bool,
 }
 
 impl ReplyStrings {
@@ -315,6 +333,12 @@ impl ReplyStrings {
     /// does after [`LATE_WAIT`].
     pub const fn owe_replies(&mut self, owed: Owed) {
         self.owed = owed;
+    }
+
+    /// Whether a whole string was dropped since this last said so, with
+    /// nothing held now.
+    pub fn took_one(&mut self) -> bool {
+        self.state == State::Plain && std::mem::take(&mut self.dropped)
     }
 
     /// How long to wait for the next event before what is held goes
@@ -462,6 +486,7 @@ impl ReplyStrings {
 
     /// A string was dropped: one fewer is owed.
     const fn paid_one(&mut self) {
+        self.dropped = true;
         self.owed.strings = self.owed.strings.saturating_sub(1);
     }
 
@@ -627,6 +652,22 @@ mod tests {
             let all = format!("{KITTY}{XTGETTCAP}{DECRQSS}");
             assert_eq!(through_with(due, &[&all]), Vec::<Event>::new(), "due {due}");
         }
+    }
+
+    /// #2212: a whole string says that the terminal answers, once, and only
+    /// with nothing held behind it; a key says nothing.
+    #[test]
+    fn a_whole_string_says_that_the_terminal_answers() {
+        let mut f = filter(true);
+        sift_read(&mut f, "j");
+        assert!(!f.took_one(), "a key");
+        sift_read(&mut f, "\x1b_Gi=31;O");
+        assert!(!f.took_one(), "half a string");
+        sift_read(&mut f, "K\x1b\\\x1b");
+        assert!(!f.took_one(), "the next answer has begun");
+        sift_read(&mut f, "[6;16;8t");
+        assert!(f.took_one());
+        assert!(!f.took_one(), "said twice");
     }
 
     /// However the reply is split across reads, a byte a read included.

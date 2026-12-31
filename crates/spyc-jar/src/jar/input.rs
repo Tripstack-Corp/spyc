@@ -118,6 +118,15 @@ impl Shared {
         Queued::Yes
     }
 
+    /// Owner `id` typed to the program, so the user goes on with it: what
+    /// asked it to end before is over (`Shared::asked`).
+    pub(crate) fn typed(&self, id: u64) {
+        let st = self.lock();
+        if st.owner == Some(id) && st.exit.is_none() {
+            *self.asked.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        }
+    }
+
     /// Connection `id` has gone: write what the program takes at once of
     /// what it sent, then forget the rest. A chunk the input's writer holds
     /// is written here or dropped, never by that writer. The caller holds

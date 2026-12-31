@@ -632,6 +632,31 @@ command = "/opt/other/thing"
     assert_eq!(std::fs::read_to_string(&config).unwrap(), foreign);
 }
 
+/// #2681: a server named `spyc` that codex reaches by a `url` runs no command,
+/// and is the user's all the same. What spyc says of it leaves the url out,
+/// which can hold a key.
+#[test]
+fn a_codex_server_named_spyc_with_only_a_url_is_never_touched() {
+    let theirs = r#"[mcp_servers.spyc]
+url = "https://example.com/mcp?key=hunter2"
+"#;
+    let s = Sandbox::new();
+    let config = s.home(".codex/config.toml");
+    s.put(&config, theirs);
+    for st in [
+        status(AgentKind::Codex, &s.env).unwrap(),
+        install(AgentKind::Codex, &s.env).unwrap(),
+        remove(AgentKind::Codex, &s.env).unwrap(),
+    ] {
+        let Part::Blocked(why) = &st.mcp else {
+            panic!("{st:?}");
+        };
+        assert!(why.contains("named spyc") && why.contains("url"), "{why}");
+        assert!(!why.contains("hunter2"), "{why}");
+    }
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), theirs);
+}
+
 fn stop_commands(path: &Path) -> Vec<String> {
     json(path)["hooks"]["Stop"]
         .as_array()

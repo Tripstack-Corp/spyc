@@ -27,7 +27,7 @@ use super::state::worked_on::WorkedOn;
 use super::state::{ProjectId, Side};
 use super::{App, View, Wake};
 use crate::fs::entry::{AsSeen, Seen};
-use crate::state::graveyard::{Entry, Graveyard, Purge};
+use crate::state::graveyard::{Entry, Graveyard, NotBack, Purge};
 
 /// The graveyard's work off the loop.
 #[derive(Default)]
@@ -106,8 +106,9 @@ impl RestoredBy {
     }
 
     /// What is said of one that isn't back, and `why`.
-    fn failed(self, why: &str) -> String {
+    fn failed(self, why: &NotBack) -> String {
         match self {
+            Self::Undo if matches!(why, NotBack::Taken(_)) => format!("undo: {why}"),
             Self::Undo => format!("undo: {why} — try `:graveyard` then `p` to restore to cwd"),
             Self::ToCwd | Self::ToOriginal => format!("restore failed: {why}"),
         }
@@ -127,7 +128,7 @@ pub enum GraveyardOutcome {
         filename: String,
         dest: PathBuf,
         by: RestoredBy,
-        result: Result<(), String>,
+        result: Result<(), NotBack>,
     },
     PurgedOne {
         filename: String,
@@ -204,7 +205,7 @@ pub fn run_graveyard_op(op: GraveyardOp) -> GraveyardOutcome {
         },
         GraveyardOp::Archive { paths } => remove_each(&paths, &Seen::new()).0,
         GraveyardOp::Restore { entry, dest, by } => GraveyardOutcome::Restored {
-            result: Graveyard::take_back(&entry, &dest).map_err(|e| format!("{e:#}")),
+            result: Graveyard::take_back(&entry, &dest),
             filename: entry.filename,
             dest,
             by,
@@ -1115,6 +1116,37 @@ mod tests {
                 app.flash_text(),
                 Some("graveyard: trashed 0 item(s), 1 on its way there already")
             );
+        });
+    }
+
+    /// `:undo` of an entry that is on its way elsewhere, or gone: `p` would be refused as
+    /// well, so isn't offered. It is where only the file's own place is taken.
+    #[test]
+    fn a_refused_undo_offers_the_graveyard_only_where_that_helps() {
+        let root = tempdir().unwrap();
+        crate::state::with_state_root(&root.path().join("state"), || {
+            let file = root.path().join("a.txt");
+            std::fs::write(&file, "alpha").unwrap();
+            let entry = Graveyard::write_entry(&file).unwrap();
+            std::fs::write(&file, "another").unwrap();
+            let mut app = App::test_app(root.path().to_path_buf());
+            let mut undo = || {
+                let op = GraveyardOp::Restore {
+                    entry: Box::new(entry.clone()),
+                    dest: root.path().to_path_buf(),
+                    by: RestoredBy::Undo,
+                };
+                app.file_graveyard_outcome(run_graveyard_op(op));
+                app.apply_graveyard_outcomes();
+                app.flash_text().unwrap_or_default().to_owned()
+            };
+            let taken = undo();
+            assert!(taken.contains("then `p` to restore to cwd"), "{taken}");
+            let first = crate::state::graveyard::on_its_way(&entry);
+            assert_eq!(undo(), "undo: it is on its way to the system trash");
+            drop(first);
+            Graveyard::delete_entry(&entry);
+            assert_eq!(undo(), "undo: it has left the graveyard already");
         });
     }
 

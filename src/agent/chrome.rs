@@ -26,14 +26,7 @@ const MIN_RULE_CHARS: usize = 20;
 /// index of the box's top rule — or all of them when no box is on screen,
 /// as while a permission dialog stands in for it.
 pub fn claude_output_len(lines: &[String]) -> usize {
-    let Some(bottom) = lines
-        .iter()
-        .enumerate()
-        .rev()
-        .filter(|(_, l)| !l.trim().is_empty())
-        .take(FOOTER_MAX_ROWS)
-        .find_map(|(i, l)| is_box_rule(l).then_some(i))
-    else {
+    let Some(bottom) = bottom_rule(lines) else {
         return lines.len();
     };
     lines[..bottom]
@@ -45,6 +38,70 @@ pub fn claude_output_len(lines: &[String]) -> usize {
         .unwrap_or(lines.len())
 }
 
+/// Whether claude's input box is on `lines`, its sign in the first column. What
+/// claude asks stands between rules too, its rows indented or with no sign, and
+/// a session's name can stand in the box's top rule.
+pub fn claude_box_shown(lines: &[String]) -> bool {
+    let Some(bottom) = bottom_rule(lines) else {
+        return false;
+    };
+    let mut above = (0..bottom).rev().take(INPUT_MAX_ROWS);
+    let Some(top) = above.find(|row| lines[*row].starts_with("──")) else {
+        return false;
+    };
+    // A question may have the one rule over it: then its choices are below.
+    let chooses = |row: &String| row.trim_start().starts_with('❯');
+    // A draft's later rows are indented; what stands under a message that was
+    // sent isn't.
+    let indented = |row: &String| row.is_empty() || row.starts_with(' ');
+    lines[top + 1..bottom]
+        .split_first()
+        .is_some_and(|(first, rest)| {
+            first.starts_with(['❯', '>', '!', '#']) && rest.iter().all(indented)
+        })
+        && !lines[bottom + 1..].iter().any(chooses)
+}
+
+/// Whether the last sign of a cursor or a prompt on `lines` is on one of a list
+/// of numbered choices, as agents and many other programs ask. A draft that
+/// holds such a list is none, where the composer around it is known.
+pub fn choices_shown(lines: &[String]) -> bool {
+    let signs = ['❯', '›', '»', '>'];
+    let numbered = |row: &str| -> Option<u32> {
+        let (number, _) = row.trim_start().split_once(". ")?;
+        number.parse().ok()
+    };
+    let mut rows = lines.iter().enumerate().rev();
+    let Some((at, row)) =
+        rows.find_map(|(at, row)| Some((at, row.trim_start().strip_prefix(signs)?)))
+    else {
+        return false;
+    };
+    let Some(chosen) = numbered(row) else {
+        return false;
+    };
+    let near = |rows: &[String], number: Option<u32>| {
+        number.is_some() && rows.iter().any(|row| numbered(row) == number)
+    };
+    let above = &lines[at.saturating_sub(FOOTER_MAX_ROWS)..at];
+    let below = &lines[at + 1..lines.len().min(at + 1 + FOOTER_MAX_ROWS)];
+    (near(above, chosen.checked_sub(1)) || near(below, chosen.checked_add(1)))
+        && !claude_box_shown(lines)
+        && agy_composer_start(lines).is_none()
+        && !codex::composer_shown(lines)
+}
+
+/// The lowest rule on `lines` that can be the bottom of an input box.
+fn bottom_rule(lines: &[String]) -> Option<usize> {
+    lines
+        .iter()
+        .enumerate()
+        .rev()
+        .filter(|(_, l)| !l.trim().is_empty())
+        .take(FOOTER_MAX_ROWS)
+        .find_map(|(i, l)| is_box_rule(l).then_some(i))
+}
+
 /// How many of `lines` (oldest first) come before agy's live composer box or
 /// active approval/question dialog — or all of them when neither is on screen.
 pub fn agy_output_len(lines: &[String]) -> usize {
@@ -54,13 +111,7 @@ pub fn agy_output_len(lines: &[String]) -> usize {
 }
 
 fn agy_composer_start(lines: &[String]) -> Option<usize> {
-    let bottom = lines
-        .iter()
-        .enumerate()
-        .rev()
-        .filter(|(_, l)| !l.trim().is_empty())
-        .take(FOOTER_MAX_ROWS)
-        .find_map(|(i, l)| is_box_rule(l).then_some(i))?;
+    let bottom = bottom_rule(lines)?;
     if !has_agy_footer(&lines[bottom + 1..]) {
         return None;
     }
@@ -188,6 +239,38 @@ mod tests {
             &screen[..n],
             &lines(&["⏺ Wrote src/main.rs", "  done", ""])[..]
         );
+    }
+
+    /// Its box, empty, typed in, in `!` mode or named, is told from a question
+    /// between rules like its own and from none at all.
+    #[test]
+    fn claudes_box_is_told_from_what_it_asks() {
+        let between = |top: &str, rows: &[&str]| {
+            let mut screen = lines(&["⏺ See src/main.rs", "", top]);
+            screen.extend(lines(rows));
+            screen.extend([rule(), "  a status line".into()]);
+            screen
+        };
+        assert!(claude_box_shown(&claude_screen(&["out"])));
+        for rows in [&["❯ one", "  two"][..], &["! ls"], &["> old"]] {
+            assert!(claude_box_shown(&between(&rule(), rows)), "{rows:?}");
+        }
+        let named = format!("{} my-session ──", rule());
+        assert!(claude_box_shown(&between(&named, &["❯ "])));
+        for rows in [
+            &[" Do you want to proceed?", " ❯ 1. Yes", "   2. No"][..],
+            &[" ☐ Colour", "", "Which one?", "", "❯ 1. Red", "  2. Blue"],
+            &[],
+        ] {
+            assert!(!claude_box_shown(&between(&rule(), rows)), "{rows:?}");
+        }
+        // One rule over the question, and what was a box above it.
+        let mut asks = between(&rule(), &["❯ sent"]);
+        asks.extend(lines(&[" Do you want to proceed?", " ❯ 1. Yes"]));
+        assert!(!claude_box_shown(&asks));
+        assert!(!claude_box_shown(&lines(&["❯ typed", "out"])));
+        // The top of the box is above the screen.
+        assert!(!claude_box_shown(&lines(&["❯ typed", &rule()])));
     }
 
     #[test]

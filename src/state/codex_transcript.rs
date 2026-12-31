@@ -53,6 +53,9 @@ use crate::state::transcript_parts::{
 };
 use crate::ui::theme::Theme;
 
+mod answer;
+pub use answer::last_answer;
+
 /// Resolve only this pane's pinned session or explicit resume selector.
 /// Discovery runs through the spawn-ordered claim worker; a reader must never
 /// substitute another pane's history when its exact rollout is unavailable.

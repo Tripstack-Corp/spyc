@@ -21,6 +21,7 @@ use ratatui_image::picker::Picker;
 use ratatui_image::protocol::Protocol;
 
 use crate::app::state::ProjectId;
+use crate::ui::pager::OnHost;
 
 /// Encoded image limit, shared by file and transcript reads.
 pub const MAX_IMAGE_BYTES: u64 = crate::state::transcript_images::MAX_IMAGE_BYTES;
@@ -30,7 +31,8 @@ pub const MAX_IMAGE_BYTES: u64 = crate::state::transcript_images::MAX_IMAGE_BYTE
 pub type BuiltImage = (Protocol, &'static str, (u32, u32));
 
 /// Where the image on screen came from — the discriminator the overlay verbs
-/// read. Every verb means something for every origin (there are no dead keys):
+/// read. Every verb means something for every origin (there are no dead keys),
+/// if only why not, for one on another host:
 /// `Y` copies a diagram's source or a file's path, `o` re-renders a diagram or
 /// hands the file to the OS viewer, `c` (theme) is the one diagram-only verb
 /// because only a diagram can be re-rendered in another palette.
@@ -54,6 +56,9 @@ pub enum ImageOrigin {
         /// The prompt this image arrived with — what `Y` yanks.
         prompt: String,
     },
+    /// A file on another host, whose bytes alone are here, with what is `said`
+    /// of it as it opens.
+    Far { on: OnHost, said: Option<String> },
 }
 
 impl ImageOrigin {
@@ -62,7 +67,10 @@ impl ImageOrigin {
     pub fn mermaid_source(&self) -> Option<&str> {
         match self {
             Self::Mermaid { source } => Some(source),
-            Self::File { .. } | Self::Transcript { .. } | Self::Pending { .. } => None,
+            Self::File { .. }
+            | Self::Transcript { .. }
+            | Self::Pending { .. }
+            | Self::Far { .. } => None,
         }
     }
 
@@ -84,7 +92,25 @@ impl ImageOrigin {
                 None => format!("image {seq}"),
             },
             Self::Pending { seq } => format!("pasted image {seq} (not sent yet)"),
+            Self::Far { on, .. } => format!("{}:{}", on.host, on.path.display()),
         }
+    }
+
+    /// The file on another host that it is.
+    pub const fn far(&self) -> Option<&OnHost> {
+        match self {
+            Self::Far { on, .. } => Some(on),
+            _ => None,
+        }
+    }
+
+    /// Why its picture isn't shown, `why` being the decoder's word for it.
+    fn not_shown(&self, why: &str) -> String {
+        let label = self.label();
+        if self.far().is_none() {
+            return format!("{label}: {why}");
+        }
+        format!("{label} isn't shown: it is cut short, broken or too large a picture ({why})")
     }
 
     /// What `Y` copies for this origin, with a word for the flash.
@@ -94,7 +120,8 @@ impl ImageOrigin {
             Self::File { path } => (path.display().to_string(), "path"),
             Self::Transcript { prompt, .. } => (prompt.clone(), "prompt"),
             // Nothing textual behind it yet — the prompt is still being typed.
-            Self::Pending { .. } => (String::new(), "nothing"),
+            // And a path on another host isn't one to use here.
+            Self::Pending { .. } | Self::Far { .. } => (String::new(), "nothing"),
         }
     }
 }
@@ -133,7 +160,7 @@ pub struct TranscriptImageQuery {
 }
 
 impl TranscriptImageQuery {
-    fn borrowed<'a>(
+    pub(super) fn borrowed<'a>(
         &'a self,
         claude_home: Option<&'a std::path::Path>,
     ) -> crate::agent::TranscriptQuery<'a> {
@@ -222,6 +249,12 @@ pub enum ImageOutcome {
     Previewed(super::paste_preview::BuiltPreview),
     /// Handed to the OS viewer (mermaid's `o`); nothing to install.
     Opened,
+    /// The image open full-screen, `encoded`, built again for its terminal
+    /// ([`App::rebuild_open_image`]); `None` when it couldn't be.
+    Rebuilt {
+        encoded: std::sync::Arc<Vec<u8>>,
+        protocol: Option<Box<Protocol>>,
+    },
     /// Complete, user-facing failure reason — flashed verbatim, so the producer
     /// (not the drain) owns the wording.
     Failed(String),
@@ -274,6 +307,10 @@ pub fn show_image_bytes(op: ImageBytesOp, picker: Option<Picker>) -> ImageOutcom
     let Some(picker) = picker else {
         return ImageOutcome::Failed(no_protocol_reason(None));
     };
+    // A decoder makes up what a file on its way from a host has lost.
+    if origin.far().is_some() && !crate::fs::picture::is_whole(&bytes) {
+        return ImageOutcome::Failed(origin.not_shown("it ends before its picture does"));
+    }
     match build_view(&bytes, &picker, cols, rows) {
         Ok((protocol, ext, dims)) => ImageOutcome::Viewed {
             protocol: Box::new(protocol),
@@ -283,7 +320,7 @@ pub fn show_image_bytes(op: ImageBytesOp, picker: Option<Picker>) -> ImageOutcom
             origin,
             dark: false,
         },
-        Err(e) => ImageOutcome::Failed(format!("{}: {e}", origin.label())),
+        Err(e) => ImageOutcome::Failed(origin.not_shown(&e)),
     }
 }
 
@@ -543,6 +580,31 @@ impl super::App {
         );
     }
 
+    /// Build the image open full-screen again, for a terminal that has now said
+    /// which protocol it speaks (#2212).
+    pub(super) fn rebuild_open_image(&self) {
+        let Some(view) = &self.view.image_view else {
+            return;
+        };
+        let bytes = view.encoded.clone();
+        let (cols, rows) = self.view.term_size;
+        self.spawn_image_work_or(
+            move |picker| {
+                let built = picker.and_then(|picker| {
+                    build_view(&bytes, &picker, cols, rows.saturating_sub(1)).ok()
+                });
+                ImageOutcome::Rebuilt {
+                    encoded: bytes,
+                    protocol: built.map(|(protocol, ..)| Box::new(protocol)),
+                }
+            },
+            |_| ImageOutcome::Rebuilt {
+                encoded: std::sync::Arc::default(),
+                protocol: None,
+            },
+        );
+    }
+
     /// Pre-recv drain: install finished image renders and flash failures.
     /// Returns whether a redraw is needed. Mirrors `apply_graveyard_outcomes`.
     pub(crate) fn apply_image_outcomes(&mut self) -> bool {
@@ -596,6 +658,8 @@ impl super::App {
                 self.land_in(origin, |app| app.note_paste_read(&tab_id, paste));
             }
             ImageOutcome::Previewed(built) => self.apply_built_preview(built),
+            // The overlay it is for may be open over any project.
+            rebuilt @ ImageOutcome::Rebuilt { .. } => self.apply_one_image_outcome(rebuilt),
             ImageOutcome::Opened => {
                 self.land_in(origin, |app| {
                     app.state.flash_error("opened in external viewer");
@@ -618,15 +682,19 @@ impl super::App {
                 origin,
                 dark,
             } => {
+                let flash = match &origin {
+                    ImageOrigin::Far { said, .. } => said.clone(),
+                    _ => None,
+                };
                 // Install the full-screen overlay; the draw blits it.
                 self.view.image_view = Some(super::ImageView {
                     protocol: *protocol,
-                    encoded,
+                    encoded: encoded.into(),
                     ext,
                     dims,
                     origin,
                     dark,
-                    flash: None,
+                    flash,
                 });
             }
             ImageOutcome::Indexed(result) => self.apply_gallery_index(result),
@@ -648,6 +716,15 @@ impl super::App {
             ImageOutcome::NothingCaptured { tab_id, paste } => self.note_paste_read(&tab_id, paste),
             ImageOutcome::Previewed(built) => self.apply_built_preview(built),
             ImageOutcome::Opened => self.flash_image_status("opened in external viewer"),
+            ImageOutcome::Rebuilt { encoded, protocol } => {
+                // Closed since, or another is open: that one stays.
+                if let (Some(view), Some(protocol)) = (&mut self.view.image_view, protocol)
+                    && view.encoded == encoded
+                {
+                    view.protocol = *protocol;
+                    self.view.needs_full_repaint = true;
+                }
+            }
             ImageOutcome::Failed(reason) => self.flash_image_status(&reason),
         }
     }

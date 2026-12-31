@@ -7,6 +7,9 @@ use super::super::saved_since::tabs_saved_by;
 use super::super::two_restores::start_held;
 use super::*;
 
+#[path = "ended_stays.rs"]
+mod ended_stays;
+
 /// A script that notes its pid in `root/NAME.ran`, and in `root/NAME.beside` where
 /// the one before it still runs, then does `then`.
 fn noting(world: &World, name: &str, then: &str) -> String {

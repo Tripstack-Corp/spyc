@@ -364,9 +364,6 @@ struct Terminal {
     seen: Arc<Mutex<Vec<u8>>>,
     exited: Arc<Mutex<bool>>,
     tx: Sender,
-    /// Each query answered, with the jar offset of the frame it ended in, for
-    /// a failure to say (#1457).
-    answered: Arc<Mutex<Vec<String>>>,
 }
 
 impl Terminal {
@@ -404,23 +401,17 @@ impl Terminal {
         .unwrap();
         let seen = Arc::new(Mutex::new(Vec::new()));
         let exited = Arc::new(Mutex::new(false));
-        let answered = Arc::new(Mutex::new(Vec::new()));
         {
             let (seen, exited, tx) = (Arc::clone(&seen), Arc::clone(&exited), tx.clone());
-            let answered = Arc::clone(&answered);
             let mut carry: Vec<u8> = Vec::new();
             std::thread::spawn(move || {
                 while let Ok(msg) = rx.recv(Duration::from_millis(200)) {
                     match msg {
                         Some(Msg::Output { offset, bytes }) => {
-                            for (query, answer) in asked_in(&mut carry, &bytes, answers) {
+                            for (_, answer) in asked_in(&mut carry, &bytes, answers) {
                                 let _ = tx.send(&Msg::Input {
                                     bytes: answer.to_vec(),
                                 });
-                                answered.lock().unwrap().push(format!(
-                                    "{:?} in the frame at {offset}",
-                                    String::from_utf8_lossy(query)
-                                ));
                             }
                             seen.lock().unwrap().extend_from_slice(&bytes);
                             let _ = tx.send(&Msg::Ack {
@@ -436,17 +427,7 @@ impl Terminal {
                 }
             });
         }
-        Self {
-            seen,
-            exited,
-            tx,
-            answered,
-        }
-    }
-
-    /// The queries answered so far, and in which frame.
-    fn answered(&self) -> Vec<String> {
-        self.answered.lock().unwrap().clone()
+        Self { seen, exited, tx }
     }
 
     fn text(&self) -> String {
@@ -715,7 +696,22 @@ impl Attached {
         args: &[&str],
         extra: &[(&str, &Path)],
         answers: &'static [(&'static [u8], &'static [u8])],
+        size: (u16, u16),
+    ) -> Self {
+        let reads = (Arc::default(), None);
+        Self::start_gated(dirs, (program, args), extra, answers, size, reads)
+    }
+
+    /// [`Self::start_sized`], its terminal reading only while nothing holds
+    /// `gate`: held before this, it never reads until let go. With a `rate`,
+    /// it reads that many bytes a second, as over a slow link.
+    fn start_gated(
+        dirs: &Dirs,
+        (program, args): (&Path, &[&str]),
+        extra: &[(&str, &Path)],
+        answers: &'static [(&'static [u8], &'static [u8])],
         (rows, cols): (u16, u16),
+        (gate, rate): (Arc<Mutex<()>>, Option<u32>),
     ) -> Self {
         use portable_pty::PtySize;
         use std::io::Read;
@@ -746,7 +742,6 @@ impl Attached {
         let tty = pair.master.tty_name();
         let mut reader = pair.master.try_clone_reader().unwrap();
         let master = Arc::new(Mutex::new(pair.master));
-        let gate = Arc::new(Mutex::new(()));
         {
             let (seen, keys) = (Arc::clone(&seen), Arc::clone(&keys));
             let held = Arc::clone(&master);
@@ -766,6 +761,9 @@ impl Attached {
                     };
                     if n == 0 {
                         break;
+                    }
+                    if let Some(rate) = rate {
+                        std::thread::sleep(Duration::from_secs(1) * n as u32 / rate);
                     }
                     let chunk = &buf[..n];
                     for (_, answer) in asked_in(&mut carry, chunk, answers) {
@@ -1610,17 +1608,10 @@ fn spyc_attach_from_inside_spyc_is_refused_unless_forced() {
 #[test]
 fn each_terminal_that_attaches_to_spycs_own_jar_is_set_up_probed_and_drawn_on() {
     let dirs = Dirs::new();
-    let jar = Jar::start(
-        &dirs,
-        dirs.runtime
-            .join("spyc/sessions")
-            .join(format!("{NAME}.sock")),
-    );
-    jar.wait_for_spyc();
+    let (jar, pause) = answered_first::session_that_stops(&dirs);
 
     // A terminal with the kitty keyboard protocol.
-    let first = Terminal::attach(&jar, (30, 100), KITTY);
-    first.wait_for("the session's name drawn", NAME);
+    let first = answered_first::attach(&jar, &pause, (30, 100));
     let drawn = before(&first.text(), NAME).to_string();
     for (what, sequence) in [
         ("the alternate screen", ALT_SCREEN),
@@ -1631,8 +1622,7 @@ fn each_terminal_that_attaches_to_spycs_own_jar_is_set_up_probed_and_drawn_on() 
     ] {
         assert!(
             drawn.contains(sequence),
-            "{what} not set before the first frame: {drawn:?}; queries answered: {:?}",
-            first.answered()
+            "{what} not set before the first frame: {drawn:?}"
         );
     }
     first.close();
@@ -2883,6 +2873,8 @@ fn spycs_started_together_each_save_a_session_of_their_own() {
     assert_eq!(saved, pids, "a spyc's session is in no saved file");
 }
 
+#[path = "session_jar/answered_first.rs"]
+mod answered_first;
 #[path = "session_jar/archives.rs"]
 mod archives;
 #[path = "session_jar/attached_agents.rs"]
@@ -2903,6 +2895,8 @@ mod came_back;
 mod copied_in;
 #[path = "session_jar/copy_cut_short.rs"]
 mod copy_cut_short;
+#[path = "session_jar/frames_shown.rs"]
+mod frames_shown;
 #[path = "session_jar/given_back.rs"]
 mod given_back;
 #[path = "session_jar/late_reply.rs"]
@@ -2941,6 +2935,10 @@ mod shells_own;
 mod shut_down;
 #[path = "session_jar/stalled.rs"]
 mod stalled;
+#[path = "session_jar/stopped_early.rs"]
+mod stopped_early;
+#[path = "session_jar/stopped_later.rs"]
+mod stopped_later;
 #[path = "session_jar/tab_order.rs"]
 mod tab_order;
 #[path = "session_jar/tied.rs"]

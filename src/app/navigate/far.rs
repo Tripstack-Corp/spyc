@@ -4,7 +4,7 @@
 //! The path is made whole on the host, a relative one in the folder the tab's
 //! program is in there, and looked for in two places. Where the host's `map`
 //! names a file here that is there, that file opens as any here does. Else the
-//! host is asked (`remote::files`) and its file is shown in the pager, by the
+//! host is asked (`remote::files`) and its file is shown (`far_shown`), by the
 //! host's name. A file here is never opened for having the same path.
 //!
 //! It is an opening of the list's like any other (`opening`), so the read is
@@ -21,13 +21,14 @@ use std::sync::{Arc, Weak};
 
 use anyhow::{Result, anyhow, bail};
 
-use super::{After, Bases, Seek, Want};
-use crate::app::pager_handler::{FarLook, ToLayOut, build_far_view};
-use crate::app::{App, PagerView};
+use super::{After, Bases, FarFile, Seek, Want};
+use crate::app::App;
+use crate::app::pager_handler::FarLook;
+use crate::app::state::typed::unexpandable;
 use crate::config::remote_map::PathMap;
 use crate::pane::jar::remote::folder::{FarFolder, whole_there};
 use crate::pane::pathref::{PathRef, every_path_ref, named_refs};
-use crate::remote::files::{self, Answer, Ask};
+use crate::remote::files::{self, Answer, Ask, Tell};
 use crate::remote::ssh;
 use crate::shell::PanePath;
 
@@ -117,6 +118,7 @@ pub(in crate::app) struct FarSeek {
     bases: Bases,
     look: FarLook,
     wanted: Weak<()>,
+    tell: Tell,
 }
 
 /// What a list's opening keeps of a [`FarSeek`].
@@ -134,14 +136,6 @@ impl FarWant {
             _wanted: wanted,
         }
     }
-}
-
-/// A file read on a host, to show at `line`.
-pub(in crate::app) struct FarFile {
-    pub view: PagerView,
-    pub line: Option<usize>,
-    /// What is still to be done for a large one, once it shows.
-    pub left: Option<ToLayOut>,
 }
 
 /// Where a path of a host's leads.
@@ -200,7 +194,7 @@ impl FarSeek {
         let newer = &refs[..file_here.as_ref().map_or(refs.len(), |(i, _)| *i)];
         let paths: Vec<&Path> = newer.iter().map(|at| at.path.as_path()).collect();
         let files::Reply { answer, unreadable } =
-            files::ask(&link, host, &paths, ask, &self.wanted)?;
+            files::ask(&link, host, &paths, ask, &self.wanted, &self.tell)?;
         // What was picked or typed names one file, so nothing is passed by.
         let shut = unreadable.filter(|_| matches!(self.sought, Sought::Newest(_)));
         let shut_path = shut.map(|at| newer[at].path.display());
@@ -215,7 +209,7 @@ impl FarSeek {
                 ))
             })
         };
-        if let Answer::File { at, .. } = answer {
+        if let Answer::File { at, .. } | Answer::Picture { at, .. } = answer {
             let passed = passed_before(at);
             let to = Leads::There(newer[at].clone(), answer);
             return Ok(Led { to, passed });
@@ -254,7 +248,7 @@ impl FarSeek {
             )),
             Answer::BrokenLink(at) => Some((at, "is a link that leads nowhere")),
             Answer::Unreadable(at) => Some((at, "can't be read by your user there")),
-            Answer::File { .. } | Answer::Nothing => None,
+            Answer::File { .. } | Answer::Picture { .. } | Answer::Nothing => None,
         };
         // What it passed by may be the file, unless something newer is there.
         let before = found.map_or(refs.len(), |(at, _)| at);
@@ -335,9 +329,15 @@ impl FarSeek {
         )
     }
 
+    /// Have the read `tell` how much of a picture has come.
+    pub(in crate::app) fn tells(&mut self, tell: Tell) {
+        self.tell = tell;
+    }
+
     /// Where it leads, a file there read and made ready to show.
     pub(in crate::app) fn follow(self) -> Result<FarPlace> {
         let Led { to, passed } = self.look_for(Ask::Bytes)?;
+        let named = |at| (&*self.host, at);
         Ok(match to {
             Leads::Here(at) => FarPlace::Here {
                 at,
@@ -345,22 +345,24 @@ impl FarSeek {
                 passed,
             },
             Leads::There(at, Answer::File { bytes, more, .. }) => {
-                let named = (&*self.host, &*at.path);
-                let (mut view, left) =
-                    build_far_view(named, bytes, more, &self.look, &self.wanted)?;
-                view.flash = passed;
-                let line = at.line;
-                FarPlace::There(Box::new(FarFile { view, line, left }))
+                let (look, wanted) = (&self.look, &self.wanted);
+                let said = (at.line, passed);
+                let named = named(&*at.path);
+                FarPlace::There(FarFile::page(named, (bytes, more), look, wanted, said)?)
+            }
+            Leads::There(at, Answer::Picture { bytes, .. }) => {
+                let named = named(&*at.path);
+                FarPlace::There(FarFile::picture(named, bytes, &self.look, passed))
             }
             Leads::There(..) => bail!("{} sent no file", self.host),
         })
     }
 
     /// What `J` offers: the file here the host's `map` names, else the path by
-    /// the host's name.
-    pub(in crate::app) fn offer(&self) -> Option<String> {
+    /// the host's name. `here` spells one that is here.
+    pub(in crate::app) fn offer(&self, here: impl Fn(&Path) -> String) -> Option<String> {
         Some(match self.look_for(Ask::WhatIsThere).ok()?.to {
-            Leads::Here(at) => crate::paths::display_tilde(&at.path),
+            Leads::Here(at) => here(&at.path),
             Leads::There(at, _) => shown_at(&self.host, &at),
         })
     }
@@ -374,7 +376,7 @@ pub(in crate::app) enum FarPlace {
         /// A newer file there was passed by, to be said.
         passed: Option<String>,
     },
-    There(Box<FarFile>),
+    There(FarFile),
 }
 
 impl App {
@@ -420,6 +422,7 @@ impl App {
             bases: self.printed_bases(PathBuf::new()),
             look,
             wanted: Arc::downgrade(&wanted),
+            tell: Tell::default(),
         };
         (seek, wanted)
     }
@@ -464,18 +467,31 @@ impl App {
 
     /// `target` typed at `J` as a path on a host spyc knows, `<host>:<path>`: a
     /// relative one from the active tab's program's folder when the tab is on
-    /// that host, else from the home there.
-    pub(super) fn far_jump(&self, target: &str) -> Option<Want> {
-        let (host, path) = target.split_once(':')?;
+    /// that host, else from the home there. A name that the list shows isn't one.
+    ///
+    /// The error says why the host isn't asked. A whole path is taken as it is:
+    /// a tab there may have printed it, with a `$` in a name.
+    pub(super) fn far_jump(&self, target: &str) -> Result<Option<Want>, String> {
+        let Some((host, path)) = target.split_once(':') else {
+            return Ok(None);
+        };
         let folder = (self.active_far_folder())
             .filter(|(active, _)| active == host)
             .map(|(_, folder)| folder);
-        if path.is_empty() || (folder.is_none() && self.alias_of(host).is_none()) {
-            return None;
+        let known = folder.is_some() || self.alias_of(host).is_some();
+        if !known || self.state.lists_first_of(Path::new(target)) {
+            return Ok(None);
+        }
+        // Nothing is the home there, as at `:cd`, by the link there is.
+        if path.is_empty() {
+            return Ok(Some(self.home_on(host, "jump")));
+        }
+        if let Some(why) = unexpandable(host, path).filter(|_| !path.starts_with('/')) {
+            return Err(format!("jump: {why}"));
         }
         let folder = folder.unwrap_or(FarFolder::Home);
         let seek = self.far_seek_on(host.to_string(), folder, Sought::This(path.to_string()));
-        Some(Self::far_want(seek, After::Stay, "jump"))
+        Ok(Some(Self::far_want(seek, After::Stay, "jump")))
     }
 
     /// `paths`, this machine's, as the active tab's program has them: as they

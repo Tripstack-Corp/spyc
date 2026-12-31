@@ -323,7 +323,7 @@ fn an_answer_is_read_whole_at_80_columns() {
             let buf = super::projects_attention::draw(&mut t.app, 80);
             super::projects_attention::row_with(&buf, &[words]).is_some()
         };
-        assert!(shows(t, "agents — Enter to go, s seen, < later"));
+        assert!(shows(t, "Enter go   s seen   < later"));
         press(t, SEEN);
         assert!(shows(t, "not a finished turn: permission: Bash"));
     });

@@ -1,5 +1,5 @@
-//! `^d` met while a program still has input to read, a long paste mostly: the
-//! wait for it, in the loop, where the user can stop it. The wait
+//! `^d` or `:detach` met while a program still has input to read, a long paste
+//! mostly: the wait for it, in the loop, where the user can stop it. The wait
 //! `release_jars` makes (`unread`) comes once the session is saved as let go,
 //! its own jar runs and the terminal is given back, so nothing can stop that
 //! one. This one comes before `prepare_handover`, with nothing saved, started,
@@ -17,7 +17,7 @@
 //!
 //! Neither a jar nor a terminal tells spyc that a program has read, so the
 //! loop looks: a deadline ([`Deadline::ReadWait`]) is armed while the wait is on
-//! and at no other time. Only a `^d` waits here. `:detach`, `:upgrade` and
+//! and at no other time. Only a `^d` and a `:detach` wait here. `:upgrade` and
 //! `spyc attach -d` have the wait at the end alone.
 
 use std::time::{Duration, Instant};
@@ -34,11 +34,11 @@ use crate::pane::unread::LOOK_EVERY;
 /// ends soon after the last of the input is read.
 const UNREAD_LOOK_EVERY: Duration = Duration::from_millis(50);
 
-/// Which `^d` waits for programs to read, and what came of it.
+/// Which detach waits for programs to read, and what came of it.
 #[derive(Default)]
 pub(in crate::app) struct ReadWait {
-    /// The handover asked for last came of a `^d`.
-    by_key: bool,
+    /// The handover asked for last is a `^d`'s or a `:detach`'s, which waits here.
+    waits_here: bool,
     /// It has waited here, for all that its question named.
     waited: bool,
     on: Option<On>,
@@ -90,27 +90,27 @@ impl App {
         &mut self.runtime.handover_state.read_wait
     }
 
-    /// A handover is asked for anew, by a `^d` or by anything else: what an
+    /// A handover is asked for anew, one that `waits_here` or any other: what an
     /// earlier one waited for, or said as it stayed, is no part of it.
-    pub(super) fn asks_anew(&mut self, by_key: bool) {
+    pub(super) fn asks_anew(&mut self, waits_here: bool) {
         let _ = self.ends_read_wait();
         self.says_no_more();
         *self.read_wait() = ReadWait {
-            by_key,
+            waits_here,
             ..ReadWait::default()
         };
     }
 
-    /// Whether a `^d` waits for a program to read its input.
+    /// Whether a detach waits for a program to read its input.
     pub(in crate::app) const fn awaits_reads(&self) -> bool {
         self.runtime.handover_state.read_wait.on.is_some()
     }
 
-    /// Whether the `^d` about to hand over waits first for a program to read
+    /// Whether the detach about to hand over waits first for a program to read
     /// what was sent it, which it then does until it goes on by itself.
     pub(super) fn waits_for_reads(&mut self) -> bool {
         let wait = self.read_wait();
-        if !wait.by_key || std::mem::replace(&mut wait.waited, true) {
+        if !wait.waits_here || std::mem::replace(&mut wait.waited, true) {
             return false;
         }
         let unread = self

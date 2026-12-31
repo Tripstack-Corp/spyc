@@ -763,9 +763,9 @@ fn drawn(w: u16) -> String {
         let text: Vec<String> = (0..buf.area.height)
             .map(|y| (0..w).map(|x| buf[(x, y)].symbol()).collect())
             .collect();
-        let from = text.iter().position(|l| l.contains("agents \u{2014}"));
+        let from = text.iter().position(|l| l.contains("\u{250c}  agents  "));
         let from = from.unwrap_or_else(|| panic!("no board in {text:#?}"));
-        let rows = text[from..].iter().take(10);
+        let rows = text[from..].iter().take(13);
         out = rows.map(|l| l.trim_end()).collect::<Vec<_>>().join("\n");
     });
     out

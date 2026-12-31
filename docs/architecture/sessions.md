@@ -463,7 +463,9 @@ starting a jar saves it and stops.
   handover (`^d`, `:upgrade`, `:detach`, `:attach`) lets go before the spyc
   that takes the session takes it back, and one a running spyc's session
   names, which the look names as that spyc's (#1793) unless that spyc says it
-  doesn't hold it (#2037). One it offers that a saved session lists is named
+  doesn't hold it (#2037). One in a session saved on another machine is left
+  to that machine and named by it: its pid says nothing here, so no spyc is
+  asked (#2497). One it offers that a saved session lists is named
   with that session. The look asks each such spyc on its MCP socket
   (`spyc/holds`), and the spyc answers from its tabs, capture and tasks, a
   tab detached from the jar, which runs on for another spyc, holding nothing.
@@ -496,7 +498,12 @@ starting a jar saves it and stops.
   A spyc refused that take-over leaves them out of its own look but doesn't
   say it holds them. `d` asks each offered jar again, off the loop, before its
   question goes up, which counts programs as they are then and leaves out a
-  jar a spyc has taken (#2149). A restore
+  jar a spyc has taken (#2149); `r` asks the same before it takes any back,
+  then reads the start marks and the saved sessions again as the look does,
+  and leaves a jar another spyc is taking or has saved, or a handover gives.
+  A tab whose jar went since starts nothing: nobody saw its program end, and
+  that may have outlived the jar (#2497). One this spyc kept saved, unopened,
+  is restored as a saved tab is instead (#2479). A restore
   that keeps such a tab saves the session at once, through the autosave's
   own save and in the same loop step, before it sets the flash that says it
   kept the jar, and so before that spyc draws it or answers any look's
@@ -532,7 +539,10 @@ starting a jar saves it and stops.
   first. So the pick can't tell which ended it, nor whether that was before
   the jar was asked, and its words, which name no time, are true of each.
   A jar already gone when the picker judged its row ended before, and the pick says nothing of it, whatever the row said. That check sits in the restore (`ended_since_asked`), so a
-  take-over and any restore that acts on an earlier ask make it too. A save that fails is no save: the flash then says the jar is
+  take-over and any restore that acts on an earlier ask make it too. Of the
+  tabs whose jars have gone, a restore starts a shell or an agent again and
+  brings a command's back ended, and it never names as ended a jar that a
+  running spyc has by then, since that spyc may be starting there again. A save that fails is no save: the flash then says the jar is
   kept, not kept saved, with the cause, and the autosave tries again (#2100).
   A restore that
   keeps no jar leaves its save to the autosave, unless it claimed the session
@@ -836,6 +846,11 @@ resume into something one of them holds, in whichever file the tab was saved:
 - with no conversation saved, a session only its command names (`zot -s NAME`),
   where a running spyc has zot in the directory the tab spawns in, since that
   zot's session isn't known.
+
+A tab that comes back ended (`BackFrom::keeps_ended`) resumes nothing, so it isn't
+started fresh: it keeps its conversation, though another spyc runs it by then. `^a R` and
+`:start-held` resume it there, and look again as they do: where another spyc has it, the tab
+starts fresh and says so (`plans::splits_anothers`).
 
 A codex or zot tab whose conversation spyc never learned resumes nothing, held
 or not (`ResumeAction::Unlearned`, #2680). `codex resume --last` and `zot

@@ -438,6 +438,16 @@ fn run(shared: &Shared, binary: &Path, started_by: Instant) -> (u16, anyhow::Err
     }
 }
 
+/// An error while the program has yet to get the kill behind an ask that came while it
+/// was stopped: the blob doesn't say so, and the new image would keep it stopped for
+/// good.
+fn owes_no_kill(shared: &Shared, st: &crate::state::State) -> anyhow::Result<()> {
+    if st.exit.is_none() && shared.told_stopped.load(Ordering::SeqCst) {
+        bail!("the program was told to end while it was stopped, and its kill is to come");
+    }
+    Ok(())
+}
+
 #[expect(
     clippy::significant_drop_tightening,
     reason = "the listener is handed over under its lock"
@@ -475,6 +485,7 @@ fn try_run(
         )));
     }
     let st = shared.lock();
+    owes_no_kill(shared, &st).map_err(busy)?;
     let conns = shared.conns();
     let ids = flush_all(&conns, st.owner).map_err(busy)?;
     let outs: Vec<&UnixStream> = ids.iter().map(|id| &*conns[id].sock).collect();
@@ -541,8 +552,9 @@ fn try_run(
     // descriptor stays open, so the descriptor crosses and the new image
     // holds the lock without ever opening its file.
     crate::lock::cross_exec(true);
-    // `PREVIOUS`: the image this one runs from, for a new image that can't
-    // resume to switch back to.
+    // `PREVIOUS`: the image this one runs from. The protocol lets a new image
+    // that can't resume run it again; this one's `resume` never reads it, and
+    // holds the program instead (`held::hold`).
     // The jar's name, as its starter gave it, crosses too: `ps` shows it.
     let name = std::env::args_os()
         .next()

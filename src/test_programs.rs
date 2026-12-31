@@ -181,13 +181,6 @@ pub fn prints_lines_then_echoes(n: u64) -> String {
     ))
 }
 
-/// Prints `line0` to `line{n-1}`, one a line, and `END`.
-pub fn numbered_lines(n: u32) -> String {
-    capped(&format!(
-        "i=0; while [ $i -lt {n} ]; do echo line$i || exit 1; i=$((i+1)); done; echo END || exit 1"
-    ))
-}
-
 /// Prints `LINE-1` to `LINE-{n/2}`, waits for `go` as [`held_until`]
 /// does, prints the rest to `LINE-{n}` 5 ms apart, so a test acts while
 /// they come, then `DONE-LOOP`, and copies its input nowhere until it ends.
@@ -554,6 +547,28 @@ pub fn leaves_a_job_on_its_terminal() -> String {
     )
 }
 
+/// Starts a job as [`leaves_a_job_on_its_terminal`] does and prints its pid so,
+/// then ends with 3 when it is hung up on, as a shell does, or told to end, the
+/// job left running.
+pub fn leaves_a_job_when_told_to_end() -> String {
+    format!(
+        "set -m; trap 'exit 3' HUP TERM; sh -c 'n=0; while [ $n -lt {looks} ] && [ -t 0 ]; do n=$((n+1)); sleep 1; done' & echo \"bg=$!\" || exit 1; n=0; while [ $n -lt {short} ] && [ -t 0 ]; do n=$((n+1)); sleep 0.1; done",
+        looks = looks(1),
+        short = looks(10)
+    )
+}
+
+/// Starts a job as [`leaves_a_job_on_its_terminal`] does and prints its pid so, both
+/// ignoring what asks them to end, then ends with 3 once `dir` goes, the job left
+/// running.
+pub fn leaves_a_job_deaf_to_asks(dir: &Path) -> String {
+    format!(
+        "trap '' HUP TERM; set -m; sh -c 'n=0; while [ $n -lt {looks} ] && [ -t 0 ]; do n=$((n+1)); sleep 1; done' & echo \"bg=$!\" || exit 1; {gone}; exit 3",
+        looks = looks(1),
+        gone = until_gone(dir)
+    )
+}
+
 /// Starts a job in its own process group and ends with 0 once `dir/go`
 /// exists, the job left running until `dir` goes. The job has no terminal
 /// and notes its pid in `dir/job`; it adds `ready` to `dir/said` once it
@@ -795,7 +810,6 @@ pub fn catalog(dir: &Path) -> Vec<Program> {
             "prints_lines_then_echoes",
             prints_lines_then_echoes(1_000_000),
         ),
-        term("numbered_lines", numbered_lines(20_000)),
         outlasts(
             "prints_lines_held_halfway",
             prints_lines_held_halfway(2000, &go),
@@ -918,7 +932,12 @@ fn leaving_a_job(dir: &Path) -> Vec<Program> {
             "leaves_a_job_on_its_terminal",
             leaves_a_job_on_its_terminal(),
         ),
+        term(
+            "leaves_a_job_when_told_to_end",
+            leaves_a_job_when_told_to_end(),
+        ),
         outlasts("leaves_a_job_in_its_group", leaves_a_job_in_its_group(dir)),
+        outlasts("leaves_a_job_deaf_to_asks", leaves_a_job_deaf_to_asks(dir)),
         outlasts(
             "writes_a_variable_leaving_a_job",
             writes_a_variable_leaving_a_job("SPYC_CATALOG_SEEN", &dir.join("file"), dir),

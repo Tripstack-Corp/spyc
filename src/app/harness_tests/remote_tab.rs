@@ -28,18 +28,27 @@ mod column_check;
 mod copies;
 mod dropped;
 mod ended_away;
+mod far_home;
 mod files;
 mod had_ended;
 mod hosts;
 mod images;
 mod joined;
 mod leaving;
+mod lines;
 mod lost_start;
+mod marks;
 mod moved_on;
 mod name_taken;
+mod new_tab;
 mod no_record;
 mod no_room;
+mod not_from_here;
+mod odd_names;
+mod one_rule;
 mod pastes;
+mod pictures;
+mod pictures_check;
 mod pressed;
 mod prompts;
 mod read_wait;
@@ -49,6 +58,7 @@ mod shells;
 mod stall;
 mod stood_still;
 mod tools;
+mod typed_lines;
 mod typing;
 mod unread;
 
@@ -200,6 +210,12 @@ impl Scene {
             "echo \"$$ $HOME $PWD\" >> {}; exec cat",
             self.noted().display()
         )
+    }
+
+    /// [`Self::noting`] as one program, which a quit asks to end at once, as it does an
+    /// agent: for a line of several its jar is asked first who is in front.
+    fn noting_alone(&self) -> String {
+        format!("sh -c '{}'", self.noting())
     }
 
     fn noted(&self) -> PathBuf {
@@ -392,7 +408,7 @@ fn a_shutdown_names_a_tab_on_a_host() {
         assert!(app.open_pane_tab_in("cat", &dir), "a tab of this machine");
         land(&mut app);
         let own = i32::try_from(std::process::id()).unwrap();
-        let mut named = crate::pane::jar::shutdown::tabs_in(&dir.join("spyc/jars"), own);
+        let mut named = crate::pane::jar::shutdown::owned_in(&dir.join("spyc/jars"), own).tabs;
         let told = super::file_work::told_unfinished(&mut app);
         named.extend(serde_json::from_value::<Vec<String>>(told).unwrap());
         app.run_teardown();

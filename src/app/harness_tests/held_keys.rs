@@ -675,6 +675,41 @@ fn what_a_tab_out_of_view_never_had_is_said_of_that_tab() {
     });
 }
 
+/// #2090: what two tabs say of their input in one pass is said for each,
+/// as that tab's.
+#[test]
+fn what_two_tabs_say_of_their_input_at_once_is_all_said() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), HOLD);
+        let program = script(dir.path(), "by-the-line", "printf ready\nexec cat\n");
+        let mut ids = Vec::new();
+        for _ in 0..2 {
+            assert!(app.open_pane_tab_in(&program.display().to_string(), dir.path()));
+            super::jar_start::land(&mut app);
+            super::jar_start::shows(&mut app, "ready");
+            ids.push(tabs(&mut app).active_info().id.clone());
+        }
+        app.state.events.take_pending();
+        for at in 0..2 {
+            tabs(&mut app).switch_to(at);
+            // Past what a terminal takes of one line, on each platform.
+            paste(&mut app, &"x".repeat(5000));
+        }
+        app.drain_pane_output();
+        let events = app.state.events.take_pending();
+        end_all(&mut app);
+        let said: Vec<&str> = (events.iter())
+            .filter(|e| e.text.contains("may have cut"))
+            .map(|e| e.ids.as_str())
+            .collect();
+        assert_eq!(said.len(), 2, "said of {said:?}, not of each of {ids:?}");
+        for (id, said) in ids.iter().zip(&said) {
+            assert!(said.contains(id), "{id}'s was said of another: {said}");
+        }
+    });
+}
+
 /// A project closed while a tab of it starts says what that tab held, as that
 /// tab's.
 #[test]

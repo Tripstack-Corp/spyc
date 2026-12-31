@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use super::{Closes, Pane};
+use crate::remote::far_path;
 
 mod agent;
 mod esc;
@@ -257,7 +258,7 @@ pub struct TabInfo {
     /// Its program had ended when a restore brought the tab back, and hasn't
     /// been started here. Never saved: its record says as much.
     pub came_back_ended: bool,
-    /// A restore doesn't run its command again (#2788): once its program has ended,
+    /// A restore doesn't start it again (#2788): once its program has ended,
     /// the tab stays so. Never saved: its record says as much.
     pub left_if_ended: bool,
     /// spyc built this tab's command itself (#1848): `Action::ResumePane`'s,
@@ -611,6 +612,16 @@ impl TabEntry {
         self.live_cwd_cache
             .as_ref()
             .map_or_else(|| self.info.cwd.clone(), |found| found.cwd.clone())
+    }
+
+    /// [`Self::live_cwd`] for a reader of what is there: the folder of a tab on
+    /// another host as a column holds it, which is none here, since one here may
+    /// have the same path.
+    pub fn cwd_to_read(&self) -> PathBuf {
+        let Some(far) = &self.info.far else {
+            return self.live_cwd();
+        };
+        far_path::held(&far.host, &self.info.cwd).unwrap_or_else(|| far_path::ROOT.into())
     }
 
     /// [`Self::live_cwd`] as the divider shows it, and whether the program has

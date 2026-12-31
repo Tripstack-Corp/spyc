@@ -59,7 +59,8 @@ spyc is careful with your files:
 - It writes nothing into your projects.
 - A symlinked `settings.json` stays a link. If a file has a mistake in it, so that spyc can't
   read it, spyc leaves it alone and prints why.
-- An MCP server named `spyc` that runs something else is never replaced.
+- An MCP server named `spyc` that runs something else is never replaced, nor one in codex that
+  only connects to a `url`.
 - With a `managed-mcp.json`, spyc installs only Claude's hooks. It respects
   `deniedMcpServers` and `allowedMcpServers` in a `managed-settings.json` too. Codex has
   nothing like them.
@@ -204,7 +205,8 @@ tab closes. `:agent list` shows the agents, and `:agent registry` their claims.
 
 ### Move around and pick for you
 
-- **`navigate_to`** goes to a directory, or puts the cursor on a file. The answer comes once
+- **`navigate_to`** goes to a directory, or puts the cursor on a file. `~` and a whole path
+  are this machine's, also while your list is on another host. The answer comes once
   the folder has opened, or says why it didn't. While a folder that you, the user, asked for
   is opening, spyc refuses this tool and `open_worktree`.
 - **`set_filter`** sets or clears the list's filter. **`pick_files`** adds the files that
@@ -533,6 +535,31 @@ next reports or you press `Shift-Esc` or `^a Esc` once.
 If you don't use `/vim`, spyc never holds `Esc` back. To turn this off with `/vim` on, set
 [`claude_esc_guard = false`](../../CONFIGURATION.md#claudes-vim-mode--pane-claude_esc_guard)
 under `[pane]`.
+
+## Copy an agent's last answer
+
+**`:copy-answer`** puts the last answer of the agent in this tab on the clipboard and says how
+long it is: `copied claude's last answer (41 lines)`. You get the Markdown the agent wrote, not
+the lines on the screen. Tool calls, thinking and what a subagent said are left out.
+
+- To type it from the agent's pane, go to the file list first with `^a k`. You can give it a
+  key there: `map <F7> command copy-answer` in the [keymap](../config/keymap.md).
+- While the agent works, you get its last whole answer, and spyc says that it is still working.
+  That can be a line it wrote between two tool calls. The same goes if you stopped it in the
+  middle of an answer: you get the one before.
+- An answer you took back with a rewind doesn't count once Claude Code has your next prompt, nor
+  in Codex once you went back.
+- If you copy something else while spyc is still reading, that stays on the clipboard.
+- spyc reads the answer from the agent's own record of the conversation, so this works with
+  Claude Code, Codex and Antigravity. The agent has to tell spyc which conversation
+  the tab has, so say yes when spyc asks at its first launch, or run `:hooks on` with its name.
+  For another agent, a tab on another host or an agent that has given no answer yet, spyc says why
+  and leaves the clipboard as it is.
+- If you go to another conversation in the same tab, Claude Code's is known at once. Codex and
+  Antigravity tell spyc of it with your next prompt: until then you get the last answer of the
+  conversation before.
+- Over SSH the text goes to your own terminal, which takes about 56 KB at most. For a longer
+  answer spyc says so: see [`[clipboard]`](../../CONFIGURATION.md#clipboard).
 
 ## Agent image gallery — what you actually pasted
 

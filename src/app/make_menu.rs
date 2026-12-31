@@ -437,12 +437,15 @@ fn all_drawn(rows: &[(String, String, HintEntry)], area: Rect) -> bool {
     let body_h = usize::from(layout.rect.height.saturating_sub(2));
     let body_w = usize::from(layout.rect.width.saturating_sub(2));
     let mut drawn = vec![false; rows.len()];
-    for (c, column) in layout.columns.iter().enumerate() {
-        if (c + 1) * layout.col_w > body_w {
+    let mut right = 0;
+    for column in &layout.columns {
+        right += column.width();
+        if right > body_w {
             break;
         }
-        for line in column.iter().take(body_h).filter(|line| line.first) {
-            drawn[line.entry] = true;
+        let first = column.lines.iter().take(body_h).filter(|line| line.first);
+        for entry in first.filter_map(|line| line.entry) {
+            drawn[entry] = true;
         }
     }
     drawn.into_iter().all(|d| d)

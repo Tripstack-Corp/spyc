@@ -756,7 +756,7 @@ fn a_jar_ends_with_a_failure_only_where_its_program_didnt_start() {
 #[test]
 fn the_protocols_limits_table_gives_the_jars_limits() {
     use spyc_jar::limits;
-    const NOT_TABLED: [&str; 1] = ["SHORTEST_WAIT"];
+    const NOT_TABLED: [&str; 2] = ["SHORTEST_WAIT", "ASK_HOLDS"];
     let tabled = [
         ("PARKED_AT_MOST", limits::PARKED_AT_MOST),
         ("UPGRADE_AT_MOST", limits::UPGRADE_AT_MOST),
@@ -1009,8 +1009,8 @@ fn every_timer_in_the_jar_is_classified_by_what_running_out_costs() {
         /// A floor that keeps a computed wait from being zero, which a socket
         /// takes as none, waiting for ever.
         Floor,
-        /// How long a jar keeps something for an owner that isn't there:
-        /// running out drops it.
+        /// How long a jar keeps something for an owner that isn't there, or
+        /// remembers what one asked: running out drops it.
         Keep,
         /// How long the second of two signals waits for the first to be
         /// acted on: running out sends it anyway.
@@ -1026,7 +1026,7 @@ fn every_timer_in_the_jar_is_classified_by_what_running_out_costs() {
         Command, DebugStretch, Ending, Floor, Keep, Limit, Order, Parked, Peer, Poll, Served,
         Start, TestWait, Unbounded,
     };
-    const TIMERS: [(&str, Kind); 60] = [
+    const TIMERS: [(&str, Kind); 61] = [
         ("ATTACH_WAIT", Command),
         ("ATTACH_PING", Poll),
         ("SIZE_POLL", Poll),
@@ -1047,6 +1047,7 @@ fn every_timer_in_the_jar_is_classified_by_what_running_out_costs() {
         ("LOCK_RETRY", Poll),
         ("ASK_EVERY", Poll),
         ("EXIT_LINGER", Keep),
+        ("ASK_HOLDS", Keep),
         ("COMMAND_WAIT", Command),
         ("UPGRADE_ANSWER_WAIT", Command),
         ("PROGRAM_EVENTS_TICK", Poll),

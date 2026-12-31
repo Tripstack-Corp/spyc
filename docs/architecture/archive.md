@@ -175,8 +175,10 @@ clean-up takes only the tree it was handed**: it runs on its own thread, so
 the unmount or eviction that asks for it first moves the tree aside, and a
 read of the same archive starting at once gets a fresh tree at its path. The
 tree of an archive that spyc moves or removes stays where it is instead, for a
-yank or a pipe still reading it, until another archive is opened at that path or
-spyc quits.
+yank or a pipe still reading it, until another archive is opened at that path. Then it
+is moved aside too, where nothing can open a file of it any more, and removed once that
+archive is open. A file somebody saved in it since keeps the tree until spyc quits
+(`Left`, `Tree::remove_unless_saved_in`).
 
 **Unwritten changes end only on the person's word** (`app/archive/kept.rs`).
 They live in this process and its staging trees, and no saved session carries a

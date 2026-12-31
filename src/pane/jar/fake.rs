@@ -10,7 +10,7 @@
 use std::io::Write as _;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Condvar, Mutex, PoisonError, mpsc};
 use std::time::Duration;
 
@@ -47,6 +47,8 @@ pub struct FakeJar {
     stray: Stray,
     /// Whether its answers to `Input` frames wait for the test.
     answering: Answering,
+    /// The link it is at the end of.
+    link: FarEnd,
     /// What the owner named itself as (`owner_spyc`), kept apart from
     /// `frames` (#2182).
     named: mpsc::Receiver<String>,
@@ -74,14 +76,30 @@ impl FakeJar {
         proto::write_msg(&mut self.to_owner, msg).expect("the owner is connected");
     }
 
+    /// Read `bytes_a_second` from here on, as at the end of a link that
+    /// carries no more: a frame is answered, and the next read, once its
+    /// last byte would have come.
+    pub fn reads_at(&self, bytes_a_second: u64) {
+        self.link.rate.store(bytes_a_second, SeqCst);
+    }
+
+    /// Hold every answer back from here on until a ping right behind a
+    /// snapshot is read, then send them all: as a jar whose answers wait
+    /// behind its output on a link busy both ways, so they come together.
+    pub fn answers_behind_output(&self) {
+        self.link
+            .late
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .on = true;
+    }
+
     /// The jar goes, as when it is killed with what the owner sent unread:
-    /// it reads nothing more, and once its reading thread has let go, every
-    /// end of the connection is closed at once, so the owner hears its end and
-    /// a write it makes then fails: no process another test started holds an
-    /// end, since the jar accepted it through
-    /// [`crate::fork_lock::accept_unforked`]. Never a shutdown of the reading
-    /// half, which macOS answers by taking every later write without a word
-    /// (#2187).
+    /// it reads nothing more, and once its reading thread has let go, its end
+    /// of the connection is closed ([`crate::fork_lock::hang_up`]), so the
+    /// owner hears its end and a write it makes then fails (#2187): no program
+    /// another test started keeps the end, since the jar accepted it through
+    /// [`crate::fork_lock::accept_unforked`].
     pub fn vanish(self) {
         drop(self.vanish_leaving_files());
     }
@@ -98,7 +116,7 @@ impl FakeJar {
         self.reading.end();
         let _ = self.wake.write_all(&[1]);
         let _ = self.reader.join();
-        let _ = self.to_owner.shutdown(std::net::Shutdown::Write);
+        crate::fork_lock::hang_up(self.to_owner);
         self.dir
     }
 
@@ -437,9 +455,16 @@ pub fn host_in_fake_jar(pid: u32) -> (FakeJar, PtyHost) {
     host_in_fake_jar_at(pid, 0)
 }
 
-/// [`host_in_fake_jar`], the jar one on another host.
+/// [`host_in_fake_jar`], the jar one on another host, a host of its own: what
+/// spyc learns of one host's link reaches no other test's.
 pub fn host_in_far_jar(pid: u32) -> (FakeJar, PtyHost) {
-    fake_jar_with(pid, 0, |socket| host_from(socket, 0, 0, Some("box")))
+    static HOSTS: AtomicUsize = AtomicUsize::new(0);
+    host_in_far_jar_on(pid, &format!("box{}", HOSTS.fetch_add(1, SeqCst)))
+}
+
+/// [`host_in_far_jar`], on the host named `far`.
+pub fn host_in_far_jar_on(pid: u32, far: &str) -> (FakeJar, PtyHost) {
+    fake_jar_with(pid, 0, |socket| host_from(socket, 0, 0, Some(far)))
 }
 
 /// [`host_in_fake_jar`], taken back from a jar whose head is `head`: the
@@ -472,6 +497,8 @@ pub fn fake_jar_with<T>(pid: u32, head: u64, owner: impl FnOnce(&Path) -> T) -> 
     let strays = stray.clone();
     let answering = Answering::default();
     let answers = answering.clone();
+    let link = FarEnd::default();
+    let far = link.clone();
     let reader = std::thread::spawn(move || {
         let _kept = kept;
         let Ok(mut conn) = crate::fork_lock::accept_unforked(&accepting) else {
@@ -508,10 +535,11 @@ pub fn fake_jar_with<T>(pid: u32, head: u64, owner: impl FnOnce(&Path) -> T) -> 
             let Ok(Some(m)) = proto::read_msg(&mut conn) else {
                 break;
             };
+            far.crosses(&m);
             if held.gone() {
                 break;
             }
-            if answers.holds(&m) {
+            if answers.holds(&m) || far.answers_late(&m, &mut answer) {
                 continue;
             }
             let taken = answered(&m, &mut answer, &refuses, &strays);
@@ -542,6 +570,7 @@ pub fn fake_jar_with<T>(pid: u32, head: u64, owner: impl FnOnce(&Path) -> T) -> 
         refusing,
         stray,
         answering,
+        link,
         named,
         reader,
         wake,
@@ -554,6 +583,54 @@ pub fn fake_jar_with<T>(pid: u32, head: u64, owner: impl FnOnce(&Path) -> T) -> 
         "premise: the owner asks for its log: {asked:?}"
     );
     (jar, owner)
+}
+
+/// The link a [`FakeJar`] is at the end of.
+#[derive(Clone, Default)]
+struct FarEnd {
+    /// The bytes a second it carries to the jar; 0 for no limit.
+    rate: Arc<AtomicU64>,
+    late: Arc<Mutex<Late>>,
+}
+
+/// Answers held back by [`FakeJar::answers_behind_output`].
+#[derive(Default)]
+struct Late {
+    on: bool,
+    owed: Vec<u64>,
+    after_snapshot: bool,
+}
+
+impl FarEnd {
+    /// Wait as long as `m` takes to cross the link.
+    fn crosses(&self, m: &Msg) {
+        let per_second = self.rate.load(SeqCst);
+        if per_second > 0 {
+            let crossing = proto::encode(m).len() as f64 / per_second as f64;
+            std::thread::sleep(Duration::from_secs_f64(crossing));
+        }
+    }
+
+    /// Whether `m`, the frame just read, is a ping answered late: held back,
+    /// or sent with every answer held before it.
+    fn answers_late(&self, m: &Msg, answer: &mut UnixStream) -> bool {
+        let mut late = self.late.lock().unwrap_or_else(PoisonError::into_inner);
+        let after_snapshot =
+            std::mem::replace(&mut late.after_snapshot, matches!(m, Msg::StoreSnapshot(_)));
+        let Msg::Ping { n } = m else {
+            return false;
+        };
+        if !late.on {
+            return false;
+        }
+        late.owed.push(*n);
+        if after_snapshot {
+            for n in std::mem::take(&mut late.owed) {
+                let _ = proto::write_msg(answer, &Msg::Pong { n });
+            }
+        }
+        true
+    }
 }
 
 /// What the fake jar sends back for `m`, as a jar would: the program's exit
@@ -652,6 +729,11 @@ pub struct MetJar {
 
 impl MetJar {
     pub fn at(socket: &Path, is: &'static str) -> Self {
+        Self::owned_by(socket, is, "")
+    }
+
+    /// [`Self::at`], naming `owner_pid` as its owner's pid.
+    pub fn owned_by(socket: &Path, is: &'static str, owner_pid: &'static str) -> Self {
         let listener = UnixListener::bind(socket).expect("bind the later jar's socket");
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = Arc::clone(&stop);
@@ -696,6 +778,7 @@ impl MetJar {
                     ("program_pid", "4242"),
                     ("pid", "4343"),
                     ("owner", held),
+                    ("owner_pid", owner_pid),
                 ]
                 .map(|(k, v)| (k.to_string(), v.to_string()))
                 .to_vec();

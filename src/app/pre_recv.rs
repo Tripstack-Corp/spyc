@@ -400,7 +400,9 @@ impl App {
         // `spyc_history` wheel gesture) and the shot, so idle stays 0 dps —
         // and the wait happens on the loop instead of in a sleep, which is
         // what keeps a wheel tick from stalling it.
-        if self.settle_pane_scroll(now_pre, ctx) {
+        // So does the hint that names `Shift-PgUp`, once in a run: given when a
+        // pane first has the keyboard, taken back two seconds on. Both run.
+        if self.settle_pane_scroll(now_pre, ctx) | self.settle_pane_history_hint(now_pre, ctx) {
             ctx.draw.mark(3);
         }
 

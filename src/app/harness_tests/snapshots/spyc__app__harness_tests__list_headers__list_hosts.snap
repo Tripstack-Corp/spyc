@@ -1,0 +1,97 @@
+---
+source: src/app/harness_tests/list_headers.rs
+expression: out
+---
+60 by 24
+┌  remote hosts  ────────────────────────────────────┐
+│ Enter programs   t shell tab   c connect           │
+│ D disconnect   a add   P production   x take off   │
+│ / search   q close                                 │
+├────────────────────────────────────────────────────┤
+│This project's hosts                                │
+│  gpu     gpu.example, not connected                │
+│  studio  192.0.2.7, connected, 1 more running      │
+│Other hosts                                         │
+│  build   build.example, not connected              │
+│  shop    192.0.2.80, production, connected, 2 tabs │
+│[EOF]                                               │
+│~                                                   │
+│~                                                   │
+│~                                                   │
+│~                                                   │
+│~                                                   │
+│~                                                   │
+│~                                                   │
+│~                                                   │
+│~                                                   │
+└─────────────────────────────────────────────  All  ┘
+
+100 by 24
+┌  remote hosts  ────────────────────────────────────────────────────────────────────────┐
+│ Enter programs   t shell tab   c connect   D disconnect   a add   P production         │
+│ x take off   / search   q close                                                        │
+├────────────────────────────────────────────────────────────────────────────────────────┤
+│This project's hosts                                                                    │
+│  gpu     gpu.example, not connected                                                    │
+│  studio  192.0.2.7, connected, 1 more running, macos-aarch64                           │
+│Other hosts                                                                             │
+│  build   build.example, not connected                                                  │
+│  shop    192.0.2.80, production, connected, 2 tabs, linux-x86_64                       │
+│[EOF]                                                                                   │
+│~                                                                                       │
+│~                                                                                       │
+│~                                                                                       │
+│~                                                                                       │
+│~                                                                                       │
+│~                                                                                       │
+│~                                                                                       │
+│~                                                                                       │
+│~                                                                                       │
+│~                                                                                       │
+└─────────────────────────────────────────────────────────────────────────────────  All  ┘
+
+160 by 24
+┌  remote hosts  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│ Enter programs   t shell tab   c connect   D disconnect   a add   P production   x take off   / search   q close                             │
+├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+│This project's hosts                                                                                                                          │
+│  gpu      gpu.example                  not connected                                                                                         │
+│  studio   192.0.2.7                    connected       macos-aarch64            1 more running                                               │
+│Other hosts                                                                                                                                   │
+│  build    build.example                not connected                                                                                         │
+│  shop     192.0.2.80      production   connected       linux-x86_64    2 tabs                                                                │
+│[EOF]                                                                                                                                         │
+│~                                                                                                                                             │
+│~                                                                                                                                             │
+│~                                                                                                                                             │
+│~                                                                                                                                             │
+│~                                                                                                                                             │
+│~                                                                                                                                             │
+│~                                                                                                                                             │
+│~                                                                                                                                             │
+│~                                                                                                                                             │
+│~                                                                                                                                             │
+│~                                                                                                                                             │
+└───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────  All  ┘
+
+100 by 12
+┌  remote hosts  ────────────────────────────────────────────────────────────────────────┐
+│ Enter programs   t shell tab   c connect   D disconnect   a add   q close              │
+├────────────────────────────────────────────────────────────────────────────────────────┤
+│This project's hosts                                                                    │
+│  gpu     gpu.example, not connected                                                    │
+│  studio  192.0.2.7, connected, 1 more running, macos-aarch64                           │
+│Other hosts                                                                             │
+│  build   build.example, not connected                                                  │
+│  shop    192.0.2.80, production, connected, 2 tabs, linux-x86_64                       │
+│[EOF]                                                                                   │
+└─────────────────────────────────────────────────────────────────────────────────  All  ┘
+
+100 by 8
+┌  remote hosts  ────────────────────────────────────────────────────────────────────────┐
+│This project's hosts                                                                    │
+│  gpu     gpu.example, not connected                                                    │
+│  studio  192.0.2.7, connected, 1 more running, macos-aarch64                           │
+│Other hosts                                                                             │
+│  build   build.example, not connected                                                  │
+└─────────────────────────────────────────────────────────────────────────────────  Top  ┘

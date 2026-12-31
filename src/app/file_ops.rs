@@ -16,6 +16,7 @@ use super::state::{PagerRequest, ProjectId, Side};
 use super::{App, Effect, PaneInput, PaneTarget, Wake};
 use crate::fs::entry::Seen;
 use crate::fs::listing::Listing;
+use crate::remote::files::Coming;
 use crate::state::inventory::Inventory;
 
 mod asks;
@@ -233,6 +234,9 @@ pub enum FileOutcome {
     /// The file that opening `number` reads isn't on this Mac: its `size` is to
     /// be downloaded first. The read goes on.
     NotHere { number: u64, size: u64 },
+    /// This much has come of the picture on another host that opening `number`
+    /// reads. The read goes on.
+    Coming { number: u64, so_far: Coming },
     /// A watcher-driven listing read ([`FileOp::RefreshListing`]). `side`/`gen`
     /// are the staleness tag carried from the spawn; `result` is the read (`Err`
     /// is logged and dropped). Applied by `apply_one_file_outcome`.
@@ -273,7 +277,7 @@ impl FileOutcome {
         match self {
             Self::FoundGone(look) => look.found_nothing(),
             Self::Relisted { read, .. } => read.is_none(),
-            Self::NotBegun | Self::NotHere { .. } => true,
+            Self::NotBegun | Self::NotHere { .. } | Self::Coming { .. } => true,
             _ => false,
         }
     }
@@ -688,6 +692,7 @@ impl App {
                 Err(e) => self.state.flash_error(e),
             },
             FileOutcome::NotHere { number, size } => self.heard_not_here(number, size),
+            FileOutcome::Coming { number, so_far } => self.heard_coming(number, so_far),
             FileOutcome::ListingRefreshed {
                 side,
                 generation,

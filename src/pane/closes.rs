@@ -42,6 +42,9 @@ struct State {
     leaving: Option<Instant>,
     /// What each closed tab on another host may run there, the last by its id.
     far: Vec<FarTab>,
+    /// What the last wait was given for other hosts.
+    #[cfg(test)]
+    bound: Option<FarBound>,
 }
 
 struct Ending {
@@ -53,6 +56,15 @@ struct Ending {
 
 /// How often a wait that may be left looks whether it is.
 const LEFT_POLL: Duration = Duration::from_millis(50);
+
+/// How long spyc's end waits for programs on other hosts.
+#[derive(Debug, Clone, Copy)]
+pub struct FarBound {
+    /// In all, as the user is told.
+    pub whole: Duration,
+    /// What earlier waits for them left of it.
+    pub rest: Duration,
+}
 
 /// A program whose end wasn't seen: it may run on.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -334,16 +346,34 @@ impl Closes {
     /// seen, once.
     #[cfg(test)]
     pub fn wait(&self) -> Vec<Unseen> {
-        self.wait_within(|| false, None)
+        self.wait_out(|| false, None)
     }
 
-    /// [`Self::wait`]; once `left`, or once only programs on other hosts are
-    /// left and have been for `bound`, no longer for those, which are named
-    /// too. A program of this machine is never left: nothing would end it.
+    /// What the last wait was given for other hosts.
+    #[cfg(test)]
+    pub fn bound_given(&self) -> Option<FarBound> {
+        self.0.lock().bound
+    }
+
+    /// [`Self::wait_out`], none of `bound` spent yet.
+    #[cfg(test)]
     pub fn wait_within(&self, left: impl Fn() -> bool, bound: Option<Duration>) -> Vec<Unseen> {
+        let bound = bound.map(|whole| FarBound { whole, rest: whole });
+        self.wait_out(left, bound)
+    }
+
+    /// Wait for every close to be done: each program whose end was never seen, once.
+    /// Once `left`, or once only programs on other hosts are left and have been for
+    /// the rest of `bound`, no longer for those, which are named too. A program of
+    /// this machine is never left: nothing would end it.
+    pub fn wait_out(&self, left: impl Fn() -> bool, bound: Option<FarBound>) -> Vec<Unseen> {
         self.leaving();
         let mut far_since = None;
         let mut state = self.0.lock();
+        #[cfg(test)]
+        {
+            state.bound = bound;
+        }
         while !state.going.is_empty() {
             let all_far = state.going.iter().all(|e| e.host.is_some());
             let now = Instant::now();
@@ -357,8 +387,8 @@ impl Closes {
                 Some("^c".to_string())
             } else {
                 bound
-                    .filter(|bound| now >= since + *bound)
-                    .map(|bound| format!("{bound:?}"))
+                    .filter(|bound| now >= since + bound.rest)
+                    .map(|bound| format!("{:?}", bound.whole))
             };
             if let Some(after) = after {
                 let going = std::mem::take(&mut state.going);

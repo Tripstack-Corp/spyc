@@ -115,7 +115,7 @@ impl AppState {
                 return CommandResult::Handled;
             }
             return CommandResult::Post(vec![Effect::ChangeDir {
-                path: self.as_typed(crate::paths::expand(raw)),
+                path: self.path_here(raw),
                 focus: None,
                 on_ok: None,
                 err_prefix: "cd",
@@ -206,21 +206,9 @@ impl AppState {
                 self.flash_info("no marks set");
                 return CommandResult::Handled;
             }
-            let lines: Vec<String> = self
-                .marks
-                .entries
-                .iter()
-                .map(|(key, mark)| {
-                    let focus = match &mark.focus {
-                        Some(p) => format!("  → {}", p.display()),
-                        None => String::new(),
-                    };
-                    format!("  {key}  {}{focus}", mark.dir.display())
-                })
-                .collect();
             return CommandResult::OpenPager {
                 title: "marks".to_string(),
-                lines,
+                lines: self.marks_listed(),
             };
         }
 
@@ -336,7 +324,14 @@ impl AppState {
             }
             PromptKind::PaneNewTabCmd { ask_cwd } => {
                 let cmd = buffer.trim().to_string();
+                let there = self.far_folder();
                 if cmd.is_empty() {
+                    if let Some((host, _)) = there {
+                        let host = spyc_jar::clean::shown_name(&host);
+                        self.flash_info(format!(
+                            "no command, so no tab: :tab alone opens your shell on {host}"
+                        ));
+                    }
                     return PromptResult::Handled;
                 }
                 self.pending_new_tab_cmd = Some(cmd);
@@ -345,12 +340,20 @@ impl AppState {
                     return PromptResult::NotHandled;
                 }
                 // `^a C` is for somewhere other than `^a c`'s directory, so it
-                // offers the focused column's worktree root (`gw`'s target).
-                let cwd_default = self
-                    .pane_cwd_for(crate::config::NewTabCwd::WorktreeRoot)
-                    .display()
-                    .to_string();
-                let mut p = Prompt::shell(PromptKind::PaneNewTabCwd, "pane cwd: ");
+                // offers the focused column's worktree root (`gw`'s target), or on
+                // another host the folder shown.
+                let (question, cwd_default) = there.map_or_else(
+                    || {
+                        let root = self.pane_cwd_for(crate::config::NewTabCwd::WorktreeRoot);
+                        ("pane cwd: ".to_string(), root.display().to_string())
+                    },
+                    |(host, folder)| {
+                        let host = spyc_jar::clean::shown_name(&host);
+                        let folder = folder.to_string_lossy().into_owned();
+                        (format!("pane cwd on {host}: "), folder)
+                    },
+                );
+                let mut p = Prompt::shell(PromptKind::PaneNewTabCwd, question);
                 p.buffer.clone_from(&cwd_default);
                 if let Some(ed) = p.editor.as_mut() {
                     ed.set_content(&cwd_default);

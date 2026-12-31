@@ -8,8 +8,8 @@ use super::*;
 const TYPES_J: &[(&[u8], &[u8])] = &[KITTY[0], KITTY[1], (KITTY[2].0, b"j\x1b[?62;22c"), KITTY[5]];
 
 /// What spyc asks of a script that runs on, and says of one it stopped.
-const ASKS: &str = "keep waiting?";
-const STOPPED: &str = "aborted";
+pub const ASKS: &str = "keep waiting?";
+pub const STOPPED: &str = "aborted";
 
 fn drawn(terminal: &Terminal) {
     eventually("spyc to draw on the terminal", || {
@@ -19,8 +19,9 @@ fn drawn(terminal: &Terminal) {
     });
 }
 
-/// A session with a script that never ends, started from its first terminal.
-fn session_with_a_script(dirs: &Dirs) -> (Jar, Terminal) {
+/// A session with a script that never ends, started from its first terminal,
+/// `more` in its spyc's environment.
+pub fn session_with_a_script(dirs: &Dirs, more: &[(&str, &Path)]) -> (Jar, Terminal) {
     let config = dirs.config.join("spyc");
     std::fs::create_dir_all(&config).unwrap();
     std::fs::write(
@@ -28,11 +29,8 @@ fn session_with_a_script(dirs: &Dirs) -> (Jar, Terminal) {
         "spyc.command('spin', function() while true do end end)\n",
     )
     .unwrap();
-    let jar = Jar::start_env(
-        dirs,
-        session_socket(dirs, NAME),
-        &[("SPYC_KEY_TRACE", Path::new("1"))],
-    );
+    let env = [&[("SPYC_KEY_TRACE", Path::new("1"))], more].concat();
+    let jar = Jar::start_env(dirs, session_socket(dirs, NAME), &env);
     jar.wait_for_spyc();
     let first = Terminal::attach(&jar, (30, 100), KITTY);
     drawn(&first);
@@ -44,7 +42,7 @@ fn session_with_a_script(dirs: &Dirs) -> (Jar, Terminal) {
     (jar, first)
 }
 
-fn let_go(jar: &Jar) -> bool {
+pub fn let_go(jar: &Jar) -> bool {
     jar.described("owner").is_some_and(|o| o != "connected")
 }
 
@@ -70,7 +68,7 @@ fn only_a_key_typed_once_it_shows_answers(jar: &Jar) {
 #[test]
 fn a_question_no_terminal_has_shown_isnt_answered_by_a_key_typed_early() {
     let dirs = Dirs::new();
-    let (jar, first) = session_with_a_script(&dirs);
+    let (jar, first) = session_with_a_script(&dirs, &[]);
     first.tx.close();
     eventually("the first terminal to have let go", || let_go(&jar));
     // It comes a second after the script began, and nothing outside spyc says
@@ -88,7 +86,7 @@ fn a_question_no_terminal_has_shown_isnt_answered_by_a_key_typed_early() {
 #[test]
 fn a_question_the_last_terminal_showed_isnt_answered_by_a_key_typed_early() {
     let dirs = Dirs::new();
-    let (jar, first) = session_with_a_script(&dirs);
+    let (jar, first) = session_with_a_script(&dirs, &[]);
     first.wait_for("the question", ASKS);
     first.close();
     eventually("the first terminal to have let go", || let_go(&jar));

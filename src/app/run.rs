@@ -18,6 +18,7 @@ use crate::spyc_debug;
 
 pub(super) use pace::Draw;
 
+use super::closes::{AtQuit, end_each_at_quit};
 use super::proc::Ending;
 use super::sources::{coalesce_recv, take_reader_result};
 use super::watch::WatchCommand;
@@ -25,6 +26,7 @@ use super::{
     App, Duration, Effect, Event, ForegroundExec, KeyEventKind, Message, PathBuf, Result,
     Scheduler, Tui, spawn_input_reader,
 };
+use crate::pane::pty_host::PtyHost;
 
 /// Outcome of dispatching one coalesced `effective` message (the result of
 /// `App::dispatch_effective`). Lets the dispatch logic live in a method while
@@ -521,6 +523,7 @@ impl App {
         // sweep is the backstop for a process that never gets here.
         self.clean_all_staging();
         self.ctrl_c_leaves_far();
+        self.runtime.handover_state.far_waited.take();
         // A session let go to another spyc keeps its programs: theirs now.
         let ends_jars = !self.runtime.released;
         let far = if ends_jars {
@@ -530,26 +533,29 @@ impl App {
         };
         let far_ended: Vec<_> =
             (far.iter().map(|(id, _, far)| (id.clone(), far.clone()))).collect();
-        let far_left = self.far_leaver();
-        let ending = if self.runtime.released {
+        let (far_left, far_time) = (self.far_leaver(), self.far_time_left());
+        let tab_sets = if self.runtime.released {
             Vec::new()
         } else {
             self.runtime.every_tab_set_mut().collect()
         };
-        let mut told = Vec::new();
-        for (_, tabs) in ending {
+        let mut ending = Vec::new();
+        for (_, tabs) in tab_sets {
             for entry in tabs.tabs_mut() {
                 if entry.info.far.is_some() && far_left() {
                     continue;
                 }
-                if entry.pane.has_one_to_end() {
-                    told.push(entry.info.id.clone());
-                }
-                end_at_quit(&entry.info.shown_label(), &mut entry.pane.host);
+                ending.push(AtQuit {
+                    tab: entry.info.id.clone(),
+                    label: entry.info.shown_label(),
+                    pane: &mut entry.pane,
+                });
             }
         }
+        let ended = end_each_at_quit(ending, &far_left, far_time);
+        self.waited_far(ended.waited);
         if ends_jars {
-            self.save_what_a_quit_told(&told);
+            self.save_what_a_quit_told(&ended.told);
             // Each task's and capture's program is ended as a tab's is, and one
             // still starting once it lands. Before the queues are sent, which
             // closes each jar's connection: a kill asked for later, by a host's
@@ -596,13 +602,18 @@ impl App {
     /// it. One wait of a write's stall
     /// ([`WRITE_STALL`](crate::pane::jar::WRITE_STALL)) bounds them all,
     /// every writer working meanwhile: each close is handed the same
-    /// deadline. What a jar never took is said on `say`, standard error
-    /// outside a test, by kind.
+    /// deadline. One on another host whose program wasn't seen to end comes
+    /// last, in the time the quit has left for those. What a jar never took is
+    /// said on `say`, standard error outside a test, by kind.
     pub(super) fn send_each_jar_its_queue(&self, say: &mut dyn std::io::Write) {
         let until = std::time::Instant::now() + crate::pane::jar::WRITE_STALL;
-        self.wait_for_far_queues(until);
-        for (what, host) in self.jar_hosts() {
-            send_its_queue(&what, host, self.queue_deadline(host, until), say);
+        let stands = |host: &PtyHost| host.runs_far() && !host.saw_program_end();
+        for (what, host) in self.jar_hosts().filter(|(_, host)| !stands(host)) {
+            self.send_at_quit(&what, host, until, say);
+        }
+        self.wait_far(|far| self.wait_for_far_queues(far.min(until)));
+        for (what, host) in self.jar_hosts().filter(|(_, host)| stands(host)) {
+            self.send_at_quit(&what, host, until, say);
         }
     }
 

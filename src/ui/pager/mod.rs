@@ -18,6 +18,7 @@ mod held;
 pub mod held_keys;
 mod hits;
 mod layout;
+pub mod list_keys;
 pub mod outline;
 mod output;
 pub mod panel;
@@ -233,6 +234,10 @@ pub struct OnHost {
 #[allow(clippy::struct_excessive_bools)]
 pub struct PagerView {
     pub title: String,
+    /// The keys of the list it shows, drawn over its lines.
+    pub list_keys: Option<list_keys::ListKeys>,
+    /// The rows those and their rule took in the last frame.
+    last_keys_h: std::cell::Cell<u16>,
     /// Pre-styled lines. ANSI escapes in source are already converted to
     /// styled spans; plain text becomes a single unstyled span per line.
     /// Double-ended, so that lines can go above these at their own cost.
@@ -322,6 +327,15 @@ pub struct PagerView {
     /// The file on disk isn't all UTF-8: `lines` has U+FFFD where it has other
     /// bytes, so a copy of them isn't the file's text ([`Self::copied`]).
     pub not_utf8: bool,
+    /// The text holds a character the pager marks ([`crate::ui::hidden`]), in
+    /// as much of it as has been read: the title says so.
+    pub holds_hidden: bool,
+    /// The first frame that puts the end in view puts it a page lower: a
+    /// pane's history opened by `Shift-PgUp` (#66).
+    pub page_up_once_settled: bool,
+    /// Where that page up stopped short, at the first line there was, with
+    /// older ones still to come.
+    page_up_short: Option<above::Place>,
     /// When set, the pager acts as a picker: j/k move a highlighted cursor
     /// instead of scrolling, and Enter selects. The value is the 0-based
     /// line index of the highlighted row.
@@ -512,6 +526,10 @@ pub struct PagerView {
 /// The end of the title of a file that isn't all UTF-8
 /// ([`PagerView::not_utf8`]).
 pub const NOT_UTF8: &str = " · not UTF-8";
+
+/// Said after the title of a text that holds characters the pager marks
+/// ([`PagerView::holds_hidden`]), where the row has room for all of it.
+pub const HIDDEN: &str = " · hidden characters";
 
 /// Said in the title of a file whose colours and layout would take too much
 /// (`ui::room`).

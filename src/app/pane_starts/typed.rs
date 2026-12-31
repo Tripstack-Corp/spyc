@@ -57,17 +57,19 @@ impl App {
         }
     }
 
-    /// Say what tabs held for programs that ended, and what a jar `refused`.
-    /// Whether any was said.
+    /// Say what tabs held for programs that ended, and what a jar
+    /// `refused`, each as its own tab's event. Whether any was said.
     pub(in crate::app) fn say_not_sent(
         &mut self,
         held: Vec<(String, usize)>,
-        refused: Option<String>,
+        refused: Vec<(String, String)>,
     ) -> bool {
-        let said = self.say_never_read(held);
-        let Some(note) = refused else { return said };
-        self.state.flash_error(note);
-        true
+        let said = self.say_never_read(held) || !refused.is_empty();
+        for (tab, note) in refused {
+            let origin = Some(self.tab_origin(&tab));
+            self.noting_from(origin, |app| app.state.flash_error(note));
+        }
+        said
     }
 
     /// [`Self::say_never_sent`] of each tab `held` names, as that tab's own

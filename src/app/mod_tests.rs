@@ -155,6 +155,8 @@ mod guard_tests {
             // A host the configuration names.
             ("remote_host.rs", "name", ": already connecting"),
             ("remote_host.rs", "name", ": connecting to "),
+            // A file's name, typed where one is made.
+            ("far_folder.rs", "name", " is a name here"),
             // A command or an action a Lua script names.
             ("lua.rs", "name", " not run: "),
             ("lua.rs", "name", "lua: unknown action "),
@@ -984,6 +986,7 @@ mod guard_tests {
             "activity_diagnostics",
             "agent_board",
             "claimed_files",
+            "clipboard",
             "codex_pin",
             "commands",
             "config",
@@ -992,11 +995,13 @@ mod guard_tests {
             "mcp",
             "project_move",
             "remote_hosts",
+            "remote_tabs",
             "render",
             "session",
             "sources",
             "state",
             "streaming",
+            "tab_completion",
             "key_dispatch",
             "navigate",
             "pager_handler",

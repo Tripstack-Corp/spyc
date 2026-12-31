@@ -543,7 +543,7 @@ fn lines_held_for_a_shell_are_named_at_a_detach_and_said_once_it_ends() {
         rustix::process::kill_process(pid, rustix::process::Signal::KILL).unwrap();
         eventually("spyc to say the lines weren't pasted", || {
             app.drain_pane_output();
-            (app.flash_text()).is_some_and(|said| said.starts_with("not pasted"))
+            (app.flash_text()).is_some_and(|said| said.contains(" tab 1: not pasted: "))
         });
         assert!(!holds_lines(&mut app), "held for no program");
         assert_eq!(app.unread_input(), None);

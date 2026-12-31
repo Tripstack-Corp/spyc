@@ -217,13 +217,14 @@ fn with_ctrl_w_prefix_off_ctrl_a_chords_work_as_before() {
 #[test]
 fn the_which_key_popup_names_what_each_prefix_sends() {
     let cases = [
-        (ctrl('w'), "^w", ("↓ ^w", "send literal ^w to pane")),
-        (ctrl('a'), "^a", ("↓", "send literal ^a to pane")),
+        (ctrl('w'), "^w", ("↓ ^w", "a plain ^w")),
+        (ctrl('a'), "^a", ("↓", "a plain ^a")),
     ];
     for (prefix, title, (keys, label)) in cases {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = short_dir();
         crate::state::with_state_root(tmp.path(), || {
-            let mut app = App::test_app(tmp.path().to_path_buf());
+            let mut app = App::test_app_in_jars(tmp.path().to_path_buf(), &tmp);
+            app.open_landed_tab("cat");
             assert!(app.handle_key(prefix).unwrap().is_empty());
             app.settle_chord_hint(
                 Instant::now() + Duration::from_secs(60),

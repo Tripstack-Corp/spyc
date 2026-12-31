@@ -26,6 +26,7 @@ fn other(n: usize) -> OtherSide {
         lines: lines(5000, n),
         mermaid_blocks: Vec::new(),
         fold: None,
+        holds_hidden: false,
     }
 }
 

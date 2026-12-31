@@ -34,7 +34,7 @@ impl App {
             return Vec::new();
         };
         if let Some(asked) = view.copy_waits(Copied::Whole(key)) {
-            self.view.asked_copy = Some(asked);
+            self.wait_to_copy(asked);
             return Vec::new();
         }
         let (text, what) = if key == 'y' {
@@ -55,7 +55,7 @@ impl App {
             return Vec::new();
         };
         if let Some(asked) = view.copy_waits(Copied::Selection) {
-            self.view.asked_copy = Some(asked);
+            self.wait_to_copy(asked);
             return Vec::new();
         }
         let Some((text, n, in_block)) = view.visual_yank_text(include_title) else {
@@ -167,9 +167,17 @@ impl App {
         }
     }
 
+    /// A copy waits for the rest of its file. It is newer than an answer that is
+    /// still being read.
+    pub(in crate::app) fn wait_to_copy(&mut self, asked: std::sync::Weak<()>) {
+        self.give_up_answer();
+        self.view.asked_copy = Some(asked);
+    }
+
     /// The user copies something else, which is newer than any copy that waits.
     pub(in crate::app) fn give_up_waiting_copies(&mut self) {
         self.view.asked_copy = None;
+        self.give_up_answer();
         self.view.each_pager(|view| {
             if view.drop_copy() {
                 view.flash = Some("nothing was copied: press y again".to_owned());

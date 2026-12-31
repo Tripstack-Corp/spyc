@@ -60,6 +60,11 @@ pub(crate) fn start(cfg: &Config, slave: File) -> anyhow::Result<u32> {
     if let Some(umask) = crate::clean_slate::starters_umask() {
         cmd.arg(UMASK_FLAG).arg(format!("{:o}", umask.bits()));
     }
+    // Its core limit too.
+    if let Some(core) = crate::clean_slate::starters_core() {
+        let soft = (core.current).map_or_else(|| UNLIMITED.to_string(), |b| b.to_string());
+        cmd.arg(CORE_FLAG).arg(soft);
+    }
     cmd.arg("--").args(&cfg.argv);
     cmd.stdin(slave.try_clone()?)
         .stdout(slave.try_clone()?)
@@ -254,20 +259,40 @@ fn not_started(secs: u64, why: &str) -> String {
 /// The flag that gives `pty-child` the program's umask, in octal.
 const UMASK_FLAG: &str = "--umask";
 
-/// `spyc-jar pty-child [--umask MASK] -- PROGRAM [ARGS…]`, its arguments in
-/// `words`.
+/// The flag that gives `pty-child` the program's soft core limit, in bytes
+/// or [`UNLIMITED`].
+const CORE_FLAG: &str = "--core";
+const UNLIMITED: &str = "unlimited";
+
+const CHILD_USAGE: &str =
+    "usage: spyc-jar pty-child [--umask MASK] [--core BYTES|unlimited] -- PROGRAM [ARGS…]";
+
+/// `spyc-jar pty-child [--umask MASK] [--core BYTES|unlimited] -- PROGRAM
+/// [ARGS…]`, its arguments in `words`.
 ///
 /// The PTY's slave is on standard input, output and error: a new session, the
-/// PTY as its controlling terminal, the umask, then the program in this
-/// process's place.
+/// PTY as its controlling terminal, the umask, the core limit, then the
+/// program in this process's place.
 pub fn child(words: &[String]) -> anyhow::Result<()> {
-    let (umask, argv) = match words {
-        [flag, mask, dashes, argv @ ..] if flag == UMASK_FLAG && dashes == "--" => {
-            let bits = rustix::fs::RawMode::from_str_radix(mask, 8).context("pty-child: umask")?;
-            (Some(rustix::fs::Mode::from_bits_truncate(bits)), argv)
+    let (mut umask, mut core, mut rest) = (None, None, words);
+    let argv = loop {
+        match rest {
+            [flag, mask, more @ ..] if flag == UMASK_FLAG => {
+                let bits =
+                    rustix::fs::RawMode::from_str_radix(mask, 8).context("pty-child: umask")?;
+                umask = Some(rustix::fs::Mode::from_bits_truncate(bits));
+                rest = more;
+            }
+            [flag, soft, more @ ..] if flag == CORE_FLAG => {
+                core = Some(match soft.as_str() {
+                    UNLIMITED => None,
+                    bytes => Some(bytes.parse::<u64>().context("pty-child: core limit")?),
+                });
+                rest = more;
+            }
+            [dashes, argv @ ..] if dashes == "--" => break argv,
+            _ => anyhow::bail!(CHILD_USAGE),
         }
-        [dashes, argv @ ..] if dashes == "--" => (None, argv),
-        _ => anyhow::bail!("usage: spyc-jar pty-child [--umask MASK] -- PROGRAM [ARGS…]"),
     };
     let program = argv.first().context("pty-child: no program")?;
     // Started, and not yet the leader of a group of its own.
@@ -276,6 +301,9 @@ pub fn child(words: &[String]) -> anyhow::Result<()> {
     rustix::process::ioctl_tiocsctty(std::io::stdin()).context("pty-child: TIOCSCTTY")?;
     if let Some(umask) = umask {
         rustix::process::umask(umask);
+    }
+    if let Some(soft) = core {
+        crate::clean_slate::restore_core(soft);
     }
     let err = exec_at_defaults(program, &argv[1..]);
     Err(anyhow::anyhow!("{program}: {err}"))

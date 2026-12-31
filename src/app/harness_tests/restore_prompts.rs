@@ -3,7 +3,7 @@
 //! and one spyc can't rebuild is taken back from its jar while that runs
 //! (#2479). Every agent here is a fake.
 
-use super::jar_orphans::{crash, drawn, look, offering, typed};
+use super::jar_orphans::{crash, drawn, look, offering, takes_the_offer};
 use super::jar_start::{
     built_jar, end, end_stand_ins, eventually, jar_app, land, script, short_dir, tabs, type_into,
 };
@@ -391,7 +391,7 @@ fn a_jar_restored_from_the_offer_is_named_once_in_the_next_save() {
         look(&mut app);
         assert!(offering(&app), "premise: the jar is offered");
         drawn(&mut app);
-        typed(&mut app, 'r');
+        takes_the_offer(&mut app);
         land(&mut app);
         assert!(tabs(&mut app).active().adopted(), "it is taken back");
         assert_eq!(tabs(&mut app).active().process_id(), Some(pid));
@@ -434,7 +434,7 @@ fn a_jar_offered_for_another_projects_kept_tab_comes_back_in_that_project() {
         look(&mut app);
         assert!(offering(&app), "premise: the jar is offered");
         drawn(&mut app);
-        typed(&mut app, 'r');
+        takes_the_offer(&mut app);
         land(&mut app);
         let kept = app
             .state
@@ -488,7 +488,8 @@ fn a_wrapper_given_a_prompt_starts_as_written() {
 }
 
 /// A tab with a prompt whose agent ended with its jar, while something the
-/// agent left runs on, comes back `[detached]`, as one without a prompt does.
+/// agent left runs on, comes back `[detached]`. One without a prompt comes back
+/// ended, as its save has it (#2788). Neither is started.
 #[test]
 fn a_tab_whose_program_left_something_running_comes_back_detached() {
     use crate::fork_lock::Fork as _;
@@ -516,7 +517,7 @@ fn a_tab_whose_program_left_something_running_comes_back_detached() {
         }
         let _ = left.kill();
         let _ = left.wait();
-        assert_eq!(detached, [true, true], "with a prompt, and without");
+        assert_eq!(detached, [true, false], "with a prompt, and without");
         assert!(!dir.path().join("claude.argv").exists(), "one was started");
     });
 }

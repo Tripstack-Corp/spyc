@@ -156,19 +156,22 @@ pub(super) fn opened(path: &Path) -> Result<(File, Stat)> {
     Ok((file, stat))
 }
 
-/// Another program changed the archive on disk since spyc listed it.
+/// The archive at its path isn't the one spyc listed any more: another program changed
+/// it, or it was moved or removed under a read, by spyc too.
 #[derive(Debug)]
 pub struct Changed {
     archive: String,
+    is_gone: bool,
 }
 
 impl std::fmt::Display for Changed {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "{} was changed on disk: `:archive unmount` it, then open it again",
-            self.archive
-        )
+        let what = if self.is_gone {
+            "was moved or removed: put it back, then try again"
+        } else {
+            "was changed on disk: `:archive unmount` it, then open it again"
+        };
+        write!(f, "{} {what}", self.archive)
     }
 }
 
@@ -241,8 +244,10 @@ impl Origin {
     }
 
     fn changed(&self) -> anyhow::Error {
+        let found = std::fs::symlink_metadata(&self.path);
         anyhow::Error::new(Changed {
             archive: self.name(),
+            is_gone: found.is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound),
         })
     }
 }
@@ -329,6 +334,32 @@ mod tests {
                     });
                     let e = got.expect_err("a read of a rewritten archive");
                     assert!(e.is::<Changed>(), "{format:?}: {e:#}");
+                });
+            }
+        }
+    }
+
+    /// #2777: the archive renamed or removed under a read has its mount closed, or is
+    /// nowhere to open again: what is said is what happened, whole at 80 columns.
+    #[test]
+    fn an_archive_gone_under_a_read_is_said_to_be_gone() {
+        for format in SEEKABLE {
+            for remove in [false, true] {
+                listed(format, |archive, indexed| {
+                    let got = Origin::of(&indexed.index).read(|_| {
+                        if remove {
+                            std::fs::remove_file(archive)?;
+                        } else {
+                            std::fs::rename(archive, archive.with_file_name("new"))?;
+                        }
+                        Ok(())
+                    });
+                    let e = got.expect_err("a read of an archive that went");
+                    assert!(e.is::<Changed>(), "no later member comes out: {e:#}");
+                    let said = format!("{e:#}");
+                    assert!(said.contains("moved or removed"), "{format:?}: {said}");
+                    assert!(!said.contains("unmount"), "{format:?}: {said}");
+                    assert!(said.chars().count() <= 80, "{format:?}: {said}");
                 });
             }
         }

@@ -1,10 +1,13 @@
 //! #2788: `spyc -r` runs a tab's command again only where a quit ended it, as
 //! its save says. After any other end the tab comes back ended, and `^a R` or
-//! `:start-held` runs it. `tests/jar_adopt/ended_away.rs` has it by the real
+//! `:start-held` runs it. A shell or an agent stays ended where its save says that
+//! it had. `tests/jar_adopt/ended_away.rs` has it by the real
 //! binaries.
 
 use super::survivors::end_it;
 use super::*;
+use crate::app::harness_tests::detach_waits::end_all;
+use crate::app::harness_tests::jar_start::type_into;
 use crate::app::harness_tests::restore_prompts::session_of;
 use crate::pane::tabs::AsGiven;
 use crate::proc_group::table::{INITIAL_PID_NS, Whereabouts};
@@ -310,6 +313,10 @@ fn start_held_offers_a_command_left_ended() {
                 end_it(jar);
             }
             restore(&mut app, &saved);
+            eventually("the tab to show its end", || {
+                app.drain_pane_output();
+                label(&mut app).contains("[exit")
+            });
             assert_eq!(starts(dir.path()), [first], "premise: left ended");
             let asked = start_held(&mut app);
             let said = app.flash_text().unwrap_or_default().to_owned();
@@ -478,11 +485,11 @@ fn a_second_start_held_leaves_what_the_first_started_and_has_ended() {
     });
 }
 
-/// A shell does nothing by itself: one saved as it ran, or as ended, starts again
-/// once its program and its jar have gone.
+/// A shell does nothing by itself: one saved as it ran starts again once its
+/// program and its jar have gone, whether or not a quit told it to end.
 #[test]
 fn a_shell_whose_program_has_gone_starts_again() {
-    for state in [SavedProgramState::Running, SavedProgramState::Ended] {
+    for state in [SavedProgramState::Running, SavedProgramState::ToldToEnd] {
         let dir = short_dir();
         crate::state::with_state_root(dir.path(), || {
             let mut tab = command_tab(dir.path());
@@ -497,4 +504,115 @@ fn a_shell_whose_program_has_gone_starts_again() {
             end(&mut app);
         });
     }
+}
+
+/// A shell that its spyc saw end stays ended, in the words a command's tab has, and
+/// `:start-held` starts it. Its save names what ran. One that names nothing may
+/// have run nothing, and one spyc 2.4.1 wrote doesn't say: those start, as ever.
+#[test]
+fn a_shell_saved_as_ended_stays_ended() {
+    for (names_it, state) in [
+        (true, SavedProgramState::Ended),
+        (false, SavedProgramState::Ended),
+        (true, SavedProgramState::WrittenBefore),
+    ] {
+        let stays = names_it && state == SavedProgramState::Ended;
+        let dir = short_dir();
+        crate::state::with_state_root(dir.path(), || {
+            let mut tab = command_tab(dir.path());
+            tab.command = "sh".into();
+            tab.program_state = state;
+            if !names_it {
+                tab.jar_program = None;
+            }
+            let mut saved = session_of(&[tab]);
+            saved.process_table = crate::proc_group::table::here();
+            let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+            restore(&mut app, &saved);
+            let said = held_text(&mut app);
+            let ended = tabs(&mut app).active().is_closed();
+            assert_eq!(ended, stays, "{names_it}, {state:?}: {said}");
+            if stays {
+                assert!(said.contains("had ended when spyc last saved"), "{said}");
+                assert!(said.contains("^a R runs it again"), "{said}");
+                assert!(label(&mut app).ends_with("[exit unknown]"), "{said}");
+                assert!(start_held(&mut app).is_some(), "not offered: {said}");
+                land(&mut app);
+                assert!(tabs(&mut app).active().process_id().is_some());
+            }
+            end(&mut app);
+        });
+    }
+}
+
+/// Two shells, one ended by its `exit` before the quit and one the quit ended:
+/// the first stays ended and the second starts. So it is when each had ended,
+/// and the session opens all the same.
+#[test]
+fn of_two_shells_only_the_one_a_quit_ended_starts_again() {
+    for both in [false, true] {
+        let dir = short_dir();
+        crate::state::with_state_root(dir.path(), || {
+            let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+            for exits in [true, both] {
+                assert!(app.open_pane_tab_in("sh", dir.path()));
+                land(&mut app);
+                if exits {
+                    type_into(&mut app, b"exit 0\r");
+                    eventually("the shell to end", || {
+                        app.drain_pane_output();
+                        tabs(&mut app).mark_exited();
+                        tabs(&mut app).active().is_closed()
+                    });
+                }
+            }
+            app.save_session();
+            app.run_teardown();
+            let saved = the_quits_save();
+            let states: Vec<_> = (saved.projects[0].tabs.iter())
+                .map(|tab| tab.program_state)
+                .collect();
+            let second = if both {
+                SavedProgramState::Ended
+            } else {
+                SavedProgramState::ToldToEnd
+            };
+            assert_eq!(states, [SavedProgramState::Ended, second], "premise");
+
+            let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+            app.restore_session(&saved);
+            app.land_starting_tabs();
+            let runs: Vec<_> = (tabs(&mut app).tabs().iter())
+                .map(|entry| entry.pane.process_id().is_some())
+                .collect();
+            assert_eq!(runs, [false, !both], "{}", held_text(&mut app));
+            end_all(&mut app);
+        });
+    }
+}
+
+/// A tab saved as ended whose jar is still there is asked for its end. A save made
+/// meanwhile says that it had ended, so a crash then has no shell started.
+#[test]
+fn a_save_as_an_ended_shell_is_taken_back_says_it_ended() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        assert!(app.open_pane_tab_in("sh", dir.path()));
+        land(&mut app);
+        let first = tabs(&mut app).active().process_id().unwrap();
+        let socket = tabs(&mut app).active().jar_socket().unwrap().to_path_buf();
+        let mut saved = saved_running(&mut app);
+        saved.projects[0].tabs[0].program_state = SavedProgramState::Ended;
+        crash_away(&mut app, &socket);
+        end_it(i32::try_from(first).unwrap());
+        has_the_end(&socket, "signal 9");
+        let go = restore_held(&mut app, &saved);
+        let meanwhile = app.build_manifest().projects[0].tabs[0].clone();
+        go.send(()).unwrap();
+        settles(&mut app);
+        assert_eq!(meanwhile.program_state, SavedProgramState::Ended);
+        assert!(meanwhile.says_it_ran(), "it would be started");
+        assert!(tabs(&mut app).active().is_closed(), "it was started");
+    });
 }

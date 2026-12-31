@@ -7,7 +7,7 @@
 //! Only the user's own configuration may name a host, and a repository's
 //! startup tab may not go to one.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use super::pane_tabs::TabSlot;
 use super::session_restore::shell_tab::runs_a_command;
@@ -18,11 +18,17 @@ use crate::pane::jar::remote::{FarTab, Why, held_for_its_prompt};
 use crate::pane::tabs::strip_exit_suffix;
 use crate::state::sessions::{SavedProgramState, SavedRemote, SavedTab};
 
+mod new_tab;
+pub(super) use new_tab::RESUME;
+
 const USAGE: &str = "usage: :tab @<host> [command]";
 
 /// `:tab @<host> [command]`: a tab on that host; with no command, your shell
-/// there.
+/// there. `:tab [command]` in a column on a host is one there, in its folder.
 pub(super) fn cmd_tab(app: &mut App, args: &str) -> Vec<Effect> {
+    if !args.trim().starts_with('@') && app.opens_there(args.trim()) {
+        return Vec::new();
+    }
     let words = args.trim().strip_prefix('@').map(|rest| {
         rest.split_once(char::is_whitespace)
             .map_or((rest, ""), |(host, command)| (host, command.trim()))
@@ -68,14 +74,20 @@ pub(super) fn note_way(host: &str, alias: &str, compression: bool) {
 impl App {
     /// Open a tab running `command` on `host`, in `cwd` there, else in the
     /// home directory there. Whether one opened.
-    pub(super) fn open_remote_tab(&mut self, host: &str, command: &str, cwd: Option<&str>) -> bool {
+    pub(super) fn open_remote_tab(
+        &mut self,
+        host: &str,
+        command: &str,
+        cwd: Option<&Path>,
+    ) -> bool {
         if !self.knows_host(host, true) {
             self.no_such_host(host);
             return false;
         }
         let mut info = TabInfo::new(command, Path::new(""));
         info.relabel(&label_of(command, host));
-        info.far = Some(self.far_tab(FarTab::new(&info.id, host, cwd)));
+        let far = FarTab::new(&info.id, host, None).in_folder(cwd.unwrap_or(Path::new("")));
+        info.far = Some(self.far_tab(far));
         let opened = self.open_far(info, Why::New, TabSlot::Append);
         if opened {
             self.lists_host(host);
@@ -120,6 +132,7 @@ impl App {
 
     fn far_tab(&self, mut far: FarTab) -> FarTab {
         far.place.clone_from(&self.runtime.jar_place);
+        far.project_there = self.project_on(&far.host);
         far.with_tools(self.runtime.mcp.far_tools.clone())
     }
 
@@ -148,7 +161,7 @@ impl App {
         let Some(far) = info.far.clone() else {
             return false;
         };
-        info.cwd = PathBuf::from(&far.cwd);
+        info.cwd.clone_from(&far.cwd);
         if self.state.active_project().pane.zoom == state::ZoomTarget::TopList {
             self.state.active_project_mut().pane.zoom = state::ZoomTarget::None;
         }
@@ -387,7 +400,7 @@ impl App {
             (tab.copy_of.as_deref()).filter(|by| *by != saved.host && !saved.host.is_empty());
         if let Some(by) = copy.or(held) {
             info.copy_of = Some(by.to_string());
-            let far = FarTab::new(&info.id, &saved.host, tab.cwd.to_str());
+            let far = FarTab::new(&info.id, &saved.host, None).in_folder(&tab.cwd);
             info.far = Some(self.far_tab(far));
             let why = format!(
                 "spyc: this tab wasn't started: it is in a copy of a session, whose own tab may\n\
@@ -460,7 +473,7 @@ impl App {
     ) -> bool {
         self.read_added_hosts();
         if let Some(far) = &info.far {
-            info.cwd = PathBuf::from(&far.cwd);
+            info.cwd.clone_from(&far.cwd);
         }
         match crate::pane::Pane::standing_in(stand_in, false, size, self.make_pane_wake()) {
             Ok(mut pane) => {

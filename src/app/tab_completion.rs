@@ -15,6 +15,9 @@
 use std::path::{Path, PathBuf};
 
 use super::{App, Mode, PromptKind, TabState};
+use crate::remote::far_path;
+
+mod far;
 
 /// Whether a prompt's line runs in a shell: `;`, `!`, and a `:` line that
 /// starts with `!` or `;` (`:!`, `:!!`, `:;`).
@@ -140,6 +143,19 @@ pub(super) enum Completion {
     Choose(Vec<String>),
 }
 
+/// Where in the prompt's `line` a [`Completion`] goes.
+struct Offer<'a> {
+    line: &'a str,
+    /// What Tab leaves alone, and the folder written ahead of the name.
+    before: &'a str,
+    base: &'a str,
+    /// A name as the line has it.
+    written: &'a dyn Fn(&str) -> String,
+    /// The names are the list's own: it shows those that start so while there
+    /// is a choice.
+    narrows: Option<&'a str>,
+}
+
 /// The text Tab leaves alone and the word it completes: a command line's last
 /// word, or a path prompt's whole text.
 pub(super) fn split_word(buffer: &str, last_word_only: bool) -> (&str, &str) {
@@ -241,6 +257,15 @@ impl App {
         let Mode::Prompting(ref prompt) = self.state.mode else {
             return;
         };
+        // For the folder the prompt was opened in, as its answer is.
+        let on = prompt.asked_on.clone();
+        self.answering(on, Self::tab_complete_asked);
+    }
+
+    fn tab_complete_asked(&mut self) {
+        let Mode::Prompting(ref prompt) = self.state.mode else {
+            return;
+        };
         let last_word_only = matches!(
             prompt.kind,
             PromptKind::ShellCmd | PromptKind::ShellCmdCaptured | PromptKind::Command
@@ -249,38 +274,42 @@ impl App {
         let is_command = matches!(prompt.kind, PromptKind::Command);
         let shell = runs_in_a_shell(&prompt.kind, &prompt.buffer);
         let buffer = prompt.buffer.clone();
-        let asked = prompt.asked_on.as_ref().map(|on| on.dir().to_path_buf());
+        let path = far::path_with_a_colon(&prompt.kind, &buffer);
+        let there = far::typed_there(&prompt.kind, &buffer);
 
         if self.cycle_tab_completion(&buffer) {
             return;
         }
 
-        // `:` prompt with no whitespace yet — complete the spyc command
-        // name from the command registry (`COMMAND_TABLE`) rather than
-        // falling through to filesystem completion (which would try to match
-        // a file starting with "pa" in cwd, almost never useful here).
-        if is_command && !buffer.contains(char::is_whitespace) {
-            self.tab_complete_spyc_command(&buffer);
-            return;
-        }
-        if is_command && let Some((before, typed, names)) = self.ssh_names_for(&buffer) {
-            self.offer_words(before, typed, names, "");
-            return;
-        }
-        if is_command && let Some((before, typed)) = agent_to_replace(&buffer) {
-            let agents = crate::skill::Host::ALL.map(crate::skill::Host::label);
-            let named = agents.iter().filter(|name| name.starts_with(typed));
-            self.offer_words(before, typed, named.map(ToString::to_string).collect(), "");
+        if is_command && self.completes_a_command_word(&buffer) {
             return;
         }
 
-        let (before, raw, word) = if shell {
+        if self.tab_completes_there(there, &buffer) {
+            return;
+        }
+        let far = far_path::is_far(self.state.asked_dir());
+        let here = path.and_then(|(_, path)| far::after_a_colon(path, &buffer, far));
+        // Nothing after the colon is the home here, and in a list that is here
+        // its names don't follow a colon.
+        if !far && let Some((before, "")) = here {
+            self.set_prompt_text(format!("{before}~/"));
+            return;
+        }
+        let (before, raw, word) = if let Some((before, path)) = here {
+            (before, path, path.to_string())
+        } else if shell {
             split_shell_word(&buffer)
         } else {
             let (before, word) = split_word(&buffer, last_word_only);
             (before, word, word.to_string())
         };
-        let column_dir = asked.unwrap_or_else(|| self.state.cur().listing.dir.clone());
+        let column_dir = if far && here.is_some() {
+            self.state.asked_local_dir()
+        } else {
+            self.state.asked_dir()
+        };
+        let column_dir = column_dir.to_path_buf();
         let (dir, typed) = locate(&word, &column_dir, |d| {
             if shell {
                 shell_lookup(raw, &word, d)
@@ -299,51 +328,100 @@ impl App {
             typed_dir(&word).to_string()
         };
         // `~/` and `../` go in as they are: a bare `~` must stay bare.
-        let written = |name: &String| {
-            if shell && !implied.contains(name) {
+        let written = |name: &str| {
+            if shell && !implied.iter().any(|i| i == name) {
                 shell_escape(name)
             } else {
-                name.clone()
+                name.to_string()
             }
-        };
-        let cycle = |matches: &[String]| TabState {
-            original_buf: String::new(),
-            buf_prefix: before.to_string(),
-            word_base: base.clone(),
-            matches: matches.iter().map(written).collect(),
-            cycle_index: 0,
         };
         match complete(&typed, names) {
             // No filesystem matches — try frecency for Jump prompts.
             None if is_jump => self.frecency_complete(&word, before),
             None => {}
-            Some(Completion::Only(name)) => {
-                self.set_prompt_text(format!("{before}{base}{}", written(&name)));
+            Some(found) => self.offer(
+                found,
+                &Offer {
+                    line: &buffer,
+                    before,
+                    base: &base,
+                    written: &written,
+                    narrows: (dir == column_dir && !far).then_some(typed.as_str()),
+                },
+            ),
+        }
+    }
+
+    /// Fill in what was `found`, or offer the choice there is.
+    fn offer(&mut self, found: Completion, at: &Offer) {
+        let Offer { before, base, .. } = at;
+        let cycle = |matches: &[String]| TabState {
+            original_buf: String::new(),
+            buf_prefix: before.to_string(),
+            word_base: base.to_string(),
+            matches: matches.iter().map(|name| (at.written)(name)).collect(),
+            cycle_index: 0,
+        };
+        match found {
+            Completion::Only(name) => {
+                self.set_prompt_text(format!("{before}{base}{}", (at.written)(&name)));
                 self.view.tab_state = None;
             }
             // Advanced to the common prefix, but further Tabs can still cycle.
-            Some(Completion::Advance { common, matches }) => {
+            Completion::Advance { common, matches } => {
                 self.state.flash_info(format!("{} matches", matches.len()));
-                let text = format!("{before}{base}{}", written(&common));
+                let text = format!("{before}{base}{}", (at.written)(&common));
                 self.set_prompt_text(text.clone());
                 self.view.tab_state = Some(TabState {
                     original_buf: text,
                     ..cycle(&matches)
                 });
             }
-            Some(Completion::Choose(matches)) => {
-                if dir == column_dir {
-                    // Local dir — also filter the listing.
+            Completion::Choose(matches) => {
+                if let Some(typed) = at.narrows {
                     self.state.cur_mut().temp_filter = Some(format!("{typed}*"));
                     self.state.rebuild_rows_keeping_cursor();
                 }
                 self.state.flash_info(cycle_hint(&matches));
                 self.view.tab_state = Some(TabState {
-                    original_buf: buffer.clone(),
+                    original_buf: at.line.to_string(),
                     ..cycle(&matches)
                 });
             }
         }
+    }
+
+    /// `Tab` on a word of a `:` line that no path completes: a command's name, an
+    /// ssh alias or an agent. Whether it is one.
+    fn completes_a_command_word(&mut self, buffer: &str) -> bool {
+        // `:` prompt with no whitespace yet — complete the spyc command
+        // name from the command registry (`COMMAND_TABLE`) rather than
+        // falling through to filesystem completion (which would try to match
+        // a file starting with "pa" in cwd, almost never useful here).
+        if !buffer.contains(char::is_whitespace) {
+            self.tab_complete_spyc_command(buffer);
+            return true;
+        }
+        // The words after a host's name are for a program there.
+        let to_a_host = buffer.trim_start().strip_prefix("tab ");
+        let to_a_host = to_a_host.and_then(|args| args.trim_start().strip_prefix('@'));
+        if let Some((host, _)) = to_a_host.and_then(|args| args.split_once(' ')) {
+            let host = spyc_jar::clean::seen(host);
+            self.state
+                .flash_info(format!("Tab doesn't know the names on {host}"));
+            return true;
+        }
+        if let Some((before, typed, names)) = self.ssh_names_for(buffer) {
+            self.offer_words(before, typed, names, "");
+            return true;
+        }
+        if let Some((before, typed)) = agent_to_replace(buffer) {
+            let agents = crate::skill::Host::ALL.map(crate::skill::Host::label);
+            let named = agents.iter().filter(|name| name.starts_with(typed));
+            self.offer_words(before, typed, named.map(ToString::to_string).collect(), "");
+            return true;
+        }
+        false
     }
 
     /// A repeated Tab while choices are on offer fills in the next one. `false`

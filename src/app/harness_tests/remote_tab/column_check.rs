@@ -106,9 +106,11 @@ fn no_command_changes_a_file_there_or_here() {
         same_names_here(on);
         let was = (tree(&on.srv), tree(&on.here));
         on.far();
-        // These leave spyc, or are of its own set-up.
+        // These leave spyc, or are of its own set-up. `tab` starts a program there,
+        // which `new_tab` has.
         let others = [
-            "attach", "detach", "hooks", "lua", "name", "q", "quit", "remote", "skill", "upgrade",
+            "attach", "detach", "hooks", "lua", "name", "q", "quit", "remote", "skill", "tab",
+            "upgrade",
         ];
         for spec in COMMAND_TABLE {
             if others.contains(&spec.name) {
@@ -168,7 +170,7 @@ fn a_change_heard_here_leaves_a_far_column_as_it_is() {
         let effects = on.app.apply(&Action::OpenSecondCommander).unwrap();
         on.run(effects);
         on.app.land_open_folders();
-        on.go(&format!(":cd {}\n", on.here.display()));
+        on.go(&format!(":cd :{}\n", on.here.display()));
         let far = crate::app::state::Side::Left;
         assert!(on.app.state.col(far).is_far(), "premise");
         on.app.state.col_mut(far).heard = true;
@@ -237,7 +239,7 @@ fn two_columns_with_the_same_names_are_told_apart() {
         let effects = on.app.apply(&Action::OpenSecondCommander).unwrap();
         on.run(effects);
         on.app.land_open_folders();
-        let to = format!(":cd {}\n", on.here.display());
+        let to = format!(":cd :{}\n", on.here.display());
         on.go(&to);
         assert_eq!(on.app.focused_side(), crate::app::state::Side::Right);
         assert_eq!(on.app.state.cur().listing.dir, on.here, "{}", on.said());
@@ -371,7 +373,7 @@ fn a_host_that_stands_still_and_comes_back() {
         assert_eq!(on.title(), on.named("srv"));
         on.keys("\u{1b}");
         assert!(on.said().starts_with("gave up opening"), "{}", on.said());
-        on.go(&format!(":cd {}\n", on.here.display()));
+        on.go(&format!(":cd :{}\n", on.here.display()));
         assert_eq!(on.app.state.cur().listing.dir, on.here, "{}", on.said());
         drop(stall);
         on.far();
@@ -528,7 +530,7 @@ fn the_screen_says_which_of_two_columns_is_there() {
         let effects = on.app.apply(&Action::OpenSecondCommander).unwrap();
         on.run(effects);
         on.app.land_open_folders();
-        on.go(&format!(":cd {}\n", on.here.display()));
+        on.go(&format!(":cd :{}\n", on.here.display()));
         for (side, there) in [
             (crate::app::state::Side::Left, true),
             (crate::app::state::Side::Right, false),

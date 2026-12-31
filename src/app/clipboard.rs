@@ -11,6 +11,8 @@ use super::{App, ClipMsg, Effect, PaneInput, PaneTarget, Wake};
 use crate::clipboard::helper::{Copied, Copies, Copying};
 use crate::keymap::PanePrefix;
 
+pub(super) mod answer;
+
 /// What a `p` says that waits for what a yank still copies.
 pub(super) const PUT_WAITS: &str = "p waits for the inventory";
 
@@ -41,6 +43,8 @@ pub(super) struct CopyWork {
     pub said: Landing<Option<CopySaid>>,
     /// They take turns, and the newest wins.
     pub turns: Arc<Copies>,
+    /// The answers `:copy-answer` reads, to be copied.
+    pub answers: answer::AnswerReads,
 }
 
 /// How far a copy is as its key returns.
@@ -252,6 +256,11 @@ impl App {
             self.state.flash_error("nothing selected");
             return Vec::new();
         }
+        let what = if is_move { "move files" } else { "copy files" };
+        let Some(dest) = self.typed_to_make(dest_trim, what) else {
+            return Vec::new();
+        };
+        let dest_trim = dest.as_str();
         let picked: Vec<_> = paths.iter().map(PathBuf::as_path).collect();
         self.state.will_work_on(&picked);
         // A copy loses nothing of its source, whichever file that is by now.
@@ -561,7 +570,7 @@ impl super::App {
 
     /// Copy the image `encoded` and say `ok` in the image's footer once the
     /// clipboard has it, or why it doesn't.
-    pub(super) fn copy_image_and_say(&mut self, encoded: Vec<u8>, ok: &str) {
+    pub(super) fn copy_image_and_say(&mut self, encoded: Arc<Vec<u8>>, ok: &str) {
         self.give_up_waiting_copies();
         let says = Some((ok.to_owned(), SaidIn::Image));
         self.say_it_copies(SaidIn::Image);
@@ -637,15 +646,16 @@ impl super::App {
         spawn_worker(results(), work, failed);
     }
 
-    /// Drain what each clipboard write landed and say it. Called each pre-recv
-    /// scan, so the landing is always emptied whichever wake survived
-    /// coalescing. Returns whether the frame is dirty.
+    /// Copy the answer that was read, and drain what each clipboard write landed
+    /// and say it. Called each pre-recv scan, so both landings are always
+    /// emptied whichever wake survived coalescing. Returns whether the frame is
+    /// dirty.
     ///
     /// The clipboard is process-wide, so a copy whose pager is gone is told of
     /// where the user is, whichever project copied.
     pub(crate) fn apply_clipboard_writes(&mut self) -> bool {
+        let mut dirty = self.copy_landed_answer();
         let landed = self.runtime.copies.said.drain();
-        let mut dirty = false;
         for said in landed.into_iter().flatten() {
             self.say_of_copy(said);
             dirty = true;

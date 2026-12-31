@@ -257,7 +257,12 @@ for one of this machine's finds nothing and changes nothing. Held as `/srv/app`,
 forgot where the column is would delete the `/srv/app/a.rs` that is here. The user is told
 before that: `state::far` decides each key, command and binding by name, and `app::effect::far_route`
 looks at each effect before it runs. What needs a folder of this machine, the process, a save, a
-new tab, takes `Commander::local_dir`.
+script's tab, takes `Commander::local_dir`.
+
+A new tab of the user's opens on that host, in the folder shown (`app::remote_tabs::new_tab`), by
+the path's own bytes. The host is asked first which of three folders its user can go into: the
+tab's own, the project's by the `map`, or the home (`remote::first_folder`). The start then names
+that one, so what the host, the mark and the next save say is where the program is.
 
 ## A tab there, started once
 
@@ -433,7 +438,17 @@ anything ends, and a start in flight asks that lock before it names a jar and
 before it takes one, so it can't start a program its closed tab would leave. The
 end is asked of the jar as its owner, and is believed once the host says the jar
 has gone. A quit waits for that as it waits for a local close, and names the tab
-and the host when it can't be had. That wait can be as long as ssh's keepalive on a link
-that stands still, so a `SIGINT` ends it for other hosts' programs, which the save keeps,
-and never for this machine's, which nothing would end later (#2468). The masters end after
-those, not before.
+and the host when it can't be had. That wait could be as long as ssh's keepalive on a link
+that stands still, so 10 s bound all that a quit waits for other hosts alone (`FAR_WAIT`,
+#2805), and a `SIGINT` ends it sooner. Both are for other hosts' programs, which the save
+keeps, and never for this machine's, which nothing would end later (#2468). A quit asks
+every tab on another host to end before it waits for any, and sees them out together
+(`closes::end_each_at_quit`), so a host that stands still costs what one tab there does and
+holds up no other host's. A shell's jar is asked first whether the shell is itself in
+front (#2650), and those answers are waited for side by side too, so a shell whose host
+says nothing gets a `SIGTERM` and one beside it on a host that answers its hangup. The
+jar of a line of several commands is asked too (#2843). Where less than that takes is left
+of the bound, the answer has half of it, so the program still has time between its
+`SIGTERM` and its kill. One left by a `SIGINT` before its answer came is told nothing. A
+handover's wait, for closed tabs alone, has the `SIGINT` and no bound. The masters end
+after those, not before.

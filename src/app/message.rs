@@ -204,9 +204,10 @@ pub enum Wake {
     /// drains it in the pre-recv scan and feeds the text to `handle_paste`.
     ClipboardPaste,
     /// An off-thread clipboard *write* finished and landed its outcome on
-    /// `runtime.copies.said`. Payloadless, same shape as
-    /// `ClipboardPaste`; `apply_clipboard_writes` drains it in the
-    /// pre-recv scan and flashes anything that failed.
+    /// `runtime.copies.said`, or `:copy-answer`'s read landed the answer on
+    /// `runtime.copies.answers`. Payloadless, same shape as
+    /// `ClipboardPaste`; `apply_clipboard_writes` drains both in the
+    /// pre-recv scan, copies the answer and flashes how a write went.
     ClipboardCopy,
     /// An agent-wiring worker (`App::start_wiring`) installed or removed an
     /// agent's user-scope wiring and landed its outcome on
@@ -263,9 +264,10 @@ pub enum Wake {
     /// `fg`). Payloadless: `settle_continued` reads the count at the loop's
     /// top.
     Continued,
-    /// The terminal has taken everything spyc wrote to it, with a frame
-    /// waiting for it (#2188, `crate::term_out`). Payloadless:
-    /// `settle_terminal` draws it at the loop's top.
+    /// The terminal has taken everything spyc wrote to it, with a frame or
+    /// its look waiting for it (#2188, `crate::term_out`), or it answered a
+    /// look late (#2212). Payloadless: `settle_terminal` draws or looks at
+    /// the loop's top.
     Terminal,
     /// `W l`'s worktrees were read and dated (`worktree_list`) and landed on
     /// `runtime.worktree_rows.results`. Payloadless, same shape as

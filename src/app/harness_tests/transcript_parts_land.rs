@@ -344,3 +344,44 @@ mod check_view_2;
 
 #[path = "pager_help.rs"]
 mod pager_help;
+
+/// A history opened a page up (`Shift-PgUp`) whose newest part is shorter than
+/// a page has gone a page up once the older parts are there, and stays where
+/// the user went meanwhile.
+#[test]
+fn a_page_up_goes_on_in_the_older_parts_of_a_transcript() {
+    for moved in [false, true] {
+        loading(|app, _, _| {
+            let whole = app.hand_fed_transcript();
+            let view_of = |app: &mut App| {
+                let view = app.view.project_mut().scroll_pager.as_mut();
+                view.expect("a scrollback is open").page_up_once_settled = true;
+            };
+            view_of(app);
+            land(app, &whole, part(2990, 3000, None));
+            assert!(shown(app).contains(&line(2990)), "all there is so far");
+            if moved {
+                press(app, KeyCode::Char('G'));
+            }
+            land(app, &whole, part(2980, 2990, None));
+            let _ = screen(app);
+            land(app, &whole, part(0, 2980, Some(0)));
+            let rows = shown(app);
+            assert!(rows.len() > 5, "{rows:?}");
+            let last = rows.last().unwrap();
+            if moved {
+                assert_eq!(*last, line(2999), "at the end, as `G` asked");
+            } else {
+                // The end is one row past the last line, and the page's last
+                // row is what the first row of the end was.
+                let top = view(app).scroll;
+                app.close_pane_scroll_pager();
+                let again = app.hand_fed_transcript();
+                view_of(app);
+                land(app, &again, part(0, 3000, Some(0)));
+                let _ = screen(app);
+                assert_eq!(top, view(app).scroll, "as with all of it there at once");
+            }
+        });
+    }
+}

@@ -10,8 +10,9 @@
 //! neither list is refused, and fails `each_key_is_decided` or
 //! `each_command_is_decided`.
 //!
-//! What needs a folder here, the process, a new tab, a saved session, goes by
-//! the column's last local one ([`Commander::local_dir`]).
+//! What needs a folder here, the process, a saved session, a tab a script opens,
+//! goes by the column's last local one ([`Commander::local_dir`]). A new tab of the
+//! user's opens on the host (`app::remote_tabs`).
 
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
@@ -23,7 +24,7 @@ use crate::fs::Listing;
 use crate::keymap::user::BoundAction;
 use crate::keymap::{Action, ProjectAction};
 use crate::remote::far_path;
-use crate::state::Cursor;
+use crate::state::{Cursor, Mark};
 
 impl Commander {
     /// Whether it shows a folder on another host.
@@ -59,12 +60,30 @@ impl AppState {
         refusal(self.asked_dir(), what)
     }
 
+    /// The host the user works on and the folder there, as it is there; `None` on
+    /// this machine.
+    pub fn far_folder(&self) -> Option<(String, PathBuf)> {
+        let (host, folder) = far_path::split(self.asked_dir())?;
+        Some((host.to_string(), folder))
+    }
+
     /// How many columns, in every open project, show a folder on `host`.
     pub fn columns_on(&self, host: &str) -> usize {
         self.open_projects()
             .flat_map(|p| std::iter::once(&p.left).chain(&p.right))
             .filter(|c| far_path::split(&c.listing.dir).is_some_and(|(on, _)| on == host))
             .count()
+    }
+
+    /// `:marks`: a line for each.
+    pub(super) fn marks_listed(&self) -> Vec<String> {
+        let line = |(key, mark): (&String, &Mark)| {
+            let focus = mark.focus.as_deref().map(place_shown);
+            let focus = focus.map_or_else(String::new, |entry| format!("  → {entry}"));
+            let key = spyc_jar::clean::seen(key);
+            format!("  {key}  {}{focus}", place_shown(&mark.dir))
+        };
+        self.marks.entries.iter().map(line).collect()
     }
 
     /// Put `side` in the folder of another host that was read, as going to one
@@ -115,14 +134,19 @@ pub fn refusal(dir: &Path, what: &str) -> Option<String> {
     ))
 }
 
+/// `path` whole, `host:/path` for one on another host. What doesn't show in it is
+/// escaped.
+fn place_shown(path: &Path) -> String {
+    far_path::shown(path).unwrap_or_else(|| spyc_jar::clean::seen(&path.to_string_lossy()))
+}
+
 const COPY: &str = "copy or yank files";
 const PICK: &str = "pick files";
 const RUN: &str = "run a command";
 const GIT: &str = "use git";
-const TAB: &str = "start a tab from the list";
 const CLIPBOARD: &str = "copy a path";
 const INVENTORY: &str = "use the inventory or the graveyard";
-const HARPOON: &str = "mark a place";
+const HARPOON: &str = "pin files with harpoon";
 const SAVE: &str = "save a file";
 
 /// What a column on another host doesn't do, in words that follow "can't".
@@ -163,9 +187,8 @@ const fn words(action: &Action) -> &'static str {
         A::LongList => "make a long listing",
         A::FileType => "tell a file's type",
         A::FindFile => "find files",
-        A::SetMark(_) | A::HarpoonAppend | A::HarpoonRemove => HARPOON,
+        A::HarpoonAppend | A::HarpoonRemove => HARPOON,
         A::Project(_) | A::SetStartDirHere => "have a project's home",
-        A::PaneNewTab | A::PaneNewTabAskCwd | A::ResumePane => TAB,
         A::PaneSendSelection | A::PanePipeContent => "send a file to a pane",
         A::PaneScrollSave => SAVE,
         A::GitDiff
@@ -211,6 +234,7 @@ const fn works(action: &Action) -> bool {
         // To a folder that has a name of its own.
         | A::Home
         | A::JumpPrompt
+        | A::SetMark(_)
         | A::JumpMark(_)
         | A::JumpPrevDir
         | A::JumpStartDir
@@ -254,6 +278,10 @@ const fn works(action: &Action) -> bool {
         | A::PaneRenameTab
         | A::PaneTabMoveLeft
         | A::PaneTabMoveRight
+        // A tab there, in the folder shown.
+        | A::PaneNewTab
+        | A::PaneNewTabAskCwd
+        | A::ResumePane
         // In the tab's own folder, not the column's.
         | A::PaneRestartTab
         | A::PaneForkTab
@@ -336,7 +364,7 @@ const COMMANDS_REFUSED: [(&str, &str); 13] = [
 
 /// The `:` commands that work there. `:project` and `:startdir` refuse a folder
 /// there themselves (`AppState::resolve_dir_arg`), as they take one here too.
-const COMMANDS_THAT_WORK: [&str; 51] = [
+const COMMANDS_THAT_WORK: [&str; 52] = [
     "about",
     "activity",
     "agent",
@@ -345,6 +373,8 @@ const COMMANDS_THAT_WORK: [&str; 51] = [
     "board",
     "bprev",
     "cd",
+    // Of the tab's agent, not of the column's folder.
+    "copy-answer",
     "date",
     "detach",
     "dump-scrollback",
