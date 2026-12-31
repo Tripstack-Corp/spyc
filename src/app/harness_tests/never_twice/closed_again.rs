@@ -310,7 +310,32 @@ fn play(seed: u64, then: Then) -> (Vec<Step>, Result<(), String>) {
 }
 
 fn played(order: &[Step], then: Then) -> (Vec<Step>, Result<(), String>) {
-    let (mut made, mut result) = (Vec::new(), Ok(()));
+    let mut made = Vec::new();
+    let result = in_a_scene(
+        |_| built_jar(),
+        |scene| {
+            order.iter().try_for_each(|step| {
+                if scene.make(*step) {
+                    made.push(*step);
+                }
+                scene.one_at_most()
+            })?;
+            if then != Then::Stays {
+                scene.next_spyc(then)?;
+            }
+            scene.look()
+        },
+    );
+    (made, result)
+}
+
+/// Do `play` with a project open, a command running in its one tab, in a jar
+/// of the binary that `jar` gives for the test's directory.
+fn in_a_scene(
+    jar: impl FnOnce(&Path) -> PathBuf,
+    play: impl FnOnce(&mut Scene) -> Result<(), String>,
+) -> Result<(), String> {
+    let mut result = Ok(());
     with_three(|t| {
         let dir = short_dir();
         let command = marking(dir.path());
@@ -318,7 +343,7 @@ fn played(order: &[Step], then: Then) -> (Vec<Step>, Result<(), String>) {
         app.state.session_name = Some("OTTER".into());
         app.state.session_id = Some(crate::state::sessions::new_id());
         let place = app.runtime.jar_place.as_mut().unwrap();
-        place.binary = built_jar();
+        place.binary = jar(dir.path());
         // Beside the sessions, where a restore reads the marks.
         let sessions = crate::state::sessions::sessions_dir().unwrap();
         place.tokens = sessions.with_file_name("jar-tokens");
@@ -340,18 +365,7 @@ fn played(order: &[Step], then: Then) -> (Vec<Step>, Result<(), String>) {
             may: 1,
             killed: false,
         };
-        result = order.iter().try_for_each(|step| {
-            if scene.make(*step) {
-                made.push(*step);
-            }
-            scene.one_at_most()
-        });
-        if result.is_ok() && then != Then::Stays {
-            result = scene.next_spyc(then);
-        }
-        if result.is_ok() {
-            result = scene.look();
-        }
+        result = play(&mut scene);
         stops::made(&scene.command);
         scene.held.clear();
         if scene.open() {
@@ -361,7 +375,7 @@ fn played(order: &[Step], then: Then) -> (Vec<Step>, Result<(), String>) {
             super::survivors::end_it(pid);
         }
     });
-    (made, result)
+    result
 }
 
 /// `SPYC_CLOSED_ORDERS` of them (24), from `SPYC_CLOSED_FROM` (1), each with one
@@ -391,4 +405,81 @@ fn a_tab_closed_and_opened_as_it_starts_is_never_lost_or_run_twice() {
     );
     assert!(closed_twice > 0, "premise: a project is closed again");
     assert!(broke.is_empty(), "{}", broke.join("\n"));
+}
+
+/// A quit as a tab opened again waits for its last jar to go: its start gives
+/// up, having begun nothing, and the program before it was told to end as the
+/// project closed, so the next spyc starts the tab.
+#[test]
+fn a_quit_as_a_tab_opened_again_waits_for_its_jar_has_it_started_again() {
+    let result = in_a_scene(
+        |dir| pausing_jar(dir, "files-gone", ""),
+        |scene| {
+            // Started since the last save, so only its start's mark names it.
+            scene.close();
+            scene.reopen();
+            scene.settle()?;
+            eventually("its program to note its start", || {
+                scene.running().len() == 1
+            });
+            let gone = scene.dir.join("files-gone");
+            fifo(&gone);
+            scene.close();
+            let going = reached(&gone);
+            assert!(scene.running().is_empty(), "premise: the close ended it");
+            scene.reopen();
+            assert!(scene.open(), "premise: it is open again");
+            eventually("the tab to wait for its jar", || {
+                scene.pass();
+                held_text(scene.app).contains("once its jar has gone")
+            });
+            // The quit waits for that jar too: it goes once the tab has.
+            let start = tabs(scene.app).active().watched_by().cloned().unwrap();
+            let goes = std::thread::spawn(move || {
+                while start.wanted() {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                drop(going);
+            });
+            scene.next_spyc(Then::Quits)?;
+            goes.join().unwrap();
+            scene.look()
+        },
+    );
+    assert_eq!(result, Ok(()));
+}
+
+/// A project closed as its tab's start is about to begin, past its last look at
+/// whether the tab is wanted: it begins nothing, or it would beside the start of
+/// the same tab opened again, which takes it to have begun nothing.
+#[test]
+fn a_closed_projects_start_past_its_last_look_begins_nothing() {
+    use crate::pane::earlier::{Earlier, How, PtyStart, start_program};
+    let result = in_a_scene(
+        |_| built_jar(),
+        |scene| {
+            scene.close();
+            scene.settle()?;
+            let held = hold_next_start(&scene.tab);
+            scene.reopen();
+            assert!(scene.open(), "premise: its last jar has gone");
+            let start = tabs(scene.app).active().host.forget.clone();
+            scene.close();
+            let slave = std::fs::File::open("/dev/null").unwrap().into();
+            let how = How::Pty(PtyStart {
+                slave: &slave,
+                argv: &["/nonexistent/program".to_string()],
+                cwd: Path::new("/"),
+                env: &[],
+            });
+            let spawned = start_program(Earlier::Ended, &start, how);
+            assert!(spawned.is_err(), "premise: there is no such program");
+            let began = start.still_goes_by().is_none();
+            drop(held);
+            scene.look()?;
+            assert!(!began, "it went on to its spawn");
+            Ok(())
+        },
+    );
+    assert_eq!(result, Ok(()));
 }

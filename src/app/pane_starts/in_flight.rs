@@ -29,8 +29,8 @@
 //! is noted for the project to be opened again with (`ClosedStart`): until then
 //! nothing says whether a program ran, so the project waits, unless its save
 //! names the program the tab had, seen to have ended, and the start has begun
-//! nothing in its place: closed, it won't. A tab on another host holds up
-//! nothing here (#2764): its start gives up the `ssh` it waits for
+//! nothing in its place: closed, it won't (`Forget::closed`). A tab on another
+//! host holds up nothing here (#2764): its start gives up the `ssh` it waits for
 //! (`remote::given_up`), and the tab, opened again, asks its host.
 
 use super::{App, Earlier, Pane, PaneStart, ProjectId, Taking, jar};
@@ -54,6 +54,11 @@ impl Began {
     fn name(self, tab: &mut SavedTab) -> bool {
         if !jar::start_mark::mid_start(tab) {
             return self.told && self.program == tab.jar_program && told_to_end(tab);
+        }
+        // The save names its jar already.
+        if self.told && self.program.is_some() && self.program == tab.jar_program {
+            tab.program_state = SavedProgramState::ToldToEnd;
+            return true;
         }
         tab.jar_socket = self.socket;
         tab.jar_process = self.process;
@@ -171,9 +176,10 @@ impl App {
 
     /// What a restore is to know of the tab `start` is for, whose program the
     /// caller tells to end next: the program its pane runs, told so unless its
-    /// end is in already, one a failed start told to end, or that the start
-    /// ran nothing in the place of a tab that had nothing before it either.
-    /// `None` where nothing says.
+    /// end is in already, one a failed start told to end, the one before the
+    /// start, told to end and gone, where that began nothing in its place, or that
+    /// the start ran nothing in the place of a tab that had nothing before it
+    /// either. `None` where nothing says.
     fn what_began(&self, start: &mut PaneStart) -> Option<Began> {
         if self.a_later_start_has_its_tab(start) {
             return None;
@@ -209,6 +215,25 @@ impl App {
             return Some(left);
         }
         let had = forget.still_goes_by();
+        // Left as starting, the save would be read by that program's own mark, as
+        // one that ran and ended by itself.
+        if let Some(
+            had @ Earlier::Ran {
+                program,
+                told: true,
+                ..
+            },
+        ) = had
+            && had.shown_ended().is_ok()
+        {
+            let left = start.left.as_ref().map(|(_, left)| left);
+            return Some(Began {
+                socket: left.map(|left| left.socket.clone()),
+                process: left.and_then(|left| left.process),
+                program: Some(program),
+                told: true,
+            });
+        }
         let nothing = forget.ran_nothing() || matches!(had, Some(Earlier::None | Earlier::Ended));
         nothing.then_some(Began {
             socket: None,
@@ -242,6 +267,7 @@ impl App {
             .filter(|e| e.pane.starting() && e.info.far.is_none())
             .map(|e| {
                 let forget = e.pane.host.forget.clone();
+                forget.closed();
                 (
                     e.info.id.clone(),
                     ClosedStart {

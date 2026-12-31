@@ -125,7 +125,7 @@ which process it was.
 |---|---|---|---|
 | 1 | `unopened` | tried again | tried again |
 | 2 | `ended`; a copy's with `copy_of` | held again; one that ran nothing starts | held again; one that ran nothing comes back ended (10) |
-| 3 | `starting`. A quit then saves what the start began: `told_to_end` with its program, or `ended`, naming nothing | after a quit, starts. After a crash, [as its mark says](#a-tab-saved-as-it-started) | as its mark says |
+| 3 | `starting`. A quit then saves what the start began: `told_to_end` with its program, or `ended`, naming nothing. Where it began nothing after a program that spyc had told to end and that has gone, that one stays named, `told_to_end` | after a quit, starts. After a crash, [as its mark says](#a-tab-saved-as-it-started) | as its mark says |
 | 4 | `running`, with its jar and program; `told_to_end` once a quit has told it | taken back while the jar is there. It starts again when the jar and the program have gone, or when a signal such as a quit sends ended the program: a command's only where it is saved `told_to_end` | taken back while the jar is there, else ended (10) |
 | 5 | as 4 | as 4, once the jar answers | as 4 |
 | 6 | as 4; the save doesn't say that it is stopped | as 4, and shown stopped: its jar knows | as 4, and shown stopped |

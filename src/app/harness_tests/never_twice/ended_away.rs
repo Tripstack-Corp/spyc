@@ -29,7 +29,7 @@ pub(super) fn saved_running(app: &mut App) -> Manifest {
 }
 
 /// Restore `saved` and do what the loop does until its tab runs a program, or
-/// shows how it ended.
+/// shows how it ended, on its screen too.
 pub(super) fn restore(app: &mut App, saved: &Manifest) {
     app.restore_session(saved);
     settles(app);
@@ -42,7 +42,12 @@ pub(super) fn settles(app: &mut App) {
         let tabs = tabs(app);
         tabs.mark_exited();
         let pane = tabs.active();
-        !pane.starting() && (pane.process_id().is_some() && !pane.is_closed() || pane.is_closed())
+        // A jar taken back names its program, though that may have ended and its
+        // end not be read yet, and the end is read before the screen is parsed.
+        let program = pane.process_id().map(|pid| i32::try_from(pid).unwrap());
+        !pane.starting()
+            && (pane.is_closed() && pane.has_parsed_all()
+                || !pane.is_closed() && program.is_some_and(runs))
     });
 }
 

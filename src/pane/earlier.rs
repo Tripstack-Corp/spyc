@@ -274,12 +274,33 @@ const FORGOT: u8 = 1;
 const NOTHING_RAN: u8 = 2;
 /// A [`Forget`] once its start saw the tab's program end.
 const SAW_ITS_END: u8 = 3;
+/// A [`Forget`] once its tab closed before the start forgot: it begins nothing.
+const CLOSED: u8 = 4;
 
 impl Forget {
     /// The tab forgets the program it had: it reads [`Earlier::Unknown`]
-    /// until a program is named.
-    pub fn forget(&self) {
-        self.0.0.store(FORGOT, std::sync::atomic::Ordering::Release);
+    /// until a program is named. Refused once the tab was [`Self::closed`].
+    pub fn forget(&self) -> anyhow::Result<()> {
+        let forgot = self.moves(|from| from != CLOSED, FORGOT);
+        anyhow::ensure!(forgot, "the tab closed before its program started");
+        Ok(())
+    }
+
+    /// The tab closed: a start that has begun nothing yet never does.
+    ///
+    /// SPYC-TRAP(jar-never-twice): one past its last look at whether the tab is
+    /// wanted would begin beside the start of the same tab opened again, which
+    /// goes by what this says was begun.
+    pub fn closed(&self) {
+        self.moves(|from| from == 0 || from == SAW_ITS_END, CLOSED);
+    }
+
+    /// Go `to` a state in one step where it may be left for that. Whether it did.
+    fn moves(&self, may: impl Fn(u8) -> bool, to: u8) -> bool {
+        use std::sync::atomic::Ordering::{AcqRel, Acquire};
+        (self.0.0)
+            .try_update(AcqRel, Acquire, |from| may(from).then_some(to))
+            .is_ok()
     }
 
     /// The start's spawn failed, and the OS made no process (a failed spawn
@@ -305,9 +326,7 @@ impl Forget {
     /// The start saw the program it replaces end, or found nothing of it left:
     /// one that then fails leaves nothing for the next to look for.
     pub fn saw_its_end(&self) {
-        self.0
-            .0
-            .store(SAW_ITS_END, std::sync::atomic::Ordering::Release);
+        self.moves(|from| from == 0, SAW_ITS_END);
     }
 
     /// Whether the start neither saw the tab's program end nor found it
@@ -500,7 +519,7 @@ impl Forget {
 /// then the spawn: only its own error says nothing ran.
 pub fn start_program(earlier: Earlier, forget: &Forget, how: How<'_>) -> anyhow::Result<Started> {
     earlier.shown_ended()?;
-    forget.forget();
+    forget.forget()?;
     let spawned = match how {
         How::Pty(pty) => super::pty_host::native::spawn(pty.slave, pty.argv, pty.cwd, pty.env)
             .map(|child| Started::Pty(Box::new(child))),
@@ -827,7 +846,7 @@ mod tests {
             program: None,
         };
         start.leaves(left, "/tmp/j.sock".into());
-        start.forget();
+        start.forget().unwrap();
         let at = |socket| start.left_jar_at(socket);
         assert_eq!(at(Some(Path::new("/tmp/j.sock"))), Some(PROGRAM));
         assert_eq!(at(Some(Path::new("/tmp/other.sock"))), None);

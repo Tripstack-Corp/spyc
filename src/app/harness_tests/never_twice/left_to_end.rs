@@ -214,7 +214,7 @@ fn failed_once_it_ran(app: &mut App, dir: &Path) -> i32 {
     let why = crate::pane::jar::ended("its start failed", crate::pane::jar::Lost::Unstarted, size);
     let mut pane = crate::pane::Pane::standing_in(why, false, size, app.make_pane_wake()).unwrap();
     pane.host.forget.leaves(left, socket);
-    pane.host.forget.forget();
+    pane.host.forget.forget().unwrap();
     pane.host.set_told_to_end(true);
     pane.host.keep_looking_for(program);
     let info = crate::pane::tabs::TabInfo::new(hup_ignoring(dir), dir);
