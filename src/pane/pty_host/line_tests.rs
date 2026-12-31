@@ -99,6 +99,9 @@ impl Home {
         for name in [".zshrc", ".bashrc"] {
             std::fs::write(dir.join(name), RC).unwrap();
         }
+        // Else Ubuntu's own zshrc asks before the line where zsh's folders are
+        // open to all, as on GitHub's: it sets up completion for each zsh.
+        std::fs::write(dir.join(".zshenv"), "skip_global_compinit=1\n").unwrap();
         for (name, body) in PROGRAMS {
             crate::fork_lock::write_program(
                 dir.join("bin").join(name),
