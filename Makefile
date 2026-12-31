@@ -129,11 +129,11 @@ test: target-cap ## Run all tests (--workspace: spyc-vt-sys is a member and must
 	$(MAKE) --no-print-directory test-jar-differ
 
 # CI's Linux tests run `test` in parts, side by side (scripts/test-shard.sh):
-# `make test-shard SHARD=docs|guards|remote|lib|programs`; `programs` ends with
-# test-jar-differ, as `test` does. `test-shards-check` fails unless the parts
-# hold each test once.
+# `make test-shard SHARD=docs|guards|remote|lib-slow|lib-harness|lib-app|lib-rest|programs`,
+# or `lib` for the four lib parts in one run. `programs` ends with test-jar-differ,
+# as `test` does. `test-shards-check` fails unless the parts hold each test once.
 .PHONY: test-shard test-shards-check
-test-shard: target-cap ## Run one part of the tests (SHARD=docs|guards|remote|lib|programs), as CI does
+test-shard: target-cap ## Run one part of the tests (SHARD=docs|guards|remote|lib|programs, or a lib part), as CI does
 	scripts/test-shard.sh $(SHARD)
 	$(if $(filter programs,$(SHARD)),$(MAKE) --no-print-directory test-jar-differ)
 

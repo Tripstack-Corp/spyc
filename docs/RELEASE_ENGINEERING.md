@@ -442,7 +442,8 @@ are the source of truth — Actions *call them* so local and CI never drift.
   OS-gated code both ways; `make lint-linux` stays as the local check before a
   push.
 - **The Linux tests run in parts, side by side:** `test-part` runs
-  `make test-shard SHARD=docs|guards|remote|lib|programs`, and `test-scripts` the
+  `make test-shard` with `SHARD` one of `docs`, `guards`, `remote`, `lib-slow`,
+  `lib-harness`, `lib-app`, `lib-rest` and `programs`, and `test-scripts` the
   scripts' tests, the released jars, and `make test-shards-check`, which fails
   unless the parts hold each test of `make test` once. The required
   `Tests (cargo test --all-targets)` is a last job that passes only when every
