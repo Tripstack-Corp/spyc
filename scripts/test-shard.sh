@@ -4,6 +4,7 @@
 #   scripts/test-shard.sh docs       the library tests that read the repo's documentation,
 #                                    all that a pull request changing only docs runs
 #   scripts/test-shard.sh guards     the library tests that read the source
+#   scripts/test-shard.sh remote     the library tests of tabs on another host, the slowest
 #   scripts/test-shard.sh lib        every other library test
 #   scripts/test-shard.sh programs   the binaries', the examples' and tests/*.rs
 #   scripts/test-shard.sh --check    fail unless the parts hold each test of `make test` once
@@ -12,7 +13,7 @@
 # And a test outside `docs` that opens a doc fails its part, on Linux (docs_only.py --watch).
 set -euo pipefail
 cd "$(dirname "$0")/.."
-parts=(docs guards lib programs)
+parts=(docs guards remote lib programs)
 
 # A library test whose name holds one of these is a `docs` test, and none of them
 # starts the spyc or spyc-jar binary: that part doesn't build them.
@@ -102,6 +103,8 @@ guards=(
   terminal::mouse_reporting_tests::production_code_never_uses_crossterms_mouse_capture
   ui::emoji_diff::tests::the_frame_loop_runs_the_pass
 )
+# A library test whose name holds this, and none of those, is a `remote` test.
+remote=app::harness_tests::remote_tab::
 not_docs=()
 for d in "${docs[@]}"; do not_docs+=(--skip "$d"); done
 not_guards=()
@@ -116,10 +119,11 @@ part() {
   case $name in
     docs) "${cargo[@]}" test --locked --workspace --lib -- "${docs[@]}" "$@" ;;
     guards) "${cargo[@]}" test --locked --workspace --lib -- "${guards[@]}" "${not_docs[@]}" "$@" ;;
-    lib) "${cargo[@]}" test --locked --workspace --lib -- "${not_guards[@]}" "${not_docs[@]}" "$@" ;;
+    remote) "${cargo[@]}" test --locked --workspace --lib -- "$remote" "${not_guards[@]}" "${not_docs[@]}" "$@" ;;
+    lib) "${cargo[@]}" test --locked --workspace --lib -- --skip "$remote" "${not_guards[@]}" "${not_docs[@]}" "$@" ;;
     programs) "${cargo[@]}" test --locked --workspace --bins --examples --test '*' -- "$@" ;;
     *)
-      echo "usage: scripts/test-shard.sh docs|guards|lib|programs|--check" >&2
+      echo "usage: scripts/test-shard.sh docs|guards|remote|lib|programs|--check" >&2
       return 2
       ;;
   esac
