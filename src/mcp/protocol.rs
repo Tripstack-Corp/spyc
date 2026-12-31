@@ -136,6 +136,9 @@ pub(super) struct Caller {
     /// names it, so the loop acts on that tab or refuses, and never takes the
     /// call for whichever tab is focused (#2190).
     named: Option<String>,
+    /// What that tab's claims are held by (`TabInfo::claim_owner`): the loop's
+    /// word for the tab it bound, never the caller's own.
+    owner: Option<String>,
     /// The project its driving tools act on.
     project: Option<crate::project_id::ProjectId>,
     /// That project's context file, which its reads answer from; `None` reads
@@ -313,6 +316,7 @@ fn bind_to(
                 "{why}: connection bound to pane {pane_id}, project {project}"
             ));
             caller.pane_id = Some(pane_id.to_string());
+            caller.owner = bound["owner"].as_str().map(String::from);
         }
         Some(pane_id) => mcp_log(&format!(
             "{why}: no live pane {pane_id}; bound to project {project}"
@@ -724,7 +728,7 @@ fn handle_tools_call(
             if cmd_tx.is_none() {
                 return send_tool_error(w, id, caller.not_run_here());
             }
-            worktree_claims::answer(w, id, name, args, ctx_path)
+            worktree_claims::answer(w, id, name, args, ctx_path, caller)
         }
         "navigate_to"
         | "set_filter"

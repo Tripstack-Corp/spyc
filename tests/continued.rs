@@ -19,6 +19,10 @@ use portable_pty::PtySize;
 #[path = "common/saved_sessions.rs"]
 mod saved_sessions;
 use saved_sessions::saved_session_files;
+#[path = "common/screen.rs"]
+mod screen;
+#[path = "common/tab_marks.rs"]
+mod tab_marks;
 
 #[path = "../src/patience.rs"]
 mod patience;
@@ -415,7 +419,7 @@ fn a_hidden_tab_is_told_of_a_window_resized_while_spyc_was_stopped() {
 
 /// A jarred tab's link outlasts a short stop and continue of spyc, though on
 /// Linux each reader's wait then fails with `EINTR` (#1344): none ends, none
-/// is left `[detached]`, and spyc stays each jar's owner.
+/// is left detached, and spyc stays each jar's owner.
 #[test]
 fn a_short_stop_and_continue_leaves_every_jarred_tab_its_link() {
     const TABS: usize = 3;
@@ -526,8 +530,14 @@ fn a_short_stop_and_continue_leaves_every_jarred_tab_its_link() {
         ended.is_empty(),
         "a stop of spyc ended its tabs' links: {ended:#?}"
     );
+    let drawn = shell.since(at);
     assert!(
-        !shell.since(at).contains("[detached]"),
+        screen::shown(&drawn, (30, 100)).contains("─[1]"),
+        "premise: spyc drew its tabs again"
+    );
+    assert_eq!(
+        tab_marks::ever_marked(&drawn, (30, 100), '?'),
+        None,
         "a stop of spyc left a tab detached"
     );
     // A tab the test opens now: spyc has done all it does on being continued

@@ -1,6 +1,8 @@
 use super::jar_start::short_dir;
 use super::*;
 use crate::app::tasks::TaskStatus;
+use crate::pane::pty_host::ProgramEnd;
+use crate::pane::tabs::TabEnd;
 
 // ── pane/pty workflow smoke tests ──
 // These spawn a real `cat` pane (the established pattern — cat blocks on
@@ -1220,13 +1222,18 @@ fn restarting_a_tab_keeps_its_number() {
     });
 }
 
-/// Regression: restarting an exited tab must not carry its `[exited N]`
-/// annotation onto the live replacement. The rename-preservation step restored
-/// the outgoing label verbatim, and `mark_exited` skips any label already
-/// holding a suffix — so the tag stuck for the rest of the session (reported
-/// against a restarted `rmatrix` still tagged "exited 0" while animating).
+/// How the active tab ended, and the name it has.
+fn end_and_name(app: &App) -> (Option<TabEnd>, String) {
+    let info = app.active_tab_info().expect("a tab");
+    let name = info.label.as_given(crate::pane::tabs::AsGiven::ForTest);
+    (info.ended.clone(), name.to_string())
+}
+
+/// Regression: restarting an ended tab must not carry its end onto the live
+/// replacement (reported against a restarted `rmatrix` still tagged "exited 0"
+/// while animating).
 #[test]
-fn restarting_an_exited_tab_drops_the_exit_suffix() {
+fn restarting_an_exited_tab_drops_its_end() {
     let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let dir = tmp.path().join("work");
@@ -1234,34 +1241,27 @@ fn restarting_an_exited_tab_drops_the_exit_suffix() {
         let mut app = App::test_app_in_jars(dir, &tmp);
         app.open_landed_tab("cat");
 
-        // Exactly what `mark_exited` writes once the reader sees EOF.
+        // Exactly what `mark_exited` sets once the reader sees EOF.
         let tabs = app
             .runtime
             .project_mut()
             .pane_tabs
             .as_mut()
             .expect("tabs exist");
-        tabs.active_info_mut().label = "cat [exited 0]".into();
+        tabs.active_info_mut().ended = Some(TabEnd::Seen(ProgramEnd::Code(0)));
 
         app.restart_active_tab_now();
 
         assert_eq!(
-            app.runtime
-                .project()
-                .pane_tabs
-                .as_ref()
-                .expect("tabs exist")
-                .active_info()
-                .label
-                .as_given(crate::pane::tabs::AsGiven::ForTest),
-            "cat",
-            "the live replacement is not labelled exited"
+            end_and_name(&app),
+            (None, "cat".to_string()),
+            "the live replacement is not shown ended"
         );
     });
 }
 
-/// The same requirement one layer up: a rename that itself ends in an exit
-/// suffix still restores its base, so the two rules compose.
+/// The same requirement one layer up: a renamed tab that ended keeps its
+/// name, so the two rules compose.
 #[test]
 fn restarting_a_renamed_exited_tab_keeps_the_rename() {
     let tmp = short_dir();
@@ -1276,21 +1276,15 @@ fn restarting_a_renamed_exited_tab_keeps_the_rename() {
             .pane_tabs
             .as_mut()
             .expect("tabs exist");
-        tabs.active_info_mut().label = "matrix [exited 130]".into();
+        tabs.active_info_mut().label = "matrix".into();
+        tabs.active_info_mut().ended = Some(TabEnd::Seen(ProgramEnd::Code(130)));
 
         app.restart_active_tab_now();
 
         assert_eq!(
-            app.runtime
-                .project()
-                .pane_tabs
-                .as_ref()
-                .expect("tabs exist")
-                .active_info()
-                .label
-                .as_given(crate::pane::tabs::AsGiven::ForTest),
-            "matrix",
-            "the rename survives, the annotation does not"
+            end_and_name(&app),
+            (None, "matrix".to_string()),
+            "the rename survives, the end does not"
         );
     });
 }

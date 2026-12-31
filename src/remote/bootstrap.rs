@@ -164,8 +164,13 @@ fn connect_noted(
     if matches!(readied, Err(Failure::Lost { .. })) && !master.alive() {
         hosts.forget_master(name, &master);
     }
-    if let Ok(ready) = &readied {
-        hosts.note_ready(name, master.link(ssh), ready.clone());
+    if let Ok(ready) = &readied
+        && !hosts.note_ready(name, master.link(ssh), ready.clone())
+        && hosts.goes_elsewhere(name, alias)
+    {
+        return Err(Failure::Other(format!(
+            "{name} came to stand for another address while it connected"
+        )));
     }
     readied
 }

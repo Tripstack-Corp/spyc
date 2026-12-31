@@ -560,7 +560,7 @@ const ENDING_LOOK: std::time::Duration = std::time::Duration::from_millis(200);
 // descriptors close in the kernel's order, macOS's from the highest down, so
 // a jar's connections close before its lock; one look at the lock as the
 // connection ends can find a dead jar's lock held and leave its tab
-// `[detached]`.
+// `detached`.
 pub fn state_after_end(socket: &Path) -> SocketState {
     let until = std::time::Instant::now() + super::ENDED_LOCK_WAIT;
     judge_end(

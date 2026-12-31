@@ -9,6 +9,8 @@
 
 use std::collections::HashMap;
 
+use spyc_jar::proto::JarSignal;
+
 use super::App;
 use super::tasks::TaskStatus;
 use crate::pane::tabs::AsGiven;
@@ -27,14 +29,12 @@ impl App {
                 continue;
             };
             for entry in tabs.tabs() {
-                let label = crate::pane::tabs::strip_exit_suffix(
-                    entry.info.label.as_given(AsGiven::JarRecord),
-                );
+                let label = entry.info.label.as_given(AsGiven::JarRecord);
                 entry.pane.host.tell_jar(&[
                     ("is", "pane"),
                     ("command", &entry.info.command),
                     ("pane_id", &entry.info.id),
-                    ("label", &label),
+                    ("label", label),
                     ("agent", agent_name(entry.info.agent().kind())),
                     ("project", name),
                     ("project_home", home),
@@ -60,9 +60,20 @@ impl App {
 impl App {
     /// Show each tab and task taken back as its program was found: stopped
     /// (`^z`, `:pause`) or not. A stop sent as the old connection ended may
-    /// have gone nowhere, and is then said to have. Whether any changed.
+    /// have gone nowhere, and is then said to have. A task that `:fg` brought
+    /// to the front as it was still taken back, or that couldn't be told to go on
+    /// then, is woken once its jar says that it is stopped (#2711). Whether any
+    /// changed.
     pub(crate) fn settle_stopped_programs(&mut self) -> bool {
         let mut any = false;
+        if let Some(capture) = &mut self.runtime.pending_capture
+            && capture.host.found_suspended() == Some(true)
+            && let Err(e) = capture.host.signal(JarSignal::Continue)
+        {
+            any = true;
+            self.state
+                .flash_error(format!("the program is stopped, and SIGCONT failed: {e:#}"));
+        }
         let mut run = Vec::new();
         for (_, tabs) in self.runtime.every_tab_set_mut() {
             for entry in tabs.tabs_mut() {

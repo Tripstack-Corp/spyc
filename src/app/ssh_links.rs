@@ -3,7 +3,7 @@
 //! agent of the terminal spyc has now. On macOS the links are under
 //! `$TMPDIR`, whose cleaner removes what nothing has used for three days, so
 //! each running tab's is made again at every attach and every [`FRESHEN`]
-//! (#1865). A program that has ended needs none, and a `[detached]` tab's is
+//! (#1865). A program that has ended needs none, and a `detached` tab's is
 //! its other spyc's to keep.
 
 use std::path::Path;

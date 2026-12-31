@@ -100,6 +100,29 @@ fn cwd_span(
     ))
 }
 
+/// What follows the active tab: how its program ended, once it has, else its
+/// cwd ([`cwd_span`]). What `^a R` does with an ended one gives way to every tag
+/// of `tasks`; the rest comes before them, as the cwd does.
+fn place_span(
+    tabs: &crate::pane::tabs::PaneTabs,
+    styles: &DividerStyles,
+    room: usize,
+    tags_width: usize,
+    tasks: &[(String, TaskTone)],
+) -> Option<ratatui::text::Span<'static>> {
+    let entry = &tabs.tabs()[tabs.active_index()];
+    if entry.info.ended.is_none() {
+        return cwd_span(tabs, styles, room, tags_width);
+    }
+    // A dash of rule before the tags; four where tasks have some.
+    let room = room.saturating_sub(tags_width + 1);
+    let tasks: usize = (tasks.iter())
+        .map(|(text, _)| crate::ui::display_width(text))
+        .sum();
+    let spare = room.saturating_sub(if tasks == 0 { 0 } else { tasks + 3 });
+    super::ended::words(entry, styles.inactive, room, spare)
+}
+
 /// How a background task's divider tag is coloured.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TaskTone {
@@ -182,6 +205,7 @@ impl App {
         };
         let scroll_tag = if is_scrolling { " [SCROLL]" } else { "" };
         let tag_len = crate::ui::display_width(zoom_tag) + crate::ui::display_width(scroll_tag);
+        let tasks = self.task_tags();
         let mut spans: Vec<Span> = Vec::new();
         let mut used = 0usize;
         if let Some(tabs) = &self.runtime.project().pane_tabs {
@@ -191,15 +215,16 @@ impl App {
             let room = width.saturating_sub(used + tag_len);
             let held = super::super::held_lines::line_for(tabs, room);
             // The active tab's cwd follows its tab, so it shows only when that
-            // tab fitted. The lines it holds are said in the cwd's place.
+            // tab fitted. The lines it holds are said in the cwd's place, else
+            // how its program ended.
             if !held.is_empty() {
                 used += self.push_held_spans(&mut spans, held, area, used);
             } else if active_shown {
                 used += self.push_production_tag(&mut spans, room);
                 let room = width.saturating_sub(used);
-                if let Some(cwd) = cwd_span(tabs, &styles, room, tag_len) {
-                    used += crate::ui::display_width(cwd.content.as_ref());
-                    spans.push(cwd);
+                if let Some(place) = place_span(tabs, &styles, room, tag_len, &tasks) {
+                    used += crate::ui::display_width(place.content.as_ref());
+                    spans.push(place);
                 }
             }
         }
@@ -208,11 +233,7 @@ impl App {
         // so the numbering doesn't visually collide (pane tabs are 1..N
         // left-to-right; bg tasks are 1..N right-anchored). Reserve room for at
         // least 4 dashes + the mode tag(s).
-        let tasks = self.runtime.background_tasks.tasks.iter().map(|task| {
-            let (glyph, tone) = task_glyph(&task.status, task.paused, task.has_unread_output);
-            (format!(" [{}{glyph}]", task.id), tone)
-        });
-        let task_tags = fit_task_tags(tasks, width.saturating_sub(used + tag_len + 4));
+        let task_tags = fit_task_tags(tasks.into_iter(), width.saturating_sub(used + tag_len + 4));
         let tags_width: usize = task_tags
             .iter()
             .map(|(text, _)| crate::ui::display_width(text))
@@ -257,6 +278,17 @@ impl App {
             ));
         }
         self.draw_chrome_line(frame, area, Line::from(spans));
+    }
+
+    /// Each background task's tag, oldest first.
+    fn task_tags(&self) -> Vec<(String, TaskTone)> {
+        let tasks = self.runtime.background_tasks.tasks.iter();
+        tasks
+            .map(|task| {
+                let (glyph, tone) = task_glyph(&task.status, task.paused, task.has_unread_output);
+                (format!(" [{}{glyph}]", task.id), tone)
+            })
+            .collect()
     }
 
     /// Push the whole words for a production host the active tab is on, where
@@ -407,7 +439,6 @@ impl App {
         is_scrolling: bool,
         bar_width: u16,
     ) -> (usize, bool) {
-        use ratatui::style::Style;
         use ratatui::text::Span;
         let tab_layout = self.tab_cells(tabs, is_scrolling, bar_width);
         let in_view = self.in_view_tab();
@@ -434,27 +465,9 @@ impl App {
             // unseen output, else a blank space (still reserved, so a shell's
             // `+` flicking on/off — e.g. htop — no longer changes the width).
             let is_agent = entry.info.activity != crate::pane::AgentActivity::Unknown;
-            let suspended = entry.info.suspended;
             let bracket = format!("[{}]", i + 1);
-            // Suspended (`^z`) → 💤, overriding the activity dot; else an
-            // agent's own coloured dot span; else a shell's `+`/blank cell.
-            // 💤 is 2 cols wide, so a suspended tab is 1 col wider than its
-            // running self — acceptable for a deliberate, sticky toggle
-            // (unlike the per-frame flicker the fixed-width cell prevents).
-            let dot = if suspended {
-                Some(Span::styled(
-                    "\u{1F4A4}", // 💤
-                    Style::default().fg(self.view.theme.status_suffix),
-                ))
-            } else if is_agent {
-                self.agent_activity_span(
-                    entry.info.shown_activity(seen),
-                    entry.info.anim_phase_offset,
-                )
-            } else {
-                None
-            };
-            let shell_cell = if is_agent || suspended {
+            let dot = self.status_mark(&entry.info, seen);
+            let shell_cell = if dot.is_some() {
                 "" // the dot span fills the cell instead
             } else if entry.info.has_activity && !seen {
                 "+"
@@ -516,6 +529,28 @@ impl App {
             active_shown |= is_active;
         }
         (used, active_shown)
+    }
+
+    /// The mark in a tab's status cell, if it has one: how its program ended,
+    /// whatever its agent said before; else 💤 for one suspended (`^z`), over
+    /// its activity dot; else an agent's own dot. 💤 is 2 cols wide, so a
+    /// suspended tab is 1 col wider than its running self — acceptable for a
+    /// deliberate, sticky toggle (unlike the per-frame flicker the fixed-width
+    /// cell prevents).
+    fn status_mark(
+        &self,
+        info: &crate::pane::tabs::TabInfo,
+        seen: bool,
+    ) -> Option<ratatui::text::Span<'static>> {
+        let theme = &self.view.theme;
+        if let Some(end) = &info.ended {
+            return Some(super::ended::mark(end, theme));
+        }
+        if info.shown_suspended() {
+            let style = ratatui::style::Style::default().fg(theme.status_suffix);
+            return Some(ratatui::text::Span::styled("\u{1F4A4}", style)); // 💤
+        }
+        self.agent_activity_span(info.shown_activity(seen), info.anim_phase_offset)
     }
 
     /// The per-tab agent-activity dot span: a spicy heat-pulse `●` while

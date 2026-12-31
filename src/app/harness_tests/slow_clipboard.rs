@@ -5,6 +5,7 @@
 //! test measures a time.
 
 use super::*;
+use crate::proc_group::stopping::{Look, looks};
 use std::path::Path;
 use std::time::Duration;
 
@@ -302,13 +303,52 @@ fn check_the_next_copy_ends_a_helper_that_is_stopped() {
 /// next copy fails, and then goes on by itself: how it ends is said.
 #[test]
 fn a_helper_that_stays_outlives_a_newer_copy_that_fails() {
-    let first_stays = "if [ ! -e first ]; then : > first; cat > got; \
+    outlives_a_newer_copy_that_fails(|_| None);
+}
+
+/// A machine that is busy can be slow to stop it.
+#[test]
+fn a_helper_that_waits_its_turn_to_stop_outlives_a_newer_copy_that_fails() {
+    outlives_a_newer_copy_that_fails(|helper| {
+        let mut looks = 0;
+        let waits = Look {
+            holds: false,
+            ran: Some(7),
+        };
+        Some(looks::say(helper, move || {
+            looks += 1;
+            (looks < 300).then_some(waits)
+        }))
+    });
+}
+
+/// A stop can be lost, as macOS loses one to a program that is just starting.
+#[test]
+fn a_helper_whose_stop_is_lost_outlives_a_newer_copy_that_fails() {
+    outlives_a_newer_copy_that_fails(|helper| {
+        let mut is_first = true;
+        Some(looks::say(helper, move || {
+            if std::mem::take(&mut is_first) {
+                let pid = i32::try_from(helper).unwrap();
+                let pid = rustix::process::Pid::from_raw(pid).unwrap();
+                rustix::process::kill_process(pid, rustix::process::Signal::CONT).unwrap();
+            }
+            None
+        }))
+    });
+}
+
+/// `slows` has the looks at the older helper, whose pid it is given, say
+/// something else than what is there.
+fn outlives_a_newer_copy_that_fails(slows: impl Fn(u32) -> Option<looks::Said>) {
+    let first_stays = "if [ ! -e first ]; then echo $$ > first; cat > got; \
                        sleep 1000 & echo $! > up; wait; exit 4; else cat > no; exit 3; fi";
     for whose in [Whose::Systems, Whose::Users] {
         with(whose, first_stays, |app, dir| {
             copy(app, "older", false);
             until_said(app, "yanked");
             let sleeps = pid_in(&dir.join("up"));
+            let _slowed = slows(pid_in(&dir.join("first")));
             copy(app, "newer", false);
             until_said(app, "exit status: 3");
             assert!(crate::sysinfo::pid_alive(sleeps), "{whose:?}: it was ended");
@@ -316,6 +356,101 @@ fn a_helper_that_stays_outlives_a_newer_copy_that_fails() {
             until_said(app, "exit status: 4");
         });
     }
+}
+
+/// One that has read its text and doesn't stop, whether it waits for something
+/// or runs on, is ended for the next copy, which comes.
+#[test]
+fn the_next_copy_ends_a_helper_that_never_stops() {
+    let first_stays = "if [ ! -e first ]; then echo $$ > first; cat > no; \
+                       sleep 1000 & echo $! > up; wait; else cat > got; fi";
+    for whose in [Whose::Systems, Whose::Users] {
+        for runs in [false, true] {
+            with(whose, first_stays, |app, dir| {
+                copy(app, "older", false);
+                until_said(app, "yanked");
+                let sleeps = pid_in(&dir.join("up"));
+                let mut ran = 0;
+                let _goes_on = looks::say(pid_in(&dir.join("first")), move || {
+                    ran += 1;
+                    Some(Look {
+                        holds: false,
+                        ran: runs.then_some(ran),
+                    })
+                });
+                copy(app, "newer", false);
+                let came = format!("{whose:?}, runs {runs}: the next copy");
+                crate::patience::until(&came, Duration::from_millis(2), || {
+                    std::fs::read(dir.join("got")).is_ok_and(|got| got == b"newer")
+                });
+                let ended = format!("{whose:?}, runs {runs}: the older one's end");
+                crate::patience::until(&ended, Duration::from_millis(2), || {
+                    !crate::sysinfo::pid_alive(sleeps)
+                });
+            });
+        }
+    }
+}
+
+/// spyc can end while a helper that serves a text is slow to stop: the copy it
+/// was stopped for is lost, and it goes on.
+#[test]
+fn a_helper_slow_to_stop_goes_on_as_spyc_ends() {
+    with_helper(STAYS, |app, dir| {
+        copy(app, "older", false);
+        until_said(app, "yanked");
+        let sleeps = pid_in(&dir.join("up"));
+        let (looked, looks_at_it) = std::sync::mpsc::channel();
+        let _waits = looks::say(sleeps, move || {
+            let _ = looked.send(());
+            Some(Look {
+                holds: false,
+                ran: Some(7),
+            })
+        });
+        copy(app, "newer", false);
+        looks_at_it.recv().unwrap();
+        assert!(app.runtime.copies.turns.end(), "the newer copy is lost");
+        let mut lives = true;
+        crate::patience::until("it to go on", Duration::from_millis(2), || {
+            lives = crate::sysinfo::pid_alive(sleeps);
+            !lives || !crate::proc_group::has_stopped(sleeps)
+        });
+        assert!(lives, "it was ended");
+        wake(sleeps);
+    });
+}
+
+/// `:upgrade` puts a new spyc in this one's place as soon as the copies are ended,
+/// and nothing continues a helper that is stopped then. So a command that can't be
+/// stopped, whose copy is lost, is ended in time for the older one to go on.
+#[test]
+fn an_older_helper_goes_on_before_the_end_of_spyc_is_over() {
+    let second_never_reads = "n=1; [ -e first ] && n=2; : > first; [ $n = 1 ] && cat > got; \
+                              echo $$ > sh$n; sleep 1000 & echo $! > up$n; wait";
+    with(Whose::Users, second_never_reads, |app, dir| {
+        copy(app, "older", false);
+        until_said(app, "yanked");
+        let older = pid_in(&dir.join("up1"));
+        copy(app, &"x".repeat(LARGE), false);
+        let _never_stops = looks::say(pid_in(&dir.join("sh2")), || {
+            // As long as a look can take on a machine that is busy.
+            std::thread::sleep(Duration::from_millis(1));
+            Some(Look {
+                holds: false,
+                ran: None,
+            })
+        });
+        pid_in(&dir.join("up2"));
+        let is_stopped = || crate::proc_group::has_stopped(older);
+        assert!(is_stopped(), "premise: it is stopped for the newer copy");
+        assert!(app.runtime.copies.turns.end(), "the newer copy is lost");
+        let was_stopped = is_stopped();
+        crate::patience::until("it to go on", Duration::from_millis(2), || !is_stopped());
+        assert!(crate::sysinfo::pid_alive(older), "it was ended");
+        wake(older);
+        assert!(!was_stopped, "it was still stopped as spyc ended");
+    });
 }
 
 /// With `via = "both"` the terminal has the newer text as soon as it is sent it,

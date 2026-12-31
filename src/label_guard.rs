@@ -110,7 +110,7 @@ fn each_reason_to_take_a_label_as_given_has_one_call() {
         .map(|file| as_given_uses(&file.code).len())
         .sum();
     assert!(
-        files.len() > 300 && reasons.len() >= 10 && uses >= 10,
+        files.len() > 300 && reasons.len() >= 9 && uses >= 9,
         "premise: the scan found {} files, {} reasons and {uses} uses",
         files.len(),
         reasons.len()

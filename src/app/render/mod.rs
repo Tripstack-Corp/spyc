@@ -33,6 +33,7 @@ pub(super) mod chrome;
 mod dim_tests;
 #[cfg(test)]
 mod divider_tests;
+mod ended;
 #[cfg(test)]
 mod grid_settle_tests;
 mod inner;
@@ -420,6 +421,7 @@ impl App {
             self.clear_pane_selection();
         }
         let overlay_active = self.runtime.project().top_overlay.is_some();
+        let fits_at = self.fits_at();
 
         // Top overlay (`;cmd`/`V`/`D`): resize to the spyc area, drain, and
         // flag dismissal once the child exits.
@@ -430,7 +432,7 @@ impl App {
             // both status positions.
             let h = layout.top_unit.height;
             let w = layout.top_unit.width;
-            let _ = overlay.resize(h, w);
+            let _ = overlay.fit(h, w, fits_at);
             overlay.catch_up();
             overlay.is_closed()
         } else {
@@ -466,7 +468,7 @@ impl App {
         let right_overlay_closed =
             if let Some(overlay) = self.runtime.project_mut().top_overlay_right.as_mut() {
                 if let Some(rect) = layout.right {
-                    let _ = overlay.resize(rect.height, rect.width);
+                    let _ = overlay.fit(rect.height, rect.width, fits_at);
                 }
                 overlay.catch_up();
                 overlay.is_closed()
@@ -1260,6 +1262,7 @@ mod purity_guard {
     const PURE_DRAW: &[(&str, &str)] = &[
         ("render/inner.rs", include_str!("inner.rs")),
         ("render/chrome.rs", include_str!("chrome.rs")),
+        ("render/ended.rs", include_str!("ended.rs")),
         ("render/overlays.rs", include_str!("overlays.rs")),
         ("render/activity_hud.rs", include_str!("activity_hud.rs")),
         ("render/agent_hud.rs", include_str!("agent_hud.rs")),

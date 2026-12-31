@@ -38,8 +38,13 @@ Settings such as `[pager] tab_width` go in `~/.spycrc.toml`. The
 | `n` and `N` | Go to the next match, and to the one the other way |
 | `:12` | Goes to line 12 |
 
+`n` goes to each match, also to the next one in the same line, and the count, such as
+`2/17`, counts every match. A search marks the lines it found. In a line with several,
+the match `n` is on stands out from the rest of the line. In a list to choose from, `n`
+goes to the next row with a match.
+
 A line taller than the screen, such as a minified file's only one, scrolls like any other
-text. A search goes to each match in it.
+text. A search marks the text it found there, and goes to each match in it.
 
 A list to choose from, such as your projects or your worktrees, shows its keys above its
 rows. They stay there while the rows scroll. In a low window you see one row of the most
@@ -176,7 +181,9 @@ names, in reverse:
 
 A file's name, the pager's messages and your search are marked too. A copy, a save
 and a search get the characters themselves. The joiners that a family emoji, a flag or a
-Persian or Hindi word needs are left alone.
+Persian or Hindi word needs are left alone. A selection that starts or ends inside such an
+emoji shows and copies all of it.
+A Markdown table or paragraph is laid out for the marks in it.
 
 When a file, a diff or a command's output holds any of them, its title says
 `hidden characters`, so you know before you scroll to them. A large file says so as soon as

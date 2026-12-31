@@ -49,7 +49,7 @@ fn open(app: &mut App, dir: &Path, agent: bool) {
 
 /// An app in a 120 by 40 window with a split and the agent strip on, a shell
 /// tab, then an agent's, drawn once.
-fn with_tabs(test: impl FnOnce(&mut App, &Path)) {
+pub(super) fn with_tabs(test: impl FnOnce(&mut App, &Path)) {
     let tmp = short_dir();
     let dir = std::fs::canonicalize(tmp.path()).unwrap();
     crate::state::with_state_root(&dir.join("state"), || {
@@ -417,5 +417,141 @@ fn a_jarred_program_reads_one_size_for_each_resize() {
         tabs(&mut app)
             .active_mut()
             .shutdown_reporting(Duration::from_millis(500), || {});
+    });
+}
+
+/// Each row of the active tab's screen.
+fn on_screen(app: &mut App) -> Vec<String> {
+    app.drain_pane_output();
+    let screen = (tabs(app).active()).with_screen(crate::pane::engine::TerminalScreen::contents);
+    screen
+        .lines()
+        .map(|row| row.trim_end().to_string())
+        .collect()
+}
+
+/// A tab whose program has drawn each row of its pane as wide as that is, on the
+/// alternate screen or the primary one with the cursor at the top, and draws nothing
+/// more. Returns the rows. The app is one whose loop runs.
+fn drawn_once(app: &mut App, dir: &Path, start: &str) -> Vec<String> {
+    let (loop_wake, _) = std::sync::mpsc::channel();
+    app.runtime.pane_wake_tx = Some(loop_wake);
+    let (rows, cols) = app.tab_start_size(AgentKind::Other, false);
+    let row = |n: u16| format!("row {n} {}", "x".repeat(usize::from(cols) - 7));
+    let rows: Vec<String> = (10..10 + rows).map(row).collect();
+    let file = dir.join("screen");
+    std::fs::write(&file, format!("{start}{}\x1b[H", rows.join("\r\n"))).unwrap();
+    assert!(app.open_landed_tab_in("cat screen -", dir), "the tab opens");
+    frame(app);
+    shows(app, rows.last().unwrap());
+    assert_eq!(on_screen(app), rows, "premise: drawn");
+    let index = tabs(app).active_index();
+    told(app, index);
+    rows
+}
+
+/// #2644: the pane made smaller and put back at once, by the window or a split. The
+/// program finds its size as it was and draws nothing, so its rows have to be there.
+#[test]
+fn a_pane_smaller_for_a_moment_keeps_its_programs_rows() {
+    type Change = fn(&mut App);
+    let ways: [(&str, Change, Change); 3] = [
+        (
+            "the window",
+            |app| app.handle_resize(100, 30),
+            |app| app.handle_resize(120, 40),
+        ),
+        (
+            "the window in steps",
+            |app| {
+                for (cols, rows) in [(110, 36), (90, 30), (70, 24)] {
+                    app.handle_resize(cols, rows);
+                    frame(app);
+                }
+            },
+            |app| app.handle_resize(120, 40),
+        ),
+        (
+            "a split",
+            |app| app.state.active_project_mut().vsplit = Some(SPLIT),
+            |app| app.state.active_project_mut().vsplit = None,
+        ),
+    ];
+    for (screen, start) in [("alternate", "\x1b[?1049h"), ("primary", "")] {
+        for (how, smaller, back) in ways {
+            with_tabs(|app, dir| {
+                app.state.active_project_mut().vsplit = None;
+                frame(app);
+                let rows = drawn_once(app, dir, start);
+                smaller(app);
+                frame(app);
+                back(app);
+                frame(app);
+                assert_eq!(on_screen(app), rows, "{screen}, {how}");
+                assert_eq!(told(app, 2), [], "{screen}, {how}: nothing changed");
+            });
+        }
+    }
+}
+
+/// #2644: a smaller size that stays is told once, to the programs in view and out of it,
+/// and the loop is woken for it.
+#[test]
+fn a_smaller_size_that_stays_is_told_once() {
+    use crate::app::scheduler::Deadline;
+
+    with_tabs(|app, _| {
+        let (loop_wake, _) = std::sync::mpsc::channel();
+        app.runtime.pane_wake_tx = Some(loop_wake);
+        app.state.active_project_mut().vsplit = None;
+        frame(app);
+        app.spawn_top_overlay("cat", Path::new("a.txt"));
+        frame(app);
+        let over = |app: &mut App| {
+            let overlay = app.runtime.project_mut().top_overlay.as_mut();
+            std::mem::take(&mut overlay.expect("an overlay").host.told)
+        };
+        let _ = (told(app, 0), told(app, 1), over(app));
+
+        let mut ctx = RunCtx::for_test();
+        app.handle_resize(100, 30);
+        frame(app);
+        let before = ctx.last_refresh;
+        assert!(!app.settle_pane_sizes(before, &mut ctx), "none is due");
+        let due = ctx.scheduler.at(Deadline::PaneSize).expect("a wake");
+        assert_eq!(
+            (told(app, 0), told(app, 1), over(app)),
+            (vec![], vec![], vec![])
+        );
+
+        assert!(app.settle_pane_sizes(due + Duration::from_secs(1), &mut ctx));
+        assert_eq!(ctx.scheduler.at(Deadline::PaneSize), None);
+        frame(app);
+        for index in 0..2 {
+            let sizes = told(app, index);
+            assert_eq!(sizes.len(), 1, "tab {index}: {sizes:?}");
+            assert_eq!(sizes[0].1, 100);
+        }
+        let sizes = over(app);
+        assert_eq!(sizes, [app.overlay_start_size(None)]);
+        assert!(!app.settle_pane_sizes(due + Duration::from_secs(2), &mut ctx));
+    });
+}
+
+/// A size that grows while a smaller one is held is told at once, and that one never.
+#[test]
+fn a_larger_size_takes_the_place_of_one_held() {
+    with_tabs(|app, _| {
+        let (loop_wake, _) = std::sync::mpsc::channel();
+        app.runtime.pane_wake_tx = Some(loop_wake);
+        app.handle_resize(100, 30);
+        frame(app);
+        app.handle_resize(140, 50);
+        frame(app);
+        let index = tabs(app).active_index();
+        assert_eq!(told(app, index).len(), 1);
+        let later = RunCtx::for_test().last_refresh + Duration::from_secs(1);
+        assert_eq!(app.tell_rested_sizes(later), (false, None));
+        assert_eq!(told(app, index), []);
     });
 }

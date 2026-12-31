@@ -104,7 +104,7 @@ Recording:
   window), and `contents` is identical. Assertions silently match stale output
   from earlier beats. Slice the last `rowCount` paragraphs.
 - **Never assert on a spyc flash message** — `pane exited` fades before the poll
-  sees it. Assert the persistent divider (`[exited`) instead.
+  sees it. Assert the persistent divider (`── exited`) instead.
 - **`vim -n`**, no swap file. A stale `.swp` from an interrupted run opens vim on
   its `E325` recovery prompt and silently breaks every later beat.
 - **Reserved AppleScript words** that will not compile as handler or variable
@@ -164,7 +164,7 @@ Driving spyc:
 - **`^a c` is a two-step prompt** (command, then cwd), so two Enters.
   `$SPYC_PANE_CMD` prefills the command.
 - **Quitting vim does not close the pane** — spyc keeps the tab showing
-  `vim [exited 0]`. Close it with `^a x`.
+  `[N]✕ vim`. Close it with `^a x`.
 - A full-height vsplit plus a pane gives list top-left, pane bottom-left, preview
   full-height right. It also confines the status bar to the left column, which
   truncates the path segment to about one character.

@@ -302,7 +302,7 @@ impl App {
 
     /// A tab left unstarted, by a copy (#1848) or for its prompt
     /// ([`Self::comes_back`]): its stand-in says `why` and what `^a R` does, and the tab
-    /// ends `[not started]`. It keeps `command`, `tab`'s saved one or, held by
+    /// ends `not started`. It keeps `command`, `tab`'s saved one or, held by
     /// a copy for its prompt, its fresh start, and its codex home and agent
     /// hint, which a restart starts as they are, and a copy's `host`, so a
     /// save records it held. Its Claude home is set by

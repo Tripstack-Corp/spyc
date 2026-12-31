@@ -413,8 +413,9 @@ pub enum McpCommand {
     /// Bind a connection, once, at the `initialize` that names its pane or cwd
     /// (#99): to the live tab carrying `pane_id`, in whichever project holds
     /// it; else to the open project whose root holds `cwd`; else to the active
-    /// project. Replies JSON `{pane, project, context_file}`: whether the pane
-    /// bound, the project's id, and the context file its reads answer from.
+    /// project. Replies JSON `{pane, owner, project, context_file}`: whether the
+    /// pane bound, what its claims are held by, the project's id, and the
+    /// context file its reads answer from.
     Bind {
         pane_id: Option<String>,
         cwd: Option<std::path::PathBuf>,

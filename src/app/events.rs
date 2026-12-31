@@ -12,7 +12,6 @@ use std::sync::mpsc::Sender;
 
 use super::state::{Event, EventKind, EventLog, Origin};
 use super::{App, Effect, Wake};
-use crate::pane::tabs::AsGiven;
 use crate::state::event_log::{Earlier, Write};
 use crate::ui::pager::PagerView;
 
@@ -294,14 +293,7 @@ impl App {
             .every_tab_set()
             .flat_map(|(_, tabs)| tabs.tabs().iter())
             .find(|e| e.info.id == id)
-            .map_or_else(
-                || "a tab that's gone".into(),
-                |e| {
-                    crate::pane::tabs::shown_label(&crate::pane::tabs::strip_exit_suffix(
-                        e.info.label.as_given(AsGiven::EventNoteName),
-                    ))
-                },
-            )
+            .map_or_else(|| "a tab that's gone".into(), |e| e.info.shown_label())
     }
 
     /// `:events`: the log in the pager, newest last.

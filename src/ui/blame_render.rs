@@ -127,8 +127,11 @@ pub fn blame_note(model: &BlameModel, theme: &Theme) -> Option<Line<'static>> {
 }
 
 /// The fixed-width `short-id author date │ ` gutter span for one blame line.
+/// An author's hidden characters are spelt out as their marks before it is cut
+/// to fit, so the gutter keeps its width.
 fn blame_gutter(bl: &BlameLine, theme: &Theme) -> Span<'static> {
-    let author = display_pad_right(display_truncate(&bl.author, AUTHOR_W), AUTHOR_W);
+    let author = crate::ui::hidden::title(&bl.author);
+    let author = display_pad_right(display_truncate(&author, AUTHOR_W), AUTHOR_W);
     let date = display_pad_right(display_truncate(&bl.date, DATE_W), DATE_W);
     Span::styled(
         format!("{:<7} {author} {date} │ ", bl.short_id),
@@ -212,6 +215,17 @@ mod tests {
              def5678 Bob          2026-03-04 │     let y = 2;\n\
              abc1234 Ada          2026-01-02 │ }"
         );
+    }
+
+    /// A hidden character in an author's name is drawn as its mark, in a
+    /// gutter as wide as every other row's (#2684).
+    #[test]
+    fn a_hidden_character_in_an_author_keeps_the_gutter_in_line() {
+        let mut model = sample();
+        model.lines[2].author = "Bo\u{200B}b".into();
+        let out = render_blame(&model, &Theme::default());
+        let gutter = |i: usize| crate::ui::hidden::row_width(&out[i].spans[..1]);
+        assert_eq!(gutter(2), gutter(0));
     }
 
     #[test]

@@ -17,6 +17,7 @@ mod display_only;
 mod held;
 pub mod held_keys;
 mod hits;
+mod hits_shown;
 mod layout;
 pub mod list_keys;
 pub mod outline;
@@ -58,12 +59,12 @@ enum Search {
     },
 }
 
-/// A line a search found, or, in a long line, one of the places it found there
-/// ([`scroll_search::LONG_LINE`]).
+/// A place a search found: several in a line are a hit each.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Hit {
     line: usize,
-    /// The bytes of the line it is at. Empty for a line that is one hit.
+    /// The bytes of the line it is at. Empty for a line that is one hit, as
+    /// every line is for an empty query.
     bytes: (usize, usize),
 }
 

@@ -142,7 +142,7 @@ fn read_back(app: &mut App, tab: &SavedTab) -> SavedTab {
 }
 
 /// Where the start mark of the jar of the tab `id` is kept.
-fn mark_of(app: &App, id: &str) -> PathBuf {
+pub(super) fn mark_of(app: &App, id: &str) -> PathBuf {
     let place = app.runtime.jar_place.as_ref().unwrap();
     let name = place.socket(id).file_stem().unwrap().to_owned();
     place.tokens.join(format!(".{}.starting", name.display()))
@@ -611,8 +611,64 @@ fn a_restart_as_a_tab_waits_for_a_jar_that_comes_back_starts_it_once() {
     });
 }
 
+/// #2639: `^a R` again as the start of the first press is under way, the program it
+/// replaces ended: the tab starts once, and isn't left with a start that knows only
+/// of another, which would refuse for good. So it is by the `y` of a question
+/// asked before.
+#[test]
+fn a_second_restart_once_the_first_ended_the_program_leaves_the_tab_to_start() {
+    for asked_before in [false, true] {
+        let dir = short_dir();
+        let jar = pausing_jar(dir.path(), "program-spawn", "");
+        crate::state::with_state_root(dir.path(), || {
+            let mut app = jar_app(dir.path(), jar, crate::pane::jar::place::HOLD);
+            let (first, _, _) = hup_tab(&mut app, dir.path());
+            let _ends = Ends(vec![first]);
+            let point = dir.path().join("program-spawn");
+            fifo(&point);
+            app.restart_active_tab();
+            assert!(restart_asked(&app), "premise: ^a R asks");
+            app.handle_key(key('y')).unwrap();
+            let holding = reached(&point);
+            assert!(!runs(first), "premise: its program has ended");
+            assert!(
+                tabs(&mut app).active().starting(),
+                "premise: not yet landed"
+            );
+            if asked_before {
+                app.restart_active_tab_now();
+            } else {
+                app.restart_active_tab();
+                if restart_asked(&app) {
+                    app.handle_key(key('y')).unwrap();
+                }
+            }
+            // A start that hangs is ended only so.
+            let said = app.flash_text().unwrap_or_default().to_owned();
+            assert!(said.contains("^a x closes it"), "{asked_before}: {said}");
+            drop(holding);
+            eventually("the tab to have started or not", || {
+                app.apply_pane_starts();
+                !tabs(&mut app).active().starting()
+            });
+            eventually("its program to run, or its end to show", || {
+                app.drain_pane_output();
+                let ended = tabs(&mut app).active().exit_status().is_some();
+                starts(dir.path()).len() > 1 || ended
+            });
+            let all = starts(dir.path());
+            let _started = Ends(all.clone());
+            let shown = all_shown(&mut app);
+            assert_eq!(all.len(), 2, "asked before {asked_before}: {shown}");
+            assert!(runs(all[1]), "asked before {asked_before}: {shown}");
+            let pid = tabs(&mut app).active().process_id();
+            assert_eq!(pid, u32::try_from(all[1]).ok(), "{asked_before}: {shown}");
+        });
+    }
+}
+
 /// #2553: a tab restored while its program runs and its jar can't be reached
-/// is left `[detached]`; once that program and its jar have gone, `^a R`
+/// is left `detached`; once that program and its jar have gone, `^a R`
 /// starts it, whether or not spyc has seen the jar go.
 fn restored_out_of_reach(seen: bool) {
     let dir = short_dir();
@@ -635,9 +691,7 @@ fn restored_out_of_reach(seen: bool) {
                 tabs(&mut app).mark_exited();
                 app.retake_lapsed_tabs();
                 let tab = tabs(&mut app).active_info();
-                tab.label
-                    .as_given(crate::pane::tabs::AsGiven::ForTest)
-                    .ends_with("[jar lost]")
+                tab.end_words().as_deref() == Some("jar lost")
             });
         }
         starts_one_copy(&mut app, dir.path(), first);

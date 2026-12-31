@@ -643,7 +643,7 @@ fn an_agent_taken_back_from_its_jar_reads_no_new_size() {
 
 /// The active tab's connection lost, as a spyc that has gone loses it, and the
 /// tab restored from what `record` saves of its id and jar.
-fn taken_back(app: &mut App, record: impl FnOnce(&str, &Path) -> SavedTab) {
+pub(super) fn taken_back(app: &mut App, record: impl FnOnce(&str, &Path) -> SavedTab) {
     let socket = tabs(app).active().jar_socket().unwrap().to_path_buf();
     let id = tabs(app).active_info().id.clone();
     let first = app.runtime.project_mut().pane_tabs.take().unwrap();

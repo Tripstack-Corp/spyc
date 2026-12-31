@@ -1,12 +1,12 @@
 //! How a reaped program ended, as a capture or a background task shows it:
 //! the code it exited with, the signal that ended it, or, for a program in a
-//! jar, why there's no exit to show. The words are a closed tab's
-//! (`tabs::exit_suffix`): `signal N`, `exit unknown`, `jar lost`.
+//! jar, why there's no exit to show: `signal N`, `exit unknown`, `jar lost`.
+//! A tab says the same end in its own words (`tabs::TabEnd`).
 
 use crate::pane::jar::{EXIT_UNKNOWN, Lost};
 
 /// How a reaped program ended.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ProgramEnd {
     /// It exited with this code.
     Code(u32),

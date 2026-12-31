@@ -166,14 +166,11 @@ fn a_line_that_ends_at_once_says_how_and_leaves_nothing() {
             eventually(&format!("{line} to end"), || {
                 app.drain_pane_output();
                 tabs(&mut app).active_mut().try_harvest_exit_status();
-                tabs(&mut app)
-                    .active_info()
-                    .shown_label()
-                    .contains("[exited")
+                tabs(&mut app).active_info().ended.is_some()
             });
             // Its last words can come between the read and the look at its end.
             app.drain_pane_output();
-            let label = tabs(&mut app).active_info().shown_label();
+            let label = tabs(&mut app).active_info().shown_with_end();
             let shows = shown(&mut app);
             // A long path breaks a sentence at the screen's edge.
             let joined = |text: &str| text.replace(char::is_whitespace, "");
@@ -184,7 +181,7 @@ fn a_line_that_ends_at_once_says_how_and_leaves_nothing() {
                 "{line}: {shows:?}"
             );
             assert!(
-                label.ends_with(&format!("[exited {code}]")),
+                label.ends_with(&format!("(exited {code})")),
                 "{line}: {label}"
             );
             app.close_active_tab_now();

@@ -127,7 +127,10 @@ fn left_ended(world: &World, n: usize, r: &Spyc) {
     let refused = || squeezed(&r.text()).contains("can'tberestarted");
     eventually(
         "the -r spyc shows the tab ended, refuses it or starts a program",
-        || squeezed(&r.text()).contains("[exitunknown]") || refused() || world.starts().len() > n,
+        || {
+            let (divider, _) = super::ended_tab::divider_and_rest(&r.text());
+            divider.contains("── exit unknown ") || refused() || world.starts().len() > n
+        },
         || format!("starts {:?}\n{}", world.starts(), r.tail()),
     );
     assert_eq!(
@@ -433,6 +436,29 @@ fn a_crash_after_a_save_between_a_restarts_mark_and_its_jar_starts_the_tab_again
     assert!(!refused(), "nothing of it runs: {}", r.tail());
     assert_eq!(world.starts().len(), 2, "{}", r.tail());
     no_check_fired(&world, "after the -r");
+}
+
+/// #2639: a live tab's `^a R` that fails once its new program runs: the save after
+/// it names the jar that one ran in, whole, not the socket of the jar before with
+/// the process of the new.
+#[test]
+fn a_save_after_a_restart_that_failed_names_one_jar() {
+    let _turn = Turn::take();
+    let mut world = world_pausing_at("none");
+    let fails = ("SPYC_PANIC_AT", "tui.jar-parts.err:2".into());
+    world.knobs.push(fails);
+    let a = one_tab(&world);
+    saved_as(&world, "running", &a);
+    let before = saved_tabs(&world).remove(0);
+    restart(&a);
+    saved_as(&world, "told_to_end", &a);
+    let after = saved_tabs(&world).remove(0);
+    let new = |part: &str| !after[part].is_null() && after[part] != before[part];
+    assert_eq!(
+        (new("jar_socket"), new("jar_process"), new("jar_program")),
+        (true, true, true),
+        "(the socket, the jar, the program) are the new one's:\n{before}\n{after}"
+    );
 }
 
 /// A quit while the tab's first start stands at `point`, the save made and

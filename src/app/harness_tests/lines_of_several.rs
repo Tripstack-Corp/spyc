@@ -67,7 +67,7 @@ fn ran(app: &mut App, dir: &Path, name: &str) -> (u32, String) {
         let done = said.ends_with('\n');
         let label = label(app);
         assert!(
-            done || !label.contains("[exited"),
+            done || tabs(app).active_info().ended.is_none(),
             "{name} never ran: {label}"
         );
         done
@@ -97,7 +97,7 @@ fn tab_of(dir: &Path, line: &str) -> App {
 }
 
 fn label(app: &mut App) -> String {
-    tabs(app).active_info().shown_label()
+    tabs(app).active_info().shown_with_end()
 }
 
 /// Each command of the line runs, where the one before it left the shell, and
@@ -114,9 +114,9 @@ fn a_tab_runs_each_command_of_its_line() {
         type_into(&mut app, b"\r");
         eventually("the tab to say how it ended", || {
             app.drain_pane_output();
-            label(&mut app).contains("[exited")
+            tabs(&mut app).active_info().ended.is_some()
         });
-        assert_eq!(label(&mut app), "cd [exited 7]");
+        assert_eq!(label(&mut app), "cd (exited 7)");
     });
 }
 
@@ -232,7 +232,7 @@ fn a_shell_at_the_end_of_a_line_has_a_pid_of_its_own() {
                 app.drain_pane_output();
                 let read = std::fs::read_to_string(&rc).unwrap_or_default();
                 pids = read.lines().map(str::to_string).collect();
-                pids.len() == 2 || label(&mut app).contains("[exited")
+                pids.len() == 2 || tabs(&mut app).active_info().ended.is_some()
             });
             assert_eq!(pids.len(), 2, "{inner}: {}", label(&mut app));
             assert_ne!(pids[0], pids[1], "{inner} took its shell's place");

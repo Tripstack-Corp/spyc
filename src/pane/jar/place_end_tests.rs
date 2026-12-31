@@ -1,4 +1,4 @@
-//! A tab whose jar ends is `[jar lost]` however the jar's process ends. An
+//! A tab whose jar ends is `jar lost` however the jar's process ends. An
 //! ending process's descriptors close in the kernel's order, macOS's from the
 //! highest down, so a jar's connections can close while its lock, taken
 //! first, is still held (#1366).
@@ -20,8 +20,8 @@ mod checks {
     const POLL: Duration = Duration::from_millis(10);
 
     /// A jar whose connection closes while its lock is still held, as a jar's
-    /// process ending on macOS closes them, leaves its tab `[jar lost]`, not
-    /// `[detached]`, once the lock goes.
+    /// process ending on macOS closes them, leaves its tab `jar lost`, not
+    /// `detached`, once the lock goes.
     #[test]
     fn a_jar_whose_connection_closes_before_its_lock_is_lost() {
         let dir = test_dir::TestDir::new("je");
@@ -119,7 +119,7 @@ mod checks {
 
     /// A dying jar can free its lock between the look that read it held
     /// and the read after it: that end is looked at again, and the tab is
-    /// `[jar lost]`, never `[detached]` on the earlier look's `Live`.
+    /// `jar lost`, never `detached` on the earlier look's `Live`.
     #[test]
     fn a_lock_freed_between_two_reads_is_looked_at_again() {
         use super::super::place::{SocketState, judge_end};

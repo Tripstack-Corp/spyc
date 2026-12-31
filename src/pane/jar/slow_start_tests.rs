@@ -90,7 +90,7 @@ mod checks {
 
     /// #1473: a jar killed after spyc's hello reached it (held at its
     /// program's spawn, which it may have started) fails its tab as a jar that
-    /// ended unwelcomed, so the tab reads `[jar lost]`, never `[not started]`:
+    /// ended unwelcomed, so the tab reads `jar lost`, never `not started`:
     /// its connection closes before its exit is collected, and the close
     /// counts. Twelve times, as the race between the two isn't one a single
     /// run shows.

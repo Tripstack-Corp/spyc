@@ -9,7 +9,7 @@ use crate::state::Marks;
 
 /// Write `marks.toml` by hand, each mark with its folder, and have the App read
 /// it as a start does.
-fn by_hand(on: &mut Column, marks: &[(char, &str)]) {
+pub(super) fn by_hand(on: &mut Column, marks: &[(char, &str)]) {
     let of = |(letter, dir): &(char, &str)| {
         let dir = dir.replace('\u{1b}', "\\u001b");
         format!("[entries.{letter}]\ndir = \"{dir}\"\n")

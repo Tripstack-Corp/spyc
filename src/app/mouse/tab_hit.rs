@@ -114,7 +114,7 @@ pub fn tab_layout(
             } else {
                 label
             };
-            let cell = if entry.info.suspended { 2 } else { 1 };
+            let cell = if entry.info.shown_suspended() { 2 } else { 1 };
             let fixed = 1 // "─" separator
                 + crate::ui::display_width(&format!("[{}]", i + 1))
                 + cell;

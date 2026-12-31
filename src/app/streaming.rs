@@ -23,7 +23,7 @@ use crate::ui::pager::{Output, PagerView};
 /// NOT channel `Message`s: the producer is the loop's own reap, so a channel
 /// round-trip would only add latency + reorder the exit behind a concurrent
 /// keystroke. A pane's exit isn't one of them: it has no blocking reap, only a
-/// non-blocking `try_wait` + a `[exited N]` tab label in `tabs::mark_exited`.
+/// non-blocking `try_wait` + a tab's mark in `tabs::mark_exited`.
 enum ExitEvent {
     /// The foreground `!` capture's child exited — write the ✓/✗ pager
     /// title + `[EOF]` frame and clear `pending_capture`.
@@ -517,8 +517,7 @@ impl App {
             draw_reason = 1;
         }
         // Mark exited tabs AFTER drain so the Closed event has been processed
-        // and `is_closed()` returns true; the "[exited N]" label appears
-        // immediately.
+        // and `is_closed()` returns true; how each ended shows immediately.
         let mut exited = Vec::new();
         for (project, tabs) in self.runtime.every_tab_set_mut() {
             let marked = tabs.mark_exited();

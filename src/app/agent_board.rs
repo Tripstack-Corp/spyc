@@ -93,7 +93,7 @@ fn why(info: &TabInfo, group: Group, closed: bool) -> String {
             return with_note(ProjectAttention::Blocked, note(AgentActivity::Blocked));
         }
         _ if needed => return attention::reason(info),
-        _ if closed => "ended",
+        _ if closed => return info.end_words().unwrap_or_else(|| "ended".to_owned()),
         _ if info.suspended => "suspended",
         AgentActivity::Waiting => {
             return with_note(ProjectAttention::Waiting, note(AgentActivity::Waiting));
@@ -169,7 +169,7 @@ impl Rows<'_> {
             group,
             news: info.later.news(),
             dot: dot(info, group),
-            agent: crate::pane::tabs::strip_exit_suffix(&info.shown_label()),
+            agent: info.shown_label(),
             place: if self.projects.len() > 1 {
                 format!("{label}:{}", tab + 1)
             } else {

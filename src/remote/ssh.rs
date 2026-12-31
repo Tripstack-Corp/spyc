@@ -352,8 +352,8 @@ pub enum ForwardSpec<'a> {
 /// One host's master: its alias, its control socket, its process and what
 /// that process said.
 pub struct Master {
-    alias: String,
-    control: PathBuf,
+    pub(super) alias: String,
+    pub(super) control: PathBuf,
     /// What every `ssh` through it takes too ([`MayKnow::foreground`]).
     foreground: &'static [&'static str],
     pub(super) process: Mutex<Option<Leader>>,
@@ -766,7 +766,8 @@ pub fn last_line(text: &str) -> String {
 }
 
 /// Every host's master this spyc has made, by the host's name, and each
-/// host readied, with how to reach it.
+/// host readied, with how to reach it. A machine a name has left has a key of
+/// its own ([`Hosts::known_as`]).
 #[derive(Default)]
 pub struct Hosts {
     pub(super) masters: Mutex<HashMap<String, Arc<Master>>>,
@@ -778,7 +779,8 @@ pub struct Hosts {
     ended: AtomicBool,
     pub(super) readied: Mutex<HashMap<String, (Link, super::Ready)>>,
     /// How to connect each host a tab may need, whether or not it has been.
-    ways: Mutex<HashMap<String, super::Way>>,
+    /// Taken after `masters`' lock, never before it.
+    pub(super) ways: Mutex<HashMap<String, super::Way>>,
     /// What this build is for each target it was readied on.
     pub(super) builds: super::bootstrap::Builds,
     /// The tries at each host its tabs wait for.
@@ -786,17 +788,6 @@ pub struct Hosts {
 }
 
 impl Hosts {
-    /// Keep `way` as how to connect host `name`, in place of an older one, and
-    /// have a tab that waits for it try that way at once, unless the user has
-    /// disconnected it.
-    pub fn note_way(&self, name: &str, way: super::Way) {
-        self.ways
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(name.to_string(), way);
-        self.hurry(name);
-    }
-
     /// Whether the next connection to host `name` asks for compression, where a
     /// way there by `alias` is noted. One that stands stays as it was made.
     pub fn set_compression(&self, name: &str, alias: &str, on: bool) {
@@ -822,35 +813,18 @@ impl Hosts {
             .contains_key(name)
     }
 
-    /// End host `name`'s master, as a link that dies does.
+    /// End host `name`'s master, as a link that dies does, and those of the
+    /// machines it left.
     #[cfg(test)]
     pub fn end(&self, name: &str) {
-        let masters = self.masters.lock().unwrap_or_else(PoisonError::into_inner);
-        let master = masters.get(name).cloned();
-        drop(masters);
-        if let Some(master) = master {
-            self.forget_master(name, &master);
+        for name in std::iter::once(name.to_string()).chain(self.left_by(name)) {
+            let masters = self.masters.lock().unwrap_or_else(PoisonError::into_inner);
+            let master = masters.get(&name).cloned();
+            drop(masters);
+            if let Some(master) = master {
+                self.forget_master(&name, &master);
+            }
         }
-    }
-
-    /// Host `name` readied, with how to reach it: as it stands, or connected
-    /// now by the way kept for it.
-    pub fn reach(&self, name: &str) -> Result<(Link, super::Ready), Failure> {
-        if let Some(standing) = self.connected(name) {
-            return Ok(standing);
-        }
-        let way = self
-            .ways
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(name)
-            .cloned()
-            .ok_or_else(|| Failure::Other(format!("spyc knows no host named {name}")))?;
-        way.ready(self, name)?;
-        self.connected(name).ok_or_else(|| Failure::Lost {
-            step: "using it",
-            said: String::new(),
-        })
     }
 
     /// The master for host `name` at `alias`, answering: the one there is
@@ -871,10 +845,15 @@ impl Hosts {
         if self.is_cut_off(name) {
             return Err(Failure::CutOff);
         }
-        let running = masters
-            .get(name)
-            .filter(|m| m.alias == alias && m.alive())
-            .cloned();
+        // A connect begun before the name moved goes nowhere (#2861).
+        if self.goes_elsewhere(name, alias) {
+            return Err(Failure::Other(format!(
+                "{name} came to stand for another address while it connected"
+            )));
+        }
+        // One at another address goes on for the tabs open over it.
+        self.set_aside(&mut masters, name, alias);
+        let running = masters.get(name).filter(|m| m.alive()).cloned();
         let master = if let Some(master) = running {
             drop(masters);
             master
@@ -889,7 +868,7 @@ impl Hosts {
                 .unwrap_or_else(PoisonError::into_inner)
                 .remove(name);
             // Registered before it answers, so an end meanwhile ends it.
-            let control = ssh.control_path(name);
+            let control = ssh.control_path(&super::moved::socket_key(name, alias));
             let master = Arc::new(Master::spawn(ssh, alias, control, knows)?);
             masters.insert(name.to_string(), Arc::clone(&master));
             drop(masters);
@@ -906,15 +885,6 @@ impl Hosts {
                 Err(e)
             }
         }
-    }
-
-    /// Note host `name` readied through `link`.
-    pub fn note_ready(&self, name: &str, link: Link, ready: super::Ready) {
-        self.readied
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(name.to_string(), (link, ready));
-        self.away.connected(name);
     }
 
     /// Host `name` as last readied, with how to reach it, while its master

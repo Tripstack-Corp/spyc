@@ -417,7 +417,7 @@ pub fn tools() -> Value {
             },
             {
                 "name": "claim_worktree",
-                "description": "Claim a worktree for your exclusive use — a cooperative lease so another spyc session (e.g. a second agent) won't tear it down underneath you. Sets git's native worktree lock with your `reason`, so remove_worktree/clean_worktree (here and via plain git) refuse it until released. Claim the worktree you're working in before you start editing; release_worktree when done. Locking the MAIN worktree is not possible (mirrors git).",
+                "description": "Claim a worktree for your exclusive use — a cooperative lease so another spyc session (e.g. a second agent) won't tear it down underneath you. Sets git's native worktree lock with your `reason`, so remove_worktree/clean_worktree (here and via plain git) refuse it until released. Claim the worktree you're working in before you start editing; release_worktree when done. A claim never replaces another: a worktree someone else has claimed is refused, and the answer gives their reason. If you claimed it already (from this tab), you are told you have it. A claim whose owner spyc can't tell (made by git, or by a connection not tied to a tab) is refused too. Locking the MAIN worktree is not possible (mirrors git).",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -429,7 +429,7 @@ pub fn tools() -> Value {
             },
             {
                 "name": "release_worktree",
-                "description": "Release a claim_worktree lease (clear the lock), so the worktree can be removed/cleaned again. Call it when you're done working in a worktree you claimed. No-op if it wasn't locked.",
+                "description": "Release a claim_worktree lease (clear the lock), so the worktree can be removed/cleaned again. Call it when you're done working in a worktree you claimed. It takes away anyone's claim, as an agent that ended leaves its claim behind, and the answer says whose claim it took and its reason: take another's only when you know it is no longer used. No-op if it wasn't locked.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {

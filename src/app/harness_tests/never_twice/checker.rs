@@ -106,11 +106,11 @@ fn a_closed_projects_late_start_leaves_the_next_ones_program_alone() {
         let unseen = app.closes().wait();
         pass(app);
         let run = running(dir.path());
-        let label = tabs(app).active_info().shown_label();
+        let label = tabs(app).active_info().shown_with_end();
         let all = starts(dir.path());
         end(app);
         assert_eq!(run, [all[1]], "{all:?}, {label:?}, {unseen:?}");
-        assert!(!label.ends_with(']'), "{label:?}");
+        assert!(!label.ends_with(')'), "{label:?}");
     });
 }
 
@@ -154,10 +154,10 @@ fn a_closed_projects_late_start_isnt_taken_for_the_next_ones() {
                 most = most.max(running(dir.path()).len());
                 // Landed, its program may have yet to note its start.
                 !tabs(app).active().starting()
-                    && (most > 0 || tabs(app).active_info().shown_label().ends_with(']'))
+                    && (most > 0 || tabs(app).active_info().ended.is_some())
             });
         }
-        let label = opened.then(|| tabs(app).active_info().shown_label());
+        let label = opened.then(|| tabs(app).active_info().shown_with_end());
         let (run, all) = (running(dir.path()), starts(dir.path()));
         if opened {
             end(app);
@@ -170,7 +170,7 @@ fn a_closed_projects_late_start_isnt_taken_for_the_next_ones() {
         assert!(most <= 1, "two at once: {all:?}");
         let label = label.unwrap_or_default();
         assert!(
-            run.len() == 1 && !label.ends_with(']'),
+            run.len() == 1 && !label.ends_with(')'),
             "the tab can't be started: {label:?}, {all:?} started, {run:?} runs"
         );
     });
@@ -228,11 +228,11 @@ fn a_tab_closed_on_its_second_start_starts_again_whichever_lands_first() {
                 pass(app);
                 !tabs(app).active().starting()
             });
-            let label = tabs(app).active_info().shown_label();
+            let label = tabs(app).active_info().shown_with_end();
             let said = held_text(app);
             end(app);
             assert!(
-                !label.ends_with(']'),
+                !label.ends_with(')'),
                 "{first_lands_first}: {label:?}: {said}"
             );
         });
@@ -425,7 +425,7 @@ fn an_upgrade_waits_for_each_claude_started_again() {
             let (waits, says) = upgrade_looks_after_it(&mut app, &root);
             std::fs::write(&go, "").unwrap();
             land(&mut app);
-            let label = tabs(&mut app).active_info().shown_label();
+            let label = tabs(&mut app).active_info().shown_with_end();
             let later = upgrade_looks_after_it(&mut app, &root).0;
             end(&mut app);
             assert!(starting, "{way}: premise: its jar is held: {label:?}");
@@ -555,7 +555,7 @@ fn a_stopped_tab_whose_jar_is_killed_is_named_and_can_be_ended() {
         rustix::process::kill_process(jar, rustix::process::Signal::KILL).unwrap();
         eventually("the tab to say what became of it", || {
             pass(&mut app);
-            tabs(&mut app).active_info().shown_label().ends_with(']')
+            tabs(&mut app).active_info().ended.is_some()
         });
         // Long enough for a hangup that comes to end it.
         std::thread::sleep(Duration::from_secs(3));

@@ -200,7 +200,7 @@ You can keep Ctrl down for the second key if it is a small letter. The exception
 | `^a 1`..`9` | Go to tab N |
 | `^a ^a` | Go to the tab you were in last |
 | `^a r` | Rename the tab |
-| `^a K` / `^a x` | Close the tab and end its program. Asks first while the program runs, or may run (`[exited ?]`). If the tab has gone by the time you answer, no other one closes |
+| `^a K` / `^a x` | Close the tab and end its program. Asks first while the program runs, or may run (its mark is `?`). If the tab has gone by the time you answer, no other one closes |
 | `^a R` | Restart the tab's program in place. An agent goes on with its conversation, if spyc knows it. One that a script starts begins afresh, except Claude. Asks first while the program runs, or if starting the tab may send a prompt again |
 | `^a F` | Fork the tab: claude and codex go on with a copy of the conversation in a new tab. A shell opens again in the same directory. agy and zot can't, nor an agent that a script starts |
 | `^z` | Suspend the tab's program (💤), or go on. In a shell, `^z` is the shell's |
@@ -502,7 +502,7 @@ lists its keys.
 | Key | Action |
 |-----|--------|
 | `Space n` | Open a directory as a project, and go to it |
-| `Space x` | Close this project, but not the last one. Asks first while a tab or an editor in it runs, or may run (`[exited ?]`) |
+| `Space x` | Close this project, but not the last one. Asks first while a tab or an editor in it runs, or may run (a tab marked `?`) |
 | `Space j` | List the open projects and the last few you closed (`j`/`k` and `Enter`, or `1`-`9`; `K`/`J` change the order, `/` searches, `q` closes) |
 | `Space Space` | Go to the project you were in last |
 | `Space 1`..`Space 9` | Go to project N |
@@ -569,7 +569,7 @@ runs. After the first `Q` or `ZZ`, a message says what quitting would cut short,
 again within two seconds quit. `:q` quits at once, but asks `[y/N]` if it would cut one of these
 short:
 
-- a tab or task that runs, or may run (`[exited ?]`);
+- a tab or task that runs, or may run (a tab marked `?`);
 - lines that spyc holds for a shell (`^a >`);
 - an open editor;
 - a copy or other work on files;

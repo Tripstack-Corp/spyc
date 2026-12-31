@@ -75,7 +75,7 @@ fn end_unless_reopened(tab: &FarTab) -> Result<(), NotEnded> {
             return Ok(());
         }
         let (link, at) = ssh::hosts()
-            .reach(&tab.host)
+            .reach(&tab.machine())
             .map_err(|e| NotEnded::unavailable(e.to_string()))?;
         let host = Reached {
             start: &start,

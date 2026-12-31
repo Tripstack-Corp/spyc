@@ -217,8 +217,7 @@ fn a_stopped_tab_whose_program_is_killed_isnt_shown_asleep() {
         eventually("its end to be seen", || {
             app.drain_pane_output();
             tabs(&mut app).mark_exited();
-            tabs(&mut app).active().is_closed()
-                && tabs(&mut app).active_info().shown_label().contains('[')
+            tabs(&mut app).active().is_closed() && tabs(&mut app).active_info().ended.is_some()
         });
         app.view.term_size = (120, 40);
         let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
@@ -226,11 +225,8 @@ fn a_stopped_tab_whose_program_is_killed_isnt_shown_asleep() {
         let drawn: String = (terminal.backend().buffer().content().iter())
             .map(ratatui::buffer::Cell::symbol)
             .collect();
-        let label = tabs(&mut app).active_info().shown_label();
-        assert!(
-            drawn.contains("[kill") || drawn.contains("[exit"),
-            "premise: {label}"
-        );
+        let label = tabs(&mut app).active_info().shown_with_end();
+        assert!(drawn.contains("ended by signal 9"), "premise: {label}");
         assert!(!drawn.contains('\u{1f4a4}'), "{label} is drawn asleep");
     });
 }
@@ -647,9 +643,48 @@ fn an_upgrade_names_the_input_held_for_a_tab_being_taken_back() {
     });
 }
 
-/// A paused task handed over says that it is paused, so `:resume` can wake it.
+/// #2711: the jar answers nothing it is asked on its own for longer than spyc
+/// waits, and is asked again as it answers something else: the tab says then
+/// that its program is stopped.
 #[test]
-fn a_paused_task_handed_over_says_it_is_paused() {
+fn a_stopped_tab_whose_jar_is_slow_to_say_so_is_shown_stopped_once_it_does() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let jar = pausing_jar(dir.path(), "lookup-asked", "");
+        let mut app = jar_app(dir.path(), jar, crate::pane::jar::place::HOLD);
+        let program_run = marks(dir.path());
+        let (first, socket) = tab_noting_its_pid(&mut app, dir.path(), &program_run);
+        let _ends = Ends(vec![first]);
+        ctrl_z(&mut app);
+        eventually("the program to stop", || stopped(program(first)));
+        says_suspended(&mut app, "yes");
+        let saved = session(&mut app, false);
+        crash_away(&mut app, &socket);
+        let point = dir.path().join("lookup-asked");
+        // Not before: the restore's own looks at the jar wait for their answers.
+        let made = point.clone();
+        crate::pane::jar::ONCE_OWNED.at(&socket, move || fifo(&made));
+        app.restore_session(&saved);
+        eventually("spyc to own the jar", || point.exists());
+        let asked = reached(&point);
+        land(&mut app);
+        assert!(tabs(&mut app).active().adopted(), "premise: taken back");
+        eventually("the jar's word, or spyc to give up on it", || {
+            app.settle_stopped_programs();
+            !tabs(&mut app).active().host.awaits_its_jars_word()
+        });
+        let says = tabs(&mut app).active_info().suspended;
+        drop(asked);
+        assert!(stopped(program(first)), "premise: the program is stopped");
+        assert!(says, "the tab says that its program runs");
+        ctrl_z(&mut app);
+        eventually("one ^z to wake it", || !stopped(program(first)));
+    });
+}
+
+/// A shell task paused with `:pause`, handed over and taken back, its jar's word
+/// on it not yet read: `then` is given its program's pid.
+fn a_paused_task_handed_over(then: impl FnOnce(&mut App, i32)) {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
@@ -679,14 +714,132 @@ fn a_paused_task_handed_over_says_it_is_paused() {
         app.restore_tasks(&saved.tasks);
         super::super::jar_captures::land(&mut app);
         assert_eq!(starts(dir.path()), vec![first], "premise: nothing started");
+        then(&mut app, first);
+    });
+}
+
+/// A paused task handed over says that it is paused, so `:resume` can wake it.
+#[test]
+fn a_paused_task_handed_over_says_it_is_paused() {
+    a_paused_task_handed_over(|app, first| {
         eventually("the task to say that its program is stopped", || {
             app.settle_stopped_programs();
             app.runtime.background_tasks.tasks[0].paused
         });
         assert!(stopped(program(first)), "the program runs");
         let fx = app.resume_task(None);
-        run(&mut app, fx);
+        run(app, fx);
         eventually("one :resume to wake it", || !stopped(program(first)));
         assert!(!app.runtime.background_tasks.tasks[0].paused);
+    });
+}
+
+/// The loop reads what the jar says of the program `first`, which then runs.
+fn wakes(app: &mut App, first: i32) {
+    eventually("the program to run", || {
+        app.settle_stopped_programs();
+        !stopped(program(first))
+    });
+}
+
+/// #2711: `:fg` of it before its jar says so wakes the program, as one of a task
+/// that says that it is paused does.
+#[test]
+fn a_paused_task_brought_to_the_front_before_its_jar_says_so_runs() {
+    a_paused_task_handed_over(|app, first| {
+        assert!(!app.runtime.background_tasks.tasks[0].paused, "premise");
+        app.foreground_task(None);
+        assert!(app.runtime.pending_capture.is_some(), "premise: `:fg`");
+        wakes(app, first);
+    });
+}
+
+/// #2711: the same as the task is still being taken back, its jar not yet its own.
+#[test]
+fn a_paused_task_brought_to_the_front_as_it_is_taken_back_runs() {
+    a_paused_task_handed_over(|app, first| {
+        let saved = session(app, true);
+        let task = app.runtime.background_tasks.tasks.remove(0);
+        task.host.sever_jar();
+        std::mem::forget(task);
+        app.restore_tasks(&saved.tasks);
+        app.foreground_task(None);
+        let capture = app.runtime.pending_capture.as_ref();
+        assert!(
+            capture.is_some_and(|c| c.jar_start.is_some()),
+            "premise: `:fg` before its jar has landed"
+        );
+        super::super::jar_captures::land(app);
+        wakes(app, first);
+    });
+}
+
+/// #2711: `:task-to-pane` of it before its jar says so wakes the program too, and
+/// the tab doesn't say that it is stopped.
+#[test]
+fn a_paused_task_made_a_tab_before_its_jar_says_so_runs() {
+    a_paused_task_handed_over(|app, first| {
+        app.promote_task_to_pane(None);
+        wakes(app, first);
+        assert!(!tabs(app).active_info().suspended, "it says it is stopped");
+    });
+}
+
+/// End spyc's connection to the jar of the task `host` runs, which then takes no
+/// signal: the program stays as it is.
+fn cut_off(host: &crate::pane::pty_host::PtyHost) {
+    host.sever_jar();
+    let stop = spyc_jar::proto::JarSignal::Stop;
+    eventually("the connection to end", || host.signal(stop).is_err());
+}
+
+/// A task that says that it is paused, its jar out of reach as `brings` brings it
+/// back: what spyc says then, and whether a tab it is now says that it is stopped.
+fn brought_back_out_of_reach(brings: impl Fn(&mut App)) -> (String, Option<bool>) {
+    let mut seen = None;
+    a_paused_task_handed_over(|app, first| {
+        eventually("the task to say that its program is stopped", || {
+            app.settle_stopped_programs();
+            app.runtime.background_tasks.tasks[0].paused
+        });
+        cut_off(&app.runtime.background_tasks.tasks[0].host);
+        brings(app);
+        assert!(stopped(program(first)), "premise: no signal went");
+        let said = app.flash_text().unwrap_or_default().to_owned();
+        let tab = app.runtime.project().pane_tabs.as_ref();
+        seen = Some((said, tab.map(|tabs| tabs.active_info().suspended)));
+    });
+    seen.expect("the task came back")
+}
+
+/// `:fg` and `:task-to-pane` of a paused task that can't be woken say that it is
+/// still stopped, and the tab says so too.
+#[test]
+fn a_paused_task_that_cant_be_woken_is_said_to_be_stopped_still() {
+    let (said, tab) = brought_back_out_of_reach(|app| app.foreground_task(None));
+    assert!(tab.is_none() && said.contains("still stopped"), "{said}");
+    let (said, tab) = brought_back_out_of_reach(|app| app.promote_task_to_pane(None));
+    assert!(said.contains("still stopped"), "{said}");
+    assert_eq!(tab, Some(true), "the tab says that its program runs");
+}
+
+/// The jar's word that a program brought to the front is stopped, its connection
+/// over: that it can't be woken is an error the loop has to draw.
+#[test]
+fn a_program_that_cant_be_woken_once_its_jar_says_it_is_stopped_is_said_at_once() {
+    a_paused_task_handed_over(|app, first| {
+        cut_off(&app.runtime.background_tasks.tasks[0].host);
+        app.foreground_task(None);
+        app.state.flash = None;
+        let mut draws = false;
+        eventually("the jar's word", || {
+            draws |= app.settle_stopped_programs();
+            let capture = app.runtime.pending_capture.as_ref().expect("`:fg`");
+            !capture.host.awaits_its_jars_word()
+        });
+        let said = app.flash_text().unwrap_or_default();
+        assert!(stopped(program(first)), "premise: no signal went");
+        assert!(said.contains("SIGCONT failed"), "{said}");
+        assert!(draws, "nothing draws it");
     });
 }

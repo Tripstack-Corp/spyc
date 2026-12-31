@@ -13,7 +13,7 @@ type Inputs = [std::fs::File; 3];
 /// Opens a tab whose program starts a job in a group of its own, then exits 3
 /// once the tab knows which program it is: a tab never knows one that ended
 /// before that was read. `runs` is the job, until its input ends. The job's
-/// pid, once the tab reads `[exited 3]`.
+/// pid, once the tab reads `exited 3`.
 fn exited_leaving(app: &mut App, dir: &Path, runs: &str) -> (i32, Inputs) {
     let mut inputs = ["in1", "in2", "go"].map(|name| {
         fifo(&dir.join(name));
@@ -36,12 +36,10 @@ fn exited_leaving(app: &mut App, dir: &Path, runs: &str) -> (i32, Inputs) {
     );
     // A line for each start, the second's kept for it.
     inputs[2].write_all(b"\n\n").expect("the starts let go");
-    eventually("the tab to read [exited 3]", || {
+    eventually("the tab to read exited 3", || {
         app.drain_pane_output();
         tabs(app).mark_exited();
-        (tabs(app).active_info().label)
-            .as_given(crate::pane::tabs::AsGiven::ForTest)
-            .ends_with("[exited 3]")
+        tabs(app).active_info().end_words().as_deref() == Some("exited 3")
     });
     let left = jobs(dir)[0];
     assert!(alive(left), "premise: the job outlives its program");

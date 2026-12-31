@@ -212,7 +212,13 @@ fn a_program_that_ended_meanwhile_isnt_started_again() {
     counted.expect("the counting tab's jar").end();
     let mut back = Attached::start(&dirs, &["attach", &name]);
     back.wait_drawn(&dirs.mark());
-    back.wait_for("the ended tab to say so", "exit unknown");
+    let drawn = || screen::shown(&back.text(), (30, 100));
+    eventually("the ended tab is marked", || drawn().contains("─[1]?"));
+    back.type_keys(b"\x011");
+    eventually("it says how it ended", || {
+        drawn().contains("── exit unknown ")
+    });
+    back.type_keys(b"\x01k");
     assert_eq!(starts(&dirs), 1, "an ended program started again");
     back.quit_spyc();
 }

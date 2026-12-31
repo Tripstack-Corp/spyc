@@ -1087,11 +1087,7 @@ fn with_a_lapsed_tab_whose_jar_went(test: impl FnOnce(&mut App, &str, &str)) {
             tabs(&mut app).mark_exited();
             tabs(&mut app).active().exit_status().is_some() && tab_text(&mut app).contains("spyc:")
         });
-        let label = tabs(&mut app)
-            .active_info()
-            .label
-            .as_given(crate::pane::tabs::AsGiven::ForTest)
-            .to_string();
+        let label = tabs(&mut app).active_info().shown_with_end();
         let text = tab_text(&mut app);
         test(&mut app, &label, &text);
     });
@@ -1119,7 +1115,7 @@ fn tab_text(app: &mut App) -> String {
 fn a_lapsed_tab_whose_named_jar_went_with_its_files_says_its_jar_has_gone() {
     with_a_lapsed_tab_whose_jar_went(|_, label, text| {
         assert!(
-            label.ends_with("[jar lost]"),
+            label.ends_with("(jar lost)"),
             "premise: the tab reads jar lost: {label:?}"
         );
         assert!(
@@ -1157,7 +1153,7 @@ fn files_go(socket: &Path) {
 }
 
 /// #2060: a tab's lease that ends after its jar's socket and lock file went,
-/// the jar running on, is a lapse: the tab never reads `[jar lost]`, and its
+/// the jar running on, is a lapse: the tab never reads `jar lost`, and its
 /// take-back finds the jar that runs and says it can't be reached.
 #[test]
 fn a_lease_that_lapses_after_its_socket_and_lock_file_went_is_a_lapse() {
@@ -1232,7 +1228,7 @@ fn a_captures_lease_that_lapses_after_its_jars_files_went_is_a_lapse() {
 }
 
 /// A jar that takes its socket and lock file with it, as one that panics
-/// does, leaves its tab `[jar lost]` when its connection ends, though its
+/// does, leaves its tab `jar lost` when its connection ends, though its
 /// process goes a moment after that: never a lapse.
 #[test]
 fn a_jar_that_ends_with_its_files_gone_reads_jar_lost() {

@@ -10,9 +10,6 @@ pub enum AsGiven {
     /// `^a r`: the rename prompt's buffer starts as the label stored, the
     /// text being edited.
     Edit,
-    /// An event naming a tab: its `[exited N]` stripped, then cleaned by
-    /// `shown_label` around the call.
-    EventNoteName,
     /// Told to the jar, which stores it.
     JarRecord,
     /// A scope claim's `owner_label`, stored; `:agent registry` cleans it
@@ -26,12 +23,6 @@ pub enum AsGiven {
     ReportStatusAnswer,
     /// The same answer for a `waiting` held until the turn ends.
     HeldStatusAnswer,
-    /// The event noting a pane taken back from its jar: its `[exited N]`
-    /// stripped, then cleaned by `shown_label` around the call.
-    TakenBackNote,
-    /// Stored back without its `[exited N]` when a pane takes a stand-in's
-    /// place.
-    LandedTabUnmarked,
     /// A rename kept across a restart, stored back.
     RestartKeepsName,
     /// The saved tab's label, stored for `-r`.
@@ -39,10 +30,6 @@ pub enum AsGiven {
     /// A task's title, stored; the flash naming the tab goes through
     /// `shown_label`.
     TaskTitle,
-    /// Compared, to see whether the label is marked `[exited N]` already.
-    ExitMarkCheck,
-    /// Stored with spyc's `[exited N]` after it.
-    ExitMarkStore,
     /// A test reads back what it set; only tests compile it.
     #[cfg(test)]
     ForTest,

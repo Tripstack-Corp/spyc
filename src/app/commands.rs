@@ -507,7 +507,7 @@ fn agent_lines(app: &App, tabs: &crate::pane::PaneTabs) -> Vec<String> {
         out.push(format!(
             "{marker}[{}] {}  dot={}",
             i + 1,
-            info.shown_label(),
+            info.shown_with_end(),
             info.activity.name(),
         ));
         let claims: Vec<&str> = app

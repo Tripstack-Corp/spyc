@@ -145,7 +145,8 @@ fn a_search_goes_on_in_the_lines_that_arrive() {
         panic!("a search is on");
     };
     let at: Vec<_> = matches.iter().map(|hit| hit.line).collect();
-    assert_eq!(at, [100, 101]);
+    // Line 100 has two, each a hit.
+    assert_eq!(at, [100, 100, 101]);
 }
 
 /// Hits and the place in a tall line name bytes, and those of other text can

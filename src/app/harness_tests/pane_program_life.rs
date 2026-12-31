@@ -58,7 +58,7 @@ const MEANT: &[(&str, &str, usize, &str)] = &[
     (
         "harness_tests/slow_clipboard.rs",
         "sleep 1000 & echo $! >",
-        7,
+        9,
         "what a clipboard helper waits for, never a tab's program: the test ends it, and \
          the sleep bounds it if the test dies first",
     ),

@@ -106,6 +106,9 @@ pub enum Deadline {
     /// #1098: wake `HELD_DRAG_LIMIT` after a live pane drag's last mouse event
     /// to drop it. Armed only while one is live. PRE-recv (`settle_held_drag`).
     HeldDrag,
+    /// #2644: when a pane has kept a smaller size long enough for its program to be told
+    /// (`Pane::fit`). Armed only while one is held. PRE-recv (`settle_pane_sizes`).
+    PaneSize,
     /// The status bar's simmering pepper: wake when cooking outlasts its
     /// grace, then each frame. Armed only while a worker cooks, so idle stays
     /// 0 dps. PRE-recv (`settle_cooking`).

@@ -270,7 +270,7 @@ fn a_tabs_end_is_noted_with_its_label_cleaned() {
         });
         let noted = ended(&app).expect("noted");
         shown_cleaned(&noted);
-        assert!(noted.contains(" [exited "), "{noted}");
+        assert!(noted.ends_with(" (exited 0)"), "{noted}");
     });
 }
 

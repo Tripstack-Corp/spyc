@@ -15,7 +15,6 @@ use super::session_restore::unsent::{HAD_ENDED, RUNS_AGAIN};
 use super::{App, Effect, Mode, Prompt, PromptKind, TabEntry, TabInfo, state};
 use crate::pane::jar::remote::kept::Found;
 use crate::pane::jar::remote::{FarTab, Why, held_for_its_prompt};
-use crate::pane::tabs::strip_exit_suffix;
 use crate::state::sessions::{SavedProgramState, SavedRemote, SavedTab};
 
 mod new_tab;
@@ -208,7 +207,7 @@ impl App {
         let mut info = TabInfo::new(&was.command, Path::new(""));
         info.id.clone_from(&was.id);
         info.claim_owner.clone_from(&was.claim_owner);
-        info.relabel(&crate::pane::tabs::strip_exit_suffix(label));
+        info.relabel(label);
         let host = far.host.clone();
         let shown = spyc_jar::clean::shown_name(&info.shown_label());
         let said = format!("pane: restarted {shown} on {host}");
@@ -231,7 +230,7 @@ impl App {
         let far = tabs.active_info().far.as_ref()?;
         let pane = tabs.active();
         // `ssh` would ask for something there, so the tab waits for this key.
-        if pane.starting() && crate::remote::ssh::hosts().waits_for_user(&far.host) {
+        if pane.starting() && crate::remote::ssh::hosts().waits_for_user(&far.machine()) {
             let host = far.host.clone();
             if !self.knows_host(&host, true) {
                 crate::remote::ssh::hosts().ask_for(&host);
@@ -275,8 +274,7 @@ impl App {
             return false;
         };
         let question = format!(
-            "close '{}'? its program may still run on {host}; this ends it there if it can [y/N] ",
-            strip_exit_suffix(&label)
+            "close '{label}'? its program may still run on {host}; this ends it there if it can [y/N] "
         );
         self.ask_of_active_tab(
             Prompt::simple(PromptKind::ClosePane, question).answered_once_drawn(),
@@ -498,7 +496,7 @@ impl App {
             .flat_map(|(_, tabs)| tabs.tabs())
             .filter_map(|e| {
                 let mut far = e.info.far.as_ref()?.close()?;
-                if e.pane.starting() && hosts.connected(&far.host).is_none() {
+                if e.pane.starting() && hosts.connected(&far.machine()).is_none() {
                     far.leave();
                 }
                 Some((e.info.id.clone(), e.info.shown_label(), far))

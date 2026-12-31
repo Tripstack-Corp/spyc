@@ -360,6 +360,22 @@ pub fn cell_end(text: &str, at: usize) -> usize {
     at
 }
 
+/// The first character of what is drawn where `text`'s character `at` is: the
+/// start of an emoji of several, but `at` itself for a mark or the letter
+/// beside one.
+pub fn cell_start(text: &str, at: usize) -> usize {
+    let mut first = 0;
+    for cluster in text.graphemes(true) {
+        let len = cluster.chars().count();
+        if at < first + len {
+            let starts = cells(cluster).into_iter().map(|(i, _)| first + i);
+            return starts.take_while(|i| *i <= at).last().unwrap_or(first);
+        }
+        first += len;
+    }
+    at
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

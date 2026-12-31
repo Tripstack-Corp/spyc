@@ -3,6 +3,7 @@
 use super::super::*;
 use super::world::{Kind, Owed, Slot, World, entry_slot, roll, slot_of};
 use crate::app::tasks::TaskStatus;
+use crate::pane::pty_host::Verdict;
 use crate::patience::Patience;
 use rustix::process::Pid;
 
@@ -98,7 +99,7 @@ fn same_tabs(world: &mut World) -> Result<(), Broken> {
     )
 }
 
-/// A tab's words, `[exited …]`, 💤 and `[detached]`, and a task's, are what its
+/// A tab's words, how it ended and 💤 included, and a task's, are what its
 /// program and its jar do (docs/features/pane.md).
 fn words_agree(world: &World) -> Result<(), Broken> {
     let asleep = |pid: Option<i32>| pid.is_some_and(|p| stopped(Pid::from_raw(p).unwrap()));
@@ -108,11 +109,12 @@ fn words_agree(world: &World) -> Result<(), Broken> {
                 continue;
             };
             let pid = world.slots[n].runs();
-            let said = e.info.shown_label();
-            let ended = said.contains(" [exited ") && !said.ends_with("[exited ?]");
-            let lost = said.ends_with("[jar lost]") && pid != world.slots[n].outlived;
+            let said = e.info.shown_with_end();
+            let ended = (e.info.ended.as_ref())
+                .is_some_and(|end| matches!(end.verdict(), Verdict::Succeeded | Verdict::Failed));
+            let lost = said.ends_with("(jar lost)") && pid != world.slots[n].outlived;
             // A program that ignores the hangup outlives its jar.
-            let gone = said.ends_with("[detached]")
+            let gone = said.ends_with("(detached)")
                 && world.slots[n].kind != Kind::Stubborn
                 && (pid.is_none() || pid != world.slots[n].outlived)
                 && (e.pane.jar_socket()).is_some_and(|s| jar_says(s, "pid").is_none());

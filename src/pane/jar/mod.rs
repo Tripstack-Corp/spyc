@@ -38,7 +38,7 @@
 //! A restored tab whose jar still runs takes it back, its program untouched:
 //! the pane starts from the jar's snapshot and the jar replays what the
 //! program printed since. A jar that won't take it (another spyc owns it, or
-//! this one has no token for it) leaves the tab `[detached]`, its screen
+//! this one has no token for it) leaves the tab `detached`, its screen
 //! saying why, and nothing is started in its place. Every start whose record
 //! names a jar asks [`held`] first: a program that jar may still hold is
 //! taken back or ended there, never started beside it (SPYC-TRAP
@@ -194,7 +194,7 @@ pub use take::{
     shown_ended, take_back_found_ended, took_over_from,
 };
 #[cfg(test)]
-pub use take::{in_own_jar, own_spyc};
+pub use take::{ONCE_OWNED, in_own_jar, own_spyc};
 pub use tokens::{
     give_back_all as give_back_tokens, known as token_known, take_notes as take_token_notes,
     take_over as take_over_token,
@@ -991,6 +991,7 @@ fn connect(
         severed: std::sync::atomic::AtomicBool::new(false),
         lost: std::sync::atomic::AtomicBool::new(false),
         answered: std::sync::atomic::AtomicBool::new(false),
+        described: kitty_owner::Described::default(),
         copies: snapshots::Copies::default(),
         acks: link::Acks::default(),
         front: front::Front::default(),

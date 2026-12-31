@@ -152,11 +152,6 @@ const SHOWN_RAW: &[(&str, &str, &str)] = &[
         "\"spyc-jar {program}\"",
         "the jar's own name in the process table, not shown by spyc",
     ),
-    (
-        "src/pane/tabs.rs",
-        "entry.info.label.as_given(AsGiven::ExitMarkStore)",
-        "the label stored with spyc's `[exited N]`, shown through `shown_label`",
-    ),
 ];
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {

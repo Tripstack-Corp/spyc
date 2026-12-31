@@ -20,6 +20,8 @@ mod saved_sessions;
 use saved_sessions::{saved_jar_socket, saved_jar_sockets, saved_pids, saved_session_files};
 #[path = "common/screen.rs"]
 mod screen;
+#[path = "common/tab_marks.rs"]
+mod tab_marks;
 
 #[path = "../src/patience.rs"]
 mod patience;
@@ -247,6 +249,19 @@ impl Spyc {
         String::from_utf8_lossy(&self.seen.lock().unwrap()).contains(needle)
     }
 
+    /// What its terminal shows now.
+    fn screen(&self) -> String {
+        let seen = String::from_utf8_lossy(&self.seen.lock().unwrap()).into_owned();
+        screen::shown(&seen, (30, 100))
+    }
+
+    /// Whether the tab in front is marked with a `?` and the divider says why
+    /// in `words`.
+    fn front_tab_is(&self, words: &str) -> bool {
+        let said = format!("── {words} ");
+        (self.screen().lines()).any(|row| row.contains("]? ") && row.contains(&said))
+    }
+
     fn type_keys(&self, keys: &[u8]) {
         let mut w = self.keys.lock().unwrap();
         w.write_all(keys).unwrap();
@@ -397,6 +412,8 @@ impl Dirs {
             ("PATH", "/usr/bin:/bin".as_ref()),
             ("SHELL", "/bin/sh".as_ref()),
             ("TERM", "xterm-256color".as_ref()),
+            // No look at a program the tests didn't start.
+            ("SPYC_ASKS_NO_PROCESS", "1".as_ref()),
         ];
         env.extend(profile_file().map(|file| ("LLVM_PROFILE_FILE", file)));
         env
@@ -1120,7 +1137,7 @@ fn stayed(first: &mut Spyc, dirs: &Dirs, tab_socket: &Path, agent: i32, refused:
 /// `^d`'s handover after #1337, its jar's spyc running at once: the jar
 /// starts before this spyc lets any jar go, so the spyc in it meets jars this
 /// one still holds. It takes each back once this spyc has let it go, never
-/// leaving one [detached] for another spyc's, and no program starts twice. The
+/// leaving one detached for another spyc's, and no program starts twice. The
 /// session jar's `spyc-jar` stops this spyc as it starts, so the new spyc
 /// asks while every jar is still held, whatever the machine's timing.
 #[test]
@@ -1231,8 +1248,12 @@ fn ctrl_d_leaves_no_tab_detached_and_runs_no_program_twice() {
     back.eventually("the session drawn, its tabs with it", || {
         back.since_last_screen().contains("ready-mark")
     });
-    assert!(
-        !squeezed(&back.since_last_screen()).contains("[detached]"),
+    back.eventually("the tabs drawn", || {
+        screen::shown(&back.since_last_screen(), (30, 100)).contains("─[1]")
+    });
+    assert_eq!(
+        tab_marks::ever_marked(&back.since_last_screen(), (30, 100), '?'),
+        None,
         "a tab came back detached: {:?}",
         squeezed(&back.since_last_screen())
     );
@@ -2357,7 +2378,7 @@ fn a_spyc_stopped_past_the_deadline_takes_its_tabs_back() {
     assert_eq!(now, agent, "the program was started again");
 }
 
-/// #1309: a tab whose jar dies is marked `[jar lost]` with no key typed: the
+/// #1309: a tab whose jar dies is marked, and says `jar lost`, with no key typed: the
 /// loss wakes the loop. The jar spike's Linux runs drew it only on the next
 /// key.
 #[test]
@@ -2386,7 +2407,9 @@ fn a_tab_whose_jar_dies_is_marked_jar_lost_with_no_key_typed() {
     });
     assert!(!spyc.shows("jar lost"), "premise: the jar runs");
     kill(jar);
-    spyc.eventually("the tab is marked [jar lost]", || spyc.shows("jar lost"));
+    spyc.eventually("the tab is marked, its jar lost", || {
+        spyc.front_tab_is("jar lost")
+    });
 }
 
 /// How many bytes the jar at `socket` says its program printed.
@@ -2430,7 +2453,7 @@ fn sockets_under(dir: &Path) -> Vec<PathBuf> {
 /// Tabs a `[pane] tabs` list starts together each get a jar of their own,
 /// though ids made together share their leading digits (a v7 UUID's are its
 /// millisecond and a counter): both programs run, and neither tab is left
-/// `[not started]` by a jar that took the other's socket.
+/// `not started` by a jar that took the other's socket.
 #[test]
 fn startup_tabs_each_get_a_jar_of_their_own() {
     let dirs = dirs();
@@ -2443,7 +2466,12 @@ fn startup_tabs_each_get_a_jar_of_their_own() {
     let mut left = Leftovers(Vec::new());
     let spyc = Spyc::start(&dirs, &[]);
     left.0.push(spyc.pid());
-    let refused = || spyc.shows("not started") || spyc.shows("wrong token");
+    // The tab behind the other says it by its mark alone.
+    let marked = || {
+        let seen = String::from_utf8_lossy(&spyc.seen.lock().unwrap()).into_owned();
+        tab_marks::ever_marked(&seen, (30, 100), '?').is_some()
+    };
+    let refused = || marked() || spyc.shows("not started") || spyc.shows("wrong token");
     spyc.eventually("both tabs' programs run, or one is refused", || {
         noted(&dirs.pidfile).len() == 2 || refused()
     });

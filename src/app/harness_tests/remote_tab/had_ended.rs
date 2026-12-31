@@ -12,7 +12,7 @@ fn a_far_command_saved_as_ended_isnt_run_again() {
     scene.run(|scene| {
         let mut app = ended_with_no_spyc(scene, SavedProgramState::Ended, Left::Word);
         let says = "so it wasn't run again";
-        left_ended(scene, &mut app, "[exit unknown]", says);
+        left_ended(scene, &mut app, "(exit unknown)", says);
     });
 }
 
@@ -27,7 +27,7 @@ fn a_far_agent_saved_as_ended_stays_ended() {
             tab.agent_hint = Some(crate::state::sessions::AgentKind::Claude);
             tab.program_state = SavedProgramState::Ended;
         });
-        left_ended(scene, &mut app, "[exit unknown]", "so it wasn't run again");
+        left_ended(scene, &mut app, "(exit unknown)", "so it wasn't run again");
         restart(&mut app);
         land(&mut app);
         scene.start(2);
@@ -70,7 +70,7 @@ fn a_far_command_that_ended_before_a_quit_isnt_run_again() {
         let mut app = scene.app();
         app.restore_session(&manifest);
         lands(&mut app);
-        left_ended(scene, &mut app, "[exit unknown]", "so it wasn't run again");
+        left_ended(scene, &mut app, "(exit unknown)", "so it wasn't run again");
     });
 }
 
@@ -85,10 +85,10 @@ fn a_far_command_never_heard_stays_ended_over_two_restores() {
         let mut app = ended_saved_as(scene, Left::Word, |tab| {
             tab.remote.as_mut().expect("a far tab").instance.clear();
         });
-        left_ended(scene, &mut app, "[exit unknown]", "wasn't run again");
+        left_ended(scene, &mut app, "(exit unknown)", "wasn't run again");
         for _ in 0..2 {
             app = restored_again(scene, app);
-            left_ended(scene, &mut app, "[exit unknown]", "wasn't");
+            left_ended(scene, &mut app, "(exit unknown)", "wasn't");
         }
     });
 }

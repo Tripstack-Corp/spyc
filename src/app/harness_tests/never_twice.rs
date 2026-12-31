@@ -40,6 +40,7 @@ mod reopened;
 mod replaced;
 mod said;
 mod saved;
+mod second_restart;
 mod start_held;
 mod starting;
 mod starts_again;
@@ -593,15 +594,12 @@ fn a_lapsed_tab_whose_program_was_killed_shows_its_end() {
         eventually("the tab to mark its end", || {
             app.drain_pane_output();
             tabs(&mut app).mark_exited();
-            tabs(&mut app)
-                .active_info()
-                .label
-                .as_given(crate::pane::tabs::AsGiven::ForTest)
-                .clone_into(&mut label);
-            label.ends_with(']') && !label.ends_with("[exited ?]")
+            label = tabs(&mut app).active_info().shown_with_end();
+            (tabs(&mut app).active_info().ended.as_ref())
+                .is_some_and(|end| *end != crate::pane::tabs::TabEnd::Unseen)
         });
         assert!(
-            label.ends_with("[exited signal 9]"),
+            label.ends_with("(ended by signal 9)"),
             "the tab doesn't say how its program ended: {label}"
         );
         assert_eq!(starts(dir.path()), vec![first], "its program ran twice");
@@ -755,7 +753,7 @@ fn a_tab_whose_jar_has_no_token_here_says_so_and_restart_refuses() {
         });
         assert!(
             tabs(&mut app).active().detached(),
-            "[detached], not a tab whose restart ends the program in its jar"
+            "detached, not a tab whose restart ends the program in its jar"
         );
         assert!(
             !held_text(&mut app).contains("^a R ends it"),
@@ -804,7 +802,7 @@ fn a_live_tabs_restart_whose_token_went_after_the_question_ends_then_starts() {
 
 /// A jar ending takes its socket and lock file away before its process
 /// exits. A restart that looked in that moment read a jar that "still runs
-/// but can't be reached", started nothing, and left the tab `[not started]`
+/// but can't be reached", started nothing, and left the tab `not started`
 /// (CI's run of #1669). Its program ends while `^a R` asks, and its jar is
 /// held there, a debug pause point, before the restart is confirmed, so the
 /// restart's first look finds it so (#1695: confirmed first, the restart
@@ -1130,7 +1128,7 @@ fn agent_in(dir: &Path, agent: &str) -> String {
 /// it holds.
 fn all_shown(app: &mut App) -> String {
     let shown = held_text(app);
-    let label = tabs(app).active_info().label.shown();
+    let label = tabs(app).active_info().shown_with_end();
     format!("{label}\n{}\n{shown}", app.flash_text().unwrap_or_default())
 }
 
@@ -1408,12 +1406,7 @@ fn a_restart_whose_kill_went_never_says_its_program_still_runs() {
                     .contains("nothing was started")
         });
         let mut shown = held_text(&mut app);
-        shown.push_str(
-            tabs(&mut app)
-                .active_info()
-                .label
-                .as_given(crate::pane::tabs::AsGiven::ForTest),
-        );
+        shown.push_str(&tabs(&mut app).active_info().shown_with_end());
         if let Some(flash) = &app.state.flash {
             shown.push_str(&flash.text);
         }
@@ -1474,7 +1467,7 @@ fn told_and_outlived(app: &mut App, dir: &Path) -> (i32, PathBuf) {
 
 /// A tab whose restart's kill went, its jar dying holding it unacted on,
 /// while its program, which ignored the hangup, outlived the jar: the tab
-/// isn't labelled `[detached]`, as its jar has gone, and neither `^a R`
+/// isn't labelled `detached`, as its jar has gone, and neither `^a R`
 /// again nor `:hooks on!`'s restart starts a second copy beside the
 /// program, whose end nothing saw: they refuse, naming the program and the
 /// `kill` that ends it (#1792, #2025).
@@ -1518,7 +1511,7 @@ fn a_restart_after_a_kill_whose_end_wasnt_seen_starts_no_second_copy() {
             wrong.push(":hooks on!'s restart goes ahead beside the program".to_string());
         }
         if label.as_deref() == Some("detached") {
-            wrong.push("a tab whose jar has gone is labelled [detached]".to_string());
+            wrong.push("a tab whose jar has gone is labelled detached".to_string());
         }
         assert!(wrong.is_empty(), "{}", wrong.join("; "));
     });
@@ -1813,7 +1806,7 @@ fn a_token_restart_whose_jar_dies_holding_its_kill_starts_nothing() {
 /// that panics does, starts no second copy beside the program, which
 /// ignored the hangup and outlived the jar: it refuses, naming the tab's
 /// jar and `^a x`, since no welcome to this spyc named the program of a tab
-/// restored `[detached]` (#1792).
+/// restored `detached` (#1792).
 #[test]
 fn a_token_restart_whose_jar_dies_with_its_files_after_the_kill_starts_no_second_copy() {
     let dir = short_dir();
@@ -1863,7 +1856,7 @@ fn a_token_restart_whose_jar_dies_with_its_files_after_the_kill_starts_no_second
     });
 }
 
-/// A tab labelled `[detached]` whose jar has since died, its program, which
+/// A tab labelled `detached` whose jar has since died, its program, which
 /// ignored the hangup, outliving the jar: `^a R`, `:hooks on!` and `^a x`
 /// each act on the jar as it is, not on the label decided when the tab landed
 /// (#1792). The restarts refuse, naming the tab's jar and `^a x` (no welcome
@@ -1888,7 +1881,7 @@ fn r_hooks_and_x_on_a_detached_tab_whose_jar_died_act_on_the_jar_not_its_label()
         });
         assert!(
             tabs(&mut app).active().detached(),
-            "premise: labelled [detached]"
+            "premise: labelled detached"
         );
         assert!(alive(first), "premise: the program outlived its jar");
         let tabs_before = tabs(&mut app).len();
@@ -1979,7 +1972,7 @@ fn a_restart_over_its_tabs_own_connection_starts_once_its_jar_has_gone() {
 
 /// A detached tab's restart confirmed after its jar's token went (a
 /// cleaner, another spyc's `--remove`) can't end the program there: the tab
-/// stays `[detached]`, its screen says why and promises nothing `^a R`
+/// stays `detached`, its screen says why and promises nothing `^a R`
 /// won't do, and nothing starts.
 #[test]
 fn a_detached_tabs_restart_whose_token_went_after_the_question_starts_nothing_and_says_why() {
@@ -2003,7 +1996,7 @@ fn a_detached_tabs_restart_whose_token_went_after_the_question_starts_nothing_an
             app.drain_pane_output();
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
-        assert!(tabs(&mut app).active().detached(), "the tab is [detached]");
+        assert!(tabs(&mut app).active().detached(), "the tab is detached");
         assert!(
             !held_text(&mut app).contains("^a R ends it"),
             "its screen promises what ^a R won't do: {}",
@@ -2226,7 +2219,7 @@ fn a_restore_after_a_quick_relogin_never_starts_the_program_twice() {
             "its program ran twice"
         );
         assert!(alive(scene.first), "its program was ended");
-        assert!(tabs(&mut app).active().detached(), "the tab is [detached]");
+        assert!(tabs(&mut app).active().detached(), "the tab is detached");
         says_unreached(&mut app, scene.jar);
     });
 }
@@ -2257,7 +2250,7 @@ fn a_session_jars_restore_after_a_quick_relogin_never_starts_the_program_twice()
             "its program ran twice"
         );
         assert!(alive(scene.first), "its program was ended");
-        assert!(tabs(&mut app).active().detached(), "the tab is [detached]");
+        assert!(tabs(&mut app).active().detached(), "the tab is detached");
         says_unreached(&mut app, scene.jar);
     });
 }
@@ -2595,7 +2588,7 @@ fn a_restart_whose_jar_went_first_never_runs_two_copies_and_then_starts() {
 
 /// A restart's worker that stops once its kill went (a test's fault, as a
 /// panic stops it) leaves the tab saying its program was told to end and
-/// its end wasn't seen, and keeping that the kill went, never `[not started]`
+/// its end wasn't seen, and keeping that the kill went, never `not started`
 /// (#1792).
 #[test]
 fn a_restart_whose_worker_stops_once_its_kill_went_keeps_the_kill() {

@@ -650,7 +650,7 @@ spyc's checks. spyc's waits that end a connection, leave a tab detached or fail 
 outlast `PARKED_AT_MOST`: the owner connection's write stall (20 s), an
 adoption's wait for its welcome (20 s), and a restart's wait on a last jar
 that doesn't answer or hasn't gone (20 s, a minute more when its socket has
-gone), which fails the start, `[not started]`, and `^a R` tries again.
+gone), which fails the start, `not started`, and `^a R` tries again.
 It pings every 2 s, inside `OWNER_DEADLINE`. Shutdown's shorter wait ends in
 nothing that can't be undone: it waits 2 s for an exit report, then leaves the
 jar to end its program alone.

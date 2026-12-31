@@ -1,5 +1,5 @@
 //! The end of a jar this spyc can't reach, heard from the kernel (#1800). A
-//! tab left `[detached]` because its jar's process runs while the jar's socket
+//! tab left `detached` because its jar's process runs while the jar's socket
 //! and lock file are gone has no connection to hear the jar's end over, and
 //! no file that will say it. So a thread of its own blocks on the process: a
 //! pidfd on Linux, a kqueue's `NOTE_EXIT` on macOS. Nothing polls while the

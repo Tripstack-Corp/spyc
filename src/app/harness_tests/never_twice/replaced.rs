@@ -2,13 +2,14 @@
 //! from the start it replaced finds nothing (#1792). A start's landing finds
 //! its tab by id and lands only on the start that launched it: each guards
 //! the other. Each test takes one such path while an earlier start's landing
-//! is outstanding (`^a R` again after a failed start, `^a R` while a failed
+//! is outstanding (`^a R` while a failed
 //! start's landing waits, `:hooks on!`'s restart of a claude tab, and `spawn_agent_into_tab`), and
 //! the landing then arrives, oldest first. It lands neither on the tab the
 //! path made nor on that tab's start, nothing says `^a R` starts the tab
 //! again while what the earlier start ran still runs, and no two copies of
 //! the tab's program run at once, counted as processes. Then `^a R` once
-//! more starts no copy beside what runs.
+//! more starts no copy beside what runs. `^a R` again after a failed start
+//! replaces nothing, and is here to show it.
 
 use super::*;
 use crate::state::sessions::AgentKind;
@@ -217,11 +218,10 @@ fn arrives(
 }
 
 /// `^a R` again while a start is in flight, that start being `^a R`'s
-/// after a start that failed for want of a usable jar. The earlier start's pane, landing late, finds nothing of
-/// the tab `^a R` made, and nothing says `^a R` starts it again while that
-/// pane's program runs.
+/// after a start that failed for want of a usable jar: the start is left to go on
+/// (#2639). Its pane, landing late, is the tab's, whose one program it runs.
 #[test]
-fn restarting_again_after_a_failed_start_lands_nothing_stale_on_the_new_start() {
+fn restarting_again_after_a_failed_start_leaves_the_tab_to_the_start_in_flight() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         let missing = dir.path().join("missing").join("spyc-jar");
@@ -231,11 +231,7 @@ fn restarting_again_after_a_failed_start_lands_nothing_stale_on_the_new_start() 
         eventually("the failed start's tab to end", || {
             app.drain_pane_output();
             tabs(&mut app).mark_exited();
-            tabs(&mut app)
-                .active_info()
-                .label
-                .as_given(crate::pane::tabs::AsGiven::ForTest)
-                .ends_with("[not started]")
+            tabs(&mut app).active_info().end_words().as_deref() == Some("not started")
         });
         app.runtime.jar_place.as_mut().unwrap().binary = numbered_jar(dir.path());
         app.state.flash = None;
@@ -255,14 +251,15 @@ fn restarting_again_after_a_failed_start_lands_nothing_stale_on_the_new_start() 
         if restart_asked(&app) {
             app.handle_key(key('y')).unwrap();
         }
-        arrives(
-            &mut app,
-            dir.path(),
-            "^a R again after a failed start",
-            &before,
-            Stale::Ran,
-            program,
-        );
+        assert_eq!(identity(&mut app), before, "{}", said(&mut app));
+        app.apply_pane_starts();
+        let shown = said(&mut app);
+        let _jars = Ends(begun(dir.path()));
+        let tab = tabs(&mut app).active().process_id();
+        assert_eq!(tab, u32::try_from(program).ok(), "{shown}");
+        assert!(runs(program), "{shown}");
+        assert_eq!(starts(dir.path()), vec![program], "{shown}");
+        assert_eq!(begun(dir.path()).len(), 1, "a second jar: {shown}");
     });
 }
 

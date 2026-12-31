@@ -386,6 +386,7 @@ impl App {
             for t in pt.tabs() {
                 t.info.command.hash(h);
                 t.info.label.hash(h);
+                t.info.ended.hash(h);
                 t.info.cwd.hash(h);
                 t.pane.program_state().hash(h);
                 // A pin usually lands after the tab's first save, which then

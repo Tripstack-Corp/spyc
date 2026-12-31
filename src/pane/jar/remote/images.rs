@@ -87,9 +87,9 @@ impl Dir {
 impl Drop for Dir {
     /// Have it go from the host, off this thread: the loop's may be this one.
     fn drop(&mut self) {
-        let host = std::mem::take(&mut self.host);
+        let machine = ssh::hosts().known_as(&self.host, &self.link.alias);
         // A connection that has gone took it along.
-        if !(ssh::hosts().tools_dir_now(&host)).is_some_and(|kept| self.is_in(&kept)) {
+        if !(ssh::hosts().tools_dir_now(&machine)).is_some_and(|kept| self.is_in(&kept)) {
             return;
         }
         let (link, path) = (self.link.clone(), std::mem::take(&mut self.path));
@@ -234,7 +234,7 @@ impl FarTab {
     /// worker.
     pub fn remove_image(&self, path: &str) {
         self.tools.images.went(path);
-        if let Some((link, _)) = ssh::hosts().connected(&self.host) {
+        if let Some((link, _)) = ssh::hosts().connected(&self.machine()) {
             remove(&link, path);
         }
     }
@@ -242,7 +242,7 @@ impl FarTab {
     /// Whether the image at `path` there, which came, still is: its connection
     /// and the tab's directory are.
     pub fn image_is_there(&self, path: &str) -> bool {
-        let Some(kept) = ssh::hosts().tools_dir_now(&self.host) else {
+        let Some(kept) = ssh::hosts().tools_dir_now(&self.machine()) else {
             return false;
         };
         (self.tools.images.lock().dir.as_ref())
@@ -257,10 +257,10 @@ impl FarTab {
     /// name the host, a path there or what the host said.
     pub fn put_image(&self, number: u64, image: &[u8]) -> anyhow::Result<String> {
         let images = &self.tools.images;
-        let (host, hosts) = (&self.host, ssh::hosts());
+        let (host, hosts, machine) = (&self.host, ssh::hosts(), &self.machine());
         let wanted = images.wanted(number).ok_or_else(|| anyhow!("given up"))?;
-        let Some((link, at)) = hosts.connected(host) else {
-            if hosts.is_cut_off(host) {
+        let Some((link, at)) = hosts.connected(machine) else {
+            if hosts.is_cut_off(machine) {
                 let how = anyhow!(":remote connect {host} first");
                 return Err(how.context("you disconnected it"));
             }
@@ -268,7 +268,7 @@ impl FarTab {
         };
         let new = format!("m{}", random()?);
         let kept = hosts
-            .tools_dir(host, &link, &at, &new)
+            .tools_dir(machine, &link, &at, &new)
             .map_err(|e| anyhow!("{e}").context("it can't have a directory there"))?;
         let dir = images.dir_in(&kept, number, host, &link)?;
         let (file, size) = (format!("{dir}/{}.png", random()?), image.len() as u64);

@@ -19,6 +19,7 @@ use super::server::{
 use super::*;
 
 mod attribution;
+mod claims;
 mod coexistence;
 mod control;
 mod cut_short;

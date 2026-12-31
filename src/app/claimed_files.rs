@@ -634,7 +634,7 @@ impl App {
         let before = project.as_ref().map(|label| format!("{label}:"));
         Some(Claimer {
             pane: entry.info.id.clone(),
-            name: crate::pane::tabs::strip_exit_suffix(&entry.info.shown_label()),
+            name: entry.info.shown_label(),
             tab: format!("{}{number}", before.unwrap_or_default()),
             project,
             number,

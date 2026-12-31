@@ -116,6 +116,16 @@ pub(super) fn find_rollout_by_uuid(sessions_dir: &Path, uuid: &str) -> Option<Pa
         .find(|path| uuid_from_rollout_path(path).as_deref() == Some(uuid))
 }
 
+/// The files in `home` of the conversations `wanted` holds for, each with its
+/// id. It lists the whole of codex's sessions: call it off the loop.
+pub fn rollouts_of(home: &Path, wanted: impl Fn(&str) -> bool) -> Vec<(String, PathBuf)> {
+    let files = rollout_files(&crate::agent::codex_home::sessions(home)).into_iter();
+    files
+        .filter_map(|path| Some((uuid_from_rollout_path(&path)?, path)))
+        .filter(|(uuid, _)| wanted(uuid))
+        .collect()
+}
+
 /// A rollout's identity for session pinning (Option B): the uuid (from the
 /// filename), the `session_meta` cwd, and start time. See [`scan_rollout_metas`].
 #[derive(Clone, Debug)]

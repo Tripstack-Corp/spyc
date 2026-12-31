@@ -187,7 +187,7 @@ impl ActivityScan<'_> {
         if !edge && !held {
             return;
         }
-        let label = info.shown_label();
+        let label = info.shown_with_end();
         let who = Subject {
             label: &label,
             tab_number: index + 1,

@@ -367,7 +367,7 @@ const SECTIONS: &[Section] = &[
             ),
             (
                 "^a K  ^a x",
-                "close active pane tab, ending its program (confirms if that still runs, or may: [exited ?])",
+                "close active pane tab, ending its program (confirms if that still runs, or may: a tab with ?)",
             ),
             ("^a 1..9", "switch to tab N"),
             ("^a ^a", "jump to last-active tab"),

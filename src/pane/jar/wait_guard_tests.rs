@@ -222,7 +222,7 @@ mod checks {
         (
             "src/pane/jar/place.rs",
             "HOLD",
-            "the jar's own hold, which spyc's answer waits out (decision M); running out ends the jar, its tab `[jar lost]`",
+            "the jar's own hold, which spyc's answer waits out (decision M); running out ends the jar, its tab `jar lost`",
         ),
         (
             "src/pane/jar/place.rs",

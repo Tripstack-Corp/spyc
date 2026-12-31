@@ -1,9 +1,11 @@
 //! Pure text word-wrap shared across the UI.
 //!
-//! `word_wrap_ranges` is the single greedy word-wrap routine used by both the
+//! `word_wrap_ranges` is the single greedy word-wrap routine used by the
 //! markdown renderer (prose paragraphs, table cells — see
-//! [`crate::ui::markdown`]) and the `?` help screen's description column
-//! (`crate::ui::help`). It operates on plain `&str` with no widget/`Renderer`
+//! [`crate::ui::markdown`]), the `?` help screen's description column
+//! (`crate::ui::help`), the `:` prompt and more. The markdown renderer takes
+//! its `word_wrap_ranges_marked` form, since the pager draws the marks of
+//! hidden characters. It operates on plain `&str` with no widget/`Renderer`
 //! state, so it lives at the `ui` root rather than inside either consumer.
 
 /// Compute byte-range break points for word-wrapping `text` at `width` visual
@@ -18,9 +20,30 @@
 /// ZWJ emoji sums to 6 where the terminal draws 2. A per-char walk therefore
 /// both mismeasured the budget and could break *inside* a cluster.
 pub fn word_wrap_ranges(text: &str, width: usize) -> Vec<(usize, usize)> {
+    wrap_ranges(text, width, false)
+}
+
+/// [`word_wrap_ranges`] for text whose hidden characters are drawn as their
+/// marks (`ui::hidden`), as the pager draws a Markdown page: each takes its
+/// mark's columns, and a run of them can be broken between.
+pub fn word_wrap_ranges_marked(text: &str, width: usize) -> Vec<(usize, usize)> {
+    wrap_ranges(text, width, true)
+}
+
+/// [`word_wrap_ranges`], with hidden characters measured as their `marks` if
+/// so.
+fn wrap_ranges(text: &str, width: usize, marks: bool) -> Vec<(usize, usize)> {
+    use super::hidden;
     use unicode_segmentation::UnicodeSegmentation;
     use unicode_width::UnicodeWidthStr;
 
+    let measure = |text: &str| {
+        if marks {
+            hidden::width(text)
+        } else {
+            text.width()
+        }
+    };
     if text.is_empty() {
         return vec![(0, 0)];
     }
@@ -29,8 +52,13 @@ pub fn word_wrap_ranges(text: &str, width: usize) -> Vec<(usize, usize)> {
     let mut line_start = 0usize;
     let mut last_space_end: Option<usize> = None;
     let mut col = 0usize;
-    for (idx, g) in text.grapheme_indices(true) {
-        let cw = g.width();
+    let pieces: Box<dyn Iterator<Item = (usize, &str)> + '_> = if marks {
+        Box::new(hidden::pieces(text))
+    } else {
+        Box::new(text.grapheme_indices(true))
+    };
+    for (idx, g) in pieces {
+        let cw = measure(g);
         // Track byte position immediately after the last whitespace,
         // so we can break right after a word ends without leading
         // space on the next row.
@@ -52,7 +80,7 @@ pub fn word_wrap_ranges(text: &str, width: usize) -> Vec<(usize, usize)> {
             line_start = break_pos;
             last_space_end = None;
             // Recompute col for content already past break_pos up to idx.
-            col = text[break_pos..idx].width() + cw;
+            col = measure(&text[break_pos..idx]) + cw;
         } else {
             col += cw;
         }
@@ -84,6 +112,14 @@ const fn trim_trailing_space_end(text: &str, end: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The `:` prompt draws a hidden character as it is, which takes no columns,
+    /// so its wrap counts none for it.
+    #[test]
+    fn a_hidden_character_takes_no_columns_where_it_is_not_marked() {
+        let text = "a\u{200B}b cd";
+        assert_eq!(word_wrap_ranges(text, 5), [(0, text.len())]);
+    }
 
     #[test]
     fn word_wrap_ranges_breaks_at_spaces() {

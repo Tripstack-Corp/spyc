@@ -267,8 +267,8 @@ impl Scene<'_> {
             }
             self.settle()?;
         }
-        let mut label = tabs(self.app).active_info().shown_label();
-        if label.ends_with(']') && self.failed {
+        let mut label = tabs(self.app).active_info().shown_with_end();
+        if label.ends_with(')') && self.failed {
             stops::made(&self.command);
             self.end_what_it_names(&label)?;
             self.app.clear_pager();
@@ -277,9 +277,9 @@ impl Scene<'_> {
             answer(self.app);
             self.may += 1;
             self.settle()?;
-            label = tabs(self.app).active_info().shown_label();
+            label = tabs(self.app).active_info().shown_with_end();
         }
-        if label.ends_with(']') {
+        if label.ends_with(')') {
             let run = self.running();
             let said = held_text(self.app).replace('\n', "");
             // Its last start ran nothing, and no save says so: nothing starts,

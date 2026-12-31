@@ -4,7 +4,7 @@
 //! revoked during its exit, before the exit is done, and a program that
 //! lets go of its terminal runs on for as long as it likes. The loop takes
 //! one look at the close, so the status it finds missing stays missing
-//! (`[exited ?]`) unless something wakes it again once the program has
+//! (`may still run`) unless something wakes it again once the program has
 //! ended. This does.
 
 use std::sync::Arc;

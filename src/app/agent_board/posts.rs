@@ -20,7 +20,6 @@ use super::CLOSED;
 use crate::agent::board_posts::{A_MINUTE, AN_HOUR, Kind, Post, Whose};
 use crate::agent::board_reads::Reader;
 use crate::mcp_cmd::McpResponse;
-use crate::pane::tabs::strip_exit_suffix;
 use crate::state::boards::{Posting, Write, not_there, stopped};
 use crate::ui::agent_board::threads::counted;
 use crate::ui::agent_board::{ANSWER_THERE, lead};
@@ -192,7 +191,7 @@ impl App {
         let label = clean::shown(&label.unwrap_or_default(), clean::NAME_AT_MOST - 8);
         let post = Post {
             tab: pane_id.to_owned(),
-            agent: strip_exit_suffix(&entry.info.shown_label()),
+            agent: entry.info.shown_label(),
             place: format!("{label}:{number}"),
             branch: clean::shown(
                 &self.runtime.pickers.boards.places.of(pane_id).branch,

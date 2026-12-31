@@ -209,8 +209,39 @@ fn ends_by_itself(world: &World) -> (Vec<String>, [&'static str; 5]) {
     (tabs, ["zero", "three", "killed", "shell", "live"])
 }
 
-/// A tab restored ended, as its label says it.
-const ENDED: &str = "[exit unknown]";
+/// The divider as `text` leaves it on spyc's screen, and what the other rows
+/// say, their spaces gone.
+pub fn divider_and_rest(text: &str) -> (String, String) {
+    let screen = screen::shown(text, (30, 120));
+    let (tabs, rest): (Vec<&str>, Vec<&str>) = screen.lines().partition(|row| row.contains("─[1]"));
+    (tabs.concat(), squeezed(&rest.concat()))
+}
+
+/// Wait until the divider marks `n` tabs with `mark`: `?` for one restored
+/// ended, `✕` for one whose program was seen to end.
+fn marked(n: usize, mark: char, text: impl Fn() -> String) {
+    eventually(
+        &format!("the {n} ended tabs say so"),
+        || {
+            let (divider, _) = divider_and_rest(&text());
+            divider.matches(&format!("]{mark}")).count() == n
+        },
+        &text,
+    );
+}
+
+/// Wait until the divider has the end of the tab in view, in `words`.
+fn ended_as(words: &str, text: impl Fn() -> String) {
+    eventually(
+        &format!("the tab in view says {words}"),
+        || {
+            divider_and_rest(&text())
+                .0
+                .contains(&format!("── {words} "))
+        },
+        &text,
+    );
+}
 
 /// The first `^d` brings back a tab whose program has ended, however it did,
 /// as ended, and starts nothing: not a shell's nor a finished `!` capture's
@@ -256,15 +287,15 @@ fn a_ctrl_d_starts_no_ended_tab_again() {
     came_back(&world, own, tabs.len());
     assert_eq!(every_run(&world), before, "^d started a tab again");
     let terminal = Terminal::attach(&world, &socket);
-    eventually(
-        "the ended tabs say so",
-        || terminal.text().contains(ENDED),
-        || terminal.text(),
-    );
+    marked(4, '?', || terminal.text());
     terminal.type_keys(b"\x011");
+    ended_as("exit unknown", || terminal.text());
     eventually(
         "an ended tab says what ^a R does",
-        || squeezed(&terminal.text()).contains(&squeezed("^a R starts it")),
+        || {
+            let (_, rest) = divider_and_rest(&terminal.text());
+            rest.contains(&squeezed("^a R starts it"))
+        },
         || terminal.text(),
     );
     terminal.type_keys(b"\x01R");
@@ -403,14 +434,11 @@ fn a_tab_that_ends_between_the_two_spycs_shows_its_end() {
     assert_eq!(runs(&world, "termed"), 1, "{:?}", every_run(&world));
     assert_eq!(runs(&world, "three"), 1, "{:?}", every_run(&world));
     let terminal = Terminal::attach(&world, &socket);
-    eventually(
-        "each tab shows how its program ended",
-        || {
-            let text = squeezed(&terminal.text());
-            text.contains("[exited3]") && text.contains("[exitedsignal15]")
-        },
-        || terminal.text(),
-    );
+    marked(2, '✕', || terminal.text());
+    terminal.type_keys(b"\x011");
+    ended_as("exited 3", || terminal.text());
+    terminal.type_keys(b"\x012");
+    ended_as("ended by signal 15", || terminal.text());
     no_check_fired(&world, "after the ^d");
 }
 
@@ -487,7 +515,7 @@ fn a_closed_project_opened_again_leaves_its_ended_tabs_ended() {
     a.type_keys(b" j");
     draws("the switcher lists kbeta after alpha, closed", "[2]kbeta");
     a.type_keys(b"2");
-    draws("kbeta's ended tabs say so", &squeezed(ENDED));
+    marked(2, '?', || a.text());
     eventually(
         "the tab the closing ended starts again",
         || runs(&world, "live") == 3,
@@ -496,6 +524,9 @@ fn a_closed_project_opened_again_leaves_its_ended_tabs_ended() {
     came_back(&world, a.pid(), 6);
     let want = [("live", 3), ("three", 2), ("zero", 2)].map(|(name, n)| (name.to_string(), n));
     assert_eq!(every_run(&world), BTreeMap::from(want), "{}", a.tail());
+    // A `?` is a detached tab's mark too: the words tell them apart.
+    a.type_keys(b"\x011");
+    ended_as("exit unknown", || a.text());
     no_check_fired(&world, "after kbeta opened again");
 }
 
@@ -593,11 +624,8 @@ fn a_restore_after_a_quit_leaves_an_ended_tab_ended() {
     let (r, _, number) = detach_window::spyc_r_row_in(&world, &name, "hr");
     r.type_keys(&[number]);
     came_back(&world, r.pid(), 2);
-    eventually(
-        "the ended tabs say so",
-        || squeezed(&r.text()).contains(&squeezed(ENDED)),
-        || r.tail(),
-    );
+    marked(2, '?', || r.text());
+    ended_as("exit unknown", || r.text());
     let ran = || every_run(&world).into_values().sum::<usize>();
     assert_eq!(ran(), 2, "{:?}; {}", every_run(&world), r.tail());
     let seen = ends_seen(&world, r.pid());

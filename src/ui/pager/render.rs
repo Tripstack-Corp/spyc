@@ -252,7 +252,7 @@ pub(super) fn line_rows(
     // plain spaces. `visual_rows_capped` (scroll math) counts the same cells,
     // so wrap and scroll agree.
     let (from, before) = view.starts_at(abs_idx);
-    let mut hits = view.hits_shown(abs_idx, from..from + text_len(line));
+    let mut hits = view.hits_drawn(abs_idx, from..from + text_len(line));
     let mut line = Cow::Borrowed(line);
     let mut tabs = Vec::new();
     if line.spans.iter().any(|s| s.content.contains('\t')) {
@@ -430,7 +430,7 @@ fn render_multi_column(
                 .enumerate()
                 .map(|(i, line)| {
                     let abs_idx = col_start + i;
-                    let hits = view.hits_shown(abs_idx, 0..text_len(line));
+                    let hits = view.hits_drawn(abs_idx, 0..text_len(line));
                     let hits = hits.as_deref();
                     let styled = styled_line_for_render(line, hits, view, abs_idx, theme);
                     mark_hidden(line, styled, theme)
@@ -563,13 +563,15 @@ fn paint_visual_selection(
             }
             VisualKind::Block => {
                 let (lo_col, hi_col) = sel.col_range();
+                // All of an emoji an edge is in, as a copy takes.
+                let plain = line_plain_text(&styled);
+                let (lo_col, hi_col) = (
+                    hidden::cell_start(&plain, lo_col),
+                    hidden::cell_end(&plain, hi_col),
+                );
                 let (lo_col, hi_col) = whole(tabs, lo_col, hi_col);
-                let cursor_col = if abs_idx == sel.cursor {
-                    Some(sel.cursor_col)
-                } else {
-                    None
-                };
-                styled = paint_block_selection(&styled, lo_col, hi_col, cursor_col, theme);
+                let cursor = (abs_idx == sel.cursor).then(|| cell_of(&plain, sel.cursor_col));
+                styled = paint_block_selection(&styled, lo_col, hi_col, cursor, theme);
             }
             // Charwise: same painter as Block, but the column bounds are
             // per-row rather than a shared rectangle — first row from its
@@ -577,8 +579,9 @@ fn paint_visual_selection(
             // to its end column.
             VisualKind::Char => {
                 let ((s_line, s_col), (e_line, e_col)) = sel.char_endpoints();
+                // The start of what is drawn where it starts.
                 let from = if abs_idx == s_line {
-                    s_col.saturating_sub(above)
+                    hidden::cell_start(&line_plain_text(&styled), s_col.saturating_sub(above))
                 } else {
                     0
                 };
@@ -592,12 +595,13 @@ fn paint_visual_selection(
                     usize::MAX
                 };
                 let (from, to) = whole(tabs, from, to);
-                let cursor_col = if abs_idx == sel.cursor {
-                    sel.cursor_col.checked_sub(above)
+                let cursor = if abs_idx == sel.cursor {
+                    let plain = line_plain_text(&styled);
+                    (sel.cursor_col.checked_sub(above)).map(|col| cell_of(&plain, col))
                 } else {
                     None
                 };
-                styled = paint_block_selection(&styled, from, to, cursor_col, theme);
+                styled = paint_block_selection(&styled, from, to, cursor, theme);
             }
         }
     }
@@ -608,7 +612,7 @@ fn paint_visual_selection(
 /// Extracted from `render_single_column` so wrap can re-use it
 /// (styling decisions happen before the visual split). `tabs` are the columns
 /// of its tabs, which are laid out already, and `hits` what a search found in
-/// it ([`PagerView::hits_shown`]).
+/// it ([`PagerView::hits_drawn`]).
 fn apply_row_styling(
     line: &Line<'static>,
     tabs: &[Range<usize>],
@@ -777,11 +781,18 @@ fn restyle_cursor_cell(line: &Line<'static>, col: usize, cursor_style: Style) ->
     out
 }
 
+/// The first and last characters of what is drawn in the cell character `col`
+/// of `plain` is in: all of an emoji of several.
+fn cell_of(plain: &str, col: usize) -> (usize, usize) {
+    (hidden::cell_start(plain, col), hidden::cell_end(plain, col))
+}
+
 /// Paint a block-selection rectangle's row contribution onto a
 /// styled line: chars in `[lo_col..=hi_col]` get the dim cursor
 /// background over their existing style ([`Theme::mark`]); the
-/// `cursor_col` cell (when set) gets `cursor_bg` over that so it
-/// reads like vi's "I'm here" cell, underlined in mono. Char index is character-
+/// `cursor` characters, from and to, the cell the cursor is on, get
+/// `cursor_bg` over that so it reads like vi's "I'm here" cell, underlined in
+/// mono. Char index is character-
 /// based (Unicode scalars), not display-width, so wide-glyph
 /// (CJK / emoji) counts as 1 — same convention vim uses for
 /// block mode.
@@ -793,7 +804,7 @@ fn paint_block_selection(
     line: &Line<'static>,
     lo_col: usize,
     hi_col: usize,
-    cursor_col: Option<usize>,
+    cursor: Option<(usize, usize)>,
     theme: &Theme,
 ) -> Line<'static> {
     let mut new_spans: Vec<Span<'static>> = Vec::new();
@@ -806,7 +817,7 @@ fn paint_block_selection(
             let in_sel = col >= lo_col && col <= hi_col;
             let style = if in_sel {
                 let selected = theme.mark(span.style, theme.cursor_bg_dim);
-                if cursor_col == Some(col) {
+                if cursor.is_some_and(|(from, to)| (from..=to).contains(&col)) {
                     theme
                         .mark(selected, theme.cursor_bg)
                         .add_modifier(theme.mono_underline())
@@ -866,8 +877,8 @@ fn styled_line_for_render(
     if let Some(hits) = hits {
         return mark_hits(line, hits, marked);
     }
-    // Apply the background across every span in the line so the whole
-    // row reads as "a hit" without clobbering existing fg colours.
+    // Another line with a hit is marked across every span, keeping their
+    // colours, so the whole row reads as "a hit".
     let spans = line
         .spans
         .iter()

@@ -477,7 +477,7 @@ on run argv
 		delay 0.54
 		my typeSlow(":q")
 		my enter()
-		my waitFor("[exited", 15)   -- the DIVIDER, not the flash: "pane exited" fades
+		my waitFor("── exited", 15)   -- the DIVIDER, not the flash: "pane exited" fades
 		my chordA("x")      -- close the exited tab (no confirm once the child is gone)
 		delay 1.36
 		my chordA("|")      -- close the vsplit

@@ -37,13 +37,9 @@ fn says_it_cant_be_found(shown: &str) -> bool {
         .contains("can'tbefoundorreached")
 }
 
-/// The active tab's label.
+/// The active tab's name, and how it ended if it has.
 fn label(app: &mut App) -> String {
-    tabs(app)
-        .active_info()
-        .label
-        .as_given(crate::pane::tabs::AsGiven::ForTest)
-        .to_string()
+    tabs(app).active_info().shown_with_end()
 }
 
 /// `spyc -r` of `saved`, once its tab has settled: its label, and
@@ -144,7 +140,7 @@ fn a_restored_tab_whose_record_names_no_jar_process_never_says_its_running_jar_h
             if !says_it_cant_be_found(&flash) {
                 wrong.push(format!("{case}: ^a R doesn't say what spyc knows: {flash}"));
             }
-            if !names_program && !label.ends_with("[jar unreachable]") {
+            if !names_program && !label.ends_with("(jar unreachable)") {
                 wrong.push(format!("{case}: the tab is labelled {label:?}"));
             }
         });
@@ -191,7 +187,7 @@ fn a_lapsed_tab_that_names_no_jar_process_never_says_its_running_jar_has_gone() 
             assert!(ended.is_empty(), "the tab says {ended:?}: {said}");
             assert!(says_it_cant_be_found(said), "{said}");
         }
-        assert!(label.ends_with("[jar unreachable]"), "{label:?}");
+        assert!(label.ends_with("(jar unreachable)"), "{label:?}");
     });
 }
 
@@ -264,12 +260,12 @@ fn a_restart_whose_jar_only_its_connection_named_says_that_jar_was_lost() {
         assert!(names_what_outlived(&shown, first), "{shown}");
         assert!(!says_it_cant_be_found(&shown), "{shown}");
         let label = label(&mut app);
-        assert!(label.ends_with("[jar lost]"), "{label:?}");
+        assert!(label.ends_with("(jar lost)"), "{label:?}");
     });
 }
 
 /// The other half of #2061: a fact that the jar ended is still said. A
-/// restored tab whose jar was killed reads `[jar lost]`, and `^a R` says its
+/// restored tab whose jar was killed reads `jar lost`, and `^a R` says its
 /// jar has gone, by its lock file, which nothing holds, for a record that
 /// names no jar process, and by that process for one that names it, its
 /// socket and lock file gone.
@@ -302,7 +298,7 @@ fn a_restored_tab_with_a_fact_that_its_jar_ended_says_it_has_gone() {
             let flash = restart_flashes(&mut app);
             let case = format!("jar named: {names_jar}");
             assert_eq!(starts(dir.path()), vec![first], "{case}: {shown}");
-            assert!(label.ends_with("[jar lost]"), "{case}: {label:?}");
+            assert!(label.ends_with("(jar lost)"), "{case}: {label:?}");
             assert!(flash.contains("jar has gone"), "{case}: {flash}");
         });
     }
@@ -394,7 +390,7 @@ fn a_jarless_restart_whose_programs_start_cant_be_read_starts_no_second_copy() {
     });
 }
 
-/// #2607: `^a R` takes back a tab that `spyc -r` left `[detached]`, its jar
+/// #2607: `^a R` takes back a tab that `spyc -r` left `detached`, its jar
 /// not to be reached then. Its program asked for pastes to be marked, which
 /// the detached tab, with only a note on its screen, never knew: one pasted
 /// while the tab is taken back is marked, and so is the next.
@@ -421,7 +417,7 @@ fn a_paste_keeps_its_marks_in_a_detached_tab_that_a_restart_took_back() {
         landed(&mut app, dir.path());
         assert!(
             tabs(&mut app).active().detached(),
-            "premise: the tab is [detached]"
+            "premise: the tab is detached"
         );
         rustix::process::kill_process(scene.jar_pid(), rustix::process::Signal::CONT).unwrap();
         eventually("the jar's socket is back", || {

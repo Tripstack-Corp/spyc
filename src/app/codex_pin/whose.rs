@@ -11,7 +11,8 @@
 //! `/new`, or another `/resume`, only through codex's hooks. One in another
 //! spyc's tab is known by that session's save ([`super::elsewhere`]). One in a
 //! terminal leaves nothing here to know it by: what it writes looks like the
-//! only waiting tab's.
+//! only waiting tab's. A file some codex still has open isn't asked about here:
+//! that settles whose it is ([`super::writers`]).
 
 use std::path::PathBuf;
 
@@ -175,7 +176,7 @@ impl CodexRun {
         }
     }
 
-    fn is_in(&mut self, id: &str) {
+    pub(super) fn is_in(&mut self, id: &str) {
         if self.had.last().is_none_or(|last| last != id) {
             self.had.retain(|had| had != id);
             self.had.push(id.to_owned());

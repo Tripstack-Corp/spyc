@@ -162,3 +162,26 @@ fn why_status_explains_a_shell_codex_on_the_shared_daemon() {
         );
     });
 }
+
+/// spyc can't resume a conversation it doesn't know: `:why-status` says so of a
+/// codex tab until it is known (#2770). It promises no fresh start, for a
+/// restore takes back a codex that still runs, and brings a shell tab back as
+/// its shell.
+#[test]
+fn why_status_says_that_a_codex_tabs_conversation_isnt_known() {
+    let tmp = short_dir();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let unknown = "    conversation: not known, so spyc can't resume it";
+        let mut app = agent_app(&tmp, &dir, "codex");
+        let text = why_status(&mut app);
+        assert!(text.lines().any(|line| line == unknown), "{text}");
+        let tabs = app.runtime.project_mut().pane_tabs.as_mut().unwrap();
+        tabs.active_info_mut().codex_session_id = Some("its".into());
+        let text = why_status(&mut app);
+        assert!(!text.contains("conversation: not known"), "{text}");
+        let mut app = agent_app(&tmp, &dir, "claude");
+        let text = why_status(&mut app);
+        assert!(!text.contains("conversation: not known"), "{text}");
+    });
+}

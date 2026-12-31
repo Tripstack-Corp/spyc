@@ -2,7 +2,8 @@
 //! Explicit resume and hook ids take precedence. The off-thread discovery
 //! worker scans separate home trees and applies only to the panes it captured.
 //! [`whose`] says which file is which tab's, and gives a tab none where more
-//! than one could have written it. Readers never select an unclaimed rollout.
+//! than one could have written it. [`writers`] asks the system which codex has a
+//! file open, and that settles it. Readers never select an unclaimed rollout.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -14,9 +15,11 @@ use crate::state::sessions::{AgentKind, Manifest, load_manifests_in};
 
 mod elsewhere;
 mod whose;
+pub(super) mod writers;
 
 use elsewhere::Elsewhere;
 use whose::{CodexRun, Seen, assign_codex_sessions};
+use writers::{Tab, Written};
 
 /// Quiesce discovery after this long without pane output. A reader stays
 /// unbound rather than substituting another session when discovery is idle.
@@ -47,6 +50,10 @@ pub(super) struct Codexes {
     /// The conversations of the sessions this one was copied from, whose own
     /// codexes may go on in them.
     originals: HashSet<String>,
+    /// The conversations some codex was seen to have open. Once it closes one,
+    /// the times would give that to a tab that waits; only a tab that opens it
+    /// is in it.
+    seen_open: HashSet<String>,
 }
 
 /// What a scan found.
@@ -77,6 +84,8 @@ pub(super) struct HomeSnapshot {
     pub home: PathBuf,
     pub pane_ids: HashSet<String>,
     pub rollouts: Vec<RolloutMeta>,
+    /// Those of the rollouts that some codex has open.
+    pub written: Vec<Written>,
 }
 
 /// Pane identity and an owned path to its private post-rc metadata.
@@ -88,10 +97,28 @@ struct LaunchRecord {
     /// The program of a pane taken back from its jar, which wrote its metadata
     /// for the spyc that started it.
     program: Option<crate::state::sessions::JarProcess>,
+    /// The tab's program: codex, or what it runs under.
+    pid: Option<u32>,
+    /// Since when its codex has run, where its conversation isn't known.
+    waits_since: Option<u64>,
 }
 
 fn collect_home_snapshots(records: Vec<LaunchRecord>) -> Vec<HomeSnapshot> {
     let mut homes: HashMap<PathBuf, HashSet<String>> = HashMap::new();
+    let on = |r: &LaunchRecord| {
+        let program = r.pid?;
+        let since = r.waits_since;
+        Some((Tab { program, since }, writers::terminal_of(program)?))
+    };
+    let tabs: Vec<_> = records.iter().filter_map(on).collect();
+    let waiting = |r: &LaunchRecord| Some((canonical(&r.cwd), r.waits_since?));
+    let waiting: Vec<_> = records.iter().filter_map(waiting).collect();
+    // One not written since a waiting tab in its directory started is no such
+    // tab's yet.
+    let in_doubt = |r: &&RolloutMeta| {
+        let may = |(cwd, since): &(String, u64)| cwd_eq(&r.cwd, cwd) && *since <= r.mtime_secs;
+        waiting.iter().any(may)
+    };
     for record in records {
         let home = record.home.or_else(|| {
             let env = match record.program {
@@ -108,13 +135,29 @@ fn collect_home_snapshots(records: Vec<LaunchRecord>) -> Vec<HomeSnapshot> {
         .into_iter()
         .map(|(home, pane_ids)| {
             let rollouts = crate::state::codex_transcript::scan_rollout_metas(&home);
+            let doubtful = rollouts.iter().filter(in_doubt);
+            let doubtful: HashSet<&str> = doubtful.map(|r| r.uuid.as_str()).collect();
+            let files = if doubtful.is_empty() {
+                Vec::new()
+            } else {
+                let wanted = |uuid: &str| doubtful.contains(uuid);
+                crate::state::codex_transcript::rollouts_of(&home, wanted)
+            };
+            let written = writers::written(files, &tabs);
             HomeSnapshot {
                 home,
                 pane_ids,
                 rollouts,
+                written,
             }
         })
         .collect()
+}
+
+/// `dir` with its links followed, as text to compare.
+fn canonical(dir: &std::path::Path) -> String {
+    let real = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    real.to_string_lossy().into_owned()
 }
 
 /// Whether a codex tab is recent enough to keep trying to pin: within
@@ -191,6 +234,9 @@ impl App {
                     .launch_environment_path()
                     .map(std::path::Path::to_path_buf),
                 program: (entry.pane.host.jar_facts().program()).filter(|_| entry.pane.adopted()),
+                pid: entry.pane.process_id(),
+                waits_since: (entry.info.codex_session_id.is_none())
+                    .then(|| entry.info.agent_epoch_secs()),
             })
             .collect();
         let own = self.state.session_id;
@@ -337,10 +383,15 @@ impl App {
         for snapshot in &mut snapshots {
             let originals = &self.runtime.codexes.originals;
             snapshot.rollouts.retain(|r| !originals.contains(&r.uuid));
+            snapshot.written.retain(|w| !originals.contains(&w.uuid));
         }
         let learned = self.learn_codex_homes(&snapshots);
         self.note_codex_runs();
         self.note_codexes_elsewhere(look.elsewhere, starts_hold);
+        let open = snapshots.iter().flat_map(|snapshot| &snapshot.written);
+        let open = open.map(|w| w.uuid.clone());
+        self.runtime.codexes.seen_open.extend(open);
+        let seen_open = std::mem::take(&mut self.runtime.codexes.seen_open);
         let mut runs = std::mem::take(&mut self.runtime.codexes.runs);
         let elsewhere = std::mem::take(&mut self.runtime.codexes.elsewhere);
         let mut tabs: Vec<&mut crate::pane::TabEntry> = self
@@ -349,6 +400,18 @@ impl App {
             .flat_map(|(_, tabs)| tabs.tabs_mut().iter_mut())
             .collect();
         for snapshot in &snapshots {
+            for tab in unpinned_tabs(&tabs, snapshot) {
+                let entry = &mut *tabs[tab.idx];
+                // By its program: `^a R` may have put another in the tab since.
+                let program = entry.pane.process_id();
+                let told = |pid| writers::told(&snapshot.written, pid, tab.spawn);
+                let told = program.and_then(told);
+                let Some(uuid) = told else { continue };
+                if let Some(run) = runs.iter_mut().find(|run| run.is(&entry.info)) {
+                    run.is_in(uuid);
+                }
+                entry.info.codex_session_id = Some(uuid.to_owned());
+            }
             let there = runs.iter().filter(|run| run.may_be_in(&snapshot.home));
             let here = there.map(|run| {
                 let tab = tabs.iter().position(|entry| run.is(&entry.info));
@@ -362,10 +425,18 @@ impl App {
                     ..run.seen(None, &snapshot.rollouts)
                 });
             let seen: Vec<Seen> = here.chain(others).collect();
-            let unpinned = unpinned_tabs(&tabs, snapshot);
-            for (idx, uuid) in
-                assign_codex_sessions(&unpinned, &seen, &snapshot.rollouts, starts_hold)
-            {
+            // One that has some open, but which isn't told, is in none of the
+            // others.
+            let mut unpinned = unpinned_tabs(&tabs, snapshot);
+            unpinned.retain(|tab| {
+                let program = tabs[tab.idx].pane.process_id();
+                !program.is_some_and(|pid| writers::writes_any(&snapshot.written, pid))
+            });
+            // The times say whose the others are.
+            let open = |r: &&RolloutMeta| seen_open.contains(&r.uuid);
+            let closed = snapshot.rollouts.iter().filter(|r| !open(r));
+            let closed: Vec<RolloutMeta> = closed.cloned().collect();
+            for (idx, uuid) in assign_codex_sessions(&unpinned, &seen, &closed, starts_hold) {
                 let info = &mut tabs[idx].info;
                 let file = snapshot.rollouts.iter().find(|r| r.uuid == uuid);
                 let run = runs.iter_mut().find(|run| run.is(info));
@@ -378,6 +449,7 @@ impl App {
         drop(tabs);
         self.runtime.codexes.runs = runs;
         self.runtime.codexes.elsewhere = elsewhere;
+        self.runtime.codexes.seen_open = seen_open;
         for home in learned {
             self.wire_codex_home(&home);
         }
@@ -397,10 +469,9 @@ fn unpinned_tabs(tabs: &[&mut crate::pane::TabEntry], snapshot: &HomeSnapshot) -
         })
         .map(|(idx, entry)| {
             let info = &entry.info;
-            let cwd = std::fs::canonicalize(&info.cwd).unwrap_or_else(|_| info.cwd.clone());
             UnpinnedTab {
                 idx,
-                cwd: cwd.to_string_lossy().into_owned(),
+                cwd: canonical(&info.cwd),
                 spawn: info.agent_epoch_secs(),
             }
         })
@@ -446,6 +517,42 @@ mod tests {
         app.runtime.codex_pin_pending.land(Look::default());
         app.apply_codex_session_pins();
         assert!(!app.runtime.codexes.scanning);
+    }
+
+    /// A look asks every process of the user's once, however many conversations
+    /// are in doubt.
+    #[test]
+    fn a_look_asks_the_processes_once_for_all_the_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("codex-home");
+        let day = home.join("sessions/2026/12/01");
+        std::fs::create_dir_all(&day).unwrap();
+        for n in 0..4 {
+            let id = format!("019e8b21-9e7c-7553-a118-d1cdada725f{n}");
+            let meta = serde_json::json!({"type": "session_meta", "payload": {
+                "id": id, "cwd": dir.path(), "timestamp": "2026-12-01T00:00:00Z"
+            }});
+            let file = day.join(format!("rollout-2026-12-01T00-00-00-{id}.jsonl"));
+            std::fs::write(file, format!("{meta}\n")).unwrap();
+        }
+        let record = |waits_since| LaunchRecord {
+            id: "tab".into(),
+            cwd: dir.path().to_path_buf(),
+            home: Some(home.clone()),
+            env_file: None,
+            program: None,
+            pid: None,
+            waits_since,
+        };
+        let asks = |waits_since| {
+            let records = vec![record(waits_since)];
+            crate::reads_here::reads_of(|| {
+                let found = collect_home_snapshots(records);
+                assert_eq!(found[0].rollouts.len(), 4, "premise");
+            })
+        };
+        assert_eq!(asks(Some(0)), 1);
+        assert_eq!(asks(None), 0, "no tab waits");
     }
 
     /// A rollout whose file was last written at `started` — the fresh-session

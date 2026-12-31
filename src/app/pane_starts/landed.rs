@@ -4,7 +4,7 @@
 use crate::app::session_restore::resumes;
 use crate::app::{Pane, project_move};
 use crate::pane::jar;
-use crate::pane::tabs::{AsGiven, TabInfo};
+use crate::pane::tabs::TabInfo;
 
 /// The tab in `tabs` that the start `start` of tab `tab` lands in: its
 /// stand-in, never just the first of that id, or a start another tab of its id
@@ -46,10 +46,13 @@ pub(super) fn land_in_its_folder(info: &mut TabInfo, pane: &Pane) {
     }
 }
 
-/// What the session's log says of a tab taken back.
-pub(super) fn taken_back_note(info: &TabInfo) -> String {
-    let given = info.label.as_given(AsGiven::TakenBackNote);
-    let name = crate::pane::tabs::shown_label(&crate::pane::tabs::strip_exit_suffix(given));
+/// What the session's log says of a tab taken back as `pane`: its program may
+/// have ended with no spyc there (#2563).
+pub(super) fn taken_back_note(info: &TabInfo, pane: &Pane) -> String {
+    let name = info.shown_label();
+    if pane.host.ended_away() {
+        return format!("{name}: its program had ended when spyc took it back from its jar");
+    }
     format!("{name}: taken back from its jar")
 }
 
@@ -62,9 +65,8 @@ pub(super) fn settle_landed_tab(
     started: bool,
     retake: bool,
 ) -> Option<String> {
-    info.label =
-        crate::pane::tabs::strip_exit_suffix(info.label.as_given(AsGiven::LandedTabUnmarked))
-            .into();
+    // A mark was the stand-in's, or the pane's before it.
+    info.ended = None;
     if info.launched_agent().kind() == crate::state::sessions::AgentKind::Codex
         && info.codex_home.is_none()
     {

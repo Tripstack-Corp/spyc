@@ -876,6 +876,10 @@ pub(super) fn take(
     if let Some(sink) = &jarred.snapshots {
         sink.0.copies.taken_back(snapshot.as_ref(), &fetched, fetch);
     }
+    #[cfg(test)]
+    if let Some(owned) = ONCE_OWNED.take_at(socket) {
+        owned();
+    }
     if (had_rows, had_cols) != (rows, cols) {
         jarred.master.resize(PtySize {
             rows,
@@ -889,7 +893,7 @@ pub(super) fn take(
     let (kitty_owner, suspended, kitty_wake) = ask_jar(
         socket,
         (child_pid != 0 && far.is_none()).then_some(child_pid),
-        (jarred.snapshots.as_ref()).map(|s| s.0.copies.ring.clone()),
+        (jarred.snapshots.as_ref()).map(|s| std::sync::Arc::downgrade(&s.0)),
     );
     Ok(Jarred {
         adoption: Some(Adoption {
@@ -906,16 +910,19 @@ pub(super) fn take(
 
 /// Ask the jar at `socket` which process group turned the kitty keyboard
 /// flags on, whether its program, `program` when it runs here, is stopped, and
-/// how much its log keeps, for `ring`, on a thread of its own: a jar busy for
-/// seconds (parked in an upgrade) holds nothing up, and its answer lands in the
-/// pane when it comes, the pane woken for it once it has one (the
-/// [`super::KittyWake`]). A jar that doesn't describe itself within its own
-/// bound, or a thread that can't start, leaves the answer closed with nothing
-/// sent: no answer.
+/// how much its log keeps, on a thread of its own: a jar busy for seconds
+/// (parked in an upgrade) holds nothing up, and its answer lands in the pane when
+/// it comes, the pane woken for it once it has one (the [`super::KittyWake`]).
+/// A jar that doesn't describe itself within its own bound says nothing of the
+/// flags, and is asked again over the connection `link` for the rest, which it
+/// answers when it can or ends (#2711): a pane without the flags' owner takes
+/// the group in front, and one of a stopped program would say for good that it
+/// runs. An answer closed with nothing sent is none, as from a thread that
+/// can't start.
 fn ask_jar(
     socket: &Path,
     program: Option<u32>,
-    ring: Option<snapshots::Ring>,
+    link: Option<std::sync::Weak<super::link::Link>>,
 ) -> (
     super::KittyOwnerAnswer,
     super::SuspendedAnswer,
@@ -928,19 +935,58 @@ fn ask_jar(
     let _ = std::thread::Builder::new()
         .name("jar-kitty-owner".into())
         .spawn(move || {
-            if let Ok(fields) = super::place::describe(&socket) {
-                if let Some(ring) = ring {
-                    ring.described(&fields);
+            let wake = || {
+                if let Some(wake) = woken.get() {
+                    wake();
                 }
-                let _ = tx.send(super::kitty_owner::kitty_owner_of(&fields));
+            };
+            let mut said = super::place::describe(&socket).ok();
+            if let Some(fields) = &said {
+                let _ = tx.send(super::kitty_owner::kitty_owner_of(fields));
+            }
+            drop(tx);
+            // Held by no name here: the connection ends as its pane goes.
+            let link = || link.as_ref().and_then(std::sync::Weak::upgrade);
+            if said.is_none() {
+                wake();
+                let answer = link().map(|link| link.described.asked_over(&link));
+                said = answer.and_then(|answer| answer.recv().ok());
+            }
+            if let Some(fields) = said {
+                if let Some(link) = link() {
+                    link.copies.ring.described(&fields);
+                }
                 let _ = stopped_tx.send(super::kitty_owner::stopped(&fields, program));
             }
-            drop((tx, stopped_tx));
-            if let Some(wake) = woken.get() {
-                wake();
-            }
+            drop(stopped_tx);
+            wake();
         });
     (rx, stopped, wake)
+}
+
+/// What a test has done as a jar is taken back, by its socket: this spyc owns
+/// it, and has yet to ask it anything on its own.
+#[cfg(test)]
+pub struct OnceOwned(std::sync::Mutex<Vec<(std::path::PathBuf, Does)>>);
+
+#[cfg(test)]
+type Does = Box<dyn FnOnce() + Send>;
+
+#[cfg(test)]
+pub static ONCE_OWNED: OnceOwned = OnceOwned(std::sync::Mutex::new(Vec::new()));
+
+#[cfg(test)]
+impl OnceOwned {
+    pub fn at(&self, socket: &Path, does: impl FnOnce() + Send + 'static) {
+        let mut all = self.0.lock().unwrap();
+        all.push((socket.to_path_buf(), Box::new(does)));
+    }
+
+    fn take_at(&self, socket: &Path) -> Option<Does> {
+        let mut all = self.0.lock().unwrap();
+        let at = all.iter().position(|(s, _)| s == socket)?;
+        Some(all.remove(at).1)
+    }
 }
 
 #[cfg(test)]

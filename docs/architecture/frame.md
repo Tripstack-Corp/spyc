@@ -169,6 +169,17 @@ right.
 `Pane::resize` holds the screen from before the program is told until the screen
 has the size, so nothing drawn for a size is read onto another.
 
+**A smaller size is held for a moment first** (`Pane::fit`, `pane/fit.rs`). As a pane
+shrinks the engine drops the cells that no longer fit, and growing doesn't bring them
+back. A program draws them again if it finds another size, but one whose pane is back at
+its size by the time it looks finds none, and its rows stay empty (#2644). So a smaller
+size is told once the pane has kept it for 40 ms, or 120 ms after the first of a run of
+changes (`settle_pane_sizes`, `Deadline::PaneSize`). One undone sooner is told to nobody,
+and the program draws nothing. Meanwhile the pane shows the rows that size will leave it
+(`rows_above`), so a prompt on the last row stays, and a mouse event over the pane tells
+the size at once, as it is at a cell of that. A tab taken back meanwhile starts at it.
+A larger size loses nothing and is told at once.
+
 **Focus is two axes, no `Focus` explosion.** `Focus::FileList` still means "the
 commander region owns input"; the left/right axis rides `VSplit.focus: Side`.
 `route_input` gains one bit — `right_column_focused` — that sends non-meta keys

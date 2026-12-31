@@ -50,7 +50,7 @@ fn as_it_is(app: &mut App) -> String {
     app.apply_pane_starts();
     let saved = saved_now(app);
     let tabs = tabs(app);
-    let (label, pane) = (tabs.active_info().shown_label(), tabs.active());
+    let (label, pane) = (tabs.active_info().shown_with_end(), tabs.active());
     format!(
         "{label} starting {} detached {} closed {} pid {:?} jar {:?} connected {} saved {saved:?}",
         pane.starting(),
@@ -350,7 +350,7 @@ fn a_refused_restart_never_says_a_program_told_to_end_runs_on() {
     });
 }
 
-/// `[exited]` has nothing to end: `^a R` says in the tab why it can't start,
+/// `exited` has nothing to end: `^a R` says in the tab why it can't start,
 /// and starts it once it can.
 #[test]
 fn an_exited_tab_says_why_it_cant_start_and_then_starts() {

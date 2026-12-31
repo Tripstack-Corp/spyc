@@ -78,8 +78,8 @@ fn outliving_jar(dir: &Path) -> std::path::PathBuf {
 }
 
 /// `^a R` on a tab whose jar was killed while `program`, ignoring the
-/// hangup, ran on, the tab `[jar lost]`: no second copy starts. The jar's
-/// process stays until the tab reads `[jar lost]`, and a moment more
+/// hangup, ran on, the tab `jar lost`: no second copy starts. The jar's
+/// process stays until the tab reads `jar lost`, and a moment more
 /// ([`outliving_jar`]). The pid of the one start, and what the restart
 /// flashed.
 fn restart_beside_what_outlived(dir: &Path, program: &str) -> (i32, String) {
@@ -104,19 +104,15 @@ fn restart_beside_what_outlived(dir: &Path, program: &str) -> (i32, String) {
         .unwrap();
         // As the loop does: a connection that ended before the jar's lock
         // let go reads as a lapsed lease, which a retake finds gone.
-        eventually("the tab reads [jar lost]", || {
+        eventually("the tab reads jar lost", || {
             app.drain_pane_output();
             tabs(&mut app).mark_exited();
             app.retake_lapsed_tabs();
             app.apply_pane_starts();
-            tabs(&mut app)
-                .active_info()
-                .label
-                .as_given(crate::pane::tabs::AsGiven::ForTest)
-                .ends_with("[jar lost]")
+            tabs(&mut app).active_info().end_words().as_deref() == Some("jar lost")
         });
         std::fs::write(dir.join("told"), b"").unwrap();
-        // The tab reads `[jar lost]` once the jar's lock is free; `^a R` judges
+        // The tab reads `jar lost` once the jar's lock is free; `^a R` judges
         // the jar by the process spyc started, which goes after it.
         eventually("the jar spyc started has gone", || {
             !alive(i32::try_from(started.pid).unwrap())
@@ -139,7 +135,7 @@ fn restart_beside_what_outlived(dir: &Path, program: &str) -> (i32, String) {
 }
 
 /// #1582: a jar killed while its program ignores the hangup leaves the
-/// program running and the tab `[jar lost]`; `^a R` there starts no second
+/// program running and the tab `jar lost`; `^a R` there starts no second
 /// copy beside the first.
 #[test]
 fn restarting_a_lost_jars_tab_whose_program_outlived_it_starts_no_second_copy() {
@@ -218,16 +214,12 @@ fn restart_where_nothing_reaps() {
                 Ok(Some(_))
             )
         });
-        eventually("the tab reads [jar lost]", || {
+        eventually("the tab reads jar lost", || {
             app.drain_pane_output();
             tabs(&mut app).mark_exited();
             app.retake_lapsed_tabs();
             app.apply_pane_starts();
-            tabs(&mut app)
-                .active_info()
-                .label
-                .as_given(crate::pane::tabs::AsGiven::ForTest)
-                .ends_with("[jar lost]")
+            tabs(&mut app).active_info().end_words().as_deref() == Some("jar lost")
         });
         app.state.flash = None;
         app.restart_active_tab();
@@ -346,7 +338,7 @@ fn restore_once_its_jar_has_gone(
 
 /// `spyc -r` after spyc crashed and then the tab's jar was killed while
 /// `program`, ignoring the hangup, ran on: no second copy starts and the
-/// tab stays `[detached]`. With `end`, the program is then ended. The pid
+/// tab stays `detached`. With `end`, the program is then ended. The pid
 /// of the one start, and what the tab holds.
 fn restore_beside_what_outlived(dir: &Path, program: &str, end: bool) -> (i32, String) {
     crate::state::with_state_root(dir, || {
@@ -357,7 +349,7 @@ fn restore_beside_what_outlived(dir: &Path, program: &str, end: bool) -> (i32, S
             vec![first],
             "its program runs twice after spyc -r"
         );
-        assert!(tabs(&mut app).active().detached(), "the tab is [detached]");
+        assert!(tabs(&mut app).active().detached(), "the tab is detached");
         let screen = held(&mut app);
         assert!(alive(first), "the program that outlived its jar was ended");
         if !end {
@@ -381,7 +373,7 @@ fn names(text: &str, pid: i32) -> bool {
         .any(|word| word == pid)
 }
 
-/// #2048: a `[detached]` tab's screen is written once, at `spyc -r`. Once
+/// #2048: a `detached` tab's screen is written once, at `spyc -r`. Once
 /// the program it found has ended, a `kill` there names a pid that is no
 /// longer the program's, and once a later process takes that pid, a kill of
 /// that process. The screen says the program outlived its jar and offers no
@@ -417,7 +409,7 @@ fn noted(dir: &Path, name: &str) -> i32 {
 
 /// #2048: `spyc -r` once the program had gone, what it started still running
 /// under its group. That reads as a later process's group on its pid would,
-/// so the tab is left `[detached]` saying so, never that the program ran on,
+/// so the tab is left `detached` saying so, never that the program ran on,
 /// naming no pid and giving the way out.
 #[test]
 fn a_restore_after_the_program_has_gone_never_says_it_ran_on() {
@@ -450,7 +442,7 @@ fn a_restore_after_the_program_has_gone_never_says_it_ran_on() {
         );
         assert!(
             tabs(&mut app).active().detached(),
-            "the restore didn't leave the tab [detached]: {screen:?}"
+            "the restore didn't leave the tab detached: {screen:?}"
         );
         assert!(
             joined.contains("asthissessionwasrestored")
@@ -473,7 +465,7 @@ fn a_restore_after_the_program_has_gone_never_says_it_ran_on() {
 
 /// #1582 at `spyc -r`: spyc crashed, then the tab's jar was killed while its
 /// program, ignoring the hangup, ran on. The restore starts no second copy:
-/// the tab stays `[detached]`, saying its program outlived its jar, and its
+/// the tab stays `detached`, saying its program outlived its jar, and its
 /// screen, written once, names no pid (#2048).
 #[test]
 fn a_restore_after_a_lost_jar_starts_no_second_copy_beside_what_outlived_it() {
@@ -489,7 +481,7 @@ fn a_restore_after_a_lost_jar_starts_no_second_copy_beside_what_outlived_it() {
 }
 
 /// #1868 at `spyc -r`: what outlived the jar calls itself a bidi override
-/// and a forged `kill`. The `[detached]` tab's screen is spyc's alone: it
+/// and a forged `kill`. The `detached` tab's screen is spyc's alone: it
 /// shows nothing the process supplied, and no `kill` (#2048).
 #[test]
 fn a_restored_tabs_screen_shows_nothing_a_survivor_calls_itself() {
@@ -561,15 +553,11 @@ fn a_tab_whose_jar_couldnt_reap_its_program_says_its_exit_is_unknown() {
         eventually("the tab to mark its program's end", || {
             tabs(&mut app).active_mut().catch_up();
             tabs(&mut app).mark_exited();
-            tabs(&mut app)
-                .active_info()
-                .label
-                .as_given(crate::pane::tabs::AsGiven::ForTest)
-                .clone_into(&mut label);
-            label.ends_with(']')
+            label = tabs(&mut app).active_info().shown_with_end();
+            tabs(&mut app).active_info().ended.is_some()
         });
         assert!(
-            label.ends_with("[exit unknown]"),
+            label.ends_with("(exit unknown)"),
             "the tab doesn't say its program's exit is unknown: {label}"
         );
         drop(held);
@@ -670,22 +658,18 @@ fn a_tab_whose_jar_started_with_sigchld_ignored_says_its_programs_exit_code() {
         eventually("the tab to mark its program's end", || {
             app.drain_pane_output();
             tabs(&mut app).mark_exited();
-            tabs(&mut app)
-                .active_info()
-                .label
-                .as_given(crate::pane::tabs::AsGiven::ForTest)
-                .clone_into(&mut label);
-            label.contains("[exited")
+            label = tabs(&mut app).active_info().shown_with_end();
+            tabs(&mut app).active_info().ended.is_some()
         });
         assert!(
-            label.ends_with("[exited 3]"),
+            label.ends_with("(exited 3)"),
             "the tab doesn't say the code its program exited with: {label}"
         );
         super::jar_start::end(&mut app);
     });
 }
 
-/// #2071: a restored `[detached]` tab whose program still runs names it at
+/// #2071: a restored `detached` tab whose program still runs names it at
 /// `^a R`, with the `kill` that ends it, by the pid and start its save
 /// recorded, which that look finds running. Its screen, written once, names
 /// no pid, and says what is true: the program outlived its jar, and the tab
@@ -700,7 +684,7 @@ fn a_restored_tab_beside_its_running_program_names_it_at_a_restart_by_its_saved_
         let first = restore_once_its_jar_has_gone(&mut app, d, &hangup_proof(d), |_| {});
         assert!(
             tabs(&mut app).active().detached(),
-            "premise: the tab is [detached]"
+            "premise: the tab is detached"
         );
         let screen = held(&mut app);
         app.state.flash = None;

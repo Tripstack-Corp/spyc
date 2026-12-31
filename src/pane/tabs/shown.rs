@@ -1,5 +1,5 @@
 //! What a tab shows: the state its dot has, what a blocked one waits on, and
-//! its label, cleaned, with the mark an exit adds to it.
+//! its label, cleaned.
 
 use std::time::Instant;
 
@@ -145,58 +145,27 @@ pub fn shown_label(label: &str) -> String {
 
 /// The label of a tab or capture of `command`, with no value of its settings.
 /// It is cut at its end, whatever path it names, but a program's path alone at
-/// its front, as a tab's is. The mark of an exit stays whole.
+/// its front, as a tab's is.
 fn shown_command(command: &str) -> String {
     use spyc_jar::clean;
-    use unicode_width::UnicodeWidthStr as _;
 
-    let program = strip_exit_suffix(command);
-    let mark = clean::shown(&command[program.len()..], clean::NAME_AT_MOST);
-    let marked = if mark.is_empty() { 0 } else { 1 + mark.width() };
-    // Text too wide for a mark is the command's own.
-    let (program, mark, room) = match clean::NAME_AT_MOST.checked_sub(marked) {
-        Some(room) if room >= CAPTURED.len() + clean::AT_LEAST => (program.as_str(), mark, room),
-        _ => (command, String::new(), clean::NAME_AT_MOST),
-    };
-    let program = crate::shell::assignments::without_values(program);
+    let program = crate::shell::assignments::without_values(command);
     let one_word = !program.trim().contains(char::is_whitespace);
-    let label = if one_word && program.contains('/') {
-        CAPTURED.to_string() + &clean::shown_path(&program, room - CAPTURED.len())
+    if one_word && program.contains('/') {
+        CAPTURED.to_string() + &clean::shown_path(&program, clean::NAME_AT_MOST - CAPTURED.len())
     } else {
-        clean::shown(&(CAPTURED.to_string() + &program), room)
-    };
-    if mark.is_empty() {
-        label
-    } else {
-        label + " " + &mark
+        clean::shown(&(CAPTURED.to_string() + &program), clean::NAME_AT_MOST)
     }
 }
 
-/// Strip the ` [exited <N>]` suffix that [`super::PaneTabs::mark_exited`]
-/// appends to dead-tab labels for display purposes. Returns the
-/// label unchanged if no suffix is present.
-///
-/// Why this exists: the exit-status display is *runtime UI state*,
-/// not persistent identity. Session save serializes
-/// `TabEntry::info.label`, so without stripping, a tab that exited
-/// at any point during the session ends up with a `[exited N]`
-/// suffix glued onto its name in the JSON. On `spyc -r` the tab
-/// respawns alive but the saved label is reapplied verbatim — the
-/// user sees their freshly-running `htop` tagged "exited 0" until
-/// they manually rename it (reported: "htop is actually still
-/// running - the status is stale from resuming the session").
-///
-/// Callers apply this at both save and restore boundaries: save
-/// strips so new sessions land clean; restore strips defensively
-/// so older session files heal automatically the next time they
-/// load.
-pub fn strip_exit_suffix(label: &str) -> String {
-    // mark_exited writes ` [exited N]`, where N is a decimal code,
-    // `signal` and its number, a signal's name, or `?` (`exit_suffix`). The
-    // marker substring " [exited " is reserved (any user-set label
-    // containing it is recovering display behaviour they likely
-    // didn't intend anyway), and the suffix is always at the *end*
-    // of the label.
+/// `label` without the mark of an exit that an earlier spyc wrote behind it,
+/// ` [exited N]`, ` [exit unknown]` or ` [jar lost]`: a tab's end was a part of
+/// its label then. A session it saved, or what it told a jar, may still have
+/// one, and the tab made from that opens with its name alone
+/// ([`restored_label`]). How a tab ended is [`super::TabEnd`] here.
+pub(super) fn strip_exit_suffix(label: &str) -> String {
+    // ` [exited N]`, where N is a decimal code, `signal` and its number, a
+    // signal's name, or `?`, always at the end.
     if let Some((base, _)) = label.rsplit_once(" [exited ")
         && label.ends_with(']')
     {
@@ -237,30 +206,6 @@ pub(in crate::pane) fn signal_number(text: &str) -> Option<i32> {
         .ok()
 }
 
-/// What a closed tab's label adds: `exited N`; for a program a signal ended,
-/// `exited signal N`, or its name where the number isn't known, `exited
-/// Killed`; or for a jarred program
-/// whose jar went or ended its lease, or couldn't learn how it ended, why
-/// there's no exit to show.
-pub(super) fn exit_suffix(status: Option<&portable_pty::ExitStatus>) -> String {
-    let signal = status.and_then(portable_pty::ExitStatus::signal);
-    let lost = crate::pane::jar::Lost::ALL
-        .into_iter()
-        .find(|l| signal == Some(l.label()));
-    match (lost, status) {
-        (Some(l), _) => l.label().to_string(),
-        (None, _) if signal == Some(crate::pane::jar::EXIT_UNKNOWN) => {
-            crate::pane::jar::EXIT_UNKNOWN.to_string()
-        }
-        (None, Some(s)) => match (signal, signal.and_then(signal_number)) {
-            (_, Some(n)) => format!("exited signal {n}"),
-            (Some(name), None) => format!("exited {name}"),
-            (None, None) => format!("exited {}", s.exit_code()),
-        },
-        (None, None) => "exited ?".to_string(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -295,8 +240,8 @@ mod tests {
         assert!(shown.ends_with("/bin/claude"), "{shown}");
     }
 
-    /// An ended tab says so however long its command is: `mark_exited` adds the
-    /// mark behind the whole label.
+    /// An ended tab says so however long its command is: how it ended is behind
+    /// the cut name, whole.
     #[test]
     fn a_long_command_that_ended_still_says_so() {
         let long = "make -C /private/tmp/a-folder-of-a-test/with/more/in/it/src all";
@@ -305,10 +250,17 @@ mod tests {
             (format!("TOKEN='hunter2 {long}"), "! TOKEN=…"),
             ("cargo test ".repeat(8), "! cargo test"),
         ] {
-            for mark in ["[exited 2]", "[exited signal 15]"] {
-                let shown = shown_label(&format!("! {command} {mark}"));
+            let signal = portable_pty::ExitStatus::with_signal("signal 15");
+            for (status, says) in [
+                (portable_pty::ExitStatus::with_exit_code(2), " (exited 2)"),
+                (signal, " (ended by signal 15)"),
+            ] {
+                let mut info = TabInfo::new("make", "/tmp");
+                info.label = format!("! {command}").into();
+                info.ended = Some(super::super::TabEnd::of(Some(&status)));
+                let shown = info.shown_with_end();
                 assert!(shown.starts_with(begins), "{shown}");
-                assert!(shown.ends_with(mark), "{shown}");
+                assert!(shown.ends_with(says), "{shown}");
                 assert!(!shown.contains("hunter2"), "{shown}");
             }
         }
@@ -320,10 +272,17 @@ mod tests {
         let title =
             "! /private/tmp/a-folder-of-a-test/with/more/in/it/target/debug/server --port 1";
         let label = task_name(title);
-        for mark in ["", " [exited 1]"] {
-            let shown = shown_label(&format!("{label}{mark}"));
+        let failed = portable_pty::ExitStatus::with_exit_code(1);
+        for (ended, says) in [
+            (None, ""),
+            (Some(super::super::TabEnd::of(Some(&failed))), " (exited 1)"),
+        ] {
+            let mut info = TabInfo::new("server", "/tmp");
+            info.label = label.clone().into();
+            info.ended = ended;
+            let shown = info.shown_with_end();
             assert!(shown.starts_with("! (+"), "{shown}");
-            assert!(shown.ends_with(&format!("/server{mark}")), "{shown}");
+            assert!(shown.ends_with(&format!("/server{says}")), "{shown}");
         }
     }
 

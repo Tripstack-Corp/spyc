@@ -37,7 +37,7 @@ fn note(why: Why, host: &str) -> String {
     }
 }
 
-/// The stand-in for `tab`, whose start failed with `e`: `[detached]` when a
+/// The stand-in for `tab`, whose start failed with `e`: `detached` when a
 /// program of it may run on its host, as with a start that got no thread.
 pub(super) fn failed(
     e: &anyhow::Error,
@@ -66,7 +66,7 @@ fn may_still_run(e: &anyhow::Error, tab: &FarTab, size: (u16, u16)) -> jar::Jarr
 }
 
 /// The far tab's pane, on its worker. A start that fails while a program of
-/// the tab's may run there leaves the tab `[detached]`, not `[not started]`.
+/// the tab's may run there leaves the tab `detached`, not `not started`.
 fn run_far_tab(
     tab: &FarTab,
     why: Why,
@@ -145,7 +145,7 @@ impl App {
         };
         // The old connection closes before the lease is asked for.
         entry.pane.host.sever_jar();
-        let (size, marked) = (entry.pane.host.last_size, entry.pane.known_paste_mode());
+        let (size, marked) = (entry.pane.size_to_have(), entry.pane.known_paste_mode());
         let command = entry.info.command.clone();
         let Ok(stand_in) = self.start_far_pane_in(project, &far, Why::Back, &command, size, marked)
         else {
@@ -212,7 +212,7 @@ impl App {
         let on = self.runtime.handover_state.far_starts.begins(&far.host);
         // Before the tab's last start, whose place this one may take, lets the
         // login go.
-        let login = crate::remote::ssh::hosts().wanting(&far.host);
+        let login = crate::remote::ssh::hosts().wanting(&far.machine());
         let (far, command) = (far.clone(), command.to_string());
         let (again, start_again) = (far.id.clone(), watch.clone());
         let retake = matches!(why, Why::Back);

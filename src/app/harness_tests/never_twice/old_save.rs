@@ -206,7 +206,7 @@ fn copy_takes_back_the_last(app: &mut App, dir: &Path, count: usize) {
 }
 
 /// #2540: the restarted tab's spyc crashes with its jar, and the next one's
-/// restore leaves the tab `[detached]` beside its program. Restarted there once
+/// restore leaves the tab `detached` beside its program. Restarted there once
 /// that has ended, it is still known by the id the copy has.
 #[test]
 fn a_copy_finds_a_tab_restarted_from_a_stand_in() {

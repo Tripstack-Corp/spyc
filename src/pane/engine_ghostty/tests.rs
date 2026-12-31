@@ -208,6 +208,24 @@ mod issue_34_engine_defects {
         );
         assert_eq!(got, flag);
     }
+
+    /// A cluster of more than 64 bytes and 32 characters, as a long emoji
+    /// sequence, is read whole from the screen and from a scrolled-back view
+    /// (#2794).
+    #[test]
+    fn a_cluster_of_more_than_sixty_four_bytes_is_read_whole() {
+        let long = "\u{1F469}\u{200D}".repeat(16) + "\u{1F469}";
+        assert!(long.len() > 64 && long.chars().count() > 32, "premise");
+        let e = screen_of(3, 20, format!("{long}|end\r\n").as_bytes());
+        let mut got = String::new();
+        e.screen().cell_text(0, 0, &mut got);
+        assert_eq!(got, long, "the screen");
+        let mut whole = Frame::default();
+        e.screen().fill_from_grid_ref(&mut whole);
+        let mut got = String::new();
+        whole.cell_text(0, 0, &mut got);
+        assert_eq!(got, long, "the grid, as for history");
+    }
 }
 
 /// A real captured terminal stream through the pane widget, pinned as a
@@ -1077,5 +1095,87 @@ mod kitty_keys {
             )),
             None
         );
+    }
+}
+
+/// #2644: what the library itself keeps of a full screen made smaller and put back, with
+/// nothing written meanwhile. Were it to keep it all, spyc needn't hold a smaller size
+/// back (`Pane::fit`).
+#[cfg(test)]
+mod smaller_and_back {
+    use super::super::*;
+
+    const ROWS: u16 = 6;
+    const COLS: u16 = 20;
+
+    /// The rows of a screen begun with `start`, its cursor left by `cursor`, after a time
+    /// at `size`; `None` when they are as they were.
+    fn left(start: &str, cursor: &str, size: (u16, u16), budget: usize) -> Option<Vec<String>> {
+        let mut e = <GhosttyEngine as Engine>::new(ROWS, COLS, budget);
+        e.process(start.as_bytes());
+        for n in 0..ROWS {
+            let end = if n + 1 < ROWS { "\r\n" } else { "" };
+            e.process(format!("row{n} abcdefghijk{end}").as_bytes());
+        }
+        e.process(cursor.as_bytes());
+        let read = |e: &GhosttyEngine| -> Vec<String> {
+            let all = e.screen().contents();
+            all.lines().map(|l| l.trim_end().to_string()).collect()
+        };
+        let was = read(&e);
+        e.screen_mut().set_size(size.0, size.1);
+        e.screen_mut().set_size(ROWS, COLS);
+        Some(read(&e)).filter(|now| *now != was)
+    }
+
+    const LOWER: (u16, u16) = (3, COLS);
+    const NARROWER: (u16, u16) = (ROWS, 8);
+
+    /// The alternate screen loses what doesn't fit, whatever history the primary has.
+    #[test]
+    fn the_alternate_screen_loses_what_doesnt_fit() {
+        for budget in [0, 10_000] {
+            for start in [
+                "\x1b[?1049h",
+                "a\r\nb\r\nc\r\nd\r\ne\r\nf\r\ng\x1b[?1049h\x1b[H",
+            ] {
+                for cursor in ["", "\x1b[H"] {
+                    let rows = left(start, cursor, LOWER, budget).expect("rows lost");
+                    let kept: Vec<_> = rows.iter().filter(|r| !r.is_empty()).collect();
+                    assert_eq!(
+                        kept,
+                        ["row3 abcdefghijk", "row4 abcdefghijk", "row5 abcdefghijk"]
+                    );
+                    let rows = left(start, cursor, NARROWER, budget).expect("columns lost");
+                    assert_eq!(rows[0], "row0 abc");
+                }
+            }
+        }
+    }
+
+    /// The primary one wraps its lines and moves rows into its history. They come back
+    /// with the cursor on the last row, and not with it further up, where an agent's is.
+    #[test]
+    fn the_primary_screen_loses_rows_with_the_cursor_above_the_last() {
+        for budget in [0, 10_000] {
+            for size in [LOWER, NARROWER] {
+                assert_eq!(left("", "", size, budget), None, "{size:?}, {budget}");
+                let rows = left("", "\x1b[3;4H", size, budget);
+                assert!(rows.is_some(), "{size:?}, {budget}: all there");
+            }
+        }
+    }
+
+    #[test]
+    fn a_screen_made_larger_and_put_back_is_as_it_was() {
+        for start in ["", "\x1b[?1049h"] {
+            for cursor in ["", "\x1b[H", "\x1b[3;4H"] {
+                assert_eq!(
+                    left(start, cursor, (9, 30), 10_000),
+                    None,
+                    "{start:?} {cursor:?}"
+                );
+            }
+        }
     }
 }

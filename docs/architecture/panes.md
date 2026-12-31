@@ -17,7 +17,7 @@ Part of [ARCHITECTURE.md](../../ARCHITECTURE.md): a hosted program's PTY and eng
   reader's EOF is the close. On macOS it comes during the session leader's
   exit, before that exit can be waited for, and a program that lets go of its
   terminal ends whenever it does, so the look the loop takes at the close can
-  find no status, and the tab says `[exited ?]`. `src/pane/end_wake.rs` then
+  find no status, and the tab says `may still run`. `src/pane/end_wake.rs` then
   waits for the program's end on a thread of its own, reaping nothing
   (`waitid` with `WNOWAIT`, through spyc-jar's `child_end`, which takes no
   stop for an end), and wakes the loop. The pane takes the status at

@@ -162,6 +162,12 @@ pub(super) const NAMES_NOT_WRITES: &[(&str, &str, &str, &str)] = &[
         "`line` is the thread's `Weak<Line>` to its connection: `Weak::upgrade`, not `:upgrade`",
     ),
     (
+        "src/pane/jar/take.rs",
+        "ask_jar",
+        "upgrade",
+        "`link` is the thread's `Weak<Link>` to its connection: `Weak::upgrade`, not `:upgrade`",
+    ),
+    (
         "src/pane/jar/watch.rs",
         "told",
         "upgrade",
@@ -1576,14 +1582,14 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "a git worktree's files and its admin files",
     ),
     (
-        "src/git/worktree.rs",
-        "lock",
-        "a git worktree's files and its admin files",
+        "src/git/claim.rs",
+        "claim",
+        "a git worktree's lock file, among its admin files",
     ),
     (
-        "src/git/worktree.rs",
-        "unlock",
-        "a git worktree's files and its admin files",
+        "src/git/claim.rs",
+        "release",
+        "a git worktree's lock file, among its admin files",
     ),
     (
         "src/mcp/mod.rs",

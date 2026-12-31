@@ -424,3 +424,23 @@ fn output_is_judged_by_its_whole_lines() {
     last.finish_output();
     assert!(last.holds_hidden);
 }
+
+/// A search for a part of what is drawn in one cell, as the woman of a family
+/// emoji, marks all of it, so the cell isn't cut in pieces (#2794).
+#[test]
+fn a_hit_on_a_part_of_a_cluster_marks_all_of_it() {
+    let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
+    let long = " and".repeat(300);
+    for rest in ["", long.as_str()] {
+        let line = format!("x{family}{rest}");
+        let mut view = bare(&[&line]);
+        view.begin_search();
+        view.search_push_char('\u{1F469}');
+        assert!(view.commit_search(3));
+        let marked = view.hits_shown(0, 0..line.len()).unwrap_or_default();
+        let marked: Vec<_> = marked.iter().map(|m| m.0).collect();
+        assert_eq!(marked, [(1, 1 + family.len())], "{} bytes", line.len());
+        let drawn = rows(&view, 4, 3);
+        assert_eq!(drawn[0], format!("x{family}"), "{} bytes", line.len());
+    }
+}

@@ -33,6 +33,9 @@ use spyc_jar::client::Client;
 use spyc_jar::limits::{OWNER_DEADLINE, UPGRADE_AT_MOST};
 use spyc_jar::proto::{self, JarSignal, Msg, Role, SNAPSHOT_VT, Snapshot};
 
+#[path = "common/screen.rs"]
+mod screen;
+
 #[path = "../src/patience.rs"]
 mod patience;
 #[path = "../src/running.rs"]

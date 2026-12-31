@@ -3,7 +3,7 @@
 //! A quit asks each program to end, kills one that hasn't, and waits only so
 //! long for its exit, so for a while after it a jar can be there with no
 //! owner, its program ended by the quit's signal. Taken back, its tab would
-//! stand at `[exited signal 15]` where its agent should resume; the tab is
+//! stand at `ended by signal 15` where its agent should resume; the tab is
 //! started again instead, as one whose jar has gone is. Only a session's
 //! restore asks (`Spec::after_quit`). A command starts again only where its save
 //! says that it was told to end, as a quit's save does (#2788): any other signal

@@ -17,25 +17,27 @@ are about a tab in a jar on this machine.
 | # | State | The tab shows | What makes it so |
 |---|---|---|---|
 | 1 | Kept, unopened | no tab; session info (`Space s`) names it | `SavedTab::unopened`, held as a `DeferredTab` |
-| 2 | Not started | `[not started]` and why | a stand-in ended as `Lost::Unstarted`: held for its prompt (`held_for_its_prompt`), held by a copy of its session (`copy_of`), or its start ran nothing |
+| 2 | Not started | `not started` and why | a stand-in ended as `Lost::Unstarted`: held for its prompt (`held_for_its_prompt`), held by a copy of its session (`copy_of`), or its start ran nothing |
 | 3 | Starting | "Starting this tab's jar…", and `[input held]` once something is typed | `Pane::starting`, no jar named |
 | 4 | Running | its agent's dot | a jar that answers, no exit |
 | 5 | Not answering | `[not answering]` | 4, and `PtyHost::jar_silent` |
 | 6 | Stopped by `^z` | 💤 | 4, and `TabInfo::suspended` |
 | 7 | Being taken back | "Taking this tab's program back from its jar…" | `Pane::starting` with its jar named: a restore, or `retake_tab` after a lapsed lease |
 | 8 | Restarting | "Ending this tab's program in its jar, then starting it again…" | `Pane::starting` with the old jar named; "told" once the kill has gone |
-| 9 | Ended, seen | `[exited N]`, `[exited signal N]` | `Earlier::Ended`, with the exit |
-| 10 | Ended, its exit not known | `[exit unknown]` | `Earlier::Ended`: the jar couldn't learn the exit, or the tab came back ended: from a handover, as its save has it, or, a command's, from a crash (`came_back_ended`) |
+| 9 | Ended, seen | `exited N`, `ended by signal N` | `Earlier::Ended`, with the exit |
+| 10 | Ended, its exit not known | `exit unknown` | `Earlier::Ended`: the jar couldn't learn the exit, or the tab came back ended: from a handover, as its save has it, or, a command's, from a crash (`came_back_ended`) |
 | 11 | Refused, its program named | the label of its jar (13 or 14) and the `kill` that ends what runs | `JarFacts::looks_for` or `Forget::left_to_end` names the program |
 | 12 | Refused, nothing named | the label of its jar and that it can't be restarted | `Earlier::Unknown`, or a restart in the place of 3 |
-| 13 | Detached | `[detached]` and why | `Lost::Held`: the jar runs, and this spyc isn't its owner |
-| 14 | Lost | `[jar lost]`, `[jar unreachable]` | `Lost::Gone`: the jar ended, the program's end unseen. `Lost::Unreached`: nothing shows whether the jar ended |
+| 13 | Detached | `detached` and why | `Lost::Held`: the jar runs, and this spyc isn't its owner |
+| 14 | Lost | `jar lost`, `jar unreachable` | `Lost::Gone`: the jar ended, the program's end unseen. `Lost::Unreached`: nothing shows whether the jar ended |
 | 15 | Closing | no tab | `Closes` counts it until its program has ended |
 | 16 | Handed over | spyc is leaving | `HandoverState::held`, then `released` |
 
 "Told" means that spyc sent the program a kill and hasn't seen it end. In 11 to
 14 nothing of the tab runs in this spyc: its screen is a stand-in, and what is
-typed goes nowhere.
+typed goes nowhere. How an ended tab ended (2, 9, 10, 13 and 14) is
+`TabInfo::ended`, set by `mark_exited` from the exit: its mark and words are drawn
+from that, and its label is its name alone. No session saves it.
 
 ## What a key or command does
 
@@ -133,7 +135,7 @@ which process it was.
 | 8 | `starting`, or `starting_told` once told, with the old program until the new start begins | the old program is taken back while its jar is there, and the tab starts once it has ended. From the new start's mark on, as 3 | the same: the user asked for this start |
 | 9 | `ended`, naming the jar or the program that ran | **stays ended** (10) | **stays ended** (10) |
 | 10 | as 9 | as 9 | stays ended |
-| 11 | `running`, or `told_to_end` once told, with the program | `[detached]` while the program runs, else starts | refused while it runs, else ended (10) |
+| 11 | `running`, or `told_to_end` once told, with the program | `detached` while the program runs, else starts | refused while it runs, else ended (10) |
 | 12 | `running`, `told_to_end` or `starting`, naming no program | refused again | refused again |
 | 13 | `running` with its jar | taken back if the jar lets it be, else as it was | the same, and never started |
 | 14 | `running`, with its program when it is known | as 11, or as 12 with none named; taken back if an unreachable jar is there again | as 11 or 12 |
@@ -222,7 +224,7 @@ save and the mark: that restart ended the program, and was to start it again.
 | a tab stopped while it starts | `toggle_pane_suspend` refuses with no process to stop |
 | a shell tab in 6 | `^z` in a shell tab goes to the shell |
 | an ended tab shown stopped | `mark_exited` clears the mark once the end is seen. 13 and 14 keep it, as the program may still be there |
-| `[exited N]` on a running tab | the label is cleaned as a start lands (`settle_landed_tab`) |
+| an end on a running tab | `TabInfo::ended` is cleared as a start lands (`settle_landed_tab`) |
 | told, with the exit seen | `Pane::earlier` asks for the exit first |
 | `:q` in the middle of a handover | `quit_now` refuses while `HandoverState::held` |
 | `written_before` or `fresh` in a new save | `Pane::program_state` gives neither: they are for reading a save |
@@ -237,7 +239,7 @@ it. This spyc has none (#1612), and meets what one left in a saved session.
   starts again, in a jar.
 - The code still tells such a tab from one in a jar, and refuses for it rather
   than guess: `^d` and `:upgrade` while it runs, or while its terminal has
-  closed and its program's end wasn't seen (`[exited ?]`,
+  closed and its program's end wasn't seen (`TabEnd::Unseen`,
   `Pane::outlived_its_terminal`), when `^a x`, `:pane-to-task`, `Space x` and
   `:q` ask first.
 

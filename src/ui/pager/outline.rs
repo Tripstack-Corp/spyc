@@ -225,7 +225,9 @@ impl PagerView {
         let Some((heading, row)) = target else {
             return false;
         };
-        self.scroll = row.min(self.scroll_max(viewport));
+        self.scroll = row;
+        self.inside = None;
+        self.clamp_scroll(viewport);
         self.now_reading(Some(heading));
         true
     }
@@ -384,10 +386,9 @@ impl PagerView {
         self.lines = folded.lines.into();
         self.md_kept = folded.kept;
         self.mermaid_blocks = mermaid;
-        self.scroll = anchor_row
-            .unwrap_or(self.scroll)
-            .min(self.scroll_max(viewport));
+        self.scroll = anchor_row.unwrap_or(self.scroll);
         self.inside = None;
+        self.clamp_scroll(viewport);
         self.now_reading(anchor);
         if let Some(fold) = self.md_fold.as_mut() {
             fold.place = None;

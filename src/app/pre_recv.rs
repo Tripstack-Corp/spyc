@@ -373,7 +373,7 @@ impl App {
         if self.settle_visual_bell(now_pre, ctx) {
             ctx.draw.mark(3);
         }
-        if self.settle_held_drag(now_pre, ctx) {
+        if self.settle_held_drag(now_pre, ctx) | self.settle_pane_sizes(now_pre, ctx) {
             ctx.draw.mark(3);
         }
         // The status bar's pepper simmers while a worker cooks; armed only

@@ -210,7 +210,7 @@ fn a_refused_tabs_save_names_what_it_was_refused_beside() {
     });
 }
 
-/// A tab restored `[detached]` beside its program, which outlived its jar,
+/// A tab restored `detached` beside its program, which outlived its jar,
 /// refuses `^a R` while that runs and starts once it has gone.
 fn restored_beside_a_survivor(saves: usize) {
     let dir = short_dir();
@@ -231,7 +231,7 @@ fn restored_beside_a_survivor(saves: usize) {
         );
         assert!(
             tabs(&mut app).active().detached(),
-            "premise: left [detached] beside the program: {shown}"
+            "premise: left detached beside the program: {shown}"
         );
         refuses_beside(&mut app, dir.path(), first);
         end_it(first);
@@ -244,7 +244,7 @@ fn a_tab_restored_beside_a_survivor_starts_once_it_has_gone() {
     restored_beside_a_survivor(0);
 }
 
-/// Saved from its `[detached]` stand-in and restored once more.
+/// Saved from its `detached` stand-in and restored once more.
 #[test]
 fn a_tab_restored_twice_beside_a_survivor_starts_once_it_has_gone() {
     restored_beside_a_survivor(1);
@@ -290,7 +290,7 @@ fn refused_beside_its_programs_child(
     let shown = restored(app, dir, &saved, 1);
     assert!(
         tabs(app).active().detached(),
-        "premise: left [detached] beside the child: {shown}"
+        "premise: left detached beside the child: {shown}"
     );
     let shown = restart_shows(app, dir, 1);
     assert_eq!(

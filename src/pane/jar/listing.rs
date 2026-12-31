@@ -366,7 +366,7 @@ mod tests {
 
     /// #1790: a task's jar, or a capture's, that sent a kind spyc doesn't
     /// know, so the client rule closed the connection and the task or
-    /// capture ended `[detached]`, is listed as the jar describes itself:
+    /// capture ended `detached`, is listed as the jar describes itself:
     /// what it runs, and no owner.
     #[test]
     fn a_task_or_captures_jar_that_met_an_unknown_kind_is_listed_with_no_owner() {

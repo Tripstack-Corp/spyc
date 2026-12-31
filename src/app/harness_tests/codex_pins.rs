@@ -16,12 +16,12 @@ use std::time::Duration;
 
 pub(super) const MINE: &str = "019e8b21-9e7c-7553-a118-d1cdada725fd";
 pub(super) const BESIDE: &str = "019e8b21-9e7c-7553-a118-d1cdada725fe";
-const THIRD: &str = "019e8b21-9e7c-7553-a118-d1cdada725ff";
+pub(super) const THIRD: &str = "019e8b21-9e7c-7553-a118-d1cdada725ff";
 
 /// A directory with a fake codex in it, and the home its files go to.
 pub(super) struct Place {
-    dir: PathBuf,
-    home: PathBuf,
+    pub(super) dir: PathBuf,
+    pub(super) home: PathBuf,
     codex: String,
 }
 
@@ -80,7 +80,7 @@ impl Place {
     }
 
     /// [`MINE`], last written long ago.
-    fn an_old_conversation(&self) -> PathBuf {
+    pub(super) fn an_old_conversation(&self) -> PathBuf {
         let mine = self.conversation(MINE, "2026-12-01T00:00:00Z");
         let long_ago = std::time::SystemTime::now() - Duration::from_hours(25);
         let file = std::fs::File::options().append(true).open(&mine).unwrap();
@@ -89,7 +89,7 @@ impl Place {
     }
 
     /// The starts of the fake codex so far, once there are `count`.
-    fn starts(&self, count: usize) -> Vec<String> {
+    pub(super) fn starts(&self, count: usize) -> Vec<String> {
         let read = || std::fs::read_to_string(self.dir.join("starts")).unwrap_or_default();
         eventually("codex to start", || read().lines().count() >= count);
         read().lines().map(str::to_owned).collect()
@@ -140,7 +140,7 @@ pub(super) fn another_second() {
 }
 
 /// Close the active tab, and let spyc see its codex end.
-fn closes(app: &mut App) {
+pub(super) fn closes(app: &mut App) {
     let program = tabs(app).active().host.jar_facts().program();
     let program = program.expect("premise: its program is known");
     app.close_active_tab_now();
@@ -537,6 +537,7 @@ impl Desk<'_> {
             home: self.place.home.clone(),
             pane_ids: panes.map(|tab| tab.info.id.clone()).collect(),
             rollouts: self.files.clone(),
+            written: Vec::new(),
         };
         self.app
             .runtime

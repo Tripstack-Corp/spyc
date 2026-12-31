@@ -109,11 +109,7 @@ fn after_a_refused_hello(restore: bool) {
         });
         assert!(alive(first), "premise: the program outlived its jar");
         app.drain_pane_output();
-        let label = tabs(&mut app)
-            .active_info()
-            .label
-            .as_given(crate::pane::tabs::AsGiven::ForTest)
-            .to_owned();
+        let label = tabs(&mut app).active_info().shown_with_end();
         let earlier = tabs(&mut app).active().earlier();
         let before = held_text(&mut app).replace('\n', "");
         let mut state = String::new();

@@ -109,7 +109,7 @@ fn restore_settled(app: &mut App, dir: &Path) -> String {
 }
 
 /// A new tab's jar that started the program, which ignores the hangup, then
-/// ended without welcoming spyc: `[jar lost]`, no socket and no program
+/// ended without welcoming spyc: `jar lost`, no socket and no program
 /// named. `^a R` starts no second copy while that one runs.
 #[test]
 fn a_restart_after_a_jar_that_ended_unwelcomed_starts_no_second_copy() {
@@ -149,11 +149,7 @@ fn a_restart_after_a_jar_that_ended_unwelcomed_starts_no_second_copy() {
         land(&mut app);
         eventually("the tab is marked lost", || {
             app.drain_pane_output();
-            tabs(&mut app)
-                .active_info()
-                .label
-                .as_given(crate::pane::tabs::AsGiven::ForTest)
-                .ends_with("[jar lost]")
+            tabs(&mut app).active_info().end_words().as_deref() == Some("jar lost")
         });
         assert!(alive(first), "premise: the program outlived its jar");
         app.restart_active_tab();

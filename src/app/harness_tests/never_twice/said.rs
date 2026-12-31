@@ -50,7 +50,7 @@ fn a_kill_line_beside_a_lost_jar_says_what_starts_the_tab_after_it() {
     });
 }
 
-/// `^a R` on a `[jar lost]` tab whose program, ignoring the hangup,
+/// `^a R` on a `jar lost` tab whose program, ignoring the hangup,
 /// outlived its jar refuses before any start in its place, giving the kill
 /// that ends what still runs, and the tab still names its program: once
 /// that has ended, `^a R` starts the tab, one copy (#1582). Its kill line
@@ -65,16 +65,12 @@ fn a_lost_jars_tab_refused_before_any_start_starts_once_what_outlived_has_ended(
         killed(&socket, jar);
         // As the loop does: a connection that ended before the jar's lock
         // let go reads as a lapsed lease, which a retake finds gone.
-        eventually("the tab reads [jar lost]", || {
+        eventually("the tab reads jar lost", || {
             app.drain_pane_output();
             tabs(&mut app).mark_exited();
             app.retake_lapsed_tabs();
             app.apply_pane_starts();
-            tabs(&mut app)
-                .active_info()
-                .label
-                .as_given(crate::pane::tabs::AsGiven::ForTest)
-                .ends_with("[jar lost]")
+            tabs(&mut app).active_info().end_words().as_deref() == Some("jar lost")
         });
         // A jar killed can close its connection before it has gone.
         eventually("the jar to have gone", || !runs(jar.as_raw_nonzero().get()));

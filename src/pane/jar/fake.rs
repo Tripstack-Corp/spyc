@@ -835,7 +835,7 @@ fn still_open(conn: &UnixStream) -> bool {
 }
 
 /// A host on `jar`, once the client rule has closed its connection on the
-/// kind the jar sent: the task or capture it held ended `[detached]`, its
+/// kind the jar sent: the task or capture it held ended `detached`, its
 /// program running on in the jar. The host is kept, as spyc keeps an ended
 /// task's.
 pub fn host_met_by(jar: &MetJar) -> PtyHost {
@@ -853,7 +853,7 @@ pub fn host_met_by(jar: &MetJar) -> PtyHost {
     assert_eq!(
         status.as_ref().and_then(portable_pty::ExitStatus::signal),
         Some(super::Lost::Held.label()),
-        "premise: the host ended [detached]"
+        "premise: the host ended detached"
     );
     host
 }

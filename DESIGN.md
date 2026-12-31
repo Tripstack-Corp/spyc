@@ -34,7 +34,7 @@ ships a default; `.spycrc.toml`'s `[colors]` table overrides them.
 modifiers (BOLD, DIM, REVERSED) carrying the structural information.
 Anything new must read in mono — no role-only-by-colour. So an agent's
 state has a shape of its own there: `●` working, `○` waiting, `■` needs
-you, `✕` failed, `·` idle, and `◊` finished, which in colour is a teal
+you, `✕` failed (or a tab whose program ended, which its words tell apart), `·` idle, and `◊` finished, which in colour is a teal
 `■`. The marks of the states a project's chip shows and their words
 (`needs you`, `finished`) have one source, `ui/project_chips.rs`, for the
 tab bar, the chips, the agent board and the notifications. A new mark is one
@@ -139,7 +139,12 @@ These are the names. Use them in code and when writing.
 - **Divider** — pane separator. Rule with tab indicators (`─[1*] claude
   ─[2+] bash`) and the active tab's *live* cwd (`── ↪ /tmp` if
   drifted from spawn). `[SCROLL]` tag right-aligned when in pane
-  scrollback mode.
+  scrollback mode. A tab whose program ended keeps its name and has a mark in
+  its dot's place, and the active one says how it ended where the cwd was
+  (`─[5]✕ bash ── exited 1 · ^a R starts it again`). As room runs out the hint
+  goes first, then the background tasks' tags, then those words, whole or not
+  at all, then the names' letters; a mark never goes. The marks are
+  `app/render/ended.rs`'s, the words `pane::tabs::TabEnd`'s.
 - **Pane** — bottom split. PTY-hosted subprocess (default `claude`).
   Tabs within. `^a` is the prefix (`screen`-style); `^w` is an alias.
 
@@ -392,7 +397,8 @@ Used sparingly — every glyph below has a specific meaning.
 | `…` | middle-truncation in a path |
 | `*` | active pane tab |
 | `[SCROLL]` | pane is in scrollback mode |
-| `[exited N]` | pane subprocess exited with code N |
+| `✕` | in a tab's dot's place: its program ended; grey (`status_suffix`, dim in mono) for code 0, red (bold in mono) for an error or a signal |
+| `?` | in a tab's dot's place, amber: how its program ended isn't known, or it may still run |
 | `[N+]` | bg task #N running with new output (teal, divider) |
 | `[N●]` | bg task #N running, quiescent (blue, divider) |
 | `[N✓]` | bg task #N exited cleanly (green, divider) |

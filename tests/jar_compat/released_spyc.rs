@@ -123,6 +123,11 @@ impl Spyc {
         String::from_utf8_lossy(&lock(&self.seen)).contains(needle)
     }
 
+    /// What its terminal shows now, a line for each row.
+    pub fn screen(&self) -> String {
+        super::screen::shown(&String::from_utf8_lossy(&lock(&self.seen)), (30, 100))
+    }
+
     pub fn type_keys(&self, keys: &[u8]) {
         let mut w = lock(&self.keys);
         w.write_all(keys).expect("type");

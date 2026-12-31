@@ -291,6 +291,34 @@ fn content_tag_bg(raw: ffi::GhosttyCell) -> Option<Color> {
     }
 }
 
+/// Append the text of the cell `gr` is at to `text`. Most fit in a few
+/// characters; a longer cluster, as a long emoji sequence, is read again into
+/// as many as it needs (#2794). `gr` must be a grid ref filled for a terminal
+/// that hasn't changed since.
+fn push_grid_text(gr: &ffi::GhosttyGridRef, text: &mut String) {
+    let read = |buf: &mut [u32], n: &mut usize| {
+        // SAFETY: `gr` is valid by this function's contract, and `buf` holds
+        // `buf.len()` codepoints; on success `n` is at most that.
+        unsafe { ffi::ghostty_grid_ref_graphemes(gr, buf.as_mut_ptr(), buf.len(), n) }
+    };
+    let mut scratch = [0u32; 32];
+    let mut n: usize = 0;
+    let mut long = Vec::new();
+    let mut ok = read(&mut scratch, &mut n);
+    if ok == ffi::GhosttyResult::GHOSTTY_OUT_OF_SPACE && n > scratch.len() {
+        long = vec![0u32; n];
+        ok = read(&mut long, &mut n);
+    }
+    let got = if long.is_empty() {
+        &scratch[..]
+    } else {
+        &long[..]
+    };
+    if ok == spyc_vt_sys::SUCCESS && n <= got.len() {
+        text.extend(got[..n].iter().filter_map(|c| char::from_u32(*c)));
+    }
+}
+
 fn wide_from_raw(raw: ffi::GhosttyCell) -> Wide {
     let mut w: ffi::GhosttyCellWide::Type = 0;
     // SAFETY: `WIDE` writes a `GhosttyCellWide`.
@@ -409,22 +437,7 @@ impl GhosttyScreen {
                     Wide::Narrow
                 };
                 if wide != Wide::Tail {
-                    let mut buf = [0u32; 32];
-                    let mut n: usize = 0;
-                    // SAFETY: `gr` is valid as above, and `buf` holds
-                    // `buf.len()` codepoints; on success `n` is at most that.
-                    if unsafe {
-                        ffi::ghostty_grid_ref_graphemes(
-                            &raw const gr,
-                            buf.as_mut_ptr(),
-                            buf.len(),
-                            &raw mut n,
-                        )
-                    } == spyc_vt_sys::SUCCESS
-                    {
-                        row.text
-                            .extend(buf[..n].iter().filter_map(|c| char::from_u32(*c)));
-                    }
+                    push_grid_text(&gr, &mut row.text);
                 }
                 let mut st = default_style();
                 // SAFETY: `gr` is valid as above, and `st` is a writable `GhosttyStyle`.

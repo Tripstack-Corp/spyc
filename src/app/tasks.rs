@@ -89,6 +89,26 @@ pub struct BackgroundTask {
     pub why: Option<String>,
 }
 
+impl BackgroundTask {
+    /// Let its program go on, the user having brought it back: one paused, or one
+    /// just taken back that may be, its jar not having said so yet (#2711), whose
+    /// word was so before this. Why a paused one is still stopped, where it
+    /// can't be told; the jar's word is still waited for then.
+    fn wake(&mut self) -> Option<String> {
+        if !self.paused && !self.host.awaits_its_jars_word() {
+            return None;
+        }
+        match self.host.signal(JarSignal::Continue) {
+            Ok(()) => {
+                self.paused = false;
+                self.host.suspended_here();
+                None
+            }
+            Err(e) => (self.paused).then(|| format!("still stopped: SIGCONT failed: {e:#}")),
+        }
+    }
+}
+
 pub struct BackgroundTasks {
     pub tasks: Vec<BackgroundTask>,
     next_id: u32,
@@ -459,10 +479,7 @@ impl App {
 
         // Wake a paused task — it's user-facing now, no point
         // leaving SIGSTOP'd.
-        if task.paused {
-            #[cfg(unix)]
-            let _ = task.host.signal(JarSignal::Continue);
-        }
+        let still = task.wake();
 
         // If the task viewer was open on this task, close it —
         // the task no longer exists in `background_tasks`, so the
@@ -494,6 +511,7 @@ impl App {
         let pane = Pane::adopt_on(thread, task.host, parser, wake);
         let mut info = TabInfo::new(&cmd, &cwd);
         info.relabel(&label);
+        info.suspended = still.is_some();
         self.give_back_ids(id, &mut info);
         let kept = self.runtime.background_tasks.resumes.remove(&id);
         let to_do = kept.as_ref().map_or("", resumes::Kept::to_do);
@@ -511,8 +529,11 @@ impl App {
         }
         self.view.needs_full_repaint = true;
         let shown = crate::pane::tabs::shown_label(&label);
-        self.state
-            .flash_info(format!("task #{id} → tab '{shown}'{to_do}"));
+        let moved = format!("task #{id} → tab '{shown}'{to_do}");
+        match still {
+            Some(why) => self.state.flash_error(format!("{moved}, {why}")),
+            None => self.state.flash_info(moved),
+        }
     }
 
     /// `:pane-to-task` — demote the active pane tab to a background task.
@@ -688,7 +709,7 @@ impl App {
             self.open_task_viewer(Some(id));
             return;
         }
-        let Some(task) = tasks.take(id) else {
+        let Some(mut task) = tasks.take(id) else {
             self.state.flash_error(format!("no task #{id}"));
             return;
         };
@@ -697,9 +718,7 @@ impl App {
         // user explicitly asked for it to be active again. Without
         // this, `:fg` on a paused task would re-attach the streaming
         // capture but the child would stay frozen.
-        if task.paused {
-            let _ = task.host.signal(JarSignal::Continue);
-        }
+        let still = task.wake();
 
         match task.status {
             TaskStatus::Running => {
@@ -733,8 +752,11 @@ impl App {
                     pager,
                     jar_start: task.jar_start,
                 });
-                self.state
-                    .flash_info(format!("task #{id} resumed — ^Z to background again"));
+                match still {
+                    Some(why) => self.state.flash_error(format!("task #{id} is {why}")),
+                    None => (self.state)
+                        .flash_info(format!("task #{id} resumed — ^Z to background again")),
+                }
             }
             status => {
                 // Exited / Crashed -- open a static pager with

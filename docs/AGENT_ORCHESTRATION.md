@@ -83,6 +83,7 @@ one that fails on its first request turns the tab from `waiting` to `blocked`.
 | calm **teal** square `■`, a `◊` in mono | **done** — finished a turn; one that landed while its tab was out of view stays teal until the tab is in view |
 | steady **blue** hollow circle `○` | **waiting** — turn over, but background work the agent started will wake it |
 | `💤` | `^z`-suspended |
+| **grey** or **red** `✕`, **amber** `?` | the program has ended: well, with an error or by a signal, or no one knows how ([what the tab says then](features/pane.md#what-a-tab-says-when-its-program-has-ended)). It takes the place of any mark above |
 
 Semantically reported `blocked` is **latched**: it stays red until you settle the prompt in that pane —
 **Enter** to answer it, **Esc** or **`^c`** to dismiss it — or the agent files a
@@ -542,7 +543,8 @@ project in view and its pane is drawn: not hidden, not zoomed away, not under a
 full-frame pager or image. A done that lands on a tab out of view is *unseen*
 (`TabInfo::unseen_done`, kept from the first done) until the tab comes into
 view, even after the done report decays to idle or the agent exits, and its dot
-stays teal meanwhile (`:activity dump` shows `unseen_done=`). A blocked agent's
+stays teal meanwhile, or gives way to the mark of the agent's end
+(`:activity dump` shows `unseen_done=`). A blocked agent's
 wait is timed from when it began (`TabInfo::blocked_since`). Neither is saved.
 
 **The away recap (#919).** While a tab is out of view, `TabInfo::away` keeps

@@ -181,6 +181,53 @@ fn render_state() -> ffi::GhosttyRenderState {
     rs
 }
 
+/// Append the text of the cell `rc` is on to `text`. Most fit in a few bytes;
+/// a longer cluster, as a long emoji sequence, is read again into as many as
+/// it needs (#2794).
+fn push_cell_text(rc: ffi::GhosttyRenderStateRowCells, text: &mut String) {
+    let mut scratch = [0u8; 64];
+    let need = match cell_text_into(rc, &mut scratch) {
+        Ok(len) => {
+            text.push_str(&String::from_utf8_lossy(&scratch[..len]));
+            return;
+        }
+        Err(Some(need)) => need,
+        Err(None) => return,
+    };
+    let mut long = vec![0u8; need];
+    if let Ok(len) = cell_text_into(rc, &mut long) {
+        text.push_str(&String::from_utf8_lossy(&long[..len]));
+    }
+}
+
+/// The text of the cell `rc` is on, written into `buf`: how many bytes, or,
+/// where `buf` is too small, `Some` of how many it needs.
+fn cell_text_into(
+    rc: ffi::GhosttyRenderStateRowCells,
+    buf: &mut [u8],
+) -> Result<usize, Option<usize>> {
+    let mut gb = ffi::GhosttyBuffer {
+        ptr: buf.as_mut_ptr(),
+        cap: buf.len(),
+        len: 0,
+    };
+    // SAFETY: `rc` is on a cell, and `gb` describes `buf` exactly.
+    let ok = unsafe {
+        ffi::ghostty_render_state_row_cells_get(
+            rc,
+            CellsData::GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_UTF8,
+            (&raw mut gb).cast(),
+        )
+    };
+    if ok == spyc_vt_sys::SUCCESS && gb.len <= buf.len() {
+        Ok(gb.len)
+    } else if ok == ffi::GhosttyResult::GHOSTTY_OUT_OF_SPACE && gb.len > buf.len() {
+        Err(Some(gb.len))
+    } else {
+        Err(None)
+    }
+}
+
 /// The style of the cell `rc` is on, its text appended to `text`. `last` is
 /// the row's last style id and what it reads as: a row's cells share one
 /// table of styles, where 0 is no style. `rc` must be on a cell of a render
@@ -204,23 +251,7 @@ fn read_cell(
     // A spacer tail carries no glyph of its own, nor does a cell that is only
     // a background.
     if wide != Wide::Tail && bg.is_none() {
-        let mut scratch = [0u8; 64];
-        let mut gb = ffi::GhosttyBuffer {
-            ptr: scratch.as_mut_ptr(),
-            cap: scratch.len(),
-            len: 0,
-        };
-        // SAFETY: `rc` is on a cell, and `gb` describes `scratch` exactly.
-        let ok = unsafe {
-            ffi::ghostty_render_state_row_cells_get(
-                rc,
-                CellsData::GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_UTF8,
-                (&raw mut gb).cast(),
-            )
-        };
-        if ok == spyc_vt_sys::SUCCESS && gb.len <= scratch.len() {
-            text.push_str(&String::from_utf8_lossy(&scratch[..gb.len]));
-        }
+        push_cell_text(rc, text);
     }
     let mut id: ffi::GhosttyStyleId = 0;
     // SAFETY: a `GhosttyCell` is a value, and `STYLE_ID` writes a

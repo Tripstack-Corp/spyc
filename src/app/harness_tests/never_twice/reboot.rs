@@ -76,3 +76,40 @@ fn after_a_restart_of_the_machine_only_the_command_waits() {
         }
     });
 }
+
+/// A failed start's mark that reads as an earlier boot's, as one of a cloned
+/// machine that shares this home does, while its jar runs: the jar's lock, or its
+/// process, says that it does, so no save takes the mark or the token.
+#[test]
+fn a_mark_of_an_earlier_boot_stays_while_its_jar_runs() {
+    let table = crate::proc_group::table::here();
+    // A container can't tell a boot of its own from another machine.
+    if table.place.is_none() || table.pid_ns.is_some_and(|ns| ns != INITIAL_PID_NS) {
+        return;
+    }
+    for named in [true, false] {
+        let dir = short_dir();
+        crate::state::with_state_root(dir.path(), || {
+            let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+            let (first, socket) = marked_tab(&mut app, dir.path());
+            let _ends = Ends(vec![first]);
+            let id = tabs(&mut app).active_info().id.clone();
+            let mark = super::starts_again::mark_of(&app, &id);
+            let text = std::fs::read(&mark).expect("premise: its start's mark");
+            let mut said: serde_json::Value = serde_json::from_slice(&text).unwrap();
+            said["pid"] = 1.into();
+            said["process_boot"] = uuid::Uuid::from_u128(1).to_string().into();
+            let start = said["start"].as_object_mut().unwrap();
+            start.insert("told".into(), true.into());
+            if !named {
+                start.remove("jar");
+                start.remove("program");
+            }
+            std::fs::write(&mark, serde_json::to_vec(&said).unwrap()).unwrap();
+            app.listed_in_a_save(&session_of(&[gone(dir.path(), "another", "sh")]));
+            let kept = (mark.exists(), token_of(&app, &socket).exists());
+            assert!(runs(first), "premise: its program runs");
+            assert_eq!(kept, (true, true), "(mark, token), its jar named: {named}");
+        });
+    }
+}

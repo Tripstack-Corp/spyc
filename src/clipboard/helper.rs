@@ -393,6 +393,22 @@ impl Helper {
         unread.is_some_and(|unread| unread.is_ok_and(|bytes| bytes == 0))
     }
 
+    /// Stop it for a newer copy, until that one is over. Whether it goes on then:
+    /// not if it can't be stopped, as it could put its text there after the newer.
+    fn stands_aside(&mut self, copying: &mut Copying, read: bool) -> bool {
+        let is_behind = || matches!(copying.standing(read), Standing::Behind);
+        let goes_on = if self.programs.stop(&is_behind) {
+            copying.stands_aside()
+        } else {
+            // The newer one can be over by now, as spyc ends.
+            matches!(copying.standing(read), Standing::Goes | Standing::Ending)
+        };
+        if goes_on {
+            self.programs.go_on();
+        }
+        goes_on
+    }
+
     /// End it and what it runs.
     fn end(&mut self) {
         if self.pipe.is_none() {
@@ -464,11 +480,10 @@ pub fn run(
         match copying.standing(read) {
             Standing::Goes => {}
             Standing::Behind => {
-                if !(helper.programs.stop() && copying.stands_aside()) {
+                if !helper.stands_aside(copying, read) {
                     helper.end();
                     return Ok(Copied::GivenUp);
                 }
-                helper.programs.go_on();
             }
             // It has all it needs in its pipe, whether spyc is there or not. But the
             // end of a spyc that leads its session hangs up its group, and with it a

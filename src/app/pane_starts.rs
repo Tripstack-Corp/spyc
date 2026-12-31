@@ -3,7 +3,7 @@
 //! run, an upgrade it's parked in. So the tab opens at once on a stand-in that
 //! says so, a worker launches its pane, and the pane takes the stand-in's place
 //! when it lands ([`App::apply_pane_starts`], in the pre-recv drain). A jar
-//! that never started its program leaves the tab `[not started]`, why on its
+//! that never started its program leaves the tab `not started`, why on its
 //! screen, and `^a R` starts it again, unless the start had run: then nothing
 //! names what it started (#1792), and `^a x` closes the tab. One refused beside
 //! what the tab's program left started nothing, and `^a R` starts the tab once
@@ -15,7 +15,7 @@
 //!
 //! A live tab whose jar ended this spyc's lease, as a spyc stopped past its
 //! jars' deadline finds, is taken back the same way: it stays labelled
-//! `[detached]` on a stand-in while a worker takes the jar back, and the pane
+//! `detached` on a stand-in while a worker takes the jar back, and the pane
 //! starts from the jar's snapshot and replay, losing nothing the jar's ring
 //! held.
 //!
@@ -427,7 +427,7 @@ impl App {
         let (held, by_its_saves_jar) = held::looked(record, &self.own_socket(tab), look);
         let held = held.map(Path::to_path_buf);
         // #1582: a restored tab whose jar has gone while what its program
-        // left still runs is left [detached], naming no pid.
+        // left still runs is left detached, naming no pid.
         let size = (launch.rows, launch.cols);
         if held.is_none()
             && let Some(left) = restored_beside_survivors(record, size, &wake)
@@ -520,7 +520,7 @@ impl App {
         let kept = Some(had).filter(|had| unreached && matches!(had, Earlier::Ran { .. }));
         // The old connection closes before the lease is asked for.
         entry.pane.host.sever_jar();
-        let (rows, cols) = entry.pane.host.last_size;
+        let (rows, cols) = entry.pane.size_to_have();
         let launch = JarredLaunch {
             forget,
             // A retake starts nothing: with its jar gone, it ends.
@@ -807,7 +807,7 @@ impl App {
         let kind = entry.info.launched_agent().kind();
         let adopted = pane.adopted();
         if adopted {
-            self.state.note_event(&taken_back_note(&entry.info));
+            self.state.note_event(&taken_back_note(&entry.info, &pane));
         }
         if let Some(said) = settle_landed_tab(&mut entry.info, &pane, started, retake) {
             self.state.flash_error(said);

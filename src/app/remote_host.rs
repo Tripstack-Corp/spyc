@@ -53,6 +53,9 @@ impl App {
             return Vec::new();
         };
         ssh::hosts().ask_for(name);
+        // The address the name stands for at this moment: a connect to one
+        // it no longer does is refused (#2861).
+        super::remote_tabs::note_way(name, &alias, compression);
         if !self
             .runtime
             .project_mut()

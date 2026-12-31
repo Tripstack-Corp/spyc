@@ -758,8 +758,8 @@ fn refuse_if_locked(admin_dir: &Path) -> std::io::Result<()> {
     if !is_locked(admin_dir) {
         return Ok(());
     }
-    let reason = std::fs::read_to_string(admin_dir.join("locked")).unwrap_or_default();
-    let reason = reason.trim();
+    let claim = super::claim::Claim::of_admin_dir(admin_dir);
+    let reason = claim.as_ref().map_or("", |c| c.reason.as_str());
     Err(std::io::Error::other(if reason.is_empty() {
         "worktree is locked (claimed) — release it to remove".to_string()
     } else {
@@ -921,43 +921,36 @@ fn canonical_even_if_missing(path: &Path) -> PathBuf {
     })
 }
 
-/// Lock a worktree using git's native mechanism: write `<admin>/locked` with
-/// `reason`. `remove` (and `git worktree remove`) refuse a locked worktree, so
-/// this is spyc's worktree "claim/lease" — an agent locks the worktree it's
-/// working in so a cooperating session won't tear it down. Errors if `path`
-/// isn't a linked worktree (the main worktree can't be locked, like in git).
+/// Lock a worktree with git's own lock, giving `reason`, where it isn't
+/// locked: [`super::claim::claim`] with no holder. `remove` (and `git
+/// worktree remove`) refuse a locked worktree. Errors with `AlreadyExists`
+/// if it is locked, and if `path` isn't a linked worktree.
+#[cfg(test)]
 pub fn lock(path: &Path, reason: &str) -> std::io::Result<()> {
-    let admin_dir = admin_dir_of(path)?;
-    std::fs::write(admin_dir.join("locked"), reason)
+    match super::claim::claim(path, reason, None)? {
+        super::claim::Claimed::Made => Ok(()),
+        super::claim::Claimed::Held(_) => Err(std::io::ErrorKind::AlreadyExists.into()),
+    }
 }
 
 /// Release a worktree lock (clear `<admin>/locked`). No-op if already unlocked.
+#[cfg(test)]
 pub fn unlock(path: &Path) -> std::io::Result<()> {
-    let locked = admin_dir_of(path)?.join("locked");
-    if locked.is_file() {
-        std::fs::remove_file(locked)?;
-    }
-    Ok(())
+    super::claim::release(path).map(drop)
 }
 
 /// The lock reason if the worktree is locked, else `None`. `Some(String::new())`
 /// for a worktree locked without a recorded reason. `None` for the main
 /// worktree (no gitfile) or any non-worktree path.
 pub fn lock_reason(path: &Path) -> Option<String> {
-    let locked = admin_dir_of(path).ok()?.join("locked");
-    locked.is_file().then(|| {
-        std::fs::read_to_string(&locked)
-            .unwrap_or_default()
-            .trim()
-            .to_string()
-    })
+    super::claim::claim_of(path).map(|c| c.reason)
 }
 
 /// Resolve a worktree's admin dir from its `<path>/.git` gitfile
 /// (`gitdir: <admin>\n`). Errors if `<path>` isn't a linked worktree (no
 /// gitfile, or a real `.git` directory). A relative one, as git can be set to
 /// write, is from `path`, and is made whole, as a removal moves `path` away.
-fn admin_dir_of(path: &Path) -> std::io::Result<PathBuf> {
+pub(super) fn admin_dir_of(path: &Path) -> std::io::Result<PathBuf> {
     let gitfile = path.join(".git");
     let contents = std::fs::read_to_string(&gitfile)?;
     let rest = contents

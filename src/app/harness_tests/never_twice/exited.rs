@@ -32,7 +32,7 @@ fn started_again(app: &mut App, by: By) -> String {
     }
 }
 
-/// A tab whose program has exited, the tab reading `[exited 0]`, while its
+/// A tab whose program has exited, the tab reading `exited 0`, while its
 /// jar is held at `point` of its end: started again `by` that way, its
 /// program runs again, once, the old jar still held there, and nothing asks,
 /// refuses, or says the program that ended still runs.
@@ -50,14 +50,10 @@ fn a_tab_starts_again_while_its_jar_ends(point: &str, by: By) {
         // The end of what's typed: its program exits.
         tabs(&mut app).active_mut().send_bytes(b"\x04").unwrap();
         let holding = reached(&dir.path().join(point));
-        eventually("the tab to read [exited 0]", || {
+        eventually("the tab to read exited 0", || {
             app.drain_pane_output();
             tabs(&mut app).mark_exited();
-            tabs(&mut app)
-                .active_info()
-                .label
-                .as_given(crate::pane::tabs::AsGiven::ForTest)
-                .ends_with("[exited 0]")
+            tabs(&mut app).active_info().end_words().as_deref() == Some("exited 0")
         });
         assert!(
             crate::pane::jar::held(Some(&socket), process).is_some(),

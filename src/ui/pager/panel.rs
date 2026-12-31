@@ -234,7 +234,21 @@ impl PagerView {
     pub(super) fn section_gone_to(&self) -> Option<usize> {
         let top = self.top_place();
         let went_to = self.outline.went_to.filter(|(_, place)| *place == top);
-        went_to.map(|(entry, _)| entry)
+        went_to
+            .map(|(entry, _)| entry)
+            .filter(|entry| self.starts_on_the_screen(*entry))
+    }
+
+    /// Whether `entry` starts above the bottom of the screen. One gone to near
+    /// the end is below the top row, and a lower window can put it below the
+    /// screen (#2812).
+    fn starts_on_the_screen(&self, entry: usize) -> bool {
+        let Some(line) = self.line_of_section(entry) else {
+            return false;
+        };
+        let row = self.row_showing(line);
+        // Only one below the top row costs a screen's walk.
+        row <= self.scroll || row < self.first_below(self.height_or_a_guess())
     }
 
     /// `entry` is the one being read, for as long as the view stays where it is.

@@ -98,7 +98,7 @@ and an agent start ([Tab states](tab-states.md#how-each-is-saved-and-comes-back)
 
 In a handover (`session_restore/unsent.rs`) a tab saved `ended`, or saved
 `running` or `told_to_end` with its jar and its program gone since, comes back on a stand-in,
-`[exit unknown]`. One whose jar is there is only ever taken back
+`exit unknown`. One whose jar is there is only ever taken back
 (`Record::TakingBack`), since its program may end before the jar is asked: a
 restore after a quit starts again what the quit's signal ended (`quit_ended.rs`),
 and no quit sent this one. A jar that still holds an ended program tells its exit and
@@ -434,7 +434,7 @@ host is ready to land (#2137).
 A take-back's panic is the exception (#2134). The program was running before
 the start, so it isn't the start's to end: until the pane is made
 (`PtyHost::finish_start`), the drop severs the jar as a crash would, the jar
-and its token stay, the tab reads `[detached]` and says its program still
+and its token stay, the tab reads `detached` and says its program still
 runs, and the next `spyc -r` takes it back. Once the pane is made, the program is the tab's again and a
 panic spyc outlives ends it, so a close cut short by one leaves nothing.
 The input reader's panic doesn't unwind the loop: its thread's death ends
