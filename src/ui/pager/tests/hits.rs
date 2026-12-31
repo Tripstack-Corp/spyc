@@ -262,3 +262,52 @@ fn n_to_a_hit_past_the_edge_still_marks_its_line() {
         assert!(current, "mono {}", theme.mono);
     }
 }
+
+/// A line whose text changes under a search, as each line of a git view's
+/// loading screen does at every frame, is still drawn: the hits it was given
+/// can end inside a character it has now.
+#[test]
+fn a_line_that_changed_under_its_hits_is_drawn() {
+    use ratatui::{Terminal, backend::TestBackend, layout::Rect};
+    // Characters of one byte to four, one that is drawn in no cell of its own,
+    // and the space, which every text here has several of.
+    const CHARS: [&str; 7] = [
+        " ",
+        "a",
+        "\u{b7}",
+        "\u{2d9}",
+        "\u{4e2d}",
+        "\u{1f336}",
+        "e\u{301}",
+    ];
+    let mut seed = 11_u64;
+    let mut next = |below: usize| {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        (seed >> 33) as usize % below
+    };
+    // A text of a few characters, and one of more than a long line's bytes.
+    let mut text = |long: bool| -> String {
+        let n = if long { 1200 } else { 8 + next(12) };
+        (0..n).map(|_| CHARS[next(CHARS.len())]).collect()
+    };
+    let theme = Theme::default();
+    for round in 0..300 {
+        let (long, wrap) = (round % 10 == 0, round % 3 == 0);
+        let mut view = PagerView::new_plain("a", vec![format!("  {}", text(long))]);
+        view.full_width = true;
+        view.show_line_numbers = false;
+        view.wrap = wrap;
+        view.last_body_w.set(40);
+        view.begin_search();
+        view.search_push_char(' ');
+        assert!(view.commit_search(6));
+        for _ in 0..4 {
+            view.lines[0] = Line::from(text(long));
+            view.search_repeat(6);
+            let mut terminal = Terminal::new(TestBackend::new(40, 6)).unwrap();
+            terminal
+                .draw(|f| super::super::render(f, Rect::new(0, 0, 40, 6), &view, &theme))
+                .unwrap();
+        }
+    }
+}
