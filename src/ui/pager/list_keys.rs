@@ -475,7 +475,8 @@ mod tests {
     /// each that the board shows.
     #[test]
     fn the_documented_boards_name_every_key() {
-        let page = include_str!("../../../docs/KEYBINDINGS.md");
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let page = std::fs::read_to_string(root.join("docs/KEYBINDINGS.md")).expect("the page");
         for (opens, sets) in [
             ("Space h", ListKeys::HOSTS.sets),
             ("Space j", ListKeys::PROJECTS.sets),
