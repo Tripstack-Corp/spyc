@@ -708,7 +708,12 @@ fn nothing_else_changes_whatever_is_on_the_screen() {
         ("the lesson of the menu", false, &|app| {
             app.state.learned.menu_seen = false;
         }),
-        ("the overlay", false, &|app| app.view.show_activity = true),
+        ("the overlay", false, &|app| {
+            app.view.show_activity = true;
+            // It shows how long spyc has run: a start still to come keeps that
+            // at 0, where a second that ends between two frames changes it.
+            app.view.started_at += std::time::Duration::from_secs(3600);
+        }),
         ("help", true, &|app| {
             press(app, '?', bare);
             assert!(app.view.project().pager.is_some(), "premise: help is open");
