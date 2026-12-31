@@ -38,6 +38,7 @@ mod leaving;
 mod lines;
 mod lost_start;
 mod marks;
+mod moved_host;
 mod moved_on;
 mod name_taken;
 mod new_tab;

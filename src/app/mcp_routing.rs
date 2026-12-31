@@ -334,6 +334,8 @@ impl App {
 
     fn bind_connection(&mut self, pane_id: Option<&str>, cwd: Option<&Path>) -> McpResponse {
         let pane_project = pane_id.and_then(|id| self.runtime.project_of_pane(id));
+        let tab = pane_id.and_then(|id| self.runtime.tab_of_pane(id));
+        let owner = tab.map(|(_, tab)| tab.info.claim_owner.clone());
         let project = pane_project
             .or_else(|| cwd.and_then(|cwd| self.project_holding(cwd)))
             .unwrap_or(self.state.active);
@@ -346,6 +348,7 @@ impl App {
         McpResponse::Ok {
             message: json!({
                 "pane": pane_project.is_some(),
+                "owner": owner,
                 "project": project.to_string(),
                 "context_file": context_file,
             })
@@ -410,6 +413,7 @@ impl App {
                     .label
                     .as_given(AsGiven::PaneContextAnswer)
                     .to_string(),
+                ended: entry.info.end_words(),
                 cwd: entry.live_cwd(),
             }),
         };
@@ -428,6 +432,8 @@ struct CallerTab {
     id: String,
     number: usize,
     label: String,
+    /// How its program ended, in words: a call can come from what it left.
+    ended: Option<String>,
     cwd: PathBuf,
 }
 
@@ -449,6 +455,9 @@ impl AboutCaller {
                 "worktree_root": worktree_root,
                 "git_branch": git_branch,
             });
+            if let Some(end) = tab.ended {
+                about["pane"]["ended"] = end.into();
+            }
         }
         McpResponse::Ok {
             message: about.to_string(),

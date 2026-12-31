@@ -166,7 +166,7 @@ fn a_click_on_n_keeps_the_tab() {
 }
 
 /// The close row of the tab's menu, clicked, on a tab whose program let go of
-/// its terminal and may run on (`[exited ?]`): it asks as `^a x` does, and a
+/// its terminal and may run on, its mark `?`: it asks as `^a x` does, and a
 /// click on `y`, once the question is on the screen, closes the tab.
 #[test]
 fn a_click_on_the_menus_close_row_asks_about_a_program_that_may_still_run() {
@@ -180,12 +180,16 @@ fn a_click_on_the_menus_close_row_asks_about_a_program_that_may_still_run() {
         let tabs = app.runtime.project_mut().pane_tabs.as_mut().expect("a tab");
         tabs.active_info_mut().relabel("vite");
         let mut patience = crate::patience::Patience::new("the tab's terminal to close");
-        while !app.active_tab_label().ends_with("[exited ?]") {
+        let unseen = |app: &App| {
+            let ended = app.active_tab_info().and_then(|info| info.ended.as_ref());
+            ended == Some(&crate::pane::tabs::TabEnd::Unseen)
+        };
+        while !unseen(&app) {
             patience.tick(|| app.active_tab_label());
             app.drain_pane_output();
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        let label = drawn_at(&mut app, "vite [exited ?]");
+        let label = drawn_at(&mut app, "[1]? vite");
         right_click(&mut app, label);
         let row = row_at(&mut app, "close pane tab");
         click(&mut app, row);

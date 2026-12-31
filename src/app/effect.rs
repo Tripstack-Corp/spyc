@@ -125,7 +125,7 @@ pub enum Effect {
     /// shell to reclaim the tty); in a jar, by the jar. **`SIGSTOP`, not
     /// `SIGTSTP`, is deliberate**: Claude catches `SIGTSTP` and runs a
     /// self-suspend handler that on macOS ends in the false-exit
-    /// (`[exited 146]`); `SIGSTOP` is uncatchable, so the agent just freezes and
+    /// (`exited 146`); `SIGSTOP` is uncatchable, so the agent just freezes and
     /// the reader keeps blocking (never EOF, see `tasks.rs`). The
     /// `TabInfo.suspended` flip + flash run in the producer (pure state); the
     /// signal is the effect, and one that fails undoes the flip. `#[cfg(unix)]`, like `SignalGroup`.

@@ -101,6 +101,9 @@ pub struct FarJar {
     pub socket: String,
     /// Its instance, as the jar says it; empty until spyc has heard it.
     pub instance: String,
+    /// The address its host's name stood for as this spyc sent its start or found
+    /// it there; empty before that. No save has it.
+    reached_at: String,
     /// Its host said it has gone, or that the start never was.
     pub gone: bool,
     /// spyc has asked it to run its program, or may have: a jar no owner
@@ -259,9 +262,22 @@ impl FarTab {
         drop(jar);
         self.tools.close();
         ends.then(|| Self {
-            login: Some(Arc::new(ssh::hosts().wanting(&self.host))),
+            login: Some(Arc::new(ssh::hosts().wanting(&self.machine()))),
             ..self.pass_on().with_tools(None)
         })
+    }
+
+    /// What spyc's connections know the machine by that it asks: where its program
+    /// may run, though its host's name stands for another by now, else its host.
+    pub fn machine(&self) -> String {
+        let jar = self.lock();
+        let at = if jar.may_run() {
+            jar.reached_at.clone()
+        } else {
+            String::new()
+        };
+        drop(jar);
+        ssh::hosts().known_as(&self.host, &at)
     }
 
     /// At a quit, leave what this closed tab may run to the next spyc, its host
@@ -283,14 +299,20 @@ impl FarTab {
         self.login.is_none()
     }
 
-    /// Name the jar at `socket` as its own, on disk and then here, unless the
-    /// tab has closed.
-    fn names_far_jar(&self, place: &Place, socket: &str, command: &str) -> anyhow::Result<()> {
+    /// Name the jar at `socket` on the machine at `at` as its own, on disk and then
+    /// here, unless the tab has closed.
+    fn names_far_jar(
+        &self,
+        place: &Place,
+        (socket, at): (&str, &str),
+        command: &str,
+    ) -> anyhow::Result<()> {
         let mut jar = self.lock();
         anyhow::ensure!(!jar.closed, "its tab closed, so nothing was started");
         mark::keep(place, &mark::Mark::of_start(self, socket, command))?;
         *jar = FarJar {
             socket: socket.to_string(),
+            reached_at: at.to_string(),
             ..FarJar::default()
         };
         drop(jar);
@@ -611,7 +633,8 @@ impl Reached<'_> {
         let token_of = forwards::token_of(place, &tab.host, socket);
         tokens::save(place, &token_of, token)?;
         handover_fault::reached(Point::StartAsked);
-        let kept = tab.names_far_jar(place, socket, self.start.command);
+        let at = self.link.alias.as_str();
+        let kept = tab.names_far_jar(place, (socket, at), self.start.command);
         if kept.is_err() {
             tokens::forget(place, &token_of);
             handover_fault::reached(Point::StartForgotten);
@@ -682,6 +705,7 @@ impl Reached<'_> {
                     now.instance = instance;
                 }
                 now.heard = true;
+                now.reached_at.clone_from(&self.link.alias);
                 (now.doubt, now.asked_about) = (None, None);
                 if now.reopened {
                     return Ok(Next::Ask);

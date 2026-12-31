@@ -27,7 +27,7 @@ impl App {
     }
 
     /// Whether `tab`'s jar has gone while what its program left still runs, so
-    /// its restore leaves it `[detached]` (#1582).
+    /// its restore leaves it `detached` (#1582).
     pub(in crate::app) fn ran_on_without_its_jar(&self, tab: &SavedTab) -> bool {
         !self.in_its_jar(tab) && left_beside(tab)
     }

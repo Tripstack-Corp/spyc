@@ -118,7 +118,7 @@ def host(args):
                 assert match and int(match[1]) <= 300, ready
             elif args.scenario.startswith("exit"):
                 (self.output / "exit-child").touch()
-                self.wait("[exited 7]", 10000)
+                self.wait("── exited 7 ", 10000)
                 gone = self.wait_dump("exited-pane", "idle")
                 assert "no longer authoritative" in gone and "source: process-exit" in gone, gone
                 routing = json.loads((self.output / "routing.json").read_text())

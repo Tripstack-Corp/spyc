@@ -172,3 +172,44 @@ fn line_placement_preview_fills_the_candidate_row() {
         bgs[1]
     );
 }
+
+/// A block or a character selection whose edge is inside a family emoji draws
+/// all of it, selected, as a copy of it takes all of it (#2684): painting a
+/// part would split the emoji into pieces.
+#[test]
+fn a_selection_edge_inside_a_family_emoji_paints_all_of_it() {
+    let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
+    let text = format!("a{family}b");
+    let theme = Theme::default();
+    // The family's characters are 1 to 5, its woman 3; `b` is 6.
+    for (how, from, to) in [
+        ("block from", 3, 6),
+        ("block to", 0, 3),
+        ("chars from", 3, 6),
+    ] {
+        let mut view = bare_view(&[&text]);
+        if how.starts_with("block") {
+            view.visual = Some(VisualSelection {
+                anchor: 0,
+                cursor: 0,
+                anchor_col: from,
+                cursor_col: to,
+                kind: VisualKind::Block,
+            });
+        } else {
+            view.begin_char_selection(0, from);
+            view.extend_char_selection(0, to);
+        }
+        let mut terminal = Terminal::new(TestBackend::new(W, 2)).unwrap();
+        terminal
+            .draw(|f| super::super::render(f, Rect::new(0, 0, W, 2), &view, &theme))
+            .unwrap();
+        let cell = terminal.backend().buffer().cell((1, 0)).unwrap().clone();
+        assert_eq!(cell.symbol(), family, "{how}: drawn whole");
+        assert!(
+            [theme.cursor_bg_dim, theme.cursor_bg].contains(&cell.bg),
+            "{how}: selected, {:?}",
+            cell.bg
+        );
+    }
+}

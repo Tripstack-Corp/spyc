@@ -147,6 +147,11 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
         "a file restored from git into the user's worktree, at the user's umask",
     ),
     (
+        "src/git/claim.rs",
+        "",
+        "a git worktree's lock file, among its admin files in the user's repository, at the user's umask as git makes it",
+    ),
+    (
         "src/app/prompt.rs",
         "",
         "a file or directory the user names at a prompt, made where they asked at their umask",

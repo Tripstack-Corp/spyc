@@ -291,14 +291,8 @@ pub(super) fn draft_tab(
         || t.pane.host.forget.takes_back_an_end();
     let tab = SavedTab {
         command: saved_command,
-        // Strip any `[exited N]` suffix — that's
-        // runtime display state for a tab whose
-        // child has died, not persistent identity.
-        // Without this, restoring a session that
-        // saw a tab exit at any point shows the
-        // freshly-respawned process tagged with
-        // a stale "exited" suffix.
-        label: crate::pane::tabs::strip_exit_suffix(t.info.label.as_given(AsGiven::SessionSave)),
+        // Its name alone: how it ended is `program_state`'s to say.
+        label: t.info.label.as_given(AsGiven::SessionSave).to_owned(),
         cwd: t.info.cwd.clone(),
         agent_kind: kind,
         agent_session_id: None,
@@ -313,7 +307,7 @@ pub(super) fn draft_tab(
         jar_socket: listed_jar(t).map(Path::to_path_buf),
         live: None,
         jar_process: (t.pane.host.jar_facts().process)
-            .or_else(|| t.pane.host.forget.left_to_end()?.jar)
+            .or_else(|| t.pane.host.forget.left_jar_at(listed_jar(t)))
             .filter(|_| ran),
         jar_program: t.pane.saved_program().filter(|_| ran),
         program_state,
@@ -344,14 +338,16 @@ pub(in crate::app) fn claimed_saved_tab(
     tab
 }
 
-/// The jar a save lists for tab `t`: the one its program runs in, or, while
-/// a start that made the tab forget its program is under way, the jar that
-/// start asked for. `spyc/holds` answers from the same, so a jar a save of
-/// this spyc's lists is one this spyc says it holds (#2387).
+/// The jar a save lists for tab `t`: the one its program runs in, or that a
+/// failed start left to end, whose process and program the save names with it
+/// (#2639), or, while a start that made the tab forget its program is under way,
+/// the jar that start asked for. `spyc/holds` answers from the same, so a jar a
+/// save of this spyc's lists is one this spyc says it holds (#2387).
 pub(in crate::app) fn listed_jar(t: &TabEntry) -> Option<&Path> {
-    t.pane
-        .jar_socket()
-        .or_else(|| t.pane.host.forget.kept_jar())
+    let forget = &t.pane.host.forget;
+    (t.pane.jar_socket())
+        .or_else(|| forget.left_jar().map(|(socket, _)| socket))
+        .or_else(|| forget.kept_jar())
 }
 
 #[cfg(test)]

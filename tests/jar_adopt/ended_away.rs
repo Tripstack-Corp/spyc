@@ -83,7 +83,12 @@ fn restored(dirs: &Dirs, left: &mut Leftovers, program: i32) -> (Spyc, Vec<i32>)
             back.type_keys(b"\r");
         }
         looks += 1;
-        let ended = ["[exited", "[exit unknown]", "[not started]"];
+        let ended = [
+            "── exited ",
+            "── ended by signal ",
+            "── exit unknown ",
+            "── not started ",
+        ];
         noted(&dirs.pidfile).len() > 1 || ended.iter().any(|label| shown.contains(label))
     });
     let runs = noted(&dirs.pidfile);

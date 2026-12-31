@@ -383,6 +383,9 @@ impl super::super::App {
         let Some(cell) = self.pane_cell_at(ev) else {
             return Vec::new();
         };
+        if let Some(tabs) = self.runtime.project_mut().pane_tabs.as_mut() {
+            tabs.active_mut().tell_held_size();
+        }
         let Some(tabs) = self.runtime.project().pane_tabs.as_ref() else {
             return Vec::new();
         };

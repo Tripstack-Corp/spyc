@@ -12,7 +12,7 @@
 //! ([`App::still_taken_back`]). Each waits too for a Claude tab whose
 //! `/resume` hasn't been typed and checked ([`App::not_in_its_conversation`]).
 //!
-//! A tab outside a jar whose terminal has closed (`[exited ?]`) counts while
+//! A tab outside a jar whose terminal has closed (`TabEnd::Unseen`) counts while
 //! its program runs on, since a handover ends that program too; once its end
 //! was seen the tab holds nothing (`Pane::outlived_its_terminal`).
 
@@ -20,7 +20,7 @@ use super::super::App;
 use super::super::state::{AppState, ProjectId};
 use super::super::tasks::TaskStatus;
 use crate::pane::Pane;
-use crate::pane::tabs::{TabEntry, strip_exit_suffix};
+use crate::pane::tabs::TabEntry;
 
 /// Where a tab's program runs, as a handover sees it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,8 +98,7 @@ const SHOWS_AT_MOST: usize = 40;
 
 /// `whose` tab, as a refusal names it.
 fn tab_named(whose: &str, entry: &TabEntry) -> String {
-    let label = entry.info.shown_label();
-    format!("{whose} tab {}", strip_exit_suffix(&label))
+    format!("{whose} tab {}", entry.info.shown_label())
 }
 
 /// The capture `title`, as a refusal names it.

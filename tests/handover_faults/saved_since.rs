@@ -189,7 +189,7 @@ pub fn quit(world: &World, s: &mut Spyc) {
 /// its program and still there with its exit, no owner having read it: a quit
 /// waits only so long for it. Each program starts again and the agent resumes
 /// its conversation, as in a tab whose jar has gone, never a tab left at
-/// `[exited signal 15]`. Each jar is held with the quit's exit taken for that
+/// `ended by signal 15`. Each jar is held with the quit's exit taken for that
 /// spyc and not written to it, so no clock makes the moment.
 #[test]
 fn a_restore_in_the_moment_of_a_quit_resumes_its_agent() {
@@ -215,7 +215,10 @@ fn a_restore_in_the_moment_of_a_quit_resumes_its_agent() {
     r.type_keys(&[number]);
     eventually(
         "each tab of the restore starts its program, or stands ended",
-        || world.starts().len() == 2 * TABS || r.text().contains("exited signal 15"),
+        || {
+            world.starts().len() == 2 * TABS
+                || ended_tab::divider_and_rest(&r.text()).0.contains("]✕")
+        },
         || format!("started {:?}; {}", started(&world), r.tail()),
     );
     assert_eq!(

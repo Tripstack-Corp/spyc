@@ -1,7 +1,7 @@
 //! #1792: a start whose own jar may run a program other than the one it
 //! replaced must not name the replaced one. A restart whose new jar started
 //! its program and then refused spyc's hello, or died before welcoming it,
-//! and a restore of a save taken mid-restart left `[detached]` at the
+//! and a restore of a save taken mid-restart left `detached` at the
 //! restart's own jar, start no copy beside the program that jar started, on
 //! `^a R` or on a restore.
 
@@ -119,11 +119,7 @@ fn restart_whose_new_jar_fails(fails: Fails, restore: bool) {
         assert!(!runs(first), "premise: P0 ended");
         assert!(alive(a), "premise: the restart's program outlived its jar");
         app.drain_pane_output();
-        let label = tabs(&mut app)
-            .active_info()
-            .label
-            .as_given(crate::pane::tabs::AsGiven::ForTest)
-            .to_owned();
+        let label = tabs(&mut app).active_info().shown_with_end();
         let earlier = tabs(&mut app).active().earlier();
         let mut saved_as = String::new();
         if restore {
@@ -186,7 +182,7 @@ fn a_restore_after_a_restarts_jar_refused_its_hello_starts_no_copy_beside_it() {
 
 /// A save taken mid-restart, the restart then landing, and a crash. The
 /// restore takes the restart's own jar back first, but this spyc no longer
-/// has that jar's token, so the tab is left `[detached]` at it. Once that
+/// has that jar's token, so the tab is left `detached` at it. Once that
 /// jar dies, the restart's program (A, which ignores the hangup) runs on,
 /// and ^a R must start no copy beside it.
 #[test]
@@ -238,7 +234,7 @@ fn a_restore_of_a_mid_restart_save_left_detached_starts_no_copy_beside_its_progr
         );
         assert!(
             tabs(&mut app).active().detached(),
-            "premise: [detached] at the restart's own jar"
+            "premise: detached at the restart's own jar"
         );
         panics_away(&socket, jar);
         eventually("the jar to have gone", || {

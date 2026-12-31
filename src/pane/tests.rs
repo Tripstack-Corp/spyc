@@ -337,7 +337,7 @@ mod wake_tests {
     }
 
     /// A natural EOF (stop unset) fires exactly one final wake, so the loop
-    /// runs `drain_output`, sees `closed`, and renders `[exited]` within one
+    /// runs `drain_output`, sees `closed`, and renders `exited` within one
     /// wakeup once the poll floor is gone.
     #[test]
     fn natural_eof_fires_one_final_wake() {

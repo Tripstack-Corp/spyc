@@ -69,7 +69,7 @@ takes you to that project, and says so when it is the one you are in.
 
 **`Space x`** closes the project in view and takes you to the one you were in last, or
 else to a neighbour. Closing ends its tabs and editors. So spyc asks first while one of
-them still runs, or while the program of an `[exited ?]` tab may.
+them still runs, or while the program of a tab marked `?` may.
 
 - The scope claims of its agents go, and an agent that was waiting for one is answered.
 - A copy or a move that the project started goes on. If it fails, spyc still says so and
@@ -659,7 +659,7 @@ start:
 - a tab held [for its prompt](#tabs-that-were-given-a-prompt)
 - a tab held in [a copy of another machine's
   session](#a-session-saved-on-another-machine)
-- a tab that came back ended, such as `[exit unknown]`: each command, shell or agent that
+- a tab that came back ended, and says `exit unknown`: each command, shell or agent that
   had ended before. After a crash or a restart of the machine, it is also each command
   that was running, your dev servers too
 
@@ -790,7 +790,7 @@ meanwhile. Closing the list then drops the take-over, and `spyc -r` restores the
 once this spyc has quit.
 
 - A jar that doesn't answer is left out and stays saved, as above.
-- If a program on this machine holds a tab's jar, the tab comes back `[detached]` and
+- If a program on this machine holds a tab's jar, the tab comes back `detached` and
   stays saved. A later `spyc -r` takes it back once that program lets go.
 - Only one spyc can take a session. Another on this machine that tries, or that was asked
   before, is refused and told which one took it. If the one that took it stopped before it
@@ -900,7 +900,7 @@ What doesn't:
 
 - what `spyc -r` doesn't bring back either, such as open pagers and a `/` search
 - the last screen of a tab whose program has ended, and how it ended. The tab shows
-  `[exit unknown]`, or `[not started]` if its command would send an agent a prompt
+  `exit unknown`, or `not started` if its command would send an agent a prompt
   again. `^a R` starts it. The same goes for `:upgrade`, `:detach project` and
   `:attach`. After a quit, `spyc -r` leaves a tab that had ended before it ended too.
 

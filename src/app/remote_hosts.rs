@@ -20,9 +20,12 @@ use std::time::{Duration, Instant};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 pub(super) mod addresses;
+mod moved;
 mod production;
 pub(super) mod programs;
 mod ssh_names;
+
+pub(super) use moved::changed_hosts;
 
 use super::landing::{Landing, spawn_worker};
 use super::remote_host::Work;
@@ -219,6 +222,7 @@ impl App {
         }
         self.state.flash_info(done);
         self.read_added_hosts();
+        self.note_moved_hosts([name.to_string()]);
         if std::mem::take(&mut self.runtime.pickers.hosts.adding) {
             self.open_remote_hosts();
             self.relocate_flash_into_pager();
@@ -283,6 +287,7 @@ impl App {
             match kept::forget(name) {
                 Ok(_) => {
                     self.runtime.pickers.hosts.added.remove(name);
+                    self.note_moved_hosts([name.to_string()]);
                     if self.alias_of(name).is_some() {
                         self.state.flash_info(format!(
                             "remote: {said} stays, as your own configuration names it too; \

@@ -16,6 +16,7 @@
 mod away;
 pub mod blame;
 pub mod branch;
+pub mod claim;
 pub mod dating;
 pub mod diff_model;
 pub mod discovery;

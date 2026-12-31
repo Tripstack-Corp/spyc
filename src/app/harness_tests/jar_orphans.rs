@@ -8,6 +8,7 @@ use super::jar_start::{
 };
 use super::*;
 use crate::fork_lock::Fork;
+use crate::pane::tabs::TabEnd;
 use std::path::Path;
 
 #[path = "jar_orphans_again.rs"]
@@ -346,12 +347,8 @@ fn restored_showing_its_end(ends: Ends, shown: &str) {
         eventually("the tab to mark its end", || {
             app.drain_pane_output();
             tabs(&mut app).mark_exited();
-            tabs(&mut app)
-                .active_info()
-                .label
-                .as_given(crate::pane::tabs::AsGiven::ForTest)
-                .clone_into(&mut label);
-            label.ends_with(']') && !label.ends_with("[exited ?]")
+            label = tabs(&mut app).active_info().shown_with_end();
+            (tabs(&mut app).active_info().ended.as_ref()).is_some_and(|end| *end != TabEnd::Unseen)
         });
         assert!(
             label.ends_with(shown),
@@ -383,7 +380,7 @@ fn restored_showing_its_end(ends: Ends, shown: &str) {
 
 #[test]
 fn a_jar_whose_program_ended_is_restored_as_a_tab_showing_its_end() {
-    restored_showing_its_end(Ends::Exits(3), "[exited 3]");
+    restored_showing_its_end(Ends::Exits(3), "(exited 3)");
 }
 
 /// #2131 with #2480: so is one whose program was killed, by hand or by the
@@ -392,13 +389,13 @@ fn a_jar_whose_program_ended_is_restored_as_a_tab_showing_its_end() {
 #[test]
 fn a_jar_whose_program_was_killed_is_restored_as_a_tab_showing_its_end() {
     use rustix::process::Signal;
-    restored_showing_its_end(Ends::By(Signal::KILL), "[exited signal 9]");
+    restored_showing_its_end(Ends::By(Signal::KILL), "(ended by signal 9)");
 }
 
 #[test]
 fn a_jar_whose_program_was_terminated_is_restored_as_a_tab_showing_its_end() {
     use rustix::process::Signal;
-    restored_showing_its_end(Ends::By(Signal::TERM), "[exited signal 15]");
+    restored_showing_its_end(Ends::By(Signal::TERM), "(ended by signal 15)");
 }
 
 /// #2131: the question whether to end the programs of jars no spyc owns

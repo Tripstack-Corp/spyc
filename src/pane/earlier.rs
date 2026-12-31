@@ -264,6 +264,8 @@ struct Named {
     left: std::sync::OnceLock<(LeftToEnd, PathBuf)>,
     /// For a restore's start, the program its save names, if any.
     restores: std::sync::OnceLock<Option<JarProcess>>,
+    /// The start is a restart's, in a tab's place.
+    restarts: std::sync::OnceLock<()>,
     /// `^a R` was pressed while the start was in flight.
     restart: std::sync::atomic::AtomicBool,
 }
@@ -437,12 +439,40 @@ impl Forget {
     /// and a second start could only lose what is known of the first (#2680).
     #[must_use]
     pub fn follows_an_end(&self) -> bool {
+        self.is_a_restores() && self.replaces_an_end()
+    }
+
+    /// Whether the start is a restore's.
+    #[must_use]
+    pub fn is_a_restores(&self) -> bool {
         self.0.2.restores.get().is_some()
+    }
+
+    /// Whether the start, a restore's or `^a R`'s, is of a tab whose program has
+    /// ended: one in its place would know only that a start was in flight, and
+    /// refuse for good (#2639). So of `^a R`'s on a tab that had run nothing, as
+    /// one whose start failed. Never a retake's, which asks for no jar and starts
+    /// nothing.
+    #[must_use]
+    pub fn replaces_an_end(&self) -> bool {
+        self.0.1.get().is_some()
             && match self.0.2.goes_by.get() {
                 Some(Earlier::Ended) => true,
                 Some(Earlier::Ran { program, .. }) => !super::jar::runs(*program),
+                Some(Earlier::None) => self.0.2.restarts.get().is_some(),
                 _ => false,
             }
+    }
+
+    /// The start is a restart's, in a tab's place.
+    pub fn restarts(&self) {
+        let _ = self.0.2.restarts.set(());
+    }
+
+    /// Whether the tab had run nothing before the start.
+    #[must_use]
+    pub fn follows_nothing(&self) -> bool {
+        self.0.2.goes_by.get() == Some(&Earlier::None)
     }
 
     /// Whether what that program left may still run, beside which nothing

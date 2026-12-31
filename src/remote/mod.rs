@@ -36,6 +36,7 @@ pub mod given_up;
 pub mod images;
 mod lost;
 mod may_know;
+mod moved;
 pub mod own_session;
 pub mod programs;
 mod said;

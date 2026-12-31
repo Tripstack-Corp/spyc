@@ -909,7 +909,7 @@ fn a_program_ended_has_let_its_jars_lock_go() {
 /// #2523: a jar that ends lets its lock go, then its process ends.
 /// [`ends_every_program`] returns once that has gone too, however long the
 /// jar stands before it, so a pick made then leaves every tab ended. One made
-/// sooner doesn't: it leaves the tab `[detached]`, a fault of spyc's own
+/// sooner doesn't: it leaves the tab `detached`, a fault of spyc's own
 /// (#2553), which this wait keeps out of the tests of what a pick says.
 #[test]
 fn a_program_ended_has_seen_its_jars_process_go() {
@@ -1009,7 +1009,7 @@ fn ends_every_program_while(
         || c.tail(),
     );
     // Its process ends last. A pick made before then leaves the tab
-    // `[detached]` for good (#2553).
+    // `detached` for good (#2553).
     eventually(
         "premise: the ended jars' processes have gone",
         || {

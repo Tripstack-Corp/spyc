@@ -54,6 +54,15 @@ fn first_tab<R>(
     })
 }
 
+/// Whether `tab` is marked ended, by its code or its terminal's close.
+fn exited(tab: &crate::pane::TabEntry) -> bool {
+    use crate::pane::{pty_host::ProgramEnd, tabs::TabEnd};
+    matches!(
+        tab.info.ended,
+        Some(TabEnd::Unseen | TabEnd::Seen(ProgramEnd::Code(_)))
+    )
+}
+
 /// Write `bytes` to project `id`'s first tab.
 fn type_into(app: &mut App, id: state::ProjectId, bytes: &[u8]) {
     app.as_project(id, |app| {
@@ -93,11 +102,7 @@ fn a_tab_in_the_project_in_view_is_drained_as_before() {
             .last_output_at
             .is_some())));
         type_into(app, x, b"\x04");
-        assert!(drain_until(app, |app| first_tab(app, x, |tab| tab
-            .info
-            .label
-            .as_given(crate::pane::tabs::AsGiven::ForTest)
-            .contains("[exited"))));
+        assert!(drain_until(app, |app| first_tab(app, x, exited)));
     });
 }
 
@@ -129,12 +134,8 @@ fn a_tab_that_exits_in_another_project_is_marked_exited() {
         app.make_active(t.y);
         type_into(app, x, b"\x04");
         assert!(
-            drain_until(app, |app| first_tab(app, x, |tab| tab
-                .info
-                .label
-                .as_given(crate::pane::tabs::AsGiven::ForTest)
-                .contains("[exited"))),
-            "X's tab exited, and its label never said so"
+            drain_until(app, |app| first_tab(app, x, exited)),
+            "X's tab exited, and nothing said so"
         );
     });
 }
@@ -179,12 +180,7 @@ fn a_tab_in_another_project_asks_for_no_redraw() {
         every_tab(app, b"hello\n");
         watch(app, &|tab| tab.info.last_output_at.is_some());
         every_tab(app, b"\x04");
-        watch(app, &|tab| {
-            tab.info
-                .label
-                .as_given(crate::pane::tabs::AsGiven::ForTest)
-                .contains("[exited")
-        });
+        watch(app, &exited);
         assert!(
             redraws.iter().all(|(draw, _)| !draw),
             "X's tabs asked for a redraw: {redraws:?}"
@@ -679,6 +675,7 @@ fn a_codex_session_claimed_in_one_project_is_not_given_to_another() {
                 home,
                 pane_ids: [x_tab, y_tab].into_iter().collect(),
                 rollouts: vec![rollout(TAKEN, spawn + 1), rollout(FREE, spawn + 2)],
+                written: Vec::new(),
             }]
             .into(),
         );

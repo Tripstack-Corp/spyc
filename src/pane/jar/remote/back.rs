@@ -126,7 +126,7 @@ impl FarStart<'_> {
         told: &mut u64,
         said: &mut String,
     ) -> Option<Result<(Link, Ready), Failure>> {
-        let (hosts, host) = (ssh::hosts(), &self.tab.host);
+        let (hosts, host) = (ssh::hosts(), &self.tab.machine());
         if self.reason == Why::New && !self.tab.jar().may_run() {
             return Some(hosts.reach(host));
         }
@@ -135,9 +135,17 @@ impl FarStart<'_> {
             && self.tab.is_away(true)
             && !hosts.is_cut_off(host)
         {
-            self.say(said, dropped(host));
+            self.say(said, dropped(&self.tab.host));
         }
-        let reached = hosts.reach_again(host, told, || self.watch.is_none_or(Watch::wanted));
+        // The name may come to stand for another machine meanwhile, and the
+        // tab's is then known by something else.
+        let same = || self.tab.machine() == *host;
+        let wanted = || self.watch.is_none_or(Watch::wanted) && same();
+        let reached = hosts.reach_again(host, told, wanted).filter(|_| same());
+        if !same() {
+            // How many tries it has heard of was of the other's.
+            *told = 0;
+        }
         self.tab.is_away(!matches!(reached, Some(Ok(_))));
         let cut_off = matches!(reached, Some(Err(Failure::CutOff)));
         self.tab.is_cut_off(cut_off);
@@ -202,7 +210,7 @@ impl FarStart<'_> {
         ))
     }
 
-    /// A tab left `[detached]`, `why` on its screen.
+    /// A tab left `detached`, `why` on its screen.
     pub(super) fn left(&self, why: &str) -> Jarred {
         super::super::ended(why, Lost::Held, self.size)
     }
@@ -216,10 +224,15 @@ impl Reached<'_> {
         self.start.reason == Why::Back && self.start.tab.jar().trouble.is_empty()
     }
 
+    /// What spyc's connections know the machine by that this start has reached.
+    pub(super) fn machine(&self) -> String {
+        ssh::hosts().known_as(&self.start.tab.host, &self.link.alias)
+    }
+
     /// Whether to go on waiting for the jar to take this spyc: while ssh lives,
     /// and no longer than for any jar.
     pub(super) fn waits_for_its_jar(&self) -> impl Fn() -> bool + use<'_> {
         let until = Instant::now() + ADOPT_WAIT;
-        move || Instant::now() < until && ssh::hosts().connected(&self.start.tab.host).is_some()
+        move || Instant::now() < until && ssh::hosts().connected(&self.machine()).is_some()
     }
 }

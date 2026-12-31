@@ -352,9 +352,9 @@ fn a_jar_killed_while_its_restart_pings_over_its_own_connection_starts_no_second
     });
 }
 
-/// #1800: a restored tab left `[detached]` because its jar's process ran
+/// #1800: a restored tab left `detached` because its jar's process ran
 /// while its socket and lock file were gone is looked at again when that
-/// process ends, with no key pressed and no `^a R`: it reads `[jar lost]`,
+/// process ends, with no key pressed and no `^a R`: it reads `jar lost`,
 /// no longer says its jar runs, and nothing is started. While the jar runs,
 /// it isn't looked at again.
 #[test]
@@ -379,10 +379,7 @@ fn an_unreached_tab_is_looked_at_again_when_its_jars_process_ends() {
             tabs(&mut app).mark_exited();
             app.retake_lapsed_tabs();
             let tab = tabs(&mut app).active_info();
-            tab.label
-                .as_given(crate::pane::tabs::AsGiven::ForTest)
-                .ends_with("[jar lost]")
-                && has_its_text(&mut app)
+            tab.end_words().as_deref() == Some("jar lost") && has_its_text(&mut app)
         });
         let shown = all_shown(&mut app);
         assert!(!says(&shown, "jar still runs"), "{shown}");

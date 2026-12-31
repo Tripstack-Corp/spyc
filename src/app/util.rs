@@ -24,6 +24,9 @@ pub(super) fn place_pty_cursor_from_screen<S: crate::pane::engine::TerminalScree
         return;
     }
     let (cy, cx) = screen.cursor_position();
+    let Some(cy) = cy.checked_sub(crate::pane::rows_above(screen, rect.height)) else {
+        return;
+    };
     if u32::from(cy) >= u32::from(rect.height) || u32::from(cx) >= u32::from(rect.width) {
         return;
     }

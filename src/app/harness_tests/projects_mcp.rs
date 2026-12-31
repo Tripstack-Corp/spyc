@@ -241,6 +241,24 @@ fn get_spyc_context_names_the_callers_project() {
     });
 }
 
+/// A call can come from what an ended program left: the tab's label is its
+/// name alone, and how the program ended is beside it.
+#[test]
+fn get_spyc_context_says_apart_how_the_callers_program_ended() {
+    use crate::pane::{pty_host::ProgramEnd, tabs::TabEnd};
+    with_projects(|p| {
+        let a_pane = p.a_pane.clone();
+        let runs = p.call_from(&a_pane, "get_spyc_context", json!({}));
+        assert!(runs["pane"].get("ended").is_none(), "{runs}");
+        let tabs = p.app.runtime.project_mut().pane_tabs.as_mut();
+        let info = tabs.expect("a's tab").active_info_mut();
+        info.ended = Some(TabEnd::Seen(ProgramEnd::Code(3)));
+        let ended = p.call_from(&a_pane, "get_spyc_context", json!({}));
+        assert_eq!(ended["pane"]["ended"], "exited 3", "{ended}");
+        assert_eq!(ended["pane"]["label"], runs["pane"]["label"], "{ended}");
+    });
+}
+
 /// The user's view stays where they left it, and so does the process cwd:
 /// both belong to the project they're looking at. Run it alone: until it
 /// passes, the agent's `navigate_to` moves the user's column and the process.

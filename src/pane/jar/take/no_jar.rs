@@ -41,8 +41,8 @@ impl NoJarToTake {
     }
 }
 
-/// A tab's take-back, as its stand-in says it, `[jar lost]` or, with no fact
-/// that its jar ended, `[jar unreachable]` (#2061): the label a restart's
+/// A tab's take-back, as its stand-in says it, `jar lost` or, with no fact
+/// that its jar ended, `jar unreachable` (#2061): the label a restart's
 /// refusal reads (#1792).
 impl std::fmt::Display for NoJarToTake {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

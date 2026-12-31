@@ -64,9 +64,9 @@ impl<'a> LastJar<'a> {
 }
 
 /// The label of a tab whose start was refused, its record naming the jar at
-/// `socket`, as `process`: `[detached]` while that jar may hold the
-/// program, `[jar unreachable]` when it can't be found and nothing shows it
-/// ended (#2061), else `[jar lost]`.
+/// `socket`, as `process`: `detached` while that jar may hold the
+/// program, `jar unreachable` when it can't be found and nothing shows it
+/// ended (#2061), else `jar lost`.
 fn refused_label(socket: Option<&Path>, process: Option<jar::JarProcess>) -> jar::Lost {
     match LastJar::at(socket, process) {
         LastJar::Unnamed | LastJar::Ended(..) => jar::Lost::Gone,
@@ -414,7 +414,7 @@ pub(super) fn unended_refusal(unended: jar::JarProcess, told: bool, jar: LastJar
     }
 }
 
-/// What the screen of a restored tab left `[detached]` says of `^a R`:
+/// What the screen of a restored tab left `detached` says of `^a R`:
 /// `starts` when its save names the program to look for (#1910).
 const fn restart_then(starts: bool) -> &'static str {
     if starts {
@@ -425,7 +425,7 @@ const fn restart_then(starts: bool) -> &'static str {
     }
 }
 
-/// The screen of a restored tab left `[detached]` beside its program, which
+/// The screen of a restored tab left `detached` beside its program, which
 /// ran on (#1582). The screen is written once, and that program may end and
 /// its pid be taken, so it names no pid and offers no `kill` (#2048).
 fn detached_note(starts: bool) -> String {
@@ -436,7 +436,7 @@ fn detached_note(starts: bool) -> String {
     )
 }
 
-/// The screen of a restored tab left `[detached]` beside its program, its jar
+/// The screen of a restored tab left `detached` beside its program, its jar
 /// not to be found and nothing showing that it ended (#2061): as
 /// [`detached_note`], it names no pid.
 fn unreached_note(starts: bool) -> String {
@@ -448,7 +448,7 @@ fn unreached_note(starts: bool) -> String {
     )
 }
 
-/// The screen of a restored tab left `[detached]` beside what can't be tied
+/// The screen of a restored tab left `detached` beside what can't be tied
 /// to its program ([`UNTIED`]): the program may have gone, so the screen
 /// never says it ran on (#2048).
 fn untied_note(starts: bool) -> String {
@@ -465,7 +465,7 @@ pub(super) fn left_beside(saved: &crate::state::sessions::SavedTab) -> bool {
 }
 
 /// A restored tab's stand-in when its jar has gone, or can't be found, while
-/// what its program left still runs (#1582): `[detached]`, nothing started,
+/// what its program left still runs (#1582): `detached`, nothing started,
 /// its note saying the program ran on only while that is tied to it (#2048),
 /// and that it outlived its jar only where a fact shows the jar ended (#2061).
 /// It keeps a kill gone to the program, and looks on for the program where
@@ -650,9 +650,9 @@ impl Next {
 
 /// The stand-in for a tab whose start failed with `e`, labelled by what
 /// its jar at `socket` says now: a jar that may still hold the program
-/// leaves the tab `[detached]`, never `[jar lost]` or `[not started]`,
+/// leaves the tab `detached`, never `jar lost` or `not started`,
 /// and keeps its record, so a restart asks that jar first; one that can't be
-/// found, and that nothing shows ended, `[jar unreachable]` (#2061).
+/// found, and that nothing shows ended, `jar unreachable` (#2061).
 fn not_started(
     e: &anyhow::Error,
     socket: Option<&Path>,
@@ -798,9 +798,9 @@ fn ended_reading(e: &anyhow::Error, found: Option<jar::Lost>, next: Next) -> (St
 mod tests {
     /// #1934: a tab whose take-back found no jar names no program, so `^a R`
     /// refuses it: its screen says it can't be restarted, never that `^a R`
-    /// starts it again, and what it says agrees with its label: `[jar lost]`
+    /// starts it again, and what it says agrees with its label: `jar lost`
     /// and that its jar has gone only where a fact shows it ended, otherwise
-    /// `[jar unreachable]` and that it can't be found or reached (#2061). A
+    /// `jar unreachable` and that it can't be found or reached (#2061). A
     /// tab whose start never ran still offers `^a R`.
     #[test]
     fn a_failed_take_back_promises_no_restart_and_agrees_with_its_label() {
@@ -882,7 +882,7 @@ mod tests {
 
     /// A start refused while the jar the tab names still runs leaves a tab that
     /// names that jar, so a later `^a R` finds it once it can be reached, and
-    /// that reads `[detached]`, never as a jar that was lost or that spyc knows
+    /// that reads `detached`, never as a jar that was lost or that spyc knows
     /// nothing of (#2061).
     #[test]
     fn a_tab_refused_while_its_jar_runs_keeps_that_jar_and_reads_detached() {

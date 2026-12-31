@@ -38,6 +38,7 @@ mod left_running;
 mod looks;
 #[cfg(target_os = "macos")]
 pub mod own_args;
+pub mod stopping;
 pub mod table;
 #[cfg(not(all(test, target_os = "linux")))]
 use crate::running::signalable;
@@ -103,12 +104,8 @@ pub fn any_stopped(pgid: u32) -> bool {
     group_pids(pgid).into_iter().any(stopped)
 }
 
-/// Whether each process in group `pgid` is stopped by a signal, or has ended.
-pub fn has_stopped_group(pgid: u32) -> bool {
-    group_pids(pgid).into_iter().all(has_stopped)
-}
-
 /// Whether `pid` is stopped by a signal, or has ended.
+#[cfg(test)]
 pub fn has_stopped(pid: u32) -> bool {
     stopped(pid) || !alive(pid)
 }
@@ -720,7 +717,7 @@ pub fn group_pids(pgid: u32) -> Vec<u32> {
 }
 
 #[cfg(target_os = "linux")]
-fn group_pids(pgid: u32) -> Vec<u32> {
+pub fn group_pids(pgid: u32) -> Vec<u32> {
     let Ok(dir) = std::fs::read_dir("/proc") else {
         return Vec::new();
     };
@@ -747,7 +744,7 @@ fn stat_field(pid: u32, n: usize) -> Option<u32> {
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn group_pids(_pgid: u32) -> Vec<u32> {
+pub fn group_pids(_pgid: u32) -> Vec<u32> {
     Vec::new()
 }
 

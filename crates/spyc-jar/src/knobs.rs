@@ -24,7 +24,7 @@ use std::sync::OnceLock;
 
 /// Every knob spyc or its jar reads.
 #[cfg(debug_assertions)]
-pub const NAMES: [&str; 28] = [
+pub const NAMES: [&str; 29] = [
     "SPYC_JAR_TEST_LIFELINE",
     "SPYC_PAUSE",
     "SPYC_PAUSE_DIR",
@@ -53,6 +53,7 @@ pub const NAMES: [&str; 28] = [
     "SPYC_RELEASE_LOOP_WAIT_MS",
     "SPYC_DRAWN_NAMES",
     "SPYC_END_UNTIMED",
+    "SPYC_ASKS_NO_PROCESS",
 ];
 
 /// The hidden argument that hands a spyc one knob, `NAME=VALUE`; only

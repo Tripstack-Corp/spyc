@@ -68,7 +68,7 @@ order, and macOS closes them from the highest down: a jar's connections,
 accepted late, close before the lock it took first. A spyc that reads the lock
 as its connection ends can find a dead jar's lock still held (a probe: 3 of
 1,000 rounds, 0 with the descriptors' order swapped) and leave the tab
-`[detached]` with no jar behind it (#1366). So a held lock is read again
+`detached` with no jar behind it (#1366). So a held lock is read again
 until it is free or the jar describes itself, which only a live jar can. The
 wait outlasts the longest a live jar answers nothing (`ENDED_LOCK_WAIT`), and
 a lock still held then is `Live`, as it says.
@@ -117,7 +117,7 @@ decides what a build does by its version (`src/version_guard.rs`).
   2026-11-15). A jar that can't be started, ends before it answers (one that
   doesn't speak spyc's wire version exits with 75 first), doesn't answer
   while it holds the program, or would sit in a directory others can reach
-  fails the tab, which says which and ends `[not started]`. Running the program another way made a tab that looked
+  fails the tab, which says which and ends `not started`. Running the program another way made a tab that looked
   like any other and died with spyc, and kept two ways of hosting a pane
   alive. `jar::spawn` returns a jar or an error, and
   `no_start_that_asks_for_a_jar_launches_the_program_outside_it` holds
@@ -128,7 +128,7 @@ decides what a build does by its version (`src/version_guard.rs`).
 - **A tab with no jar to run in says why and what to do** (#1612). A
   `spyc-jar` missing from beside spyc, one that can't run, one of another
   build, or one that doesn't speak spyc's wire version fails the tab with
-  `jar::NoUsableJar`: it ends `[not started]`, saying to check spyc's
+  `jar::NoUsableJar`: it ends `not started`, saying to check spyc's
   installation. A runtime directory that can't be made, or isn't this user's
   alone, fails it with what to set instead (`Place::prepare`). A restart makes
   that directory where it is missing, and puts a file in the tokens' folder and
@@ -166,7 +166,11 @@ decides what a build does by its version (`src/version_guard.rs`).
   nothing after the `CONT`, whoever sends them (`^z`, `:pause`, `:fg`). A take-back
   asks for the word on the thread that asks who turned the kitty flags on, so
   a busy jar holds up no tab, and `App::settle_stopped_programs` marks the
-  tab or task. A jar's `yes` is checked against the program's process group,
+  tab or task. A jar that doesn't answer in time is asked again over its owner's
+  own connection, which it answers when it can (`kitty_owner::Described`,
+  #2711). Until its word comes a task taken back may be paused and not say so:
+  `:task-to-pane` tells it to go on at once, and one that `:fg` brought to the
+  front is told so when the word comes. A jar's `yes` is checked against the program's process group,
   given 500 ms to stop: a spyc killed between the word and the signal, a
   connection that ended there, somebody else's `CONT` or an older spyc's, which
   clears no word, leaves a program that runs. With nothing to check by the word
@@ -208,7 +212,7 @@ decides what a build does by its version (`src/version_guard.rs`).
   snapshot this build can use (the binary form when this build made it,
   else the portable one, and past a gap the newest anyway), and the jar
   replays what the program printed since. A jar that won't take it, owned by
-  another spyc or with no token here, leaves the tab `[detached]` with
+  another spyc or with no token here, leaves the tab `detached` with
   nothing started in its place. Any other start but a restart's is refused at once
   when the tab's jar says its program runs. When the jar says its program
   has ended, or doesn't answer, the start waits up to 20 seconds for it to
@@ -252,7 +256,7 @@ decides what a build does by its version (`src/version_guard.rs`).
   start a second copy beside it, so a `Z` counts as ended only when the same
   `stat` line counts no other thread. Guarded by
   `a_program_whose_first_thread_has_ended_runs_while_another_does`.
-  Such a tab is left `[detached]`, and `^a R` on it tries the
+  Such a tab is left `detached`, and `^a R` on it tries the
   take-back again once the jar answers.
   <!-- SPYC-TRAP: spyc-ends-with-its-first-thread -->
   A spyc is judged the other way: its first thread runs its loop and ends only
@@ -313,7 +317,7 @@ decides what a build does by its version (`src/version_guard.rs`).
   tab's stand-in and a save read), and only the start's welcome (`jar::connect`) or its
   spawn's pid names one, guarded by
   `only_a_welcome_or_a_spawns_pid_names_a_tabs_program`. A failed start, a
-  start left `[detached]` and a crash mid-start each leave the tab
+  start left `detached` and a crash mid-start each leave the tab
   `Unknown`, keeping the jar the start asked for, and a restart of it
   refuses, naming that jar and `^a x`. The spawn's own error, the OS
   having made no process (a failed spawn reaps the child it forked), says
@@ -383,13 +387,16 @@ decides what a build does by its version (`src/version_guard.rs`).
   `a_tab_restored_as_its_jar_goes_between_two_looks_starts_again`. A
   jar at the same socket that is another process may have run a later program,
   so then nothing starts and the tab can't be restarted. A restore's
-  start that waits for its jar, its program ended, is never replaced (#2680): a
-  second start would know only that a start was in flight, and refuse. `^a R`
+  start that waits for its jar, its program ended, is never replaced (#2680), nor
+  is `^a R`'s once the program before it has ended, or where the tab had run none
+  (`Forget::replaces_an_end`, #2639): a second start would know only that a start
+  was in flight, and refuse. One that hangs is closed with `^a x`, as `^a R` then
+  says. `^a R`
   leaves it to go on (`leaves_a_restart_to_its_start`) and is made after it only
   where it began nothing, as one that only takes a tab back
   (`Forget::owes_a_restart`); a save made meanwhile still names the program that
   ended. A tab left
-  `[detached]` because its save's own jar was ending, or out of reach, keeps
+  `detached` because its save's own jar was ending, or out of reach, keeps
   that program too, and `^a R` starts it once the jar has gone; one whose jar
   another spyc owns keeps none, as that spyc may have started it again. Guarded by
   `a_tab_restored_as_its_jar_ends_starts_once_that_has_gone`,
@@ -414,7 +421,7 @@ decides what a build does by its version (`src/version_guard.rs`).
   connection, never in a record of the process's, so a new jar is a new
   fact. The tab's link keeps it (`Link::met`), and `lease_lapsed` is false
   while it does, so nothing takes the tab back on its own: it stays
-  `[detached]`, naming the kind, its program running on, and `^a R` ends the
+  `detached`, naming the kind, its program running on, and `^a R` ends the
   program in its jar through the never-twice check (`jar::held`, then
   `end_held`) in one try: a jar that sends the kind again during that end
   leaves the restart refused, naming it, with nothing started (`end_met`).
@@ -465,7 +472,7 @@ decides what a build does by its version (`src/version_guard.rs`).
   `a_restart_waiting_on_its_programs_end_keeps_its_connection`.
   A tab left so keeps what it knew of its program through the restart's
   stand-in (`PaneTabs::replace_at`), so once its jar has gone it reads
-  `[jar lost]`, and a second restart refuses while what the program left
+  `jar lost`, and a second restart refuses while what the program left
   outlives the jar, as any lost jar's does (#1582), or, knowing no program,
   refuses outright. Guarded by
   `a_restart_after_a_kill_whose_end_wasnt_seen_starts_no_second_copy`.
@@ -498,7 +505,7 @@ decides what a build does by its version (`src/version_guard.rs`).
   program, refuses outright; a restored tab's stand-in carries its saved
   program for this. Guarded by
   `a_token_restart_whose_jar_dies_with_its_files_after_the_kill_starts_no_second_copy`.
-  A restored tab left `[detached]` keeps that program as it lands, so once
+  A restored tab left `detached` keeps that program as it lands, so once
   its jar dies, `^a R` and `:hooks on!` look at the jar as it is, not at
   the label, and refuse while what the program left outlives it (D8).
   Guarded by `r_hooks_and_x_on_a_detached_tab_whose_jar_died_act_on_the_jar_not_its_label`.
@@ -540,7 +547,7 @@ decides what a build does by its version (`src/version_guard.rs`).
   took its pid as its group's leader, left a member and ended reads just as
   the program's own leftover would, so a restart refuses beside either and
   names no pid. A screen is written once, so it names no pid at all: a
-  restored `[detached]` tab says its program outlived its jar, and only
+  restored `detached` tab says its program outlived its jar, and only
   while what runs is tied to it; untied, it says what runs can't be tied
   to the program. `^a R` on it reads the program's start again as it refuses,
   so it does name that program, by the pid and start its save recorded, with
@@ -564,16 +571,16 @@ decides what a build does by its version (`src/version_guard.rs`).
   names no process, its jar's socket and lock file gone, has neither, and a
   logout's cleanup leaves a jar that runs on so. A restore of such a tab
   goes by the program its save names. While that, or anything it left,
-  runs, the tab is left `[detached]` and nothing starts. With nothing of it
+  runs, the tab is left `detached` and nothing starts. With nothing of it
   left, the tab starts its program again, unless the save was written while
   a start was in flight, or names no program though one ran: nothing can
   then say what may still run, so nothing starts and the tab reads
-  `[jar unreachable]`, as a capture's or task's does. So does a lapsed tab
+  `jar unreachable`, as a capture's or task's does. So does a lapsed tab
   whose take-back finds no such jar, whatever it knew of its program. What
   any of them says of the jar is that it can't be found or reached
   (`LastJar`), never that it has gone. A tab that never had a jar is
   refused with no word of one in the refusal's text, though its label still
-  reads `[jar lost]`. A program of its own whose start can't be read is its
+  reads `jar lost`. A program of its own whose start can't be read is its
   child still, never taken as ended (#2080). Guarded by
   `a_restored_tab_whose_record_names_no_jar_process_never_says_its_running_jar_has_gone`,
   `a_lapsed_tab_that_names_no_jar_process_never_says_its_running_jar_has_gone`,
@@ -584,14 +591,14 @@ decides what a build does by its version (`src/version_guard.rs`).
 <!-- SPYC-TRAP: jar-unreached-exit -->
 - **A tab hears the end of a jar it can't reach from the kernel** (#1800). A
   take-back that finds a jar's process running and its socket and lock file
-  gone leaves the tab `[detached]`, saying the jar runs. Most often that jar
+  gone leaves the tab `detached`, saying the jar runs. Most often that jar
   was ending, and its process went a moment later, but the tab has no
   connection to end and no file to read, so nothing looked again and it said
   so for good. So the tab that lands so watches the process
   (`jar::ExitWatch`): one thread per such tab, blocked on a pidfd or a
   kqueue's `NOTE_EXIT`, that ends with the tab. Its wake has
   `retake_lapsed_tabs` take the tab back once more, which finds the jar gone
-  and says `[jar lost]`. The handle is taken before the process is judged by
+  and says `jar lost`. The handle is taken before the process is judged by
   pid and start, so an end between the two is heard and a reused pid reads as
   the end. A kernel that won't watch it leaves `^a R` to find it. Guarded by
   `an_unreached_tab_is_looked_at_again_when_its_jars_process_ends`.
@@ -617,7 +624,7 @@ that.
 - **What's typed into a starting tab is held for its program**, and goes to
   the pane that lands for that very start or to nobody
   ([Tab states](tab-states.md#what-is-so-by-choice)).
-- **A tab that never started says why.** Its stand-in ends `[not started]`
+- **A tab that never started says why.** Its stand-in ends `not started`
   with the error on its screen, and `^a R` starts it again, unless the tab had
   a program whose end wasn't seen (`jar-never-twice`).
 - **A tab closed or restarted while it starts takes nothing.** A landing is
@@ -632,13 +639,13 @@ that.
   named instead, with the `/resume` to type if it does.
 - **A tab whose jar ended its lease is taken back** (S2b, decision G). A spyc
   stopped past the jar's deadline finds its connection ended with the jar
-  still holding the program; the tab stays `[detached]` on a stand-in while
+  still holding the program; the tab stays `detached` on a stand-in while
   the same worker takes the jar back, and the pane starts from the jar's
   snapshot and replay, losing nothing the ring held. Only a tab whose own
   link lapsed is retaken (`Pane::lease_lapsed`): one detached because another
   spyc owns its jar has no link, so it never loops. A retake never starts the
-  program afresh: a jar gone by then ends the tab `[jar lost]`, or
-  `[jar unreachable]` where nothing shows it ended (#2061), and the lapsed
+  program afresh: a jar gone by then ends the tab `jar lost`, or
+  `jar unreachable` where nothing shows it ended (#2061), and the lapsed
   pane's link is severed before it's ended, so ending it signals nothing.
 - **Input goes again only if its jar surely never took it** (`jar/link/input.rs`).
   What is typed as a lease lapses goes to the pane that takes the jar back

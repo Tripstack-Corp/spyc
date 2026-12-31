@@ -22,7 +22,7 @@ version 1 does it, leaves room for it, or never does it.
     pane tabs has no jars, sockets or background processes;
   - **quitting** leaves no process, socket or file behind;
   - **if the jar machinery fails,** the tab says why and ends
-    `[not started]`, and spyc offers, once a session, to run tabs without
+    `not started`, and spyc offers, once a session, to run tabs without
     jars; it never starts a program another way unasked (decision 6 of
     [`JAR_PRODUCTION_PLAN.md`](../../archive/JAR_PRODUCTION_PLAN.md), which this
     line contradicted until 2026-11-24);

@@ -151,3 +151,25 @@ fn a_detach_while_the_look_is_put_off_takes_nothing_of_the_shells() {
         "the shell's keyboard entry: {text:?}"
     );
 }
+
+/// Answers there to read while spyc's questions still wait in its writer are
+/// heeded, and none is a key.
+#[test]
+fn answers_that_are_there_before_the_questions_are_written_type_nothing() {
+    let dirs = Dirs::new();
+    let (jar, pause) = session_with_a_picture(&dirs);
+    let mut mcp = Mcp::connect(&dirs, &jar);
+    let (terminal, looks, parks) =
+        super::answered_first::with_its_answers_there(&jar, &pause, (30, 100));
+    own_jar::fifo(&pause, WRITES);
+    drop(parks);
+    let writes = held_at(pause.join(WRITES));
+    // Its loop is past the look, and nothing is written yet.
+    answers_an_agent(&mut mcp);
+    assert!(!terminal.text().contains(LOOK), "{:?}", terminal.text());
+    drop(writes);
+    drop(looks);
+    terminal.wait_for("the keyboard flag", KITTY_PUSH);
+    terminal.type_keys(b"G");
+    assert_eq!(taken_until(&dirs, "Char('G')"), ["Char('G')"]);
+}

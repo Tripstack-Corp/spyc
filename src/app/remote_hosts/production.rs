@@ -117,8 +117,7 @@ impl App {
             self.state.flash_info(said);
             return true;
         }
-        let label = crate::pane::tabs::strip_exit_suffix(&self.active_tab_label());
-        let label = spyc_jar::clean::shown_name(&label);
+        let label = spyc_jar::clean::shown_name(&self.active_tab_label());
         self.ask_of_active_tab(Prompt::simple(
             kind,
             format!("{verb} tab '{label}'? [y/N] "),

@@ -127,14 +127,45 @@ fn a_search_lowercases_a_line_as_it_does_the_query() {
     let lines: Vec<Line<'static>> = texts.iter().map(|text| Line::from(*text)).collect();
     let rule = PagerView::new_plain("a", Vec::<String>::new()).tab_rule();
     for query in texts {
-        let found: Vec<usize> = hits_in(&lines, query, rule)
+        let mut found: Vec<usize> = hits_in(&lines, query, rule)
             .iter()
             .map(|h| h.line)
             .collect();
+        // A line can hold the query several times.
+        found.dedup();
         let holds = |text: &&str| text.to_lowercase().contains(&query.to_lowercase());
         let want: Vec<usize> = (0..texts.len()).filter(|i| holds(&texts[*i])).collect();
         assert_eq!(found, want, "{query:?}");
     }
+}
+
+/// Each place a search finds is a hit of its own, several in a short line too:
+/// the count has them all, `n` goes to each and each is marked (#2794).
+#[test]
+fn each_match_in_a_short_line_is_a_hit() {
+    let lines = ["a cat and a cat", "none", "Cat"].map(str::to_owned);
+    let mut view = PagerView::new_plain("a", lines.to_vec());
+    view.last_body_w.set(40);
+    view.begin_search();
+    "cat".chars().for_each(|c| view.search_push_char(c));
+    assert!(view.commit_search(12));
+    assert_eq!(view.status_text().as_deref(), Some("/cat  1/3"));
+    let place = |view: &PagerView| match &view.search {
+        Search::Active {
+            matches, cursor, ..
+        } => matches.get(*cursor).map(|hit| hit.place()),
+        _ => None,
+    };
+    let mut went = vec![place(&view)];
+    for _ in 0..3 {
+        view.search_repeat(12);
+        went.push(place(&view));
+    }
+    let want = [(0, 2), (0, 12), (2, 0), (0, 2)].map(Some);
+    assert_eq!(went, want);
+    let marked = view.hits_shown(0, 0..lines[0].len());
+    let marked: Vec<_> = marked.unwrap_or_default().iter().map(|m| m.0).collect();
+    assert_eq!(marked, [(2, 5), (12, 15)]);
 }
 
 /// `n` to a hit whose line has been replaced by a shorter one since, as while a
@@ -150,4 +181,133 @@ fn n_to_a_line_replaced_by_a_shorter_one_goes_to_the_line() {
     view.lines[1] = Line::from("}");
     view.search_repeat(12);
     assert_eq!(view.current_match_line(), Some(1));
+}
+
+/// In a short line with several hits, the one `n` is on is drawn apart from
+/// the others, with colour and with none: `n` that only turned the count
+/// would look as if it stood still.
+#[test]
+fn n_in_a_short_line_marks_the_hit_it_is_on() {
+    use ratatui::style::Modifier;
+    use ratatui::{Terminal, backend::TestBackend, buffer::Buffer, layout::Rect};
+    let text = "a cat and a cat";
+    let at = |i: usize| u16::try_from(i).unwrap();
+    let cats = [
+        at(text.find("cat").unwrap()),
+        at(text.rfind("cat").unwrap()),
+    ];
+    for theme in [Theme::default(), Theme::default().toggled()] {
+        let drawn = |view: &PagerView| -> Buffer {
+            let mut terminal = Terminal::new(TestBackend::new(40, 6)).unwrap();
+            terminal
+                .draw(|f| super::super::render(f, Rect::new(0, 0, 40, 6), view, &theme))
+                .unwrap();
+            terminal.backend().buffer().clone()
+        };
+        // The current hit's look. With no colour its bold and underline are
+        // what tells it apart (`color_depth::strip_buffer`).
+        let current = |buf: &Buffer| {
+            cats.map(|x| {
+                let cell = buf.cell((x, 0)).unwrap();
+                let marked = Modifier::BOLD | theme.mono_underline();
+                cell.bg == theme.cursor_bg && cell.modifier.contains(marked)
+            })
+        };
+        let mut view = PagerView::new_plain("a", vec![text.to_owned(), "none".to_owned()]);
+        // No border and no gutter: a column is a cell.
+        view.full_width = true;
+        view.show_line_numbers = false;
+        view.last_body_w.set(40);
+        view.begin_search();
+        "cat".chars().for_each(|c| view.search_push_char(c));
+        assert!(view.commit_search(6));
+        assert_eq!(view.status_text().as_deref(), Some("/cat  1/2"));
+        let buf = drawn(&view);
+        assert_eq!(buf.cell((cats[0], 0)).unwrap().symbol(), "c", "premise");
+        assert_eq!(current(&buf), [true, false], "mono {}", theme.mono);
+        view.search_repeat(6);
+        assert_eq!(view.status_text().as_deref(), Some("/cat  2/2"));
+        assert_eq!(current(&drawn(&view)), [false, true], "mono {}", theme.mono);
+    }
+}
+
+/// With wrap off, a line is cut at the screen's edge. `n` to a hit past it
+/// still shows which line it is on: something of that line is marked current.
+#[test]
+fn n_to_a_hit_past_the_edge_still_marks_its_line() {
+    use ratatui::style::Modifier;
+    use ratatui::{Terminal, backend::TestBackend, layout::Rect};
+    let text = format!("foo{}foo", "x".repeat(200));
+    for theme in [Theme::default(), Theme::default().toggled()] {
+        let mut view = PagerView::new_plain("a", vec![text.clone(), "foo".to_owned()]);
+        view.full_width = true;
+        view.show_line_numbers = false;
+        view.wrap = false;
+        view.last_body_w.set(40);
+        view.begin_search();
+        "foo".chars().for_each(|c| view.search_push_char(c));
+        assert!(view.commit_search(6));
+        view.search_repeat(6);
+        assert_eq!(view.status_text().as_deref(), Some("/foo  2/3"));
+        let mut terminal = Terminal::new(TestBackend::new(40, 6)).unwrap();
+        terminal
+            .draw(|f| super::super::render(f, Rect::new(0, 0, 40, 6), &view, &theme))
+            .unwrap();
+        let buf = terminal.backend().buffer();
+        let marked = Modifier::BOLD | theme.mono_underline();
+        let current = (0..40).any(|x| {
+            let cell = buf.cell((x, 0)).unwrap();
+            cell.bg == theme.cursor_bg && cell.modifier.contains(marked)
+        });
+        assert!(current, "mono {}", theme.mono);
+    }
+}
+
+/// A line whose text changes under a search, as each line of a git view's
+/// loading screen does at every frame, is still drawn: the hits it was given
+/// can end inside a character it has now.
+#[test]
+fn a_line_that_changed_under_its_hits_is_drawn() {
+    use ratatui::{Terminal, backend::TestBackend, layout::Rect};
+    // Characters of one byte to four, one that is drawn in no cell of its own,
+    // and the space, which every text here has several of.
+    const CHARS: [&str; 7] = [
+        " ",
+        "a",
+        "\u{b7}",
+        "\u{2d9}",
+        "\u{4e2d}",
+        "\u{1f336}",
+        "e\u{301}",
+    ];
+    let mut seed = 11_u64;
+    let mut next = |below: usize| {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        (seed >> 33) as usize % below
+    };
+    // A text of a few characters, and one of more than a long line's bytes.
+    let mut text = |long: bool| -> String {
+        let n = if long { 1200 } else { 8 + next(12) };
+        (0..n).map(|_| CHARS[next(CHARS.len())]).collect()
+    };
+    let theme = Theme::default();
+    for round in 0..300 {
+        let (long, wrap) = (round % 10 == 0, round % 3 == 0);
+        let mut view = PagerView::new_plain("a", vec![format!("  {}", text(long))]);
+        view.full_width = true;
+        view.show_line_numbers = false;
+        view.wrap = wrap;
+        view.last_body_w.set(40);
+        view.begin_search();
+        view.search_push_char(' ');
+        assert!(view.commit_search(6));
+        for _ in 0..4 {
+            view.lines[0] = Line::from(text(long));
+            view.search_repeat(6);
+            let mut terminal = Terminal::new(TestBackend::new(40, 6)).unwrap();
+            terminal
+                .draw(|f| super::super::render(f, Rect::new(0, 0, 40, 6), &view, &theme))
+                .unwrap();
+        }
+    }
 }

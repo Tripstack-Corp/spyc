@@ -1,5 +1,6 @@
-//! A tab whose terminal closed with its program's end unseen reads
-//! `[exited ?]`: the program may have let go of its terminal and run on.
+//! A tab whose terminal closed with its program's end unseen
+//! (`TabEnd::Unseen`) says that it may still run: the program may have let go
+//! of its terminal and run on.
 //! Closing the tab ends it (#1936), so each road that closes one asks first,
 //! naming the program and saying it is ended: `^a x` and the tab's menu,
 //! `:pane-to-task`, which closes a tab whose terminal has closed, `Space x`,
@@ -26,7 +27,6 @@ use super::file_ops::still::{OnceStill, TypedKey};
 use super::scheduler::Deadline;
 use super::{App, Mode, PaneTabs, Prompt, PromptKind, RunCtx};
 use crate::keymap::{Resolver, UserKeymap};
-use crate::pane::tabs::strip_exit_suffix;
 
 /// Which input a question takes for its answer, by how many inputs the reader
 /// had sent when a frame first showed it.
@@ -107,7 +107,7 @@ pub(super) enum QuestionUp {
 fn said_of<'a>(tabs: impl Iterator<Item = &'a mut PaneTabs>) -> Option<String> {
     let (mut unseen, mut hosts, mut away) = (Vec::new(), BTreeSet::new(), Vec::new());
     for tab in tabs.flat_map(|t| t.tabs_mut().iter_mut()) {
-        let label = strip_exit_suffix(&tab.info.shown_label());
+        let label = tab.info.shown_label();
         if let Some(host) = tab.out_of_reach_on() {
             hosts.insert(host.to_string());
             away.push(label);
@@ -237,7 +237,7 @@ impl App {
         if !tabs.active_mut().outlived_its_terminal() {
             return false;
         }
-        let name = strip_exit_suffix(&self.active_tab_label());
+        let name = self.active_tab_label();
         self.ask_of_active_tab(
             Prompt::simple(
                 PromptKind::ClosePane,

@@ -11,7 +11,8 @@
 //! ([`starter_running`]). A start that fails or panics once the jar it
 //! started runs tells that jar to end ([`Unfinished`], #2050): its mark says so
 //! first (`told`), and stays with the jar's token until the first save made
-//! once the jar and the program are known gone ([`Starter::may_go`]), so
+//! once the jar and the program are known gone ([`Starter::may_go`]), by any
+//! spyc once the machine has started again and no session's file names its tab, so
 //! whatever stops spyc meanwhile, the next one can end that program
 //! ([`told_to_end`]). No look offers such a jar, whether its starter still runs
 //! or not. A jar a start took back is left as it was.
@@ -127,7 +128,34 @@ impl Starter {
     /// jar has gone, and so has the program it names. A save that names that
     /// program is not enough: once its tab is closed, no save does.
     fn may_go(&self) -> bool {
-        self.jar_gone() && self.start.program.is_none_or(ended)
+        self.of_an_earlier_boot() && !self.shows_life()
+            || self.jar_gone() && self.start.program.is_none_or(ended)
+    }
+
+    /// Whether what it names is seen to run here: a cloned machine that shares
+    /// this one's home has its name, so its marks read as an earlier boot's.
+    fn shows_life(&self) -> bool {
+        let held = |s: &Path| spyc_jar::lock::state(s) == spyc_jar::lock::LockState::Held;
+        self.start.jar.is_some_and(super::runs)
+            || self.start.program.is_some_and(|program| !ended(program))
+            || self.start.socket.as_deref().is_some_and(held)
+    }
+
+    /// Whether the machine has started again since: nothing it names runs, though
+    /// the folder its jar's lock was in has gone too (#2639).
+    fn of_an_earlier_boot(&self) -> bool {
+        table::judge(&self.table, &table::here()) == Whereabouts::EarlierBoot
+    }
+
+    /// Whether it is a failed start's of an earlier boot that no session's file in
+    /// `others` leads to, by the tab's id or one it had before: no spyc that
+    /// made it is left to take it.
+    fn left_by_an_earlier_boot(&self, others: &OtherSaves) -> bool {
+        self.start.told && self.of_an_earlier_boot() && {
+            let mut ids = self.start.replaces.clone();
+            ids.push(self.start.tab.clone());
+            !others.name(&ids)
+        }
     }
 }
 
@@ -611,6 +639,8 @@ fn taken_by_a_save(dir: &Path, manifest: &Manifest) -> OtherSaves {
         })
     };
     for path in marks_in(dir) {
+        // Before the marks are held, as above.
+        let left = read(&path).is_some_and(|said| said.left_by_an_earlier_boot(&others));
         let _changing = changing();
         let said = read(&path).filter(|s| {
             // One whose jar `jar::spawn` reaped has no token. Nor has one that
@@ -621,7 +651,9 @@ fn taken_by_a_save(dir: &Path, manifest: &Manifest) -> OtherSaves {
                 Some(at) => failed(at),
                 None => s.start.program.is_some_and(ended),
             };
-            s.is_this() && (s.start.told || over) && !before(&s.start)
+            let ours = s.is_this() && (s.start.told || over);
+            let left = left && s.left_by_an_earlier_boot(&others);
+            (ours || left) && !before(&s.start)
         });
         if said.is_some() {
             take_mark(dir, &path, said);
@@ -1504,6 +1536,52 @@ mod tests {
             std::fs::write(spyc_jar::lock::path(&socket), "").unwrap();
             super::taken_by_a_save(&place.tokens, &save);
             assert!(!path.exists(), "its lock is free: {listed}");
+        }
+    }
+
+    /// #2639: the machine has started again since a start failed, and the runtime
+    /// folder came back empty, no lock file in it: a save takes the mark and the
+    /// token, by whichever spyc, unless another session's file names the tab.
+    #[test]
+    fn a_failed_starts_mark_goes_once_the_machine_has_started_again() {
+        let table = crate::proc_group::table::here();
+        let first_ns = crate::proc_group::table::INITIAL_PID_NS;
+        // A container can't tell an earlier boot of its own from another machine.
+        if table.place.is_none() || table.pid_ns.is_some_and(|ns| ns != first_ns) {
+            return;
+        }
+        let save = session(serde_json::json!({"pane_id": "another"}));
+        for (earlier, named) in [
+            (true, None),
+            (true, Some("tab")),
+            (true, Some("old")),
+            (false, None),
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let place = place_in(tmp.path());
+            place.prepare().unwrap();
+            let socket = place.socket("tab");
+            if let Some(id) = named {
+                let sessions = place.tokens.with_file_name("sessions");
+                std::fs::create_dir_all(&sessions).unwrap();
+                let names = format!(r#"{{"tabs": [{{"pane_id": "{id}"}}]}}"#);
+                std::fs::write(sessions.join("8.json"), names).unwrap();
+            }
+            let gone = Some(crate::pane::jar::test_dir::gone_jar());
+            let mut starter = super::Starter::this(told("tab", &socket, gone));
+            starter.pid = 1;
+            if earlier {
+                starter.table.boot = Some(uuid::Uuid::from_u128(1));
+            }
+            let path = failed(&place, &socket, &starter);
+            super::taken_by_a_save(&place.tokens, &save);
+            let token = super::super::tokens::load(&place, &socket).is_some();
+            let stays = !earlier || named.is_some();
+            assert_eq!(
+                (path.exists(), token),
+                (stays, stays),
+                "(its mark, its token): earlier boot {earlier}, named {named:?}"
+            );
         }
     }
 

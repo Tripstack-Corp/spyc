@@ -70,7 +70,7 @@ fn says_why_and_starts_once_mended(way: Way) {
     let shows =
         |what: &str| squeezed(&String::from_utf8_lossy(&a.seen.lock().unwrap())).contains(what);
     a.eventually("the tab says that it didn't start, and why", || {
-        shows("[notstarted]") && way.said().into_iter().all(shows)
+        a.front_tab_is("not started") && way.said().into_iter().all(shows)
     });
     assert!(shows("^aRstartsitagain"), "{way:?}: it names no key");
     assert!(
@@ -137,12 +137,8 @@ fn a_tab_opened_once_spycs_copy_of_spyc_jar_has_gone_starts() {
     let copies = dirs.state.join("spyc").join("jar-bin");
     std::fs::remove_dir_all(&copies).expect("premise: spyc keeps its copy there");
     let ran = dirs.root.path().join("ran");
-    let from = a.printed();
     a.type_keys(format!("\x01c\x15sh -c 'echo $$ > {}; exec cat'\r", ran.display()).as_bytes());
-    let failed = || {
-        let seen = String::from_utf8_lossy(&a.seen.lock().unwrap()[from..]).into_owned();
-        squeezed(&seen).contains("[notstarted]")
-    };
+    let failed = || a.front_tab_is("not started");
     a.eventually("the tab to start, or say that it didn't", || {
         !noted(&ran).is_empty() || failed()
     });
@@ -157,7 +153,7 @@ fn says_and_runs_nothing(a: &Spyc, dirs: &Dirs, says: &[&str]) {
         |what: &str| squeezed(&String::from_utf8_lossy(&a.seen.lock().unwrap())).contains(what);
     a.eventually(
         "the tab says that it didn't start, why and what to do",
-        || shows("[notstarted]") && says.iter().all(|what| shows(what)),
+        || a.front_tab_is("not started") && says.iter().all(|what| shows(what)),
     );
     assert!(noted(&dirs.pidfile).is_empty(), "a program ran");
 }

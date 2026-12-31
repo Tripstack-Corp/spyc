@@ -1,7 +1,7 @@
 //! A project closed (`Space x`) and opened again at once (`Space j`), its
 //! tab's jar still on its way out (#2680): the program the close ended is
 //! started again once that jar has gone, never beside it, and its tab never
-//! reads `[jar lost]`.
+//! reads `jar lost`.
 
 use super::super::projects_close::leader_from_pane;
 use super::super::projects_open::{Three, leader, with_three};
@@ -10,10 +10,9 @@ use super::survivors::end_it;
 use super::*;
 use crate::state::sessions::{SavedProgramState, SavedTab};
 
-/// The active tab's label.
+/// The active tab's name, and how it ended if it has.
 fn label(app: &mut App) -> String {
-    let label = &tabs(app).active_info().label;
-    label.as_given(crate::pane::tabs::AsGiven::ForTest).into()
+    tabs(app).active_info().shown_with_end()
 }
 
 /// Project `y`, running the `program` its directory gives in a jar, closed
@@ -75,12 +74,12 @@ fn a_project_opened_again_as_its_tabs_jar_goes_starts_the_program_again() {
         assert_eq!(starts(dir), [first], "started beside its last jar");
         drop(going);
         runs_until(app, "the tab to start, or its jar to be lost", |app| {
-            starts(dir).len() > 1 || label(app).ends_with(']')
+            starts(dir).len() > 1 || tabs(app).active_info().ended.is_some()
         });
         assert_eq!(starts(dir).len(), 2, "{}", all_shown(app));
         let landed = |app: &mut App| !tabs(app).active().starting();
         runs_until(app, "its pane to land", landed);
-        assert!(!label(app).ends_with(']'), "{}", label(app));
+        assert!(tabs(app).active_info().ended.is_none(), "{}", label(app));
         end(app);
     });
 }
@@ -117,10 +116,10 @@ fn a_prompts_tab_opened_again_as_its_jar_goes_is_left_for_a_restart() {
         runs_until(app, "the tab to wait for its jar", waits_or_gives_up);
         drop(going);
         runs_until(app, "the tab to say what came of its jar", |app| {
-            starts(dir).len() > 1 || label(app).ends_with(']')
+            starts(dir).len() > 1 || tabs(app).active_info().ended.is_some()
         });
         assert_eq!(starts(dir), [first], "its prompt was sent again");
-        assert!(label(app).ends_with("[not started]"), "{}", all_shown(app));
+        assert!(label(app).ends_with("(not started)"), "{}", all_shown(app));
         app.restart_active_tab();
         assert!(tabs(app).active().starting(), "{}", all_shown(app));
         land(app);
@@ -164,13 +163,13 @@ fn starts_once(app: &mut App, dir: &Path, going: spyc_jar::pause::Gate) {
     let before = starts(dir).len();
     drop(going);
     runs_until(app, "the tab to start, or its jar to be lost", |app| {
-        starts(dir).len() > before || label(app).ends_with(']')
+        starts(dir).len() > before || tabs(app).active_info().ended.is_some()
     });
     let landed = |app: &mut App| !tabs(app).active().starting();
     runs_until(app, "its pane to land", landed);
     assert_eq!(starts(dir).len(), before + 1, "{}", all_shown(app));
     assert_eq!(running(dir).len(), 1, "{:?}", starts(dir));
-    assert!(!label(app).ends_with(']'), "{}", label(app));
+    assert!(tabs(app).active_info().ended.is_none(), "{}", label(app));
 }
 
 /// `^a R` while the tab waits for its jar loses nothing: the tab starts once

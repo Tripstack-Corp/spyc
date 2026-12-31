@@ -582,31 +582,88 @@ fn project_anchor(ctx_path: &Path) -> PathBuf {
 }
 
 /// `claim_worktree`: lock the worktree at `path_arg` with `reason` (git's
-/// native lock), so a cooperating session's `remove_worktree`/`clean_worktree`
-/// refuses to tear it down. Returns a confirmation message or an error string.
+/// native lock) for `holder`, the caller ([`crate::git::claim::holder`]), so
+/// a cooperating session's `remove_worktree`/`clean_worktree` refuses to tear
+/// it down. A claim already there is never written over: its holder is told
+/// it has it, anyone else is refused with its reason (#2858).
 pub(super) fn claim_worktree_result(
     ctx_path: &Path,
     path_arg: &str,
     reason: &str,
+    holder: Option<&str>,
 ) -> Result<String, String> {
+    use crate::git::claim::Claimed;
     let target = resolve_worktree_path(ctx_path, path_arg);
+    let shown = target.display();
     let reason = reason.trim();
     let reason = if reason.is_empty() {
         "in use by an MCP client"
     } else {
         reason
     };
-    crate::git::worktree::lock(&target, reason)
-        .map(|()| format!("claimed worktree {} — locked: {reason}", target.display()))
-        .map_err(|e| format!("claim {}: {e}", target.display()))
+    let held = match crate::git::claim::claim(&target, reason, holder) {
+        Ok(Claimed::Made) => return Ok(format!("claimed worktree {shown} — locked: {reason}")),
+        Ok(Claimed::Held(held)) => held,
+        Err(e) => return Err(format!("claim {shown}: {e}")),
+    };
+    let why = said_reason(&held.reason);
+    match (held.holder.as_deref(), holder) {
+        (Some(theirs), Some(ours)) if theirs == ours => {
+            Ok(format!("you already have worktree {shown} claimed: {why}"))
+        }
+        (Some(theirs), Some(_)) => Err(format!(
+            "refused: worktree {shown} is claimed by another agent, {theirs}: {why}. \
+             If that agent has ended and left its claim, release_worktree takes it away."
+        )),
+        (theirs, _) => {
+            let unknown = if theirs.is_none() {
+                "the claim doesn't say who made it, as one by git worktree lock doesn't"
+            } else {
+                "this connection isn't tied to a tab of spyc's"
+            };
+            Err(format!(
+                "refused: worktree {shown} is claimed: {why}. spyc can't tell whether the \
+                 claim is yours, as {unknown}. If it is yours, or its agent has ended, \
+                 release_worktree takes it away; then claim it again."
+            ))
+        }
+    }
 }
 
-/// `release_worktree`: clear the lease on the worktree at `path_arg`.
-pub(super) fn release_worktree_result(ctx_path: &Path, path_arg: &str) -> Result<String, String> {
+/// A claim's reason as an answer quotes it.
+fn said_reason(reason: &str) -> String {
+    if reason.is_empty() {
+        "no reason given".into()
+    } else {
+        format!("\"{reason}\"")
+    }
+}
+
+/// `release_worktree`: take away the claim on the worktree at `path_arg`,
+/// whoever holds it, as an agent that ended leaves its claim behind, and say
+/// whose it was and why.
+pub(super) fn release_worktree_result(
+    ctx_path: &Path,
+    path_arg: &str,
+    holder: Option<&str>,
+) -> Result<String, String> {
     let target = resolve_worktree_path(ctx_path, path_arg);
-    crate::git::worktree::unlock(&target)
-        .map(|()| format!("released worktree {} (lease cleared)", target.display()))
-        .map_err(|e| format!("release {}: {e}", target.display()))
+    let shown = target.display();
+    let taken = crate::git::claim::release(&target).map_err(|e| format!("release {shown}: {e}"))?;
+    let Some(taken) = taken else {
+        return Ok(format!(
+            "worktree {shown} wasn't claimed: nothing to release"
+        ));
+    };
+    let whose = match taken.holder.as_deref() {
+        Some(theirs) if Some(theirs) == holder => "your own claim".to_string(),
+        Some(theirs) => format!("the claim of {theirs}"),
+        None => "a claim that doesn't say who made it".to_string(),
+    };
+    let why = said_reason(&taken.reason);
+    Ok(format!(
+        "released worktree {shown}: took away {whose}: {why}"
+    ))
 }
 
 /// One-word label for a `GitChange` (for the `git_status` JSON).
@@ -1166,7 +1223,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let root = std::fs::canonicalize(tmp.path()).unwrap();
         let (ctx, _) = home_in_a_browsing_b(&root);
-        let claimed = claim_worktree_result(&ctx, "../a.worktrees/feature", "test");
+        let claimed = claim_worktree_result(&ctx, "../a.worktrees/feature", "test", None);
         assert!(claimed.is_ok(), "{claimed:?}");
     }
 
@@ -1298,13 +1355,13 @@ mod tests {
         assert_eq!(before["lock_reason"], json!(null));
 
         // Claim → listing shows the lock + reason.
-        claim_worktree_result(&ctx, &wt.display().to_string(), "agent A").expect("claim");
+        claim_worktree_result(&ctx, &wt.display().to_string(), "agent A", None).expect("claim");
         let claimed = feat(&ctx);
         assert_eq!(claimed["locked"], json!(true));
         assert_eq!(claimed["lock_reason"], json!("agent A"));
 
         // Release → back to unlocked.
-        release_worktree_result(&ctx, &wt.display().to_string()).expect("release");
+        release_worktree_result(&ctx, &wt.display().to_string(), None).expect("release");
         assert_eq!(feat(&ctx)["locked"], json!(false));
     }
 
@@ -1337,7 +1394,7 @@ mod tests {
         };
         let claimed = call("claim_worktree");
         assert!(!locked(), "claimed: {claimed}");
-        claim_worktree_result(&ctx, &wt.display().to_string(), "agent A").unwrap();
+        claim_worktree_result(&ctx, &wt.display().to_string(), "agent A", None).unwrap();
         let released = call("release_worktree");
         assert!(locked(), "released: {released}");
         for reply in [claimed, released] {

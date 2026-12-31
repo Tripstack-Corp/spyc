@@ -451,6 +451,8 @@ impl World {
             ("PATH", "/usr/bin:/bin".into()),
             ("SHELL", "/bin/sh".into()),
             ("TERM", "xterm-256color".into()),
+            // No look at a program the tests didn't start.
+            ("SPYC_ASKS_NO_PROCESS", "1".into()),
         ];
         env.extend(profile_file().map(|f| ("LLVM_PROFILE_FILE", f)));
         if let Some(point) = self.pausing {

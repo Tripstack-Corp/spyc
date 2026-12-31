@@ -120,7 +120,7 @@ fn an_upgrade_ends_no_tab_without_a_jar_and_the_session_comes_back_in_jars() {
         gone && !alive(program)
     });
     let back = before.restored("the tab ended, or its program started", |back, dirs| {
-        back.shows("[exit unknown]") || dirs.started().len() > 1
+        back.screen().contains("── exit unknown ") || dirs.started().len() > 1
     });
     assert_eq!(before.dirs.started().len(), 1, "it was run again unasked");
     back.type_keys(b"\x01R");

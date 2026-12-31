@@ -9,13 +9,12 @@ use super::*;
 use crate::app::harness_tests::detach_waits::end_all;
 use crate::app::harness_tests::jar_start::type_into;
 use crate::app::harness_tests::restore_prompts::session_of;
-use crate::pane::tabs::AsGiven;
 use crate::proc_group::table::{INITIAL_PID_NS, Whereabouts};
 use crate::state::sessions::{Manifest, SavedProgramState, SavedTab};
 
+/// The active tab's name, and how it ended if it has.
 pub(super) fn label(app: &mut App) -> String {
-    let label = &tabs(app).active_info().label;
-    label.as_given(AsGiven::ForTest).into()
+    tabs(app).active_info().shown_with_end()
 }
 
 /// The session as a spyc that crashes now leaves it, its one tab's program
@@ -113,7 +112,11 @@ fn a_command_whose_jar_goes_as_it_is_taken_back_isnt_run_again() {
         go.send(()).unwrap();
         settles(&mut app);
         assert_eq!(starts(dir.path()), [first], "it ran a second time");
-        assert!(label(&mut app).ends_with(']'), "{}", label(&mut app));
+        assert!(
+            tabs(&mut app).active_info().ended.is_some(),
+            "{}",
+            label(&mut app)
+        );
 
         let mut saved = app.build_manifest();
         left_by_a_gone_spyc(&mut saved);
@@ -193,10 +196,38 @@ fn a_commands_signal_is_a_quits_only_where_the_save_says_so() {
                     assert_ne!(now, Some(first), "{command}: not started again");
                     end(&mut app);
                 } else {
-                    assert!(label.ends_with("[exited signal 9]"), "{command}: {label}");
+                    assert!(label.ends_with("(ended by signal 9)"), "{command}: {label}");
                 }
             });
         }
+    }
+}
+
+/// #2563: a tab whose program had ended when its jar was asked isn't said in the
+/// session's log to be taken back as one that runs is: a restart cut off once it
+/// had told the program to end starts it again, and a crash leaves it ended.
+#[test]
+fn the_log_doesnt_say_that_an_ended_program_was_taken_back() {
+    for state in [SavedProgramState::ToldToEnd, SavedProgramState::Running] {
+        let dir = short_dir();
+        crate::state::with_state_root(dir.path(), || {
+            let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+            let (first, socket) = marked_tab(&mut app, dir.path());
+            let mut saved = saved_running(&mut app);
+            saved.projects[0].tabs[0].program_state = state;
+            crash_away(&mut app, &socket);
+            end_it(first);
+            has_the_end(&socket, "signal 9");
+            restore(&mut app, &saved);
+            let _ends = Ends(starts(dir.path()));
+            app.settle_events();
+            let said: Vec<String> = (app.state.events.iter()).map(|e| e.text.clone()).collect();
+            let as_running = |t: &&String| t.ends_with("taken back from its jar");
+            assert_eq!(said.iter().find(as_running), None, "{state:?}: {said:?}");
+            let as_ended = said.iter().any(|t| t.contains("its program had ended"));
+            let left_ended = state == SavedProgramState::Running;
+            assert_eq!(as_ended, left_ended, "{state:?}: {said:?}");
+        });
     }
 }
 
@@ -219,7 +250,7 @@ fn a_program_taken_back_is_no_longer_told_to_end() {
         has_the_end(&socket, "signal 9");
         restore(&mut app, &saved);
         assert_eq!(starts(dir.path()), [first], "its own end read as a quit's");
-        assert!(label(&mut app).ends_with("[exited signal 9]"));
+        assert!(label(&mut app).ends_with("(ended by signal 9)"));
     });
 }
 
@@ -271,7 +302,7 @@ fn a_command_attached_since_isnt_run_again() {
         restore(&mut app, &saved);
         let said = held_text(&mut app);
         assert_eq!(starts(dir.path()), [first], "it ran again: {said}");
-        assert!(label(&mut app).ends_with("[exit unknown]"), "{said}");
+        assert!(label(&mut app).ends_with("(exit unknown)"), "{said}");
         assert!(said.contains("^a R runs it again"), "{said}");
     });
 }
@@ -320,7 +351,10 @@ fn start_held_offers_a_command_left_ended() {
             restore(&mut app, &saved);
             eventually("the tab to show its end", || {
                 app.drain_pane_output();
-                label(&mut app).contains("[exit")
+                matches!(
+                    label(&mut app).as_str(),
+                    label if label.ends_with("(ended by signal 9)") || label.ends_with("(exit unknown)")
+                )
             });
             assert_eq!(starts(dir.path()), [first], "premise: left ended");
             let asked = start_held(&mut app);
@@ -379,7 +413,7 @@ fn a_command_whose_jar_has_its_end_shows_its_last_screen() {
         restore(&mut app, &saved);
         let said = held_text(&mut app);
         assert_eq!(starts(dir.path()), [first]);
-        assert!(label(&mut app).ends_with("[exited 0]"), "{said}");
+        assert!(label(&mut app).ends_with("(exited 0)"), "{said}");
         let line = "[spyc: this ended while no spyc was here. ^a R runs it again]";
         let (last, _) = said.split_once(line).expect(&said);
         assert!(last.contains("release 212 is live"), "{said}");
@@ -540,7 +574,7 @@ fn a_shell_saved_as_ended_stays_ended() {
             if stays {
                 assert!(said.contains("had ended when spyc last saved"), "{said}");
                 assert!(said.contains("^a R runs it again"), "{said}");
-                assert!(label(&mut app).ends_with("[exit unknown]"), "{said}");
+                assert!(label(&mut app).ends_with("(exit unknown)"), "{said}");
                 assert!(start_held(&mut app).is_some(), "not offered: {said}");
                 land(&mut app);
                 assert!(tabs(&mut app).active().process_id().is_some());

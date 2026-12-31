@@ -264,7 +264,10 @@ impl App {
             let compresses = new_config.remote.compresses(name);
             crate::remote::ssh::hosts().set_compression(name, alias, compresses);
         }
+        let before = &self.state.active_project().config.remote.hosts;
+        let changed = super::remote_hosts::changed_hosts(before, &new_config.remote.hosts);
         self.state.active_project_mut().config = new_config;
+        self.note_moved_hosts(changed);
         if !(moved && same_masks) {
             let sides: Vec<_> = self.state.active_sides().collect();
             for side in sides {

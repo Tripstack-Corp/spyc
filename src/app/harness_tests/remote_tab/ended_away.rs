@@ -64,8 +64,7 @@ pub(super) fn kill(pid: i32) {
 }
 
 fn label(app: &mut App) -> String {
-    let label = &tabs(app).active_info().label;
-    label.as_given(crate::pane::tabs::AsGiven::ForTest).into()
+    tabs(app).active_info().shown_with_end()
 }
 
 /// The tab shows its end, and nothing ran a second time.
@@ -73,7 +72,8 @@ pub(super) fn left_ended(scene: &Scene, app: &mut App, mark: &str, says: &str) {
     eventually("the tab to read its end, or another start", || {
         app.drain_pane_output();
         tabs(app).mark_exited();
-        scene.starts().len() > 1 || label(app).ends_with(']') && shown(app).contains(says)
+        scene.starts().len() > 1
+            || tabs(app).active_info().ended.is_some() && shown(app).contains(says)
     });
     assert_eq!(scene.starts().len(), 1, "it ran again: {}", shown(app));
     assert!(label(app).ends_with(mark), "{}", label(app));
@@ -87,7 +87,7 @@ fn a_far_command_whose_jar_has_its_end_isnt_run_again() {
     scene.run(|scene| {
         let mut app = ended_with_no_spyc(scene, SavedProgramState::Running, Left::Jar);
         let says = "this ended while no spyc was here. ^a R runs it again";
-        left_ended(scene, &mut app, "[exited signal 9]", says);
+        left_ended(scene, &mut app, "(ended by signal 9)", says);
     });
 }
 
@@ -100,7 +100,7 @@ fn a_far_command_whose_jar_has_gone_isnt_run_again() {
     scene.run(|scene| {
         let mut app = ended_with_no_spyc(scene, SavedProgramState::Running, Left::Word);
         let says = "wasn't run again";
-        left_ended(scene, &mut app, "[exit unknown]", says);
+        left_ended(scene, &mut app, "(exit unknown)", says);
         let _ = app.dispatch_command("start-held");
         assert!(matches!(app.state.mode, Mode::Prompting(_)), "not offered");
         app.note_frame_drawn(app.runtime.inputs_handled);
@@ -139,7 +139,7 @@ fn a_far_agent_a_signal_ended_starts_again() {
         eventually("its end, or another start", || {
             app.drain_pane_output();
             tabs(&mut app).mark_exited();
-            scene.starts().len() > 1 || label(&mut app).ends_with(']')
+            scene.starts().len() > 1 || tabs(&mut app).active_info().ended.is_some()
         });
         let said = shown(&mut app);
         assert_eq!(scene.starts().len(), 2, "it was left ended: {said}");

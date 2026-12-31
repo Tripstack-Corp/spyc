@@ -4,7 +4,7 @@
 //! it has (its images, its keyboard), and takes what was typed there in order.
 
 use super::stalled::Mcp;
-use super::typed_early::{PARKS, taken_until};
+use super::typed_early::{LOOKS, PARKS, taken_until};
 use super::*;
 
 const PICTURE: &str = "picture.png";
@@ -13,7 +13,7 @@ const PICTURE: &str = "picture.png";
 pub const WRITES: &str = "terminal.writes";
 
 /// spyc in a session's own jar, a picture under its cursor and its keys traced.
-/// It stops at [`PARKS`] and [`WRITES`] once the test has made their FIFOs in
+/// It stops at [`LOOKS`], [`PARKS`] and [`WRITES`] once the test has made their FIFOs in
 /// the directory given back.
 pub fn session_with_a_picture(dirs: &Dirs) -> (Jar, PathBuf) {
     image::RgbImage::from_pixel(16, 16, image::Rgb([200, 30, 30]))
@@ -21,7 +21,7 @@ pub fn session_with_a_picture(dirs: &Dirs) -> (Jar, PathBuf) {
         .unwrap();
     let pause = dirs.root.path().join("pause");
     std::fs::create_dir(&pause).unwrap();
-    let points = [PARKS, WRITES].join(",");
+    let points = [LOOKS, PARKS, WRITES].join(",");
     let env = [
         ("SPYC_KEY_TRACE", Path::new("1")),
         ("SPYC_PAUSE", Path::new(&points)),

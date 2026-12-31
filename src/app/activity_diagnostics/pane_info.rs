@@ -28,6 +28,8 @@ use crate::ui::pager::PagerView;
 pub struct Facts {
     pub number: usize,
     pub label: String,
+    /// How its program ended, in words, once it has.
+    pub ended: Option<String>,
     pub id: String,
     pub project: String,
     /// The agent's name, `None` for a tab that runs none.
@@ -134,9 +136,10 @@ pub fn lines(facts: &Facts, answer: &Answer) -> Vec<String> {
         format!("pane-info @ {}", facts.asked_at),
         String::new(),
         format!(
-            "tab:        [{}] \"{}\"",
+            "tab:        [{}] \"{}\"{}",
             facts.number,
-            spyc_jar::clean::seen(&facts.label)
+            spyc_jar::clean::seen(&facts.label),
+            (facts.ended.as_ref()).map_or_default(|end| format!(", {end}"))
         ),
         format!("id:         {}", facts.id),
         format!("project:    {}", spyc_jar::clean::seen(&facts.project)),
@@ -361,6 +364,7 @@ impl App {
         let facts = Facts {
             number: index + 1,
             label: info.shown_label(),
+            ended: info.end_words(),
             id: info.id.clone(),
             project: self.state.active_project().label(),
             agent: (kind != AgentKind::Other).then(|| crate::agent::profile_for(kind).name()),
@@ -486,6 +490,7 @@ mod tests {
         Facts {
             number: 2,
             label: "build".into(),
+            ended: None,
             id: "p-7".into(),
             project: "demo".into(),
             agent: None,

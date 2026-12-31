@@ -1319,7 +1319,10 @@ fn a_take_back_that_panics_at_its_start_leaves_its_program_running() {
     let (mut r, before) = failed_take_back(&world, "tui.start", 1);
     eventually(
         "the tab whose take-back panicked says its program runs on",
-        || squeezed(&r.text()).contains("[detached]"),
+        || {
+            let (divider, _) = ended_tab::divider_and_rest(&r.text());
+            divider.contains("[1]?") && divider.contains("── detached ")
+        },
         || r.tail(),
     );
     quit(&mut r);

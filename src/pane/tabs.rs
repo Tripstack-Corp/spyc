@@ -10,6 +10,7 @@ use super::{Closes, Pane};
 use crate::remote::far_path;
 
 mod agent;
+mod ended;
 mod esc;
 mod given;
 mod label;
@@ -20,6 +21,7 @@ mod report;
 mod resume;
 mod running;
 mod shown;
+pub use ended::TabEnd;
 pub use esc::EscWatch;
 pub use given::AsGiven;
 pub use label::TabLabel;
@@ -28,9 +30,8 @@ pub use program_status::ProgramRecords;
 pub use report::{Away, FarNotices, ReportedStatus, RetiredReason};
 pub use resume::{PendingResumeSend, resume_still_unsubmitted};
 pub use running::RunningAgent;
-use shown::exit_suffix;
 pub(super) use shown::signal_number;
-pub use shown::{CAPTURED, restored_label, shown_label, strip_exit_suffix, task_name};
+pub use shown::{CAPTURED, restored_label, shown_label, task_name};
 
 /// Activity state of a tab's process, shown as a coloured dot per **agent** tab
 /// in the divider (`App::settle_agent_activity`).
@@ -125,6 +126,10 @@ pub struct TabInfo {
     /// Short name: the command's first word, or what the user, an agent or
     /// a restore named it. Shown only through [`Self::shown_label`].
     pub label: TabLabel,
+    /// How its program ended, once it has ([`PaneTabs::mark_exited`]): shown
+    /// by a mark in its dot's place. Never saved: the pane knows it, and a
+    /// tab started again or taken back has none.
+    pub ended: Option<TabEnd>,
     /// Working directory at spawn time.
     pub cwd: PathBuf,
     /// True when a background tab received output since last viewed.
@@ -441,6 +446,7 @@ impl TabInfo {
             id: uid.to_string(),
             command,
             label,
+            ended: None,
             cwd,
             has_activity: false,
             last_output_at: None,
@@ -528,10 +534,10 @@ impl TabInfo {
 /// What [`PaneTabs::mark_exited`] marked.
 #[derive(Debug, Default)]
 pub struct Marked {
-    /// Each tab newly marked: its pane id, and its label as shown
-    /// ([`shown_label`]) with the mark.
+    /// Each tab newly marked: its pane id, and its label as shown with how it
+    /// ended ([`TabInfo::shown_with_end`]).
     pub ended: Vec<(String, String)>,
-    /// Whether a tab marked `[exited ?]` took the status known since. The
+    /// Whether a tab marked [`TabEnd::Unseen`] took the status known since. The
     /// mark goes up at the terminal's close, which can come before the
     /// program's end (#2311), and its end has been told already.
     pub late: bool,
@@ -840,31 +846,24 @@ impl PaneTabs {
         };
     }
 
-    /// Mark each tab whose program has ended `[exited N]`.
-    /// [`strip_exit_suffix`] drops the mark from a label that is saved.
+    /// Mark each tab whose program has ended ([`TabInfo::ended`]).
     pub fn mark_exited(&mut self) -> Marked {
-        let unknown = format!(" [{}]", exit_suffix(None));
         let mut marked = Marked::default();
         for entry in &mut self.tabs {
-            let given = entry.info.label.as_given(AsGiven::ExitMarkCheck);
-            let late = given.ends_with(&unknown) && entry.pane.exit_status().is_some();
-            if entry.pane.is_closed() && (late || strip_exit_suffix(given) == given) {
+            let unseen = entry.info.ended == Some(TabEnd::Unseen);
+            let late = unseen && entry.pane.exit_status().is_some();
+            if entry.pane.is_closed() && (late || entry.info.ended.is_none()) {
                 // Retry exit status harvest if drain_output missed it.
                 entry.pane.try_harvest_exit_status();
                 // One its jar let go is still stopped, and may be taken back.
                 if entry.pane.host.saw_program_end() {
                     entry.info.suspended = false;
                 }
-                let suffix = exit_suffix(entry.pane.exit_status());
-                let shown = format!("{} [{suffix}]", entry.info.shown_label());
-                let marked_label = format!(
-                    "{} [{suffix}]",
-                    strip_exit_suffix(entry.info.label.as_given(AsGiven::ExitMarkStore))
-                );
-                entry.info.label = TabLabel::new(marked_label);
+                entry.info.ended = Some(TabEnd::of(entry.pane.exit_status()));
                 if late {
                     marked.late = true;
                 } else {
+                    let shown = entry.info.shown_with_end();
                     marked.ended.push((entry.info.id.clone(), shown));
                 }
             }
@@ -964,7 +963,8 @@ impl PaneTabs {
 
 #[cfg(test)]
 mod tests {
-    use super::{Found, PaneTabs, TabEntry, TabInfo, strip_exit_suffix};
+    use super::shown::strip_exit_suffix;
+    use super::{Found, PaneTabs, TabEnd, TabEntry, TabInfo};
     use crate::pane::{Closes, Pane};
 
     /// A shell tab's agent is the one detected in its foreground, timed from
@@ -1127,17 +1127,17 @@ mod tests {
 
     #[test]
     fn strips_question_mark_exit() {
-        // mark_exited writes "?" when exit_status() is None.
+        // An end nobody saw.
         assert_eq!(strip_exit_suffix("zsh [exited ?]"), "zsh");
     }
 
     /// A jarred tab whose jar went, or ended its lease, says so in place of
-    /// an exit code, and the label strips back as an exit's does.
+    /// an exit code, and an older label strips back as an exit's does.
     #[test]
     fn a_tab_whose_jar_is_lost_or_held_says_so() {
         use crate::pane::jar::Lost;
         use portable_pty::ExitStatus;
-        let label = |s: Option<ExitStatus>| super::exit_suffix(s.as_ref());
+        let label = |s: Option<ExitStatus>| TabEnd::of(s.as_ref()).to_string();
         assert_eq!(
             label(Some(ExitStatus::with_signal(Lost::Gone.label()))),
             "jar lost"
@@ -1147,18 +1147,18 @@ mod tests {
             "detached"
         );
         assert_eq!(label(Some(ExitStatus::with_exit_code(3))), "exited 3");
-        assert_eq!(label(None), "exited ?");
+        assert_eq!(label(None), "may still run");
         assert_eq!(strip_exit_suffix("claude [jar lost]"), "claude");
         assert_eq!(strip_exit_suffix("claude [detached]"), "claude");
     }
 
     /// #1792: a jarred tab whose jar couldn't learn how its program ended
-    /// says so in place of an exit code, and the label strips back as an
+    /// says so in place of an exit code, and an older label strips back as an
     /// exit's does.
     #[test]
     fn a_tab_whose_programs_exit_is_unknown_says_so() {
         let status = portable_pty::ExitStatus::with_signal("exit unknown");
-        assert_eq!(super::exit_suffix(Some(&status)), "exit unknown");
+        assert_eq!(TabEnd::of(Some(&status)).to_string(), "exit unknown");
         assert_eq!(strip_exit_suffix("sh [exit unknown]"), "sh");
     }
 
@@ -1167,19 +1167,19 @@ mod tests {
     #[test]
     fn a_tab_ended_by_a_signal_names_it() {
         let status = portable_pty::ExitStatus::with_signal("signal 15");
-        assert_eq!(super::exit_suffix(Some(&status)), "exited signal 15");
+        assert_eq!(TabEnd::of(Some(&status)).to_string(), "ended by signal 15");
         assert_eq!(strip_exit_suffix("cat [exited signal 15]"), "cat");
     }
 
     /// #1792: a jarless tab's signal reads as a jarred one's when its text
     /// has the number, as macOS's `strsignal` gives it. #2026: Linux's is its
-    /// name alone, which the label shows; never `exited 1`, a code.
+    /// name alone, which the tab says; never `exited 1`, a code.
     #[test]
     fn a_jarless_tab_ended_by_a_signal_names_it_as_a_jarred_one_does() {
         let label =
-            |text: &str| super::exit_suffix(Some(&portable_pty::ExitStatus::with_signal(text)));
-        assert_eq!(label("Terminated: 15"), "exited signal 15");
-        assert_eq!(label("Killed"), "exited Killed");
+            |text: &str| TabEnd::of(Some(&portable_pty::ExitStatus::with_signal(text))).to_string();
+        assert_eq!(label("Terminated: 15"), "ended by signal 15");
+        assert_eq!(label("Killed"), "ended by signal Killed");
         assert_eq!(strip_exit_suffix("sh [exited Killed]"), "sh");
     }
 

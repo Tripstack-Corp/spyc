@@ -118,6 +118,8 @@ pub(super) struct Link {
     pub lost: AtomicBool,
     /// The jar answered the restart's ping ([`RESTART_PING`]) over it.
     pub answered: AtomicBool,
+    /// Who waits for the jar to describe itself over it.
+    pub described: super::kitty_owner::Described,
     /// When a far jar is next sent a snapshot.
     pub copies: super::snapshots::Copies,
     /// How far the jar has been told that its output is read.
@@ -498,6 +500,7 @@ pub(super) fn read_frames(
             }
             Ok(Some(Msg::Refused { reason, why })) => link.heard_refusal(reason, &why),
             Ok(Some(Msg::Pong { n })) => link.heard_pong(n),
+            Ok(Some(Msg::Description { fields })) => link.described.description_came(fields),
             Ok(_) => {}
             Err(e) => {
                 connection_lost(&e, link, bytes, socket);
@@ -510,6 +513,7 @@ pub(super) fn read_frames(
     // Every way out above has an exit, but one that ended the loop without
     // one still mustn't leave a `wait` hanging.
     link.set_exit(ExitStatus::with_signal(Lost::Gone.label()));
+    link.described.no_answer_comes();
     link.answer_upgrade(super::UpgradeAnswer::Ended);
 }
 
@@ -533,9 +537,9 @@ pub(super) fn runs_on(runs: impl Fn() -> bool, wait: Duration) -> bool {
     false
 }
 
-/// The connection lost with `e`: the exit labels the tab `[detached]` while
+/// The connection lost with `e`: the exit labels the tab `detached` while
 /// the jar runs, its files gone or not (someone who empties its directory
-/// takes them from a running jar, #2060), `[jar lost]` once it's gone, and
+/// takes them from a running jar, #2060), `jar lost` once it's gone, and
 /// the tab says why. Under the
 /// client rule (SPYC-TRAP `jar-client-rule`) a critical kind spyc doesn't
 /// know is kept on the link, the tab's fact, which keeps it from being taken
@@ -724,7 +728,7 @@ pub(super) fn aside_note(aside: &std::path::Path) -> String {
 }
 
 /// Why a pane has no program to drive and no exit from one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Lost {
     /// The jar still runs, and this owner's connection to it is over: the jar
     /// ended the lease, or spyc closed the connection under the client rule
@@ -931,7 +935,7 @@ impl ChildKiller for JarKiller {
 
 /// A detached tab's stand-ins: its jar runs on without this spyc, so here
 /// there is no output, no input and no program, only `why` on its screen
-/// and the exit that labels the tab `[detached]`.
+/// and the exit that labels the tab `detached`.
 pub(super) fn detached(socket: &std::path::Path, why: &str, size: (u16, u16)) -> super::Jarred {
     stand_in(
         super::as_screen(why).as_bytes(),

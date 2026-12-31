@@ -1,6 +1,6 @@
 //! Why a new jar's start failed before the jar welcomed spyc (#1473): a jar
 //! that ended after spyc's hello reached it may have started the tab's
-//! program, so its tab reads `[jar lost]`; one that ended before, that says, or
+//! program, so its tab reads `jar lost`; one that ended before, that says, or
 //! shows by its exit, that it couldn't start the program (#2698), or that
 //! doesn't speak this wire version, started nothing. A session's start whose
 //! own jar exited says so here too, in the same words (#1742).
@@ -9,7 +9,7 @@ use super::NoUsableJar;
 
 /// A new jar that ended after spyc's hello reached it, before it welcomed
 /// spyc: it may have started the tab's program, so its tab reads
-/// `[jar lost]`, never that nothing was started. Its exit status, once
+/// `jar lost`, never that nothing was started. Its exit status, once
 /// collected: its connection closing after the hello counts as its end, and
 /// can come first.
 #[derive(Debug)]

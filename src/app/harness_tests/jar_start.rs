@@ -438,11 +438,7 @@ fn a_tab_whose_jar_ends_unanswered_fails_having_run_nothing_and_a_restart_starts
         eventually("the tab ended", || {
             app.drain_pane_output();
             tabs(&mut app).mark_exited();
-            tabs(&mut app)
-                .active_info()
-                .label
-                .as_given(crate::pane::tabs::AsGiven::ForTest)
-                .ends_with("[not started]")
+            tabs(&mut app).active_info().end_words().as_deref() == Some("not started")
         });
         assert!(!ran.exists(), "the program never ran");
 
@@ -681,7 +677,7 @@ fn a_detached_tab_is_not_taken_back() {
     });
 }
 
-/// A tab whose jar is gone by the time it's taken back ends `[jar lost]`,
+/// A tab whose jar is gone by the time it's taken back ends `jar lost`,
 /// its program never started afresh. The test waits for the jar to be gone
 /// through the gap a killed jar passes through on Linux (#1786): its files
 /// closed, so its lock is free, while it hasn't yet ended. A take-back in
@@ -733,7 +729,7 @@ fn a_tab_whose_jar_is_gone_when_taken_back_ends_jar_lost() {
     });
 }
 
-/// Mark the tab once it ends, and assert that it reads `[jar lost]`. A mark
+/// Mark the tab once it ends, and assert that it reads `jar lost`. A mark
 /// stays as first made, so another label is a failure, never waited out.
 fn ends_jar_lost(app: &mut App) {
     eventually("the tab ended", || {
@@ -741,13 +737,9 @@ fn ends_jar_lost(app: &mut App) {
         tabs(app).active().is_closed()
     });
     tabs(app).mark_exited();
-    let label = tabs(app)
-        .active_info()
-        .label
-        .as_given(crate::pane::tabs::AsGiven::ForTest)
-        .to_string();
+    let label = tabs(app).active_info().shown_with_end();
     assert!(
-        label.ends_with("[jar lost]"),
+        label.ends_with("(jar lost)"),
         "the tab reads {label:?}, showing {:?}",
         screen(app)
     );
@@ -756,7 +748,7 @@ fn ends_jar_lost(app: &mut App) {
 /// A jar is gone from the moment it ends, though Linux shows its process a
 /// moment more: a zombie (`Z`), then, while its parent reaps it, dead
 /// (`X`). A take-back that found the zombie gone and lands while the kernel
-/// shows `X` ends the tab `[jar lost]`, never `[detached]` with a program
+/// shows `X` ends the tab `jar lost`, never `detached` with a program
 /// said to run on in a jar that has gone.
 #[cfg(target_os = "linux")]
 #[test]

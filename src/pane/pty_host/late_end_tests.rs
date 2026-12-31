@@ -15,7 +15,7 @@ use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process, waitid};
 
 use super::{InputWriter, PtyHost, native};
 use crate::fork_lock::Fork as _;
-use crate::pane::tabs::{AsGiven, PaneTabs, TabEntry, TabInfo};
+use crate::pane::tabs::{PaneTabs, TabEntry, TabInfo};
 use crate::pane::{Pane, PaneEngine, PaneWake};
 
 /// A host whose program is `program` and whose terminal's output is
@@ -40,12 +40,9 @@ fn host_apart(program: std::process::Child, output: UnixStream) -> PtyHost {
     )
 }
 
-/// The label `tabs`' tab has.
+/// The name `tabs`' tab has, and how it ended if it has.
 fn label(tabs: &PaneTabs) -> String {
-    tabs.active_info()
-        .label
-        .as_given(AsGiven::ForTest)
-        .to_string()
+    tabs.active_info().shown_with_end()
 }
 
 /// As the loop does: at each wake, drain the tab and mark it, until `done`.
@@ -61,7 +58,7 @@ fn on_each_wake(
             tabs.active_mut().drain_output();
             tabs.mark_exited();
         }
-        patience.tick(|| format!("the tab is labelled {:?}", label(tabs)));
+        patience.tick(|| format!("the tab reads {:?}", label(tabs)));
         std::thread::sleep(Duration::from_millis(20));
     }
 }
@@ -103,7 +100,7 @@ fn held_tab(dir: &std::path::Path) -> Apart {
 }
 
 /// The program's exit is seen once it comes, the loop woken for it, and the
-/// tab's `[exited ?]`, put up at the terminal's close, takes its status.
+/// tab's `may still run`, put up at the terminal's close, takes its status.
 #[test]
 fn a_tab_whose_terminal_closes_before_its_program_ends_shows_its_exit() {
     let dir = tempfile::tempdir().unwrap();
@@ -121,7 +118,7 @@ fn a_tab_whose_terminal_closes_before_its_program_ends_shows_its_exit() {
     });
     assert_eq!(
         label(&tabs),
-        "held [exited ?]",
+        "held (may still run)",
         "premise: the program runs on past its terminal"
     );
     std::fs::write(&go, "").unwrap();
@@ -134,7 +131,7 @@ fn a_tab_whose_terminal_closes_before_its_program_ends_shows_its_exit() {
             .map(portable_pty::ExitStatus::exit_code),
         Some(3)
     );
-    assert_eq!(label(&tabs), "held [exited 3]");
+    assert_eq!(label(&tabs), "held (exited 3)");
 }
 
 /// Stop `program`, and return once it has stopped.
@@ -181,7 +178,7 @@ fn a_stopped_programs_exit_is_shown(stopped_first: bool) {
     }
     assert_eq!(
         label(&tabs),
-        "held [exited ?]",
+        "held (may still run)",
         "premise: the program is stopped, past its terminal"
     );
     kill_process(program, Signal::CONT).expect("continue the program");
@@ -189,7 +186,7 @@ fn a_stopped_programs_exit_is_shown(stopped_first: bool) {
     on_each_wake(&mut tabs, &woken, "the tab's program to end", |tabs| {
         tabs.active().exit_status().is_some()
     });
-    assert_eq!(label(&tabs), "held [exited 3]");
+    assert_eq!(label(&tabs), "held (exited 3)");
 }
 
 #[test]

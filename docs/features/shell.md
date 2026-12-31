@@ -403,7 +403,7 @@ does as it next starts.
 - **`:pane-to-task`** does the reverse, for the tab in view or tab N. The program runs on as
   the same process. The task starts with no output, since what was on the screen isn't
   carried over. A tab you suspended with `^Z` becomes a paused task. A tab that has exited
-  is closed instead. One marked `[exited ?]`, whose program may still run, is closed after a
+  is closed instead. One marked `?`, whose program may still run, is closed after a
   question, as with `^a x`. Made a tab again, it is still the tab its agent knows: the
   agent's reports and posts reach it, and what it claimed is its own. It keeps its
   directory and its agent's conversation too, for `^a R` and a restore. If a Claude hasn't
@@ -533,7 +533,9 @@ went, and progress. It also has the events of the session's life:
   computer sleeps.
 - `:upgrade`, and each tab's jar moving to the new spyc's version, or why it stays on its
   old one until the next spyc asks it again
-- a tab started, taken back from its jar after a restart, failing to start, or ending
+- a tab started, taken back from its jar after a restart, failing to start, or ending. If the
+  tab ran a command, not a shell or an agent, and that had ended when `spyc -r` took it back
+  after a crash, the log says that instead.
 - the startup tabs that a launch opens, or those that a restored session doesn't open
 - an agent connecting to spyc's tools or leaving them
 - an agent that needs you, finishes or fails

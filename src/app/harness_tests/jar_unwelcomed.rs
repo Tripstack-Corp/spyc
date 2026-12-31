@@ -11,20 +11,13 @@ use spyc_jar::proto::{Msg, reason, write_msg};
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
-/// The active tab's label, once it is marked ended.
+/// The active tab's name and end, once it is marked ended.
 fn ended_label(app: &mut App) -> String {
-    let label = |app: &mut App| {
-        tabs(app)
-            .active_info()
-            .label
-            .as_given(crate::pane::tabs::AsGiven::ForTest)
-            .to_owned()
-    };
     eventually("the tab is marked ended", || {
         app.drain_pane_output();
-        label(app).ends_with(']')
+        tabs(app).active_info().ended.is_some()
     });
-    label(app)
+    tabs(app).active_info().shown_with_end()
 }
 
 /// The label of a new tab whose jar, a process that only waits, has `answer`
@@ -69,7 +62,7 @@ fn a_jar_that_ends_without_welcoming_spyc_is_said_lost_not_unstarted() {
         rustix::process::kill_process(jar, rustix::process::Signal::KILL).unwrap();
     });
     assert!(
-        label.ends_with("[jar lost]"),
+        label.ends_with("(jar lost)"),
         "a jar that ended unwelcomed reads {label:?}"
     );
 }
@@ -92,10 +85,10 @@ fn only_a_jars_word_that_it_couldnt_start_the_program_is_said_unstarted() {
         999,
     ] {
         let label = label(other);
-        assert!(label.ends_with("[jar lost]"), "reason {other}: {label:?}");
+        assert!(label.ends_with("(jar lost)"), "reason {other}: {label:?}");
     }
     let label = label(reason::UNSPECIFIED);
-    assert!(label.ends_with("[not started]"), "{label:?}");
+    assert!(label.ends_with("(not started)"), "{label:?}");
 }
 
 /// A tab whose directory has gone by the time its jar starts the program: the
@@ -117,7 +110,7 @@ fn a_start_refused_for_a_missing_directory_is_said_unstarted() {
             .active()
             .with_screen(crate::pane::engine::TerminalScreen::contents);
         let says = |words: &str| squashed(&screen).contains(&squashed(words));
-        assert!(label.ends_with("[not started]"), "{label:?}: {screen}");
+        assert!(label.ends_with("(not started)"), "{label:?}: {screen}");
         assert!(says("^a R starts it again"), "{screen}");
         assert!(!says("can't be restarted"), "{screen}");
         assert!(

@@ -225,7 +225,12 @@ agent can have one, so they don't get in each other's way.
 - **`list_worktrees`** lists them, each with its branch, how much in it is uncommitted,
   whether it is merged, and the reason given if it is claimed.
 - **`claim_worktree(path, [reason])`** keeps any session from removing a worktree, until
-  **`release_worktree(path)`**.
+  **`release_worktree(path)`**. A worktree another agent has claimed is refused, and the
+  answer gives their reason. An agent that claims its own again is told it has it, also after
+  `^a R` started it again in its conversation, or after spyc restarted. When
+  spyc can't tell whose a claim is, such as one made with `git worktree lock`, it is
+  refused too. A release works for anyone, since an agent that crashed leaves its claim
+  behind, and it says whose claim it took away.
 - **`open_worktree(path)`** opens one in column `b`, the second file list, while your first
   list, column `a`, stays put.
 - **`remove_worktree(path)`** removes one. **`clean_worktree(path)`** is another name for it.

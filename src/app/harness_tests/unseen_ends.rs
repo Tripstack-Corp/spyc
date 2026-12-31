@@ -1,4 +1,4 @@
-//! A tab whose terminal closed with its program's end unseen (`[exited ?]`):
+//! A tab whose terminal closed with its program's end unseen, its mark `?`:
 //! the program may have let go of its terminal and run on, and closing the
 //! tab ends it (#1936). So each road that closes the tab asks first, naming
 //! the program and saying it is ended, and no key typed before the question
@@ -7,13 +7,12 @@
 use super::projects_close::leader_from_pane;
 use super::projects_open::with_three;
 use super::*;
-use crate::pane::tabs::AsGiven;
+use crate::pane::tabs::TabInfo;
 
 /// The label the active tab has.
 fn label(app: &App) -> String {
-    app.active_tab_info().map_or_else(String::new, |i| {
-        i.label.as_given(AsGiven::ForTest).to_owned()
-    })
+    app.active_tab_info()
+        .map_or_else(String::new, TabInfo::shown_with_end)
 }
 
 /// Drain the tab as the loop does until its label ends with `mark`.
@@ -27,7 +26,7 @@ fn until_marked(app: &mut App, mark: &str) {
 }
 
 /// A tab named `vite` whose program let go of its terminal and runs on: its
-/// pid, once the tab reads `[exited ?]`.
+/// pid, once the tab reads `may still run`.
 fn unseen_tab(app: &mut App, dir: &std::path::Path) -> u32 {
     crate::shell::with_test_shell(crate::test_programs::LETS_GO_SHELL, || {
         app.open_tab_outside_a_jar(&crate::test_programs::drops_its_terminal(dir, false), dir);
@@ -35,7 +34,7 @@ fn unseen_tab(app: &mut App, dir: &std::path::Path) -> u32 {
     let tabs = app.runtime.project_mut().pane_tabs.as_mut().expect("a tab");
     tabs.active_info_mut().relabel("vite");
     let pid = tabs.active().process_id().expect("its program's pid");
-    until_marked(app, "vite [exited ?]");
+    until_marked(app, "vite (may still run)");
     let mut patience = crate::patience::Patience::new("the program to say it let go");
     while !std::fs::read_to_string(dir.join("let-go")).is_ok_and(|s| s.ends_with('\n')) {
         patience.tick(String::new);
@@ -96,7 +95,10 @@ fn asks_first(close: impl Fn(&mut App), then: impl Fn(&mut App)) {
             "the question names no program that may run: {asked}"
         );
         assert!(asked.contains("ends it"), "nor says it is ended: {asked}");
-        assert!(!asked.contains("[exited"), "it names the mark: {asked}");
+        assert!(
+            !asked.contains("(may still run)"),
+            "it names the mark: {asked}"
+        );
 
         read_one(app);
         taken(app, 'y');
@@ -140,7 +142,7 @@ fn asks_nothing_once_ended(close: impl Fn(&mut App), done: impl Fn(&App) -> bool
             .ok()
             .and_then(rustix::process::Pid::from_raw);
         rustix::process::kill_process(program.unwrap(), rustix::process::Signal::HUP).unwrap();
-        until_marked(app, "vite [exited 0]");
+        until_marked(app, "vite (exited 0)");
 
         close(app);
         assert_eq!(question(app), None, "it asked about a program that ended");

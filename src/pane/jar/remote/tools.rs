@@ -71,7 +71,8 @@ impl Drop for Open {
         let there = std::mem::take(&mut self.there);
         let closing = move || {
             // A connection that has gone took both with it.
-            if ssh::hosts().connected(&host).is_none() {
+            let machine = ssh::hosts().known_as(&host, &link.alias);
+            if ssh::hosts().connected(&machine).is_none() {
                 return;
             }
             let _ = link.ask_forward(ForwardRequest::Cancel, ForwardSpec::Remote(&spec));
@@ -146,14 +147,14 @@ impl Reached<'_> {
     /// waits for its tab only so long before it goes.
     pub(super) fn tools_open(&self) -> Option<String> {
         let tab = self.start.tab;
-        tab.tools.open_in(&ssh::hosts().tools_dir_now(&tab.host)?)
+        (tab.tools).open_in(&ssh::hosts().tools_dir_now(&self.machine())?)
     }
 
     fn open_tools(&self, to_loop: Sender<McpRequest>) -> anyhow::Result<String> {
         let tab = self.start.tab;
         let new = format!("m{}", some_hex()?);
         let dir = ssh::hosts()
-            .tools_dir(&tab.host, &self.link, &self.at, &new)
+            .tools_dir(&self.machine(), &self.link, &self.at, &new)
             .map_err(|e| anyhow::anyhow!("{e}"))?;
         if let Some(there) = tab.tools.open_in(&dir) {
             return Ok(there);

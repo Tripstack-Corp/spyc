@@ -1175,7 +1175,7 @@ fn reader_threads() -> String {
 }
 
 /// A connection the jar ended while it still runs leaves the tab
-/// `[detached]`; one whose jar is gone, `[jar lost]`.
+/// `detached`; one whose jar is gone, `jar lost`.
 #[test]
 fn a_lost_connection_says_whether_the_jar_still_runs() {
     let (jar, mut host) = host_in_fake_jar(std::process::id());
@@ -2912,7 +2912,7 @@ fn a_pid_another_user_holds_names_no_running_jar() {
     let gone = dir.path().join("gone.sock");
     assert!(
         held(Some(&gone), Some(p)).is_none(),
-        "a restored tab is held [detached] by another user's pid, said to be its jar"
+        "a restored tab is held detached by another user's pid, said to be its jar"
     );
     assert_eq!(unreached(&gone, Some(p)), None);
 }

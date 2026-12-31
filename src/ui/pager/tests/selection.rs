@@ -707,3 +707,45 @@ fn extend_char_selection_ignores_a_line_or_block_selection() {
     assert_eq!(sel.kind, VisualKind::Line);
     assert_eq!(sel.cursor, 0, "cursor untouched by a charwise extend");
 }
+
+/// A block copy that starts or ends inside a family emoji copies all of it:
+/// it is drawn in one cell (#2684).
+#[test]
+fn a_block_copy_inside_a_family_emoji_copies_all_of_it() {
+    let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
+    let mut view = block_view_with(&[&format!("{family}x")]);
+    let both = format!("{family}x");
+    for ((from, to), want) in [
+        ((0, 0), family),
+        ((1, 3), family),
+        ((2, 4), family),
+        ((4, 5), both.as_str()),
+        ((5, 5), "x"),
+    ] {
+        view.visual = Some(VisualSelection {
+            anchor: 0,
+            cursor: 0,
+            anchor_col: from,
+            cursor_col: to,
+            kind: VisualKind::Block,
+        });
+        let (text, ..) = view.visual_yank_text(false).expect("a selection");
+        assert_eq!(text, want, "columns {from} to {to}");
+    }
+}
+
+/// A character selection that starts inside a family emoji copies all of it,
+/// as one that ends inside it does: it is drawn in one cell (#2684).
+#[test]
+fn a_char_copy_from_inside_a_family_emoji_copies_all_of_it() {
+    let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
+    let mut view = block_view_with(&[&format!("a{family}b")]);
+    let tail = format!("{family}b");
+    // The family's characters are 1 to 5, its woman 3; `b` is 6.
+    for ((from, to), want) in [((3, 6), tail.as_str()), ((5, 5), family), ((6, 6), "b")] {
+        view.begin_char_selection(0, from);
+        view.extend_char_selection(0, to);
+        let (text, ..) = view.visual_yank_text(false).expect("a selection");
+        assert_eq!(text, want, "columns {from} to {to}");
+    }
+}

@@ -511,8 +511,26 @@ about which session is current — only the file's mtime does.
 That is why identifying "which rollout belongs to this pane" is genuinely hard,
 and why two codex panes in the same directory is the case that breaks it. See
 **#230**. codex's status hooks, once you trust them in codex, tell spyc a tab's
-session, and so does a `codex resume <uuid>` command. For any other tab spyc has
-only each rollout's times, and it uses a rollout only where it can be one tab's:
+session, and so does a `codex resume <uuid>` command.
+
+**For any other tab, spyc asks the system which codex has the rollout open for
+writing**. This rests on codex keeping the rollout it is in open. Its recorder does,
+by its source at 0.180 (`codex-rs/rollout/src/recorder.rs`): it keeps the file once
+it has made or resumed one, and closes it at no idle time. When `/new` closes the old
+one hasn't been looked at, nor has a running codex been watched. A process in
+front on the tab's own terminal is the tab's, be codex behind a wrapper or typed
+into a shell. So is one on a terminal that a program in front there made, as
+`script` does. A job in the background of the tab, such as a `codex exec`
+started with `&`, isn't. A rollout open on any other terminal, in another spyc's
+tab or outside spyc, is given to no tab here, nor is one that a tab went to by
+`/new`. That stays so once it is closed: only a tab that opens it itself is
+given it then. No clock comes into it. spyc asks only while a tab waits, and
+only about rollouts in its directory written since it started. A codex on its
+shared server has no terminal, and says nothing by this. In `tmux` it is on a
+terminal of the tmux server's, so a tab that runs `tmux` is given nothing.
+
+Of a rollout that spyc never saw open, as where its codex ended before spyc
+looked, spyc has only the times, and it uses one only where it can be one tab's:
 
 - **A rollout begun while a tab ran** is that tab's when no other codex tab
   there, open or since closed, could have begun it. A tab already in a session
@@ -545,11 +563,11 @@ only each rollout's times, and it uses a rollout only where it can be one tab's:
   one codex begins for itself. codex says so in the first line.
 
 **A tab with no session known starts fresh at the next restore and says so.**
-A wrong session would be worse. An idle codex tab therefore keeps spyc from
-knowing the session of one opened beside it, for as long as the idle one stays
-open. Trust the hooks to avoid all of this.
+A wrong session would be worse. `:why-status` says so of a codex tab while its
+session isn't known. Trust the hooks to avoid all of this.
 
-What the times can't show (#2736):
+What the times can't show, where the codex has ended or closed the rollout
+before spyc looked, or runs on its shared server (#2736):
 
 - **A codex in a terminal in the same directory.** While just one of your tabs
   there has no session yet, one that codex begins, or an older one it goes on

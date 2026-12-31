@@ -196,7 +196,8 @@ fn an_upgrade_as_a_tab_waits_leaves_it_to_restart_once() {
         "the tab says what ^a R does",
         || {
             w.terminal.type_keys(b"\x013");
-            squeezed(&w.terminal.text()).contains(&squeezed("^a R starts it"))
+            let (_, rest) = ended_tab::divider_and_rest(&w.terminal.text());
+            rest.contains(&squeezed("^a R starts it"))
         },
         || format!("{}\n{}", w.terminal.text(), w.noted()),
     );

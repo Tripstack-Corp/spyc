@@ -8,7 +8,7 @@
 
 use ratatui::text::Span;
 
-use crate::ui::wrap::word_wrap_ranges;
+use crate::ui::wrap::word_wrap_ranges_marked;
 
 /// Slice a sequence of styled spans by a byte range over the
 /// concatenated plain text. Spans that fall outside the range are
@@ -82,12 +82,11 @@ const fn floor_char_boundary(s: &str, mut idx: usize) -> usize {
     idx
 }
 
-/// Visual width (terminal columns) of a styled span sequence,
-/// computed via `unicode-width`. Used by the table renderer to
-/// size columns from natural cell content.
+/// Visual width (terminal columns) of a styled span sequence, a hidden
+/// character as its mark (`ui::hidden`). Used by the table renderer to size
+/// columns from natural cell content.
 pub(super) fn spans_visual_width(spans: &[Span<'static>]) -> usize {
-    use unicode_width::UnicodeWidthStr;
-    spans.iter().map(|s| s.content.as_ref().width()).sum()
+    crate::ui::hidden::row_width(spans)
 }
 
 /// Wrap a styled span sequence into one or more visual rows, each
@@ -109,7 +108,7 @@ pub(super) fn wrap_spans_to_width(
         return vec![Vec::new()];
     }
     let mut pieces = Slicer::new(spans);
-    word_wrap_ranges(&plain, max_w)
+    word_wrap_ranges_marked(&plain, max_w)
         .into_iter()
         .map(|(s, e)| pieces.slice(s, e))
         .collect()

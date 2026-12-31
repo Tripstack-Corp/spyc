@@ -32,7 +32,7 @@ pub fn ended_unknown(why: &str, size: (u16, u16)) -> Jarred {
 }
 
 /// A tab whose jar at `socket` runs on without this spyc: `why` on its
-/// screen, the tab labelled `[detached]`, nothing started.
+/// screen, the tab labelled `detached`, nothing started.
 pub fn detached(socket: &Path, why: &str, size: (u16, u16)) -> Jarred {
     link::detached(socket, why, size)
 }

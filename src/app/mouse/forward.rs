@@ -20,9 +20,10 @@ impl super::super::App {
         let Some(report) = mouse_report(ev, layout) else {
             return Vec::new();
         };
-        let Some(tabs) = self.runtime.project().pane_tabs.as_ref() else {
+        let Some(tabs) = self.runtime.project_mut().pane_tabs.as_mut() else {
             return Vec::new();
         };
+        tabs.active_mut().tell_held_size();
         let (mode, encoding) = tabs.active().mouse_protocol();
         let bytes = crate::pane::input::encode_mouse(report, mode, encoding);
         if bytes.is_empty() {

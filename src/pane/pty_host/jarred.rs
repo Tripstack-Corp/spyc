@@ -298,7 +298,6 @@ impl PtyHost {
     }
 
     /// Whether [`Self::found_suspended`] still waits for its jar's word.
-    #[cfg(test)]
     pub const fn awaits_its_jars_word(&self) -> bool {
         self.suspended.is_some()
     }

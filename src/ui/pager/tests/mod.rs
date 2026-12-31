@@ -1116,6 +1116,43 @@ fn a_heading_under_a_half_scrolled_line_is_on_screen() {
     assert!(!body_lines(&v).iter().any(|l| l == "alpha"), "One folds");
 }
 
+/// Below a line taller than the screen, the last section is too short to get
+/// to the top row. Its heading, folded by `za` or gone to by `]]`, stays on the
+/// screen, with the end of the tall line above it (#2794).
+#[test]
+fn a_heading_below_a_tall_line_stays_on_screen() {
+    const VH: u16 = 5;
+    // At ten columns the line takes six rows.
+    let long = "word ".repeat(11);
+    let heading_shown = |v: &PagerView| {
+        let lines = body_lines(v);
+        let one = lines.iter().position(|l| l.starts_with("## One"));
+        let one = one.expect("the heading is there");
+        v.top_place().0 <= one && one < v.first_below(VH)
+    };
+    let view = |body: &str| {
+        let mut v = outline_of(&format!("# Zero\n\n{long}\n\n## One\n\n{body}"));
+        v.wrap = true;
+        v.last_body_w.set(10);
+        v.last_viewport_h.set(VH);
+        v
+    };
+
+    let mut v = view("a\n\nb\n\nc\n");
+    v.scroll = body_lines(&v)
+        .iter()
+        .position(|l| l == "## One")
+        .expect("premise: its heading");
+    assert!(heading_shown(&v), "premise: One on the top row");
+    assert!(v.toggle_fold(VH));
+    assert!(!body_lines(&v).iter().any(|l| l == "a"), "One folds");
+    assert!(heading_shown(&v), "za: {:?}", v.top_place());
+
+    let mut v = view("a\n");
+    assert!(v.goto_heading(true, VH));
+    assert!(heading_shown(&v), "]]: {:?}", v.top_place());
+}
+
 /// `[[` / `]]` move between headings and report the ends rather than wrapping —
 /// same contract as the wheel over the file list.
 #[test]
@@ -1312,4 +1349,41 @@ fn a_search_goes_on_over_replaced_lines() {
         view.find_matches_again();
         assert!(matches!(view.search, Search::Off));
     }
+}
+
+/// In a list to choose from, `n` and `N` go to the next row with a match,
+/// however many a row has, and the cursor, not a hit's colour, shows where.
+#[test]
+fn in_a_picker_n_goes_from_row_to_row() {
+    let rows = ["feature-search-sessions", "main", "search"];
+    let mut view = PagerView::new_plain("list", rows.map(str::to_owned).to_vec());
+    view.picker_cursor = Some(0);
+    view.begin_search();
+    view.search_push_char('s');
+    assert!(view.commit_search(10));
+    view.search_repeat(10);
+    assert_eq!(view.picker_cursor, Some(2));
+    view.search_repeat(10);
+    assert_eq!(view.picker_cursor, Some(0));
+    view.search_repeat_opposite(10);
+    assert_eq!(view.picker_cursor, Some(2));
+    let shown = view.hits_shown(2, 0..rows[2].len()).unwrap_or_default();
+    assert!(!shown.is_empty() && shown.iter().all(|(_, current)| !current));
+}
+
+/// Over replaced lines a list's search goes on from the cursor's row, also
+/// where the match in it isn't at its start: `n` goes to the next row.
+#[test]
+fn a_search_over_replaced_lines_goes_on_from_a_row_with_a_match_inside_it() {
+    let rows = ["a hit", "x", "b hit"].map(str::to_owned).to_vec();
+    let mut view = PagerView::new_plain("list", rows.clone());
+    view.picker_cursor = Some(0);
+    view.begin_search();
+    "hit".chars().for_each(|c| view.search_push_char(c));
+    assert!(view.commit_search(10));
+    let again: Vec<Line<'static>> = rows.into_iter().map(Line::from).collect();
+    view.lines = again.into();
+    view.find_matches_again();
+    view.search_repeat(10);
+    assert_eq!(view.picker_cursor, Some(2));
 }

@@ -23,7 +23,7 @@ pub(super) enum TabSlot {
 /// The bits `needs_live_child_confirm` decides on, snapshotted off the tab.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct TabConfirmSnapshot {
-    /// The pty reader saw EOF — the tab shows `[exited N]`.
+    /// The pty reader saw EOF — the tab shows how its program ended.
     pub pane_closed: bool,
     /// An exit status was reaped, so the child is gone even if EOF was missed.
     pub exit_reaped: bool,
@@ -773,13 +773,8 @@ impl App {
             .and_then(|tabs| tabs.tabs_mut().get_mut(idx))
         {
             // The fresh `TabInfo` re-derives the label from the command; restore
-            // a `^a r` rename so a restart doesn't silently undo it. Strip the
-            // `[exited N]` annotation first — it's runtime display state, and
-            // `mark_exited` skips any label already carrying one, so restoring
-            // it verbatim leaves a live tab tagged "exited 0" for good.
-            entry
-                .info
-                .relabel(&crate::pane::tabs::strip_exit_suffix(&label));
+            // a `^a r` rename so a restart doesn't silently undo it.
+            entry.info.relabel(&label);
             if let Some(sid) = restart.claude_resume.clone() {
                 super::pane_restart::hand_back(entry, sid);
             }
@@ -987,7 +982,7 @@ mod confirm_tests {
         assert!(needs_live_child_confirm(LIVE));
     }
 
-    /// An `[exited N]` tab has nothing left to lose, so it must NOT prompt.
+    /// A tab whose program ended has nothing left to lose, so it must NOT prompt.
     /// Either liveness signal alone settles it: pty EOF, or a reaped exit
     /// status when EOF was missed.
     #[test]

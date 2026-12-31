@@ -19,30 +19,21 @@ const fn search_sigil(backward: bool) -> char {
     if backward { '?' } else { '/' }
 }
 
-/// The bytes past which every place a search finds in a line is a hit of its
-/// own, not the line as one: a longer line can be taller than the screen.
+/// The bytes past which a line's hits are marked where they are, not the line
+/// as a whole: a longer line can be taller than the screen.
 pub(super) const LONG_LINE: usize = 1024;
 
 /// A place found in the part of a line that shows, in bytes, and whether it is
 /// the current one.
 pub(super) type Shown = ((usize, usize), bool);
 
-/// What a search for `query` finds in `lines`, in order. Where tabs reach to a
-/// stop, as in a file, the spaces drawn for one are found too.
+/// What a search for `query` finds in `lines`, in order: each place is a hit,
+/// several in one line too. Where tabs reach to a stop, as in a file, the
+/// spaces drawn for one are found too.
 pub(super) fn hits_in<'a>(
     lines: impl IntoIterator<Item = &'a Line<'static>>,
     query: &str,
     rule: TabRule,
-) -> Hits {
-    places_in(lines, query, rule, LONG_LINE)
-}
-
-/// [`hits_in`], where a line of up to `whole` bytes is one hit.
-fn places_in<'a>(
-    lines: impl IntoIterator<Item = &'a Line<'static>>,
-    query: &str,
-    rule: TabRule,
-    whole: usize,
 ) -> Hits {
     let needle = query.to_lowercase();
     let spaces_too = rule.stops.is_some() && needle.contains(' ') && !needle.contains('\t');
@@ -73,22 +64,65 @@ fn places_in<'a>(
         } else {
             lower = searched.to_lowercase();
         }
-        if plain.len() <= whole || needle.is_empty() {
-            if lower.contains(&needle) {
-                let bytes = (0, 0);
-                hits.push(Hit { line, bytes });
-            }
+        if needle.is_empty() {
+            hits.push(Hit {
+                line,
+                bytes: (0, 0),
+            });
             continue;
         }
         let found = lower.match_indices(&needle).map(|(at, _)| at);
-        let mut add = |bytes| hits.push(Hit { line, bytes });
         let places = in_the_original(&searched, &lower, found, needle.len());
+        let mut add = |bytes| hits.push(Hit { line, bytes });
         match tabs {
-            Some(tabs) => tabs.in_the_tabbed(&plain, places).for_each(&mut add),
-            None => places.for_each(&mut add),
+            Some(tabs) => {
+                whole_clusters(&plain, tabs.in_the_tabbed(&plain, places)).for_each(&mut add);
+            }
+            None => whole_clusters(&plain, places).for_each(&mut add),
         }
     }
     hits
+}
+
+/// `places` in `text`, each widened to the grapheme clusters it is in, and
+/// those that then reach into one before them left out. A cluster is drawn in
+/// one cell, which a hit on a part of it, such as the woman of a family emoji,
+/// would cut in pieces.
+fn whole_clusters(
+    text: &str,
+    places: impl Iterator<Item = (usize, usize)>,
+) -> impl Iterator<Item = (usize, usize)> {
+    use unicode_segmentation::GraphemeCursor;
+    // In a line of ASCII, which has no `\n`, each character is a cluster.
+    let ascii = text.is_ascii();
+    // The edge of the cluster byte `at` is in, before it or `after`: a look at
+    // the characters near it, not a walk of the line, which can be megabytes.
+    let edge = move |at: usize, after: bool| {
+        let mut cursor = GraphemeCursor::new(at, text.len(), true);
+        if cursor.is_boundary(text, 0).unwrap_or(true) {
+            return at;
+        }
+        let found = if after {
+            cursor.next_boundary(text, 0)
+        } else {
+            cursor.prev_boundary(text, 0)
+        };
+        found
+            .ok()
+            .flatten()
+            .unwrap_or(if after { text.len() } else { 0 })
+    };
+    let mut until = 0;
+    places.filter_map(move |place| {
+        if ascii {
+            return Some(place);
+        }
+        let (from, to) = (edge(place.0, false), edge(place.1, true));
+        (from >= until).then(|| {
+            until = to;
+            (from, to)
+        })
+    })
 }
 
 /// The bytes of `plain` that `len` bytes at each place of `found` in `lower`,
@@ -261,7 +295,9 @@ impl PagerView {
             && top >= self.end_in(rows, self.wants_marker_row()).place
     }
 
-    fn clamp_scroll(&mut self, viewport_height: u16) {
+    /// Keep the top row at or above the last one there is: in a line taller than
+    /// the screen, that is a row inside it, not the line's start.
+    pub(super) fn clamp_scroll(&mut self, viewport_height: u16) {
         if self.columns > 1 {
             self.scroll = self.scroll.min(self.scroll_max(viewport_height));
             return;
@@ -554,7 +590,8 @@ impl PagerView {
             return;
         }
         let next = matches.first_from(from);
-        *cursor = if matches.get(next).is_some_and(|hit| hit.place() == from) {
+        // On the reader's line, whose match may be further in.
+        *cursor = if matches.get(next).is_some_and(|hit| hit.line == from.0) {
             next
         } else if *backward {
             next % matches.len()
@@ -643,13 +680,24 @@ impl PagerView {
         if matches.is_empty() {
             return;
         }
-        *cursor = if forward {
-            (*cursor + 1) % matches.len()
-        } else if *cursor == 0 {
-            matches.len() - 1
-        } else {
-            *cursor - 1
+        let step = |at: usize| {
+            if forward {
+                (at + 1) % matches.len()
+            } else {
+                at.checked_sub(1).unwrap_or(matches.len() - 1)
+            }
         };
+        let row = matches.get(*cursor).map(|hit| hit.line);
+        *cursor = step(*cursor);
+        // A picker's cursor goes by rows: on to a row that isn't this one.
+        if self.picker_cursor.is_some() {
+            for _ in 1..matches.len() {
+                if matches.get(*cursor).map(|hit| hit.line) != row {
+                    break;
+                }
+                *cursor = step(*cursor);
+            }
+        }
         let hit = matches.get(*cursor);
         self.has_gone_to_a_hit();
         if let Some(hit) = hit {
@@ -711,17 +759,6 @@ impl PagerView {
         }
     }
 
-    /// Where in its line `hit` starts: for a line that is one hit, at the first
-    /// place that matches.
-    fn first_byte_of(&self, hit: Hit) -> usize {
-        let (Search::Active { query, .. }, (0, 0)) = (&self.search, hit.bytes) else {
-            return hit.bytes.0;
-        };
-        let line = self.lines.get(hit.line);
-        let places = places_in(line, query, self.tab_rule(), 0);
-        places.get(0).map_or(0, |place| place.bytes.0)
-    }
-
     /// Scroll the viewport so `line_idx` is roughly a third of the way
     /// down — gives context above and more content below.
     ///
@@ -741,8 +778,7 @@ impl PagerView {
     fn put_in_view(&mut self, hit: Hit, viewport_height: u16) {
         let line_idx = hit.line;
         let rows = usize::from(viewport_height) / 3;
-        let byte = self.first_byte_of(hit);
-        if let Some(place) = self.place_showing(line_idx, byte, rows, viewport_height) {
+        if let Some(place) = self.place_showing(line_idx, hit.bytes.0, rows, viewport_height) {
             self.put_on_top(place);
             self.clamp_scroll(viewport_height);
             return;
@@ -818,37 +854,6 @@ impl PagerView {
             ),
             _ => (false, false),
         }
-    }
-
-    /// The places a search found in the long line `line` that start in its
-    /// `shown` bytes, counted from the first of those. `None` for a line that
-    /// is one hit, or none.
-    pub(super) fn hits_shown(
-        &self,
-        line: usize,
-        shown: std::ops::Range<usize>,
-    ) -> Option<Vec<Shown>> {
-        let Search::Active {
-            matches, cursor, ..
-        } = &self.search
-        else {
-            return None;
-        };
-        let first = matches.first_from((line, shown.start));
-        let of_line = |hit: Option<Hit>| hit.is_some_and(|h| h.line == line && h.bytes.1 > 0);
-        let before = first.checked_sub(1).and_then(|i| matches.get(i));
-        if !of_line(before) && !of_line(matches.get(first)) {
-            return None;
-        }
-        let hits = matches.from(first).enumerate();
-        let hits = hits.take_while(|(_, hit)| hit.line == line && hit.bytes.0 < shown.end);
-        Some(
-            hits.map(|(i, hit)| {
-                let (from, to) = hit.bytes;
-                ((from - shown.start, to - shown.start), first + i == *cursor)
-            })
-            .collect(),
-        )
     }
 
     /// Whether a search has marked the lines it hit.

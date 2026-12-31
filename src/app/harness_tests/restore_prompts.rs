@@ -488,7 +488,7 @@ fn a_wrapper_given_a_prompt_starts_as_written() {
 }
 
 /// A tab with a prompt whose agent ended with its jar, while something the
-/// agent left runs on, comes back `[detached]`. One without a prompt comes back
+/// agent left runs on, comes back `detached`. One without a prompt comes back
 /// ended, as its save has it (#2788). Neither is started.
 #[test]
 fn a_tab_whose_program_left_something_running_comes_back_detached() {

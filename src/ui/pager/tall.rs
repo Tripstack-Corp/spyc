@@ -403,6 +403,9 @@ impl PagerView {
         if !self.is_tall(text, width, usize::from(viewport_height)) {
             return None;
         }
+        // A search hit's can be a byte of an earlier text of this line.
+        let mut upto = (0..=byte.min(text_len(text))).rev();
+        let byte = upto.find(|at| is_boundary(text, *at)).unwrap_or(0);
         let row = if is_plain_to(text, byte) {
             byte - byte % width
         } else {

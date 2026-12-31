@@ -295,7 +295,12 @@ still read: closed before a save listed it, it goes with the first save made onc
 its program has ended. The sweep of gone jars spares
 the jars both the save and the marks name. The mark of another spyc that runs is
 never a save's to take, whatever tab the save lists: only that spyc's own save
-says what its start began (#2743).
+says what its start began (#2743). A failed start's mark stays, with the jar's
+token, until its jar and its program are known gone. Once the machine has started
+again both are, though the jar's lock went with the runtime folder, so any
+spyc's save takes them where no session's file names the tab (#2639), unless the
+jar, its lock or the program is seen to run: a cloned machine that shares this
+home has this one's id, so its marks read as an earlier boot's.
 
 <!-- SPYC-TRAP: restarts-mark-outlives-its-save -->
 Two sessions can name one tab: a restore of part of a session keeps a tab whose
@@ -617,7 +622,7 @@ starting a jar saves it and stops.
   (the refuter's round 6). A jar any other live process owns that no
   running spyc's saved session names isn't left out, by any restore (a
   take-over's, and every later `spyc -r` of that record): its tab comes back
-  `[detached]` and stays in the file, so a record names every tab whose jar
+  `detached` and stays in the file, so a record names every tab whose jar
   may still run (the refuter's round 9). A take-over waits for its jars in
   the picker, its one row, as a pick does: a modal pager, so no tab is
   opened meanwhile that the restore, which replaces the project's tabs,
@@ -773,7 +778,7 @@ moves neither, as both clocks count it. A step alone reached
 `Manifest::running` and the session prune's `another_spyc_runs` (a live
 spyc's session read as not running: a restore could resume its
 conversations a second time, a prune remove its file), `left_of` for a
-`[jar lost]` tab's restart (nothing of a running program counted, so the
+`jar lost` tab's restart (nothing of a running program counted, so the
 restart started beside it), `spyc attach` once its terminal detaches (the
 session's spyc read as gone, and its token forgotten while it ran), and
 `take_over`'s check of the client it signals (a step between its reads left
@@ -818,7 +823,7 @@ a client whose exact start reads as the jar named it. A jar's record gains
 the fields when a restore takes the jar back and judges it the one saved.
 
 What remains. A record without the exact fields (written by 3.0, or carried
-forward without being judged, as a `[jar lost]` tab's), or with ticks but no
+forward without being judged, as a `jar lost` tab's), or with ticks but no
 boot id, or with a field of the wrong shape or 0 (read as none, so a
 session is never lost to one), is judged by its seconds within the slack,
 for good: a pid reused within it reads as the

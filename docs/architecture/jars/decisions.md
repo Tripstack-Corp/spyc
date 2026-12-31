@@ -103,7 +103,7 @@ Open unless marked decided:
   a stale pane instead). Built before the freeze: a spyc stopped past the
   deadline takes its jar back on `SIGCONT` and replays what the program
   printed meanwhile; when another owner took the jar, its tab reads
-  `[detached]`, and closing that tab leaves the program running.
+  `detached`, and closing that tab leaves the program running.
 - **H. Decided: a jar refuses to start when it can't leave its session**
   (`setsid` failing, as for a process group leader), rather than run in an
   indeterminate state that would die with its terminal.

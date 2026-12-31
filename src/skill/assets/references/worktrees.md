@@ -104,6 +104,14 @@ A claim is advisory but honoured by `remove_worktree`, which refuses a claimed
 tree. Claim one when you'll be working in it across several turns so a parallel
 agent doesn't tear it out from under you.
 
+A claim never replaces another. A tree someone else claimed is refused, with
+their reason; claim another tree, or ask. A tree you claimed already, from the
+same tab, answers that you have it. A claim spyc can't place (made by
+`git worktree lock`, or from a connection with no tab) is refused too.
+`release_worktree` takes away anyone's claim, as a crashed agent leaves one
+behind, and says whose it was: release another's only when it is no longer
+used.
+
 ## Scope registry (merge coordination)
 
 Separate from worktree claims: this is about *files*, and it is the mechanism for

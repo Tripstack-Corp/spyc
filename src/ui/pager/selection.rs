@@ -445,7 +445,14 @@ impl PagerView {
                 let row = |i: usize| {
                     let line = &self.lines[i];
                     let plain = self.display_only.text(i, line)?;
-                    Some(self.tabs(line).between(&plain, lo_col, hi_col))
+                    let tabs = self.tabs(line);
+                    // All of an emoji whose cell an edge of the block is in.
+                    let drawn = tabs.laid_out(&plain);
+                    let (from, to) = (
+                        hidden::cell_start(&drawn, lo_col),
+                        hidden::cell_end(&drawn, hi_col),
+                    );
+                    Some(tabs.between(&plain, from, to))
                 };
                 (lo..=hi).filter_map(row).collect::<Vec<_>>().join("\n")
             }
@@ -465,8 +472,12 @@ impl PagerView {
                         continue;
                     };
                     let tabs = self.tabs(&self.lines[idx]);
-                    let from = if idx == s_line { s_col } else { 0 };
-                    // The rest of an emoji that `e_col` starts is included.
+                    // All of an emoji that `s_col` or `e_col` is inside.
+                    let from = if idx == s_line {
+                        hidden::cell_start(&tabs.laid_out(&plain), s_col)
+                    } else {
+                        0
+                    };
                     let to = if idx == e_line {
                         hidden::cell_end(&tabs.laid_out(&plain), e_col)
                     } else {

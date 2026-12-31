@@ -94,6 +94,12 @@ fn why_status_lines(tabs: &PaneTabs) -> Vec<String> {
 /// its program reports its own status.
 fn verdict(e: &TabEntry) -> Vec<String> {
     let info = &e.info;
+    if !is_agent(info)
+        && info.said_activity().is_none()
+        && let Some(end) = &info.ended
+    {
+        return vec![format!("{end} (process-exit)")];
+    }
     if !is_agent(info) && info.said_activity().is_none() {
         return vec![format!(
             "\"{}\" is not a known agent, so it has no dot",
@@ -116,7 +122,9 @@ fn verdict(e: &TabEntry) -> Vec<String> {
     let note = live_report(e)
         .and_then(|r| r.note.as_deref())
         .map_or_default(|note| format!(" — {note}"));
-    let mut out = vec![format!("{} ({source}){note}", info.activity.name()), age];
+    let state = info.end_words();
+    let state = state.as_deref().unwrap_or_else(|| info.activity.name());
+    let mut out = vec![format!("{state} ({source}){note}"), age];
     if info
         .running
         .is_some_and(|r| r.on_shared_daemon && !r.backgrounded)
@@ -219,9 +227,11 @@ fn tab_report(i: usize, e: &TabEntry, is_active: bool, now: Instant) -> Vec<Stri
     let marker = if is_active { '*' } else { ' ' };
     let mut out = vec![
         format!(
-            "{marker}[{}] \"{}\"  dot={}  agent={}  suspended={}  unseen_done={}",
+            "{marker}[{}] \"{}\"{}  dot={}  agent={}  suspended={}  unseen_done={}",
             i + 1,
             info.shown_label(),
+            info.end_words()
+                .map_or_default(|end| format!("  ended={end}")),
             info.activity.name(),
             is_agent(info),
             info.suspended,
@@ -271,6 +281,8 @@ fn tab_report(i: usize, e: &TabEntry, is_active: bool, now: Instant) -> Vec<Stri
     }
     if let Some(s) = &info.codex_session_id {
         out.push(format!("    codex_session_id: {s}"));
+    } else if info.agent().kind() == AgentKind::Codex {
+        out.push("    conversation: not known, so spyc can't resume it".to_string());
     }
     out
 }

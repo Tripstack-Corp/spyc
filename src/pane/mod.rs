@@ -27,7 +27,7 @@ pub use tabs::{
     AgentActivity, PaneTabs, ReportedStatus, RetiredReason, RunningAgent, TabEntry, TabInfo,
 };
 pub use widget::selection_text;
-pub use widget::{PaneWidget, cell_style};
+pub use widget::{PaneWidget, cell_style, rows_above};
 
 // Shared pty kernel that `Pane`, `PendingCapture` and `BackgroundTask`
 // all wrap.
@@ -36,6 +36,7 @@ pub mod earlier;
 mod early;
 #[cfg(unix)]
 mod end_wake;
+mod fit;
 pub mod held_paste;
 mod held_queue;
 #[cfg(test)]
@@ -177,6 +178,8 @@ pub struct Pane {
     /// A stand-in whose program runs on in its jar and may be being typed at:
     /// what is sent meanwhile is held for it (`Pane::hold_input`).
     holds_input: bool,
+    /// A smaller size its program isn't told yet (`fit`).
+    held_size: Option<fit::Held>,
     /// The wait of what was typed as the tab started, once its pane landed.
     early: Option<(std::time::Instant, early::Early)>,
     /// Since when the program's input queue has taken none of what is held.
@@ -298,6 +301,7 @@ impl Pane {
             pastes: held_paste::Pastes::default(),
             line: long_line::Line::default(),
             holds_input: false,
+            held_size: None,
             early: None,
             stuck: None,
             kitty_note: None,
@@ -425,36 +429,6 @@ impl Pane {
             self.try_harvest_exit_status();
         }
         !self.starting && !self.host.detached() && self.host.exit_status.is_none()
-    }
-
-    /// Tell the pty about a new size. We also resize the emulator so the
-    /// cell grid matches — without this, the child keeps drawing at the
-    /// old dimensions.
-    pub fn resize(&mut self, rows: u16, cols: u16) -> anyhow::Result<()> {
-        // A tiny terminal can produce a 0-row pane rect, and a terminal
-        // has at least one row and column, so never hand the engine or
-        // the child a zero dimension.
-        let rows = rows.max(1);
-        let cols = cols.max(1);
-        if (rows, cols) == self.host.last_size {
-            return Ok(());
-        }
-        // Held from before the program is told until the screen has the size:
-        // what it draws for the size at once is never read onto the old one,
-        // where it would stay wrong until the program drew it all again.
-        let mut parser = self
-            .parser
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        self.host.resize(rows, cols)?;
-        // `set_size` is the engine's own resize; the seam does not expose it
-        // because only the pane calls it.
-        parser.screen_mut().set_size(rows, cols);
-        drop(parser);
-        // A far tab's snapshot can be due for its new size alone, and the
-        // worker of a quiet tab waits for output alone (#2834).
-        self.worker.bell.ring();
-        Ok(())
     }
 
     /// PID of the spawned child, if available. `None` after the child
@@ -870,7 +844,7 @@ fn parser_worker(
                 // EOF — done. Reader thread already set the `closed_atomic`
                 // on PtyHost. One final wake (natural EOF only) so the loop
                 // runs `drain_output`, observes `closed`, and renders
-                // `[exited]` within one wakeup once the poll floor is gone.
+                // `exited` within one wakeup once the poll floor is gone.
                 // The program may not have ended yet: one more wake once it
                 // has, armed before this one, so an end between them is seen.
                 #[cfg(unix)]

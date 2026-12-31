@@ -40,8 +40,21 @@ pub fn session_that_stops(dirs: &Dirs) -> (Jar, PathBuf) {
 /// Attach a [`KITTY`] terminal to `jar`, its spyc held in `pause` before it
 /// asks anything until the answers are there for it to read.
 pub fn attach(jar: &Jar, pause: &Path, size: (u16, u16)) -> Terminal {
-    // Its input reader held before a look, so only the questions' reader can take
-    // an answer; and its loop held as it parks that one: it asks only after.
+    let (terminal, looks, parks) = with_its_answers_there(jar, pause, size);
+    drop(parks);
+    terminal.wait_for("the session's name drawn", NAME);
+    drop(looks);
+    terminal
+}
+
+/// A [`KITTY`] terminal attached to `jar`, its answers waiting to be read: its
+/// spyc's input reader held before a look, so that only the questions' reader can
+/// take one, and spyc's loop held before it sets the terminal up.
+pub fn with_its_answers_there(
+    jar: &Jar,
+    pause: &Path,
+    size: (u16, u16),
+) -> (Terminal, spyc_jar::pause::Gate, spyc_jar::pause::Gate) {
     let looks = hold_the_reader(jar, pause);
     own_jar::fifo(pause, PARKS);
     let terminal = Terminal::attach(jar, size, LATER);
@@ -52,10 +65,7 @@ pub fn attach(jar: &Jar, pause: &Path, size: (u16, u16)) -> Terminal {
     eventually("the answers to be there to read", || {
         rustix::io::ioctl_fionread(&tty).unwrap() >= answers.len() as u64
     });
-    drop(parks);
-    terminal.wait_for("the session's name drawn", NAME);
-    drop(looks);
-    terminal
+    (terminal, looks, parks)
 }
 
 /// The terminal process `pid` runs in.

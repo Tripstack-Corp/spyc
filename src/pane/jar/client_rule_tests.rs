@@ -307,7 +307,7 @@ fn contains(hay: &[u8], needle: &[u8]) -> bool {
 /// the jar would keep the lease for an owner that takes nothing, its writer
 /// waiting on it, while the tab says it is detached and a take-back is
 /// refused for the owner the jar still has. Nothing after the kind is acted
-/// on. The tab stays `[detached]`, its screen naming the kind (`met_screen`),
+/// on. The tab stays `detached`, its screen naming the kind (`met_screen`),
 /// its program running on in the jar, and its lease isn't taken for lapsed, so
 /// nothing takes it back on its own or on a timer (#1790).
 #[test]
@@ -351,7 +351,7 @@ fn the_owner_link_meeting_an_unknown_critical_kind_lets_go_and_stays_detached_na
     assert_eq!(
         status.as_ref().and_then(portable_pty::ExitStatus::signal),
         Some(super::Lost::Held.label()),
-        "the tab reads other than [detached]"
+        "the tab reads other than detached"
     );
     assert!(
         host.lapsed_lease().is_none(),
@@ -700,7 +700,7 @@ fn a_take_back_that_meets_an_unknown_kind_leaves_its_jar_unmarked() {
 
 /// #1790: a task's jar, or a capture's, that sent a kind spyc doesn't know
 /// is a jar no spyc owns once the client rule has closed the connection
-/// (the task or capture ended `[detached]`): the next spyc's look offers it
+/// (the task or capture ended `detached`): the next spyc's look offers it
 /// back, as the task or capture it was. That spyc holds only what it
 /// restored, and a save records no task or capture that ended
 /// (`saved_tasks`), so nothing of the next spyc's holds the jar.

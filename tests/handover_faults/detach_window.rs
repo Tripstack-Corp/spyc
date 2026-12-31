@@ -2568,7 +2568,7 @@ fn a_take_over_keeps_the_tab_of_a_jar_a_live_process_holds() {
     );
 }
 
-/// #2037 at #1848's take-over: the take-over's `[detached]` tab, whose jar a
+/// #2037 at #1848's take-over: the take-over's `detached` tab, whose jar a
 /// live process holds (the test, as a spyc would be), through a restart of
 /// the taker (killed, then `spyc -r` while the process still holds the jar)
 /// and a later `spyc -r` once it lets go. Every record names the tab while

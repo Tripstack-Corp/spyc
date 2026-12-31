@@ -316,7 +316,7 @@ impl Model<'_> {
         } else if entry.pane.detached() && !closed {
             Some("what it says of being detached is to be read")
         } else if closed {
-            (!entry.info.shown_label().ends_with(']')).then_some("its end is unsaid")
+            (entry.info.ended.is_none()).then_some("its end is unsaid")
         } else if entry.pane.host.awaits_its_jars_word()
             || entry.pane.kitty_answer_pending()
             || entry.pane.holds_input()
@@ -375,8 +375,8 @@ impl Model<'_> {
                 Err(format!("closed, and {run:?} runs, unnamed"))
             };
         }
-        let label = tabs(self.app).active_info().shown_label();
-        let detached = label.ends_with("[detached]");
+        let label = tabs(self.app).active_info().shown_with_end();
+        let detached = label.ends_with("(detached)");
         let its = tabs(self.app).active().jar_socket().map(Path::to_path_buf);
         // A restart may have given the tab a jar of its own since.
         if let Some((thief, socket)) = &self.thief
@@ -389,7 +389,7 @@ impl Model<'_> {
                 thief.pid()
             ));
         }
-        if !label.ends_with(']') {
+        if !label.ends_with(')') {
             // This spyc has it again.
             self.stolen = false;
             self.noted();

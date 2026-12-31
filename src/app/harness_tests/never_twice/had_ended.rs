@@ -30,7 +30,7 @@ fn a_command_an_attach_found_ended_isnt_run_again() {
         restore(&mut app, &saved);
         let said = held_text(&mut app);
         assert_eq!(starts(dir.path()), [first], "it ran again: {said}");
-        assert!(label(&mut app).ends_with("[exit unknown]"), "{said}");
+        assert!(label(&mut app).ends_with("(exit unknown)"), "{said}");
         assert!(said.contains("^a R runs it again"), "{said}");
     });
 }
@@ -117,7 +117,10 @@ fn a_command_whose_start_ran_nothing_is_started_by_a_restore() {
         let mut app = jar_app(dir.path(), none, crate::pane::jar::place::HOLD);
         assert!(app.open_pane_tab_in(&marking(dir.path()), dir.path()));
         settles(&mut app);
-        assert!(label(&mut app).ends_with(']'), "premise: it didn't start");
+        assert!(
+            tabs(&mut app).active_info().ended.is_some(),
+            "premise: it didn't start"
+        );
         let mut saved = app.build_manifest();
         left_by_a_gone_spyc(&mut saved);
         let state = saved.projects[0].tabs[0].program_state;

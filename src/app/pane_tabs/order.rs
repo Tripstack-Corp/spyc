@@ -97,7 +97,7 @@ pub(in crate::app) fn cmd_tab_order(app: &mut App, args: &str) -> Vec<Effect> {
         let order: Vec<String> = tabs
             .into_iter()
             .flat_map(|tabs| tabs.tabs().iter().enumerate())
-            .map(|(i, tab)| format!("{} {}", i + 1, tab.info.shown_label()))
+            .map(|(i, tab)| format!("{} {}", i + 1, tab.info.shown_with_end()))
             .collect();
         app.state
             .flash_info(format!("tab-order: {}", order.join("  ")));

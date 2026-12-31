@@ -74,15 +74,26 @@ impl Hosts {
         self.readied.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The user disconnects host `name`: from here on nothing connects it but
-    /// [`Self::ask_for`]. Its connection is ended by [`Self::end_cut_off`].
+    /// The user disconnects host `name`, and the machines it left: from here on
+    /// nothing connects them but [`Self::ask_for`]. Their connections are ended by
+    /// [`Self::end_cut_off`].
     pub fn cut_off(&self, name: &str) {
         self.away.cut_off(name);
+        for left in self.left_by(name) {
+            self.away.cut_off(&left);
+        }
     }
 
-    /// End the connection of host `name`, unless the user has asked for it again
+    /// End the connections of host `name`, unless the user has asked for it again
     /// since [`Self::cut_off`]: whether not. It may wait for `ssh` to end.
     pub fn end_cut_off(&self, name: &str) -> bool {
+        for left in self.left_by(name) {
+            self.end_one_cut_off(&left);
+        }
+        self.end_one_cut_off(name)
+    }
+
+    fn end_one_cut_off(&self, name: &str) -> bool {
         let masters = self.masters.lock().unwrap_or_else(PoisonError::into_inner);
         if !self.is_cut_off(name) {
             return false;
@@ -110,11 +121,13 @@ impl Hosts {
         self.away.look(name).cut_off
     }
 
-    /// The user asks for host `name`: it may be connected again, and whoever waits
-    /// for it tries it at once.
+    /// The user asks for host `name`: it may be connected again, as may the
+    /// machines it left, and whoever waits for them tries them at once.
     pub fn ask_for(&self, name: &str) {
-        self.away.asked_for(name);
-        self.hurry(name);
+        for name in std::iter::once(name.to_string()).chain(self.left_by(name)) {
+            self.away.asked_for(&name);
+            self.hurry(&name);
+        }
     }
 
     /// The hosts held as a thread that starts or ends a connection holds them:

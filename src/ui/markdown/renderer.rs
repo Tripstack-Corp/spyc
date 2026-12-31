@@ -18,7 +18,7 @@ use super::{
 };
 use crate::ui::room::{Room, Rows, Stop};
 use crate::ui::theme::Theme;
-use crate::ui::wrap::word_wrap_ranges;
+use crate::ui::wrap::word_wrap_ranges_marked;
 
 impl<'t> Renderer<'t> {
     pub(super) fn new(
@@ -111,7 +111,7 @@ impl<'t> Renderer<'t> {
             return;
         }
         let plain: String = spans.iter().map(|s| s.content.as_ref()).collect();
-        let ranges = word_wrap_ranges(&plain, wrap_w);
+        let ranges = word_wrap_ranges_marked(&plain, wrap_w);
         let mut pieces = Slicer::new(&spans);
         for (piece_idx, (start, end)) in ranges.into_iter().enumerate() {
             if self.lines.stopped().is_err() {

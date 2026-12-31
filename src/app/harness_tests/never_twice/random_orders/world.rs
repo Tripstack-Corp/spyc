@@ -258,13 +258,13 @@ fn unsettled(app: &mut App, slots: &[Slot], held: bool) -> Option<String> {
     for (_, tabs) in app.runtime.every_tab_set_mut() {
         for e in tabs.tabs_mut() {
             let Some(slot) = entry_slot(e) else { continue };
-            let shown = e.info.shown_label();
+            let shown = e.info.shown_with_end();
             let waits = if e.pane.starting() {
                 (!held).then_some("it is starting")
             } else if e.pane.lease_lapsed() {
                 Some("its lease lapsed")
             } else if e.pane.is_closed() {
-                (!shown.ends_with(']')).then_some("it has closed, unsaid")
+                e.info.ended.is_none().then_some("it has closed, unsaid")
             } else if e.pane.kitty_answer_pending() || e.pane.holds_input() {
                 Some("what is typed is held for its jar's answer")
             } else {
@@ -631,7 +631,7 @@ impl World {
         };
         format!(
             "{} (starting {}, closed {}, lapsed {}, holds input {}, its jar's answer awaited {}): {}",
-            e.info.shown_label(),
+            e.info.shown_with_end(),
             e.pane.starting(),
             e.pane.is_closed(),
             e.pane.lease_lapsed(),

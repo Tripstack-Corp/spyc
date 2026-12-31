@@ -5,6 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
+use portable_pty::ExitStatus;
 use ratatui::style::{Color, Modifier};
 use ratatui::{Terminal, backend::TestBackend, buffer::Buffer};
 
@@ -352,5 +353,177 @@ fn scroll_mode_keeps_its_tag_beside_a_long_cwd() {
             "{:?}",
             row(app, 50)
         );
+    });
+}
+
+/// Tab `tab`'s program has ended with `status`; with none, its terminal closed
+/// and its end wasn't seen. Marked as the loop marks it.
+fn end(app: &mut App, tab: usize, status: Option<ExitStatus>) {
+    let host = &mut tabs(app).tabs_mut()[tab].pane.host;
+    host.closed = true;
+    host.exit_status = status;
+    tabs(app).mark_exited();
+}
+
+/// #2855: an ended tab keeps its name. Its end is a mark in the activity dot's
+/// place, on every tab, and in words on the divider for the tab in front, where
+/// its folder was.
+#[test]
+fn an_ended_tab_keeps_its_name_and_has_a_mark_and_words_of_its_own() {
+    let code = |n| Some(ExitStatus::with_exit_code(n));
+    let signal = |text: &str| Some(ExitStatus::with_signal(text));
+    for (status, mark, colour, words, starts_again) in [
+        (code(0), "✕", "grey", "exited 0", true),
+        (code(1), "✕", "red", "exited 1", true),
+        (signal("signal 9"), "✕", "red", "ended by signal 9", true),
+        (signal("Killed"), "✕", "red", "ended by signal Killed", true),
+        (signal("exit unknown"), "?", "amber", "exit unknown", true),
+        (signal("jar lost"), "?", "amber", "jar lost", false),
+        (signal("detached"), "?", "amber", "detached", false),
+        (
+            signal("jar unreachable"),
+            "?",
+            "amber",
+            "jar unreachable",
+            false,
+        ),
+        (signal("not started"), "?", "amber", "not started", false),
+    ] {
+        with_tabs(&["cat", "shell@studio"], |app| {
+            let before = row(app, 80);
+            assert!(before.starts_with("─[1]  cat ─[2]  shell@studio ── / ─"));
+            end(app, 1, status);
+            let row_80 = row(app, 80);
+            assert!(
+                row_80.starts_with(&format!("─[1]  cat ─[2]{mark} shell@studio ── / ─")),
+                "behind another tab: {row_80:?}"
+            );
+            tabs(app).switch_to(1);
+            let row_80 = row(app, 80);
+            let again = if starts_again {
+                " · ^a R starts it again"
+            } else {
+                ""
+            };
+            let expected = format!("─[1]  cat ─[2]{mark} shell@studio ── {words}{again} ─");
+            assert!(row_80.starts_with(&expected), "in front: {row_80:?}");
+            let theme = &app.view.theme;
+            let colour = match colour {
+                "grey" => theme.status_suffix,
+                "red" => ALARM,
+                _ => theme.pick,
+            };
+            assert_eq!(style_at(app, 80, mark).fg, Some(colour), "{words}");
+        });
+    }
+}
+
+/// A program that let go of its terminal may still run, and only `^a x` says so
+/// before it ends one.
+#[test]
+fn a_tab_whose_programs_end_wasnt_seen_says_it_may_still_run() {
+    with_tabs(&["vite"], |app| {
+        end(app, 0, None);
+        let row = row(app, 60);
+        assert!(row.starts_with("─[1]? vite ── may still run ─"), "{row:?}");
+        assert_eq!(style_at(app, 60, "?").fg, Some(app.view.theme.pick));
+    });
+}
+
+/// With no colour the words tell a normal end from a failed one, and the mark of
+/// one is dim, the other's bold.
+#[test]
+fn with_no_colour_an_ended_tab_is_told_by_its_words() {
+    for (status, mark, words, weight) in [
+        (
+            ExitStatus::with_exit_code(0),
+            "✕",
+            "exited 0",
+            Modifier::DIM,
+        ),
+        (
+            ExitStatus::with_exit_code(1),
+            "✕",
+            "exited 1",
+            Modifier::BOLD,
+        ),
+        (
+            ExitStatus::with_signal("jar lost"),
+            "?",
+            "jar lost",
+            Modifier::BOLD,
+        ),
+    ] {
+        with_tabs(&["cat"], |app| {
+            app.view.theme.mono = true;
+            end(app, 0, Some(status));
+            let text = row(app, 60);
+            assert!(
+                text.starts_with(&format!("─[1]{mark} cat ── {words} ")),
+                "{text:?}"
+            );
+            let style = style_at(app, 60, mark);
+            assert!(matches!(style.fg, None | Some(Color::Reset)), "{style:?}");
+            assert_eq!(style.add_modifier, weight, "{words}");
+        });
+    }
+}
+
+/// With little room what `^a R` does goes first, then the words, whole, and only
+/// then any tab's name. The mark never does. A background task's tag comes before
+/// what `^a R` does, and after the words.
+#[test]
+fn a_narrow_divider_drops_an_ends_words_before_a_name() {
+    with_tabs(&["cat", "zsh"], |app| {
+        end(app, 0, Some(ExitStatus::with_exit_code(1)));
+        for (width, expected) in [
+            (
+                56,
+                "─[1]✕ cat ─[2]  zsh ── exited 1 · ^a R starts it again ─",
+            ),
+            (
+                55,
+                "─[1]✕ cat ─[2]  zsh ── exited 1 ───────────────────────",
+            ),
+            (33, "─[1]✕ cat ─[2]  zsh ── exited 1 ─"),
+            (32, "─[1]✕ cat ─[2]  zsh ────────────"),
+            (20, "─[1]✕ cat ─[2]  zsh "),
+            (16, "─[1]✕cat─[2] zsh"),
+            (14, "─[1]✕ca─[2] zs"),
+        ] {
+            assert_eq!(row(app, width), expected, "width {width}");
+        }
+        add_tasks(app, 1);
+        assert_eq!(
+            row(app, 60),
+            "─[1]✕ cat ─[2]  zsh ── exited 1 ─────────────────────── [1●]"
+        );
+        assert!(row(app, 64).contains(" · ^a R starts it again ──── [1●]"));
+    });
+}
+
+/// The end's mark stands for all that the tab's own mark said: an agent's state,
+/// a program's `error`, output not seen and the sleeper of a stopped one.
+#[test]
+fn an_ends_mark_takes_the_place_of_what_the_tab_said_before() {
+    with_tabs(&["cat", "claude"], |app| {
+        info(app, 1).has_activity = true;
+        info(app, 1).suspended = true;
+        for activity in [
+            AgentActivity::Unknown,
+            AgentActivity::Working,
+            AgentActivity::Blocked,
+            AgentActivity::Error,
+        ] {
+            info(app, 1).activity = activity;
+            end(app, 1, Some(ExitStatus::with_exit_code(0)));
+            let text = row(app, 40);
+            assert!(
+                text.starts_with("─[1]  cat ─[2]✕ claude ── / ─"),
+                "{activity:?}: {text:?}"
+            );
+            let grey = Some(app.view.theme.status_suffix);
+            assert_eq!(style_at(app, 40, "✕").fg, grey, "{activity:?}");
+        }
     });
 }

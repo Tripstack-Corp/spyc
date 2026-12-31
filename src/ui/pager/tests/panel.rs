@@ -535,6 +535,29 @@ fn at_the_end_the_last_heading_is_marked() {
     assert_eq!(marked(&view, (120, 12)), last, "two rows more show the end");
 }
 
+/// `]]` near the end leaves the last heading below the top row. Once the
+/// window is lower, that heading is below the screen, and the outline marks
+/// the section on the top row instead (#2812).
+#[test]
+fn a_heading_gone_to_is_not_marked_once_a_lower_window_hides_it() {
+    let parts: Vec<String> = (1..=8)
+        .map(|i| format!("## Part {i}\n\n{}", "line\n\n".repeat(4)))
+        .collect();
+    let parts = parts.concat();
+    let mut view = page_of(&format!("# Top\n\nintro\n\n{parts}"), 120);
+    let tall = (120, 24);
+    drawn(&view, tall);
+    let rows = view.last_viewport_h.get();
+    while view.goto_heading(true, rows) {}
+    assert_eq!(marked(&view, tall), "Part 8", "premise");
+    let low = (120, 8);
+    drawn(&view, low);
+    let on_top = view.section_at_the_top().expect("a section on top");
+    let on_top = hidden::title(&headings(&view)[on_top].text);
+    assert_ne!(on_top, "Part 8", "premise: the top row is above it");
+    assert_eq!(marked(&view, low), on_top);
+}
+
 /// A page that is all in view is at its top.
 #[test]
 fn a_page_all_in_view_marks_its_first_heading() {

@@ -600,3 +600,21 @@ fn a_deep_items_indent_stops_at_a_third_of_the_width() {
     let nested = ["\u{2022} a", "  \u{2022} b", "    \u{2022} c"];
     assert_eq!(rows[..3], nested, "an ordinary list");
 }
+
+/// A hidden character is drawn as its mark, such as `<U+200B>`, so a table and
+/// a paragraph are laid out for the mark's columns: a table's rows are as wide
+/// as each other, and a paragraph's no wider than the text (#2684).
+#[test]
+fn hidden_characters_are_laid_out_as_their_marks() {
+    let theme = Theme::default();
+    let drawn = |line: &Line<'static>| crate::ui::hidden::row_width(&line.spans);
+    let table = "| H1 | H2 |\n|----|----|\n| a\u{200B}b | x |\n| c | y |\n";
+    let rows = render(table, &theme, None);
+    let widths: Vec<usize> = rows.iter().map(drawn).filter(|w| *w > 0).collect();
+    assert!(widths.len() >= 5, "{widths:?}");
+    assert!(widths.iter().all(|w| *w == widths[0]), "{widths:?}");
+    let prose = "word\u{200B} ".repeat(30);
+    for line in render(&prose, &theme, Some(40)) {
+        assert!(drawn(&line) <= 40, "{} columns: {line:?}", drawn(&line));
+    }
+}

@@ -16,19 +16,15 @@ fn bare(shown: &str) -> String {
     shown.split_whitespace().collect()
 }
 
-/// As the loop does, until the active tab reads `[jar lost]`.
+/// As the loop does, until the active tab reads `jar lost`.
 fn until_jar_lost(app: &mut App) {
-    eventually("the tab to read [jar lost]", || {
+    eventually("the tab to read jar lost", || {
         app.apply_pane_starts();
         app.drain_pane_output();
         tabs(app).mark_exited();
         app.retake_lapsed_tabs();
         !tabs(app).active().starting()
-            && tabs(app)
-                .active_info()
-                .label
-                .as_given(crate::pane::tabs::AsGiven::ForTest)
-                .ends_with("[jar lost]")
+            && tabs(app).active_info().end_words().as_deref() == Some("jar lost")
     });
 }
 
@@ -44,7 +40,7 @@ fn a_tab_whose_jar_ended_never_says_its_running_program_went_with_it() {
         let _ends = Ends(vec![first]);
         files_gone(&socket);
         tabs(&mut app).active().host.sever_jar();
-        eventually("the tab to be left [detached]", || {
+        eventually("the tab to be left detached", || {
             app.apply_pane_starts();
             app.drain_pane_output();
             app.retake_lapsed_tabs();
@@ -103,7 +99,7 @@ fn a_restart_refused_for_another_spycs_jar_never_offers_to_kill_its_program() {
     });
 }
 
-/// A tab saved as told to end, left `[detached]` as its jar can't be
+/// A tab saved as told to end, left `detached` as its jar can't be
 /// reached: when that jar ends and the tab is looked at again, it keeps
 /// that the kill went, in its save, and `^a R` finds the program its save
 /// named gone and starts it once (#2553).
@@ -121,7 +117,7 @@ fn a_told_tab_looked_at_again_as_its_jar_ends_keeps_that_its_kill_went() {
         crate::state::sessions::save_session(&saved).unwrap();
         app.restore_session(&saved);
         landed(&mut app, dir.path());
-        assert!(tabs(&mut app).active().detached(), "premise: [detached]");
+        assert!(tabs(&mut app).active().detached(), "premise: detached");
         rustix::process::kill_process(scene.jar_pid(), rustix::process::Signal::KILL).unwrap();
         until_jar_lost(&mut app);
         assert_eq!(

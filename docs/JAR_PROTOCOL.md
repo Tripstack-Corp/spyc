@@ -107,7 +107,7 @@ each with a verdict, and
 and a secret token on its standard input, where `ps` doesn't show them. A tab's
 jar starts its program once spyc has connected, so that the program's first
 questions to the terminal find someone to answer. If a jar can't start, the tab
-says why and ends `[not started]`; spyc never starts the program another way
+says why and ends `not started`; spyc never starts the program another way
 unless you say so.
 
 **Running.** spyc confirms the output it has read. When it falls behind, the jar
@@ -217,7 +217,7 @@ runs](architecture/jars/wire-v1.md#upgrading-where-each-check-runs) and
 - **A newer spyc, an older jar.** They speak the older version. spyc asks the jar
   to upgrade when it needs more.
 - **An older spyc, a newer jar.** They speak the older version while the jar still
-  knows it. Otherwise the jar refuses, spyc marks the tab `[detached]` and the
+  knows it. Otherwise the jar refuses, spyc marks the tab `detached` and the
   program runs on.
 - **Starting a jar of another release.** The start names the version spyc speaks.
   A jar that doesn't know it exits before it starts anything.

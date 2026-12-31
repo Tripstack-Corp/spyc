@@ -33,6 +33,7 @@ impl<S: TerminalScreen> Widget for PaneWidget<'_, S> {
     fn render(self, area: Rect, buf: &mut Buffer) {
         // `set_string` panics on a row outside the buffer, and a frame squeezed
         // to nothing can lay the pane out there (#1874).
+        let above = rows_above(self.screen, area.height);
         let area = area.intersection(buf.area);
         let (screen_rows, screen_cols) = self.screen.size();
         let draw_rows = area.height.min(screen_rows);
@@ -54,6 +55,7 @@ impl<S: TerminalScreen> Widget for PaneWidget<'_, S> {
         for row in 0..draw_rows {
             let y = area.y + row;
             let start = buf.index_of(area.x, y);
+            let row = above + row;
             self.screen.read_row(row, |col, cs, text| {
                 if col >= draw_cols {
                     return;
@@ -103,7 +105,8 @@ impl<S: TerminalScreen> Widget for PaneWidget<'_, S> {
             self.focused && !self.screen.alternate_screen() && !self.screen.hide_cursor();
         if want_block_cursor {
             let (cy, cx) = self.screen.cursor_position();
-            if cy < draw_rows && cx < draw_cols {
+            let cy = cy.checked_sub(above).filter(|cy| *cy < draw_rows);
+            if let Some(cy) = cy.filter(|_| cx < draw_cols) {
                 let x = area.x + cx;
                 let y = area.y + cy;
                 if let Some(cell_ref) = buf.cell_mut((x, y)) {
@@ -113,6 +116,25 @@ impl<S: TerminalScreen> Widget for PaneWidget<'_, S> {
             }
         }
     }
+}
+
+/// How many of `screen`'s first rows aren't drawn in a pane of `height` rows: none, unless
+/// the screen is taller, as while a smaller size is held back (`Pane::fit`). They are those
+/// the engine lets go as the screen gets that size: the blank rows below the cursor go
+/// first, then rows from the top. So the rows drawn don't move as the program is told.
+pub fn rows_above<S: TerminalScreen>(screen: &S, height: u16) -> u16 {
+    let (rows, _) = screen.size();
+    if rows <= height {
+        return 0;
+    }
+    let (cursor, _) = screen.cursor_position();
+    let written = |row: &u16| {
+        let mut any = false;
+        screen.read_row(*row, |_, _, text| any |= !text.is_empty());
+        any
+    };
+    let last = (cursor + 1..rows).rev().find(written).unwrap_or(cursor);
+    (last + 1).saturating_sub(height)
 }
 
 /// Whether a cell's text is known to be drawn in that cell and no other, so

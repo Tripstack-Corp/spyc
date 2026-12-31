@@ -710,3 +710,38 @@ fn a_released_highlight_does_not_move_to_different_live_text() {
         );
     });
 }
+
+/// A press on a pane whose smaller size is still held (`Pane::fit`) does what it does on
+/// any other: it begins a selection, or goes to the program. The program is told its size
+/// first, as the press is at a cell of that.
+#[test]
+fn a_press_as_a_smaller_size_is_held_is_taken() {
+    let _lock = crate::mouse_test_lock();
+    let _capture = Capture::new();
+    for mouse in [false, true] {
+        let dir = TestDir::new("hs");
+        crate::state::with_state_root(dir.path(), || {
+            let mut app = fixture(&dir, mouse);
+            render(&mut app);
+            let (loop_wake, _) = std::sync::mpsc::channel();
+            app.runtime.pane_wake_tx = Some(loop_wake);
+            let size = |app: &App| {
+                let tabs = app.runtime.project().pane_tabs.as_ref().unwrap();
+                tabs.active().host.last_size
+            };
+            let was = size(&app);
+            app.handle_resize(60, 18);
+            let mut terminal = Terminal::new(TestBackend::new(60, 18)).unwrap();
+            terminal.draw(|f| app.render(f)).unwrap();
+            assert_eq!(size(&app), was, "premise: held");
+
+            let area = Rect::new(0, 0, 60, 18);
+            let pane = app.frame_layout(area).pane.unwrap();
+            let press = MouseEventKind::Down(MouseButton::Left);
+            let sent = app.handle_mouse(event(pane, press, 2, KeyModifiers::NONE));
+            let selects = app.view.pane_selection.is_some();
+            assert_eq!((selects, sent.is_empty()), (!mouse, !mouse), "{mouse}");
+            assert_eq!(size(&app), (pane.height, pane.width), "{mouse}");
+        });
+    }
+}

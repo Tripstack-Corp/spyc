@@ -142,7 +142,7 @@ impl Shell {
 
     fn quit(mut self) {
         self.a.type_keys(b"exit\r");
-        self.shows("[exited");
+        self.shows("── exited ");
         self.a.type_keys(b"\x01k:q\r");
         assert!(
             self.a.exit().success(),
@@ -420,7 +420,7 @@ fn lines_pasted_into_macoss_bash_wait_for_the_chord_alone() {
         || a.tail(),
     );
     a.type_keys(b"exit\r");
-    shows("[exited");
+    shows("── exited ");
     a.type_keys(b"\x01k:q\r");
     assert!(a.exit().success(), "the quit failed: {}", a.tail());
 }

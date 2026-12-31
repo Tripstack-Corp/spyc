@@ -6,6 +6,7 @@
 use super::claude_home::{app_with_default, claude_tab, conversation, hook_reports, with_rc_home};
 use super::jar_start::short_dir;
 use super::*;
+use crate::mcp::test_support::Conn;
 use crate::pane::tabs::PendingResumeSend;
 use serde_json::json;
 use std::path::Path;
@@ -85,6 +86,100 @@ fn two_claude_tabs_in_one_directory_each_restart_into_their_own_conversation() {
                 "the flash says it resumes: {flash}"
             );
         });
+    });
+}
+
+/// What the agent in the active tab is answered when it claims the worktree at
+/// `wt`, over a connection of its own: whether it was refused, and the text.
+fn claims_worktree(app: &mut App, wt: &Path) -> (bool, String) {
+    let tabs = app.runtime.project().pane_tabs.as_ref().unwrap();
+    let pane = tabs.active_info().id.clone();
+    let args = json!({"path": wt, "reason": "agent A: merging"});
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut agent = Conn::open(app.view.project().context_path.clone(), tx);
+    let mut ctx = crate::app::RunCtx::for_test();
+    let reply = std::thread::scope(|s| {
+        let agent = s.spawn(move || {
+            agent.initialize(Some(&pane));
+            agent.call(
+                "tools/call",
+                json!({"name": "claim_worktree", "arguments": args}),
+            )
+        });
+        while !agent.is_finished() {
+            if let Ok(request) = rx.recv_timeout(std::time::Duration::from_millis(5)) {
+                ctx.mcp_pending.push(request);
+                app.drain_mcp_pending(&mut ctx);
+            }
+        }
+        agent.join().expect("the agent finishes")
+    });
+    let text = reply["result"]["content"][0]["text"].as_str();
+    let text = text.unwrap_or_else(|| panic!("{reply}")).to_string();
+    (reply["result"]["isError"] == true, text)
+}
+
+/// #2858: an agent that `^a R` starts again in its own conversation still has
+/// the worktree it claimed, as it still has the files. One started afresh isn't
+/// the agent that claimed it, and is told how to take the claim away.
+#[test]
+fn an_agent_restarted_into_its_conversation_still_has_its_worktree() {
+    use crate::git::test_support::{fresh_repo, run_git};
+    let tmp = short_dir();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let home = dir.join("claude-home");
+        conversation(&home, &dir, MINE, "the tab's conversation", false);
+        let repo = fresh_repo(&dir);
+        run_git(&repo, &["commit", "-q", "--allow-empty", "-m", "c1"]);
+        let wt = crate::git::worktree::add(&repo, "feature", None).unwrap();
+        with_rc_home(&dir, "", || {
+            let mut app = app_with_default(&dir, &home);
+            app.take_stand_in_jars(&tmp);
+            claude_on(&mut app, &dir, MINE);
+            let (refused, said) = claims_worktree(&mut app, &wt);
+            assert!(!refused, "premise: {said}");
+
+            app.restart_active_tab_now();
+            app.land_started_pane();
+            assert_eq!(resumes(&app, 0).as_deref(), Some(MINE), "premise");
+            let (refused, said) = claims_worktree(&mut app, &wt);
+            assert!(!refused, "{said}");
+            assert!(said.contains("already"), "{said}");
+
+            claude_tab(&mut app, &dir);
+            let (refused, said) = claims_worktree(&mut app, &wt);
+            assert!(refused, "another agent has it now: {said}");
+            assert!(said.contains("release_worktree"), "{said}");
+        });
+    });
+}
+
+/// #2858: and so does one whose session another spyc took over, as after
+/// `:upgrade` or `^d`: its tab is the same, though the project it is in opened
+/// anew.
+#[test]
+fn an_agent_in_a_restored_tab_still_has_its_worktree() {
+    use crate::git::test_support::{fresh_repo, run_git};
+    let tmp = short_dir();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let repo = fresh_repo(&dir);
+        run_git(&repo, &["commit", "-q", "--allow-empty", "-m", "c1"]);
+        let wt = crate::git::worktree::add(&repo, "feature", None).unwrap();
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
+        assert!(app.open_landed_tab("cat"));
+        let (refused, said) = claims_worktree(&mut app, &wt);
+        assert!(!refused, "premise: {said}");
+        let mut manifest = app.build_manifest();
+        left_by_a_gone_spyc(&mut manifest);
+        drop(app);
+
+        let mut app = App::test_app_in_jars(dir, &tmp);
+        app.restore_session(&manifest);
+        let (refused, said) = claims_worktree(&mut app, &wt);
+        assert!(!refused, "{said}");
+        assert!(said.contains("already"), "{said}");
     });
 }
 

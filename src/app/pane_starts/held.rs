@@ -103,7 +103,10 @@ impl App {
         let forget = Forget::default();
         forget.of_tab(tab);
         let replaced = match slot {
-            TabSlot::Replace(idx) => self.ids_of(idx),
+            TabSlot::Replace(idx) => {
+                forget.restarts();
+                self.ids_of(idx)
+            }
             TabSlot::Append => self.replaced_before(tab),
         };
         forget.replacing(replaced.iter().cloned());
@@ -384,16 +387,16 @@ impl App {
     }
 }
 
-/// A restart of a tab whose restore waits for its last jar to go, its program
-/// ended (#2680). The start in flight knows that end, so it is left to go on:
-/// one in its place would know only that a start was in flight, and refuse for
-/// good.
+/// A restart of a tab whose start is under way, the program before it ended or
+/// none: a restore that waits for its last jar to go (#2680), or an earlier `^a R`
+/// (#2639). The start in flight knows that end, so it is left to go on: one in
+/// its place would know only that a start was in flight, and refuse for good.
 impl App {
     /// Whether the active project's tab at `idx` is one.
     fn follows_an_end(&self, idx: usize) -> bool {
         let tabs = self.runtime.project().pane_tabs.as_ref();
         (tabs.and_then(|tabs| tabs.tabs().get(idx)))
-            .is_some_and(|e| e.pane.starting() && e.pane.host.forget.follows_an_end())
+            .is_some_and(|e| e.pane.starting() && e.pane.host.forget.replaces_an_end())
     }
 
     /// `^a R` on the tab at `idx` when it is one: said, and kept for a start
@@ -409,26 +412,40 @@ impl App {
         };
         let start = &entry.pane.host.forget;
         start.ask_restart();
-        let then = if start.follows_what_was_left() {
-            ", but what it left still runs; ^a R starts the tab once that has gone"
+        // A start that hangs is never replaced, so each says what ends it.
+        let said = if start.follows_nothing() {
+            "this tab is starting already; ^a x closes it"
+        } else if start.follows_what_was_left() {
+            "this tab's program has ended, but what it left still runs; ^a R starts the tab once \
+             that has gone, ^a x closes it"
+        } else if start.is_a_restores() {
+            "this tab's program has ended; the tab starts again once its last jar has gone, ^a x \
+             closes it"
         } else {
-            "; the tab starts again once its last jar has gone"
+            "this tab's program has ended; the tab starts again by itself, ^a x closes it"
         };
-        self.state
-            .flash_info(format!("restart: this tab's program has ended{then}"));
+        self.state.flash_info(format!("restart: {said}"));
         true
     }
 
     /// `:hooks on!` on the tab at `idx` when it is one: it runs nothing to
     /// restart. Whether it was.
     pub(in crate::app) fn leaves_the_hooks_to_its_start(&mut self, idx: usize) -> bool {
-        let follows = self.follows_an_end(idx);
-        if follows {
-            self.state.flash_info(
-                "restart: this tab's program has ended; it reads the hooks when it starts again",
-            );
+        if !self.follows_an_end(idx) {
+            return false;
         }
-        follows
+        let tabs = self.runtime.project().pane_tabs.as_ref();
+        let start = (tabs.and_then(|tabs| tabs.tabs().get(idx))).map(|e| &e.pane.host.forget);
+        let begun = start.is_some_and(|start| start.still_goes_by().is_none());
+        // One already begun may have read its settings before the hooks.
+        self.state.flash_info(if begun {
+            "restart: this tab is starting again already; it picks the hooks up on its next turn"
+        } else if start.is_some_and(Forget::follows_nothing) {
+            "restart: this tab is starting already; it reads the hooks as it does"
+        } else {
+            "restart: this tab's program has ended; it reads the hooks when it starts again"
+        });
+        true
     }
 
     /// Make the restart `^a R` asked of the active project's tab `tab` while a

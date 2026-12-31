@@ -147,6 +147,12 @@ impl RunCtx {
     pub(super) fn for_test() -> Self {
         Self::unwatched()
     }
+
+    /// A time to count from, for a test outside the app: which it is changes nothing.
+    #[cfg(test)]
+    pub(crate) fn some_time() -> std::time::Instant {
+        Self::for_test().last_refresh
+    }
 }
 
 impl App {

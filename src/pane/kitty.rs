@@ -22,7 +22,7 @@ impl Pane {
     /// [`Self::takes_its_own_keys`] but for modified keys, which only the
     /// engine knows of: this doesn't wait for its lock.
     pub fn seems_to_take_its_own_keys(&self) -> bool {
-        let known = !self.starting && (!self.adopted() || self.host.replay_ended());
+        let known = !self.starting && self.host.replay_ended();
         !known || self.is_alternate_screen() || self.keys_go_by_kitty()
     }
 
