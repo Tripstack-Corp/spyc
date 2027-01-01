@@ -15,12 +15,14 @@
 //! connection's end is a worker's, since `ssh` may take a moment to go.
 
 use std::collections::{BTreeSet, HashMap};
+use std::net::IpAddr;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 pub(super) mod addresses;
 mod moved;
+mod on_its_way;
 mod production;
 pub(super) mod programs;
 mod ssh_names;
@@ -63,7 +65,7 @@ pub(super) struct Known {
     still_marked: BTreeSet<String>,
     /// What each connected host said it runs.
     pub(super) programs: programs::Heard,
-    /// The addresses of the hosts that are not connected.
+    /// What `ssh` said of where the hosts in view are.
     pub(super) addresses: addresses::Addresses,
     /// `a` opened the command line, so the host it adds is shown in the picker.
     adding: bool,
@@ -465,7 +467,7 @@ impl App {
         let of = |state| Stands {
             state,
             system: String::new(),
-            address: None,
+            connection: None,
             next: None,
         };
         let soon = |state| Stands {
@@ -476,9 +478,9 @@ impl App {
             return Some(soon(State::Connecting));
         }
         Some(match ssh::hosts().standing(host)? {
-            Standing::Connected(target, at) => Stands {
-                system: target.to_string(),
-                address: at.map(|at| at.to_string()),
+            Standing::Connected { system, alias, at } => Stands {
+                system: system.to_string(),
+                connection: Some((alias, at)),
                 ..soon(State::Connected)
             },
             Standing::Connecting => soon(State::Connecting),
@@ -539,26 +541,26 @@ impl App {
         for host in self.known_hosts() {
             let on = on.remove(&host).unwrap_or_default();
             let stands = self.host_state(&host, on.waits, now);
-            let stands = stands.unwrap_or_else(|| {
-                let before = old.and_then(|old| old.row(&host));
-                Stands {
-                    state: before.map_or(State::Connecting, |r| r.state.clone()),
-                    system: before.map_or_else(String::new, |r| r.system.clone()),
-                    address: before
-                        .map(|r| r.address.clone())
-                        .filter(|at| !at.is_empty()),
-                    next: Some(now + LOOK_AGAIN),
-                }
+            let before = old.filter(|_| stands.is_none());
+            let before = before.and_then(|old| old.row(&host));
+            let stands = stands.unwrap_or_else(|| Stands {
+                state: before.map_or(State::Connecting, |r| r.state.clone()),
+                system: before.map_or_else(String::new, |r| r.system.clone()),
+                connection: None,
+                next: Some(now + LOOK_AGAIN),
             });
             if let Some(at) = stands.next {
                 next = Some(next.map_or(at, |next| next.min(at)));
             }
             let unnamed = !named.contains_key(&host) && !added.contains_key(&host);
             let idle = stands.state == State::NotConnected;
-            let address = stands.address.or_else(|| self.heard_address(&host));
+            let address = self.address_of(&host, stands.connection);
             rows.push(Row {
                 ours: on.here > 0 || project.remote_hosts.contains(&host),
-                address: address.unwrap_or_default(),
+                address: match before {
+                    Some(row) => row.address.clone().or_more(address),
+                    None => address,
+                },
                 production: self.is_production(&host),
                 state: if unnamed && idle {
                     State::Unnamed
@@ -580,7 +582,9 @@ impl App {
         self.read_added_hosts();
         let mut view = Self::hosts_view(TITLE);
         let (board, _) = self.hosts_board(None, Instant::now());
-        view.lines = board.lines(self.hosts_room(&view), &self.view.theme).into();
+        let room = self.hosts_room(&view);
+        view.lines = board.lines(room, &self.view.theme).into();
+        view.column_names = board.column_names(room);
         view.remote_hosts = Some(board);
         self.set_pager(view);
     }
@@ -660,12 +664,19 @@ impl App {
         let line = on
             .and_then(|row| board.line_of(&row.host))
             .or_else(|| board.row_at(cursor).and_then(|r| board.line_of(&r.host)));
-        let lines = board.lines(self.hosts_room(view), &self.view.theme);
-        if old == Some(&board) && view.lines == lines && view.picker_cursor == line {
+        let room = self.hosts_room(view);
+        let lines = board.lines(room, &self.view.theme);
+        let names = board.column_names(room);
+        if old == Some(&board)
+            && view.lines == lines
+            && view.column_names == names
+            && view.picker_cursor == line
+        {
             return (false, next);
         }
         if let Some(view) = self.view.project_mut().pager.as_mut() {
             view.lines = lines.into();
+            view.column_names = names;
             view.remote_hosts = Some(board);
             view.picker_cursor = line;
             view.find_matches_again();
@@ -697,12 +708,19 @@ impl App {
         let on = old.and_then(|old| old.row_at(cursor));
         let line = on.and_then(|row| programs.line_of(&row.socket));
         let line = line.or_else(|| programs.row_at(0).map(|_| 0));
-        let lines = programs.lines(self.hosts_room(view), &self.view.theme);
-        if old == Some(&programs) && view.lines == lines && view.picker_cursor == line {
+        let room = self.hosts_room(view);
+        let lines = programs.lines(room, &self.view.theme);
+        let names = programs.column_names(room);
+        if old == Some(&programs)
+            && view.lines == lines
+            && view.column_names == names
+            && view.picker_cursor == line
+        {
             return false;
         }
         if let Some(view) = self.view.project_mut().pager.as_mut() {
             view.lines = lines.into();
+            view.column_names = names;
             view.remote_programs = Some(programs);
             view.picker_cursor = line;
             view.find_matches_again();
@@ -815,8 +833,8 @@ impl App {
 struct Stands {
     state: State,
     system: String,
-    /// Its connection's.
-    address: Option<String>,
+    /// What `ssh` was given for its connection, and the IP address that goes to.
+    connection: Option<(String, Option<IpAddr>)>,
     next: Option<Instant>,
 }
 

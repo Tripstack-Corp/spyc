@@ -22,8 +22,11 @@ use crossterm::event::{Event, KeyCode};
 
 use crate::git::dating::{Dating, Said, Tree, Wanted};
 use crate::git::worktree::Worktree;
+use crate::ui::pager::column_names::ColumnNames;
+use crate::ui::pager::list_help::WORKTREE_NAMES;
 use crate::ui::pager::list_keys::ListKeys;
 use crate::ui::pager::{self, PagerView, PickerKind};
+use crate::ui::{display_pad_right, display_truncate, display_width};
 
 use super::landing::{Landing, spawn_worker};
 use super::route::InputSink;
@@ -317,7 +320,8 @@ impl WorktreeList {
         }
     }
 
-    fn lines(&self) -> Vec<String> {
+    /// Its rows, and the names of their columns.
+    fn lines(&self) -> (Vec<String>, ColumnNames) {
         let labels: Vec<String> = self
             .rows
             .iter()
@@ -333,7 +337,8 @@ impl WorktreeList {
             .zip(&labels)
             .map(|(row, label)| (&row.wt, label.as_str()))
             .collect();
-        worktree_rows(&entries, &self.dir)
+        let names = Widths::of(&entries).names();
+        (worktree_rows(&entries, &self.dir), names)
     }
 
     /// Its title and its keys. That the rows are out of order waits for the times
@@ -352,7 +357,9 @@ impl WorktreeList {
         let (title, keys) = self.title_and_keys();
         title.clone_into(&mut view.title);
         view.list_keys = Some(keys);
-        view.lines = PagerView::new_plain(TITLE, self.lines()).lines;
+        let (lines, names) = self.lines();
+        view.lines = PagerView::new_plain(TITLE, lines).lines;
+        view.column_names = Some(names);
         view.find_matches_again();
     }
 
@@ -404,29 +411,34 @@ struct Widths {
 }
 
 impl Widths {
-    /// The widest of each column over `entries`, a branch counted as far as
+    /// The widest of each column over `entries` and its name, a branch counted as far as
     /// [`BRANCH_MAX`].
     fn of(entries: &[(&Worktree, &str)]) -> Self {
         let widest =
             |width: fn(&(&Worktree, &str)) -> usize| entries.iter().map(width).max().unwrap_or(0);
+        let [branch, head, ..] = WORKTREE_NAMES.map(str::len);
         Self {
             number: entries.len().to_string().len() + 2,
-            branch: widest(|(wt, _)| wt.branch.chars().count().min(BRANCH_MAX)),
-            head: widest(|(wt, _)| wt.head.chars().count()),
+            branch: widest(|(wt, _)| display_width(&cut(&wt.branch, BRANCH_MAX))).max(branch),
+            head: widest(|(wt, _)| wt.head.chars().count()).max(head),
             updated: widest(|(_, updated)| updated.chars().count()).max(UPDATED_WIDTH),
         }
     }
+
+    /// The names of the columns, each two after the one before.
+    fn names(&self) -> ColumnNames {
+        let widths = [self.branch + 2, self.head + 2, self.updated + 2, 1];
+        ColumnNames::of(self.number + 4, WORKTREE_NAMES.into_iter().zip(widths))
+    }
 }
 
-/// `text` whole when it is at most `max` characters, else its first ones and
-/// `…`, `max` in all.
+/// `text` whole when it takes at most `max` columns, else its start and `…`, `max` at
+/// most in all.
 fn cut(text: &str, max: usize) -> String {
-    if text.chars().count() <= max {
+    if display_width(text) <= max {
         return text.to_owned();
     }
-    let mut out: String = text.chars().take(max.saturating_sub(1)).collect();
-    out.push('…');
-    out
+    format!("{}…", display_truncate(text, max.saturating_sub(1)))
 }
 
 /// The list's rows for `entries`, each worktree with its updated label, in
@@ -480,8 +492,8 @@ fn updated_label(at: Option<SystemTime>, now: SystemTime, tz: &jiff::tz::TimeZon
 fn worktree_row(i: usize, wt: &Worktree, updated: &str, cur_dir: &Path, widths: &Widths) -> String {
     let number = format!("[{}]", i + 1);
     format!(
-        "  {number:>nw$}  {:<bw$}  {:<hw$}  {updated:>uw$}  {}{}{}",
-        cut(&wt.branch, BRANCH_MAX),
+        "  {number:>nw$}  {}  {:<hw$}  {updated:>uw$}  {}{}{}",
+        display_pad_right(&cut(&wt.branch, BRANCH_MAX), widths.branch),
         wt.head,
         crate::paths::display_tilde(&wt.path),
         if wt.primary { " (main worktree)" } else { "" },
@@ -491,7 +503,6 @@ fn worktree_row(i: usize, wt: &Worktree, updated: &str, cur_dir: &Path, widths: 
             ""
         },
         nw = widths.number,
-        bw = widths.branch,
         hw = widths.head,
         uw = widths.updated,
     )
@@ -507,6 +518,7 @@ impl App {
         let project = self.state.active;
         let results = self
             .runtime
+            .pickers
             .worktree_rows
             .results
             .sender(self.runtime.pane_wake_tx.clone(), Wake::WorktreeRows);
@@ -548,7 +560,7 @@ impl App {
             typed: Vec::new(),
             shown: false,
         };
-        let reads = &mut self.runtime.worktree_rows;
+        let reads = &mut self.runtime.pickers.worktree_rows;
         reads.seq += 1;
         reads.coming = Some(coming);
         reads.seq
@@ -560,7 +572,7 @@ impl App {
     pub(crate) fn apply_worktree_rows(&mut self) -> bool {
         let said = self.date_worktree_rows();
         let changed = self.apply_worktree_times() | said;
-        let coming = self.runtime.worktree_rows.coming.as_ref();
+        let coming = self.runtime.pickers.worktree_rows.coming.as_ref();
         let whole = coming
             .and_then(|c| c.list.as_ref())
             .is_some_and(WorktreeList::is_whole);
@@ -583,14 +595,14 @@ impl App {
 
     /// When the list to come waits no longer, or is said to be still read.
     fn worktrees_due(&self) -> Option<Instant> {
-        let coming = self.runtime.worktree_rows.coming.as_ref()?;
+        let coming = self.runtime.pickers.worktree_rows.coming.as_ref()?;
         (coming.list.is_some() || !coming.shown).then(|| coming.asked + WAIT)
     }
 
     /// The list to come has waited for [`WAIT`]: draw it as far as it is known,
     /// or say that it is still read. Returns whether the frame changed.
     pub(super) fn end_worktrees_wait(&mut self) -> bool {
-        let Some(coming) = self.runtime.worktree_rows.coming.as_mut() else {
+        let Some(coming) = self.runtime.pickers.worktree_rows.coming.as_mut() else {
             return false;
         };
         if coming.list.is_some() {
@@ -601,7 +613,7 @@ impl App {
 
     /// The prompt row's line for a repository slow to say its worktrees.
     pub(super) fn worktrees_notice(&self) -> Option<String> {
-        let coming = self.runtime.worktree_rows.coming.as_ref()?;
+        let coming = self.runtime.pickers.worktree_rows.coming.as_ref()?;
         let here = coming.shown && coming.project == self.state.active;
         here.then(|| "reading the worktrees (Esc gives up)".to_owned())
     }
@@ -617,7 +629,7 @@ impl App {
     /// way: it is for the list. `Esc` gives the list up. A chord with `^a`
     /// isn't the files', so it goes on.
     pub(super) fn held_for_worktrees(&mut self, event: &Event) -> bool {
-        let coming = self.runtime.worktree_rows.coming.as_ref();
+        let coming = self.runtime.pickers.worktree_rows.coming.as_ref();
         if !coming.is_some_and(|coming| self.is_where_asked(coming)) {
             return false;
         }
@@ -627,12 +639,12 @@ impl App {
                 return false;
             }
             if key.code == KeyCode::Esc && key.modifiers.is_empty() {
-                self.runtime.worktree_rows.coming = None;
+                self.runtime.pickers.worktree_rows.coming = None;
                 self.state.flash_info("W l: given up");
                 return true;
             }
         }
-        if let Some(coming) = self.runtime.worktree_rows.coming.as_mut() {
+        if let Some(coming) = self.runtime.pickers.worktree_rows.coming.as_mut() {
             coming.typed.push(event.clone());
         }
         true
@@ -642,14 +654,14 @@ impl App {
     /// it was asked, and have its trees dated. Returns whether the frame
     /// changed.
     fn date_worktree_rows(&mut self) -> bool {
-        let landed = self.runtime.worktree_rows.results.drain();
-        let latest = self.runtime.worktree_rows.seq;
+        let landed = self.runtime.pickers.worktree_rows.results.drain();
+        let latest = self.runtime.pickers.worktree_rows.seq;
         let Some(read) = landed.into_iter().find(|read| read.seq == latest) else {
             return false;
         };
         // Given up, or another project's `W l`, whose column isn't in view to
         // say anything.
-        let Some(mut coming) = self.runtime.worktree_rows.coming.take() else {
+        let Some(mut coming) = self.runtime.pickers.worktree_rows.coming.take() else {
             return false;
         };
         if read.project != self.state.active {
@@ -670,7 +682,7 @@ impl App {
         let mut list = WorktreeList::new(read.seq, read.dir, found, last);
         let refused = self.date_trees(&mut list);
         coming.list = Some(list);
-        self.runtime.worktree_rows.coming = Some(coming);
+        self.runtime.pickers.worktree_rows.coming = Some(coming);
         refused
     }
 
@@ -678,7 +690,7 @@ impl App {
     /// that none can be.
     fn date_trees(&mut self, list: &mut WorktreeList) -> bool {
         let (seq, project) = (list.seq, self.state.active);
-        let reads = &self.runtime.worktree_rows;
+        let reads = &self.runtime.pickers.worktree_rows;
         let times = reads
             .times
             .sender(self.runtime.pane_wake_tx.clone(), Wake::WorktreeRows);
@@ -717,7 +729,7 @@ impl App {
     /// Open the picker on the list to come, if the user is where it was asked,
     /// and give it what they typed since. Returns whether the frame changed.
     fn draw_coming_list(&mut self) -> bool {
-        let Some(mut coming) = self.runtime.worktree_rows.coming.take() else {
+        let Some(mut coming) = self.runtime.pickers.worktree_rows.coming.take() else {
             return false;
         };
         let Some(mut list) = coming.list.take() else {
@@ -756,7 +768,9 @@ impl App {
         // highlight reflects "where I am", else on the first row.
         let here = |row: &Row| row.wt.path == list.dir;
         let start = list.rows.iter().position(here).unwrap_or(0);
-        let mut view = PagerView::new_plain(TITLE, list.lines());
+        let (lines, names) = list.lines();
+        let mut view = PagerView::new_plain(TITLE, lines);
+        view.column_names = Some(names);
         view.list_keys = Some(ListKeys::WORKTREES);
         // A highlighted picker row (j/k move it, Enter switches to it); `/`
         // search syncs the cursor to its match (see
@@ -780,12 +794,12 @@ impl App {
     /// changed.
     fn apply_worktree_times(&mut self) -> bool {
         let mut told = Vec::new();
-        for time in self.runtime.worktree_rows.times.drain() {
+        for time in self.runtime.pickers.worktree_rows.times.drain() {
             let Some(project) = self.view.project_by_id_mut(time.project) else {
                 continue;
             };
             project.worktree_times.note(&time.said);
-            let coming = self.runtime.worktree_rows.coming.as_mut();
+            let coming = self.runtime.pickers.worktree_rows.coming.as_mut();
             let coming = coming.and_then(|coming| coming.list.as_mut());
             if let Some(list) = coming.filter(|list| list.seq == time.seq) {
                 list.hear(time.said);
@@ -881,6 +895,7 @@ mod tests {
                 .unwrap();
             let tx = app
                 .runtime
+                .pickers
                 .worktree_rows
                 .results
                 .sender(None, Wake::WorktreeRows);

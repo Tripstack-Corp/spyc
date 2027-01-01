@@ -585,6 +585,9 @@ struct Saved {
     tabs: Vec<PathBuf>,
     /// Of `jars`, those of the tabs it keeps saved, unopened.
     unopened: Vec<PathBuf>,
+    /// Of `jars`, those of the tabs it opened and of its tasks: a jar of an
+    /// unopened tab's too, when it is both.
+    opened: Vec<PathBuf>,
     /// How many tabs and tasks it holds, with a jar or without.
     held: usize,
     /// The jar of each tab whose program it doesn't name, `None` for a tab
@@ -594,28 +597,33 @@ struct Saved {
 
 impl Saved {
     fn parse(v: &serde_json::Value) -> Option<Self> {
-        fn walk(v: &serde_json::Value, out: &mut Vec<PathBuf>, unopened: &mut Vec<PathBuf>) {
+        fn walk(v: &serde_json::Value, out: &mut Vec<(PathBuf, bool)>) {
             match v {
                 serde_json::Value::Object(o) => {
                     if let Some(s) = o.get("jar_socket").and_then(|s| s.as_str()) {
-                        out.push(PathBuf::from(s));
-                        if o.get("unopened").and_then(serde_json::Value::as_bool) == Some(true) {
-                            unopened.push(PathBuf::from(s));
-                        }
+                        let kept = o.get("unopened").and_then(serde_json::Value::as_bool);
+                        out.push((PathBuf::from(s), kept == Some(true)));
                     }
-                    o.values().for_each(|v| walk(v, out, unopened));
+                    o.values().for_each(|v| walk(v, out));
                 }
-                serde_json::Value::Array(a) => a.iter().for_each(|v| walk(v, out, unopened)),
+                serde_json::Value::Array(a) => a.iter().for_each(|v| walk(v, out)),
                 _ => {}
             }
         }
         // Its tabs' jars and its tasks'.
-        let (mut jars, mut unopened) = (Vec::new(), Vec::new());
-        walk(v.get("projects")?, &mut jars, &mut unopened);
-        let tab_jars = jars.clone();
+        let mut named = Vec::new();
+        walk(v.get("projects")?, &mut named);
+        let of_tabs = named.len();
         if let Some(tasks) = v.get("tasks") {
-            walk(tasks, &mut jars, &mut unopened);
+            walk(tasks, &mut named);
         }
+        let of = |kept: bool| {
+            let jars = named.iter().filter(|(_, k)| *k == kept);
+            jars.map(|(j, _)| j.clone()).collect()
+        };
+        let (unopened, opened) = (of(true), of(false));
+        let jars: Vec<PathBuf> = named.into_iter().map(|(j, _)| j).collect();
+        let tab_jars = jars[..of_tabs].to_vec();
         let tabs: Vec<&serde_json::Value> = v
             .get("projects")?
             .as_array()?
@@ -646,6 +654,7 @@ impl Saved {
             jars,
             tabs: tab_jars,
             unopened,
+            opened,
             held: tabs.len() + tasks,
             unnamed,
         })
@@ -1803,7 +1812,7 @@ fn crash_detach(world: &World, case: &Case) -> (Before, Vec<Spyc>) {
             .unwrap();
         (at, lock)
     });
-    a.type_keys(b"\x04");
+    a.type_keys(b"\x04\x04");
     if case.fault().is_none() && refused {
         // Refused, spyc stays with every tab, the session saved as its own
         // again (`detach.kept`'s step run to its end).
@@ -1868,7 +1877,7 @@ fn crash_upgrade(world: &World, case: &Case) -> (Before, Vec<Spyc>) {
         .fork_output();
     let (mut a, jars) = plain(world, &installed, ("ha", "alpha"), case.runs, case.fault());
     let before = running(world, &[(a.pid(), jars)]);
-    a.type_keys(b"\x04");
+    a.type_keys(b"\x04\x04");
     assert!(a.exit().success(), "the ^d failed: {}", a.tail());
     eventually(
         "the session's jar runs",
@@ -2050,7 +2059,7 @@ fn crash_attach(world: &World, case: &Case) -> (Before, Vec<Spyc>) {
         if giver { case.fault() } else { None },
     );
     let theirs = running(world, &[(b.pid(), TABS)]);
-    b.type_keys(b"\x04");
+    b.type_keys(b"\x04\x04");
     assert!(b.exit().success(), "the ^d failed: {}", b.tail());
     eventually(
         "the session's jar runs",
@@ -2271,7 +2280,7 @@ fn a_write_with_no_point_after_it_ends_the_handover_and_says_so() {
     );
     let _before = running(&world, &[(a.pid(), jars)]);
     let pid = a.pid();
-    a.type_keys(b"\x04");
+    a.type_keys(b"\x04\x04");
     let status = a.exit();
     assert!(
         !status.success(),

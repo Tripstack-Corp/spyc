@@ -167,10 +167,9 @@ pub(super) fn project_levels_in(start: &Path, state_dir: &Path) -> Vec<Vec<u32>>
 fn write_root_marker(state_dir: &Path, roots: &[&Path]) {
     let lines: Vec<String> = roots
         .iter()
-        .map(|root| {
-            let canon = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-            canon.to_string_lossy().into_owned()
-        })
+        // As given: discovery resolves both sides, and a root's disk may not
+        // answer (#2675).
+        .map(|root| root.to_string_lossy().into_owned())
         // A root with a newline in it would read back as two roots; refuse it.
         .filter(|line| !line.contains('\n'))
         .collect();

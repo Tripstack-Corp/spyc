@@ -142,3 +142,103 @@ fn a_repository_that_doesnt_answer_ends_the_call_at_its_limit() {
         assert_eq!(found, Err("git_status timed out: timed out".to_string()));
     });
 }
+
+/// A root on a disk that doesn't answer keeps a thread for each of the first few
+/// calls only: the next is told so at once, another root is read all the same,
+/// and that one is read again once the disk answers (#2790).
+#[test]
+fn a_root_that_doesnt_answer_keeps_only_a_few_threads() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex, mpsc};
+    use std::time::Duration;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let tmp = std::fs::canonicalize(tmp.path()).unwrap();
+    let (dead, well) = (tmp.join("dead"), tmp.join("well"));
+    std::fs::create_dir(&dead).unwrap();
+    std::fs::create_dir(&well).unwrap();
+    let ctx_path = tmp.join("ctx.json");
+    std::fs::write(&ctx_path, json!({"root": tmp, "cwd": tmp}).to_string()).unwrap();
+
+    let begun = Arc::new(AtomicUsize::new(0));
+    let (answers, disk) = mpsc::channel::<()>();
+    let disk = Arc::new(Mutex::new(disk));
+    let mut last = Ok(());
+    for _ in 0..12 {
+        let (begun, disk) = (begun.clone(), disk.clone());
+        let args = json!({"root": dead});
+        last = read_at_root(
+            Duration::from_millis(50),
+            "git_status",
+            &args,
+            &ctx_path,
+            move |_| {
+                begun.fetch_add(1, Ordering::SeqCst);
+                let _ = disk.lock().unwrap().recv();
+                Ok(())
+            },
+        );
+    }
+    let long = Duration::from_secs(60);
+    let read = |root: &Path| {
+        let args = json!({"root": root});
+        read_at_root(long, "git_status", &args, &ctx_path, |_| Ok(()))
+    };
+    let other = read(&well);
+    let kept = begun.load(Ordering::SeqCst);
+    drop(answers);
+    crate::patience::until("the root read again", Duration::from_millis(10), || {
+        read(&dead).is_ok()
+    });
+    assert_eq!(other, Ok(()), "another root");
+    assert!(kept <= 4, "{kept} threads kept for one root");
+    let said = last.unwrap_err();
+    assert!(said.contains("still wait"), "{said}");
+}
+
+/// `get_file_content` finds its root within its limit too: a `root` in a
+/// repository that doesn't answer ends the call there (#2790).
+#[test]
+fn a_file_read_in_a_repository_that_doesnt_answer_ends_at_its_limit() {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    use std::time::Duration;
+
+    use crate::fork_lock::Fork as _;
+
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let root = std::fs::canonicalize(tmp.path()).unwrap();
+        let repo = branch_repo(&root);
+        std::fs::write(repo.join("f.txt"), "text\n").unwrap();
+        let ctx_path = context_at(&repo);
+        let git = repo.join(".git");
+        std::fs::rename(git.join("config"), git.join("config-kept")).unwrap();
+        let made = std::process::Command::new("mkfifo")
+            .arg(git.join("config"))
+            .fork_status()
+            .unwrap();
+        assert!(made.success(), "premise: mkfifo");
+
+        let args = json!({"root": repo.display().to_string(), "path": "f.txt"});
+        let call = std::thread::spawn(move || {
+            super::super::protocol::file_content(Duration::from_millis(100), &args, &ctx_path)
+        });
+        crate::patience::until("the call's end", Duration::from_millis(10), || {
+            call.is_finished()
+        });
+        let found = call.join().unwrap();
+
+        std::fs::rename(git.join("config"), git.join("fifo")).unwrap();
+        std::fs::rename(git.join("config-kept"), git.join("config")).unwrap();
+        let nonblocking = i32::try_from(rustix::fs::OFlags::NONBLOCK.bits()).unwrap();
+        let writer = std::fs::File::options()
+            .write(true)
+            .custom_flags(nonblocking)
+            .open(git.join("fifo"));
+        drop(writer);
+        assert_eq!(
+            found,
+            Err("get_file_content timed out: timed out".to_string())
+        );
+    });
+}

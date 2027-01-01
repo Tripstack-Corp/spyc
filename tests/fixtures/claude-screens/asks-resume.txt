@@ -1,0 +1,12 @@
+❯ /resume
+
+────────────────────────────────────────────────────────────
+  Resume session
+
+  ⌕ type to search
+    demo
+
+  No sessions in this project yet
+
+  ctrl+a to show all projects · ctrl+b to only show
+  current branch · esc to close

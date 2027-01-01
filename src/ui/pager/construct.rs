@@ -20,6 +20,8 @@ impl PagerView {
         Self {
             title: title.into(),
             list_keys: None,
+            column_names: None,
+            help_of: None,
             last_keys_h: std::cell::Cell::new(0),
             holds_hidden: crate::ui::hidden::any_marked_from_the_start(&lines),
             page_up_once_settled: false,
@@ -109,9 +111,11 @@ impl PagerView {
         self
     }
 
-    /// Whether this is the pager's own help, or the scrollback's.
+    /// Whether this is the pager's own help, the scrollback's or a list's.
     pub fn is_help(&self) -> bool {
-        self.title == PAGER_HELP_TITLE || self.title == SCROLLBACK_HELP_TITLE
+        self.help_of.is_some()
+            || self.title == PAGER_HELP_TITLE
+            || self.title == SCROLLBACK_HELP_TITLE
     }
 
     /// The stream that fills this view, or the one under this help.

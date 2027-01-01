@@ -194,7 +194,7 @@ impl CodexRun {
     /// may be in use elsewhere, so it hasn't ended until it is seen to have.
     pub(super) fn leaves(&mut self, now: u64) {
         self.left.get_or_insert(now);
-        if self.gone.is_none() && !self.process.is_some_and(crate::pane::jar::runs) {
+        if self.gone.is_none() && !self.process.is_some_and(crate::pane::jar::program_runs) {
             self.gone = Some(now);
         }
     }

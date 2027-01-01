@@ -164,6 +164,33 @@ mod tests {
         );
     }
 
+    /// An emoji beside a character no one sees is still one piece: only the mark
+    /// parts from it.
+    #[test]
+    fn an_emoji_beside_a_marked_character_is_never_broken() {
+        let text = format!("{}{FAMILY}\u{200D}", "x".repeat(20));
+        assert_eq!(word_wrap_ranges_marked(&text, 40), [(0, text.len())]);
+        for text in [
+            format!("ab{FAMILY}\u{200D}cd"),
+            format!("ab{FAMILY}\u{200D}\u{200D}{FAMILY}"),
+            format!("\u{200B}{FAMILY}\u{FE01}{HEART}\u{FE01}"),
+        ] {
+            let emoji: Vec<(usize, usize)> = [FAMILY, HEART]
+                .into_iter()
+                .flat_map(|emoji| text.match_indices(emoji))
+                .map(|(at, emoji)| (at, at + emoji.len()))
+                .collect();
+            for width in 1..40 {
+                let ranges = word_wrap_ranges_marked(&text, width);
+                for &(from, to) in &ranges {
+                    let inside = |edge: usize| emoji.iter().any(|&(a, b)| a < edge && edge < b);
+                    let cut = inside(from) || inside(to);
+                    assert!(!cut, "{text:?} at {width}: {ranges:?}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_variation_selector_pair_is_budgeted_at_its_rendered_width() {
         // Per-char, ❤️ measured 1 column, so three of them "fit" a width-3 row

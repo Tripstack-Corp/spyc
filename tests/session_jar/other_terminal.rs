@@ -176,7 +176,7 @@ fn a_second_terminal_isnt_drawn_on_as_the_first_that_attached() {
         ],
     );
     first.wait_for("a title for tmux", "\x1bPtmux;\x1b\x1b]2;");
-    first.type_keys(b"\x04");
+    first.type_keys(b"\x04\x04");
     first.exit();
     let second = attach_from(&dirs, &[]);
     second.wait_for("a bare title", "\x1b]2;");
@@ -274,7 +274,7 @@ fn an_upgrade_in_place_still_draws_on_the_terminal_attached() {
     fork_lock::copy_program(built.with_file_name("spyc-jar"), bin.join("spyc-jar")).unwrap();
     let mut plain = Attached::start_program(&dirs, &spyc, &[], &[]);
     plain.wait_drawn(&dirs.mark());
-    plain.type_keys(b"\x04");
+    plain.type_keys(b"\x04\x04");
     plain.exit();
 
     let vars: Vec<(&str, &Path)> = IN_TMUX.iter().map(|(k, v)| (*k, Path::new(*v))).collect();

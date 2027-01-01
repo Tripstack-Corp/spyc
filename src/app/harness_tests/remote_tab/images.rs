@@ -30,9 +30,16 @@ fn bytes(len: usize) -> Vec<u8> {
 }
 
 /// The host's stand-in for Claude Code, in a tab of its own: it asks for paste
-/// marks and keeps what it is sent. The file it keeps that in.
+/// marks, draws its input box and keeps what it is sent. The file it keeps that in.
 fn agent(scene: &Scene, app: &mut App, nth: usize) -> PathBuf {
-    agent_drawing(scene, app, nth, ("claude", "\\033[?2004hready"))
+    let drawn = format!("\\033[?2004h{}", claude_box());
+    agent_drawing(scene, app, nth, ("claude", &drawn))
+}
+
+/// Claude's box with nothing in it, under a `ready`, in `printf`'s words.
+fn claude_box() -> String {
+    let rule = "─".repeat(40);
+    format!("ready\\r\\n{rule}\\r\\n❯ \\r\\n{rule}")
 }
 
 /// A stand-in for the agent `name`, which draws `drawn`, in `printf`'s words and

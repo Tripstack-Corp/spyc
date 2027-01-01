@@ -742,13 +742,13 @@ fn a_production_hosts_file_says_so_in_its_title() {
             titled.clone()
         };
         jump(&mut app, "rf-prod:a.rs");
-        assert!(!title(&mut app, 160).contains("PRODUCTION"));
+        assert!(!title(&mut app, 160).contains(crate::ui::theme::PROD));
         let remote = &mut app.state.active_project_mut().config.remote;
         remote.production.insert("rf-prod".into());
         jump(&mut app, "rf-prod:a.rs");
         for width in [160, 80] {
             let title = title(&mut app, width);
-            assert!(title.contains("PRODUCTION"), "{title:?}");
+            assert!(title.contains(crate::ui::theme::PROD), "{title:?}");
         }
         scene.close(&mut app);
     });

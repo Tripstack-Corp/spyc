@@ -7,7 +7,7 @@ use std::os::unix::ffi::OsStrExt as _;
 use super::column::with_column;
 use super::*;
 
-const NAMES: [&[u8]; 14] = [
+pub(super) const NAMES: [&[u8]; 14] = [
     b"a b",
     b" lead and trail ",
     b"it's",

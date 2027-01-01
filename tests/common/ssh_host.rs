@@ -7,7 +7,10 @@
 //! account, no agent: the far side is this user with a `HOME` of its own,
 //! and reads none of the account's own files: `PermitUserRC no` keeps
 //! `~/.ssh/rc` from running, and the account's shell starts with the far
-//! side's `HOME` (`SetEnv`), so the start-up files it reads are under it.
+//! side's `HOME` (`SetEnv`), so the start-up files it reads are under it. Its
+//! `XDG_RUNTIME_DIR` is the scratch directory's `r`, a short name as a socket's
+//! path is limited, so its jars are never among the user's, and a host whose
+//! far side says otherwise doesn't start.
 //!
 //! One connection, a `ControlMaster`, carries every forward (`-L` and
 //! `-R` of Unix sockets) and every command run on the far side. Its fault
@@ -40,8 +43,10 @@
 //! the test: `ci.yml` installs `openssh-server`, and a skip there would hide
 //! every remote test.
 //!
-//! The processes it starts end when it is dropped, a test's panic included.
-//! A test process killed outright leaves its `sshd` behind.
+//! The processes it starts end when it is dropped, a test's panic included,
+//! and so does each jar in the far side's runtime folder, its program with it,
+//! by the pids the jar and its lock name. A test process killed outright leaves
+//! its `sshd` behind, but no jar: each is tied to it (`test_jars::lifeline`).
 //!
 //! Include it with `#[path = "common/ssh_host.rs"] mod ssh_host;` beside
 //! `patience`, `fork_lock` and `test_jars`.
@@ -53,6 +58,7 @@ use std::io::{BufRead, BufReader};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -215,6 +221,9 @@ impl Forward {
 pub struct SshHost {
     tools: Tools,
     dir: tempfile::TempDir,
+    /// The far side's `XDG_RUNTIME_DIR`, once it is seen to be this test's: the
+    /// jars there are ended with the host.
+    runtime: PathBuf,
     sshd: Child,
     relay: Option<Relay>,
     master: Option<Child>,
@@ -229,6 +238,10 @@ pub struct Setup<'a> {
     /// each value without a double quote. A `HOME` among them is the far
     /// side's in place of [`SshHost::remote_dir`].
     pub far_env: &'a [(&'a str, &'a str)],
+    /// Whether the client sends the far side's `XDG_RUNTIME_DIR` itself
+    /// (`SendEnv`), which `sshd` takes only where it sets none: for a test whose
+    /// value starts nothing there.
+    pub runtime_sent: bool,
     /// Whether clients reach the host through a [`Relay`].
     pub relay: bool,
     /// Whether the host refuses every forward, of a port and of a Unix
@@ -236,6 +249,8 @@ pub struct Setup<'a> {
     pub refuses_forwarding: bool,
     /// Whether the host refuses to compress a connection.
     pub refuses_compression: bool,
+    /// Whether the host allows a connection one session at a time.
+    pub one_session: bool,
     /// Whether the far side's login shell runs `~/start-up`, while there is
     /// one, before each command. A stand-in for `.zshenv` or `.bashrc` that
     /// needs no certain shell: busybox's reads no such file for a command.
@@ -272,7 +287,8 @@ impl Held {
         }
     }
 
-    /// Let the program go: it fails, as the step it stood in for.
+    /// Let the program go: it fails, as the step it stood in for, or goes on as
+    /// the system's ([`SshHost::hold_far_back`]).
     pub fn go(&self) {
         crate::fork_lock::write_file(&self.go, b"")
             .unwrap_or_else(|e| panic!("let the held program go: {e}"));
@@ -310,6 +326,12 @@ impl Drop for Stall {
             signal(pid, rustix::process::Signal::CONT);
         }
     }
+}
+
+/// The shell lines of a stand-in that go on as the system's `name`: its directory,
+/// `far_bin`, is the first on its `PATH`.
+fn as_the_systems(name: &str) -> String {
+    format!("PATH=${{PATH#*:}}\nexec {name} \"$@\"")
 }
 
 impl SshHost {
@@ -352,7 +374,7 @@ impl SshHost {
             .permissions(std::fs::Permissions::from_mode(0o700))
             .tempdir_in(std::env::temp_dir())
             .expect("the remote host's scratch directory");
-        for sub in ["local", "remote", "local-home", "far-bin"] {
+        for sub in ["local", "remote", "local-home", "far-bin", "r"] {
             std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700)
                 .create(dir.path().join(sub))
                 .expect("a side's directory");
@@ -387,6 +409,8 @@ impl SshHost {
                 ),
             );
         }
+        let named = vars.iter().find(|(key, _)| *key == "XDG_RUNTIME_DIR");
+        let runtime = named.map_or_else(|| root.join("r"), |(_, dir)| PathBuf::from(dir));
         let far_env = vars.iter().fold(String::new(), |mut words, (key, value)| {
             use std::fmt::Write as _;
             assert!(
@@ -398,6 +422,17 @@ impl SshHost {
             }
             words
         });
+        let far_env = if named.is_some() || setup.runtime_sent {
+            far_env
+        } else {
+            format!("{far_env} \"XDG_RUNTIME_DIR={}\"", runtime.display())
+        };
+        // A debug build's far jar goes with this process, however that ends.
+        let far_env = format!(
+            "{far_env} \"{}={}\"",
+            crate::test_jars::LIFELINE,
+            crate::test_jars::lifeline().display()
+        );
         let door = setup
             .relay
             .then(|| TcpListener::bind("127.0.0.1:0").expect("a port for the relay"));
@@ -406,6 +441,7 @@ impl SshHost {
             env: far_env,
             forwards: !setup.refuses_forwarding,
             compresses: !setup.refuses_compression,
+            one_session: setup.one_session,
             start_up: setup.start_up,
             relay: door
                 .as_ref()
@@ -414,6 +450,7 @@ impl SshHost {
         let (sshd, port) = start_sshd(&tools, root, &said, &far);
         let mut host = Self {
             tools,
+            runtime: dir.path().join("r"),
             dir,
             sshd,
             relay: door.map(|listener| Relay::start(listener, port)),
@@ -422,7 +459,31 @@ impl SshHost {
             said,
         };
         host.connect();
+        if !setup.runtime_sent {
+            host.has_a_runtime_of_its_own(&runtime);
+            host.runtime = runtime;
+        }
         host
+    }
+
+    /// Refuse a far side whose jars would go to a folder that isn't `runtime`,
+    /// or one that is somebody's, the user's own above all: asked there, as
+    /// spyc asks, since what `sshd` and a login shell make of the environment
+    /// is theirs. macOS's `sshd` gives a login the user's own `TMPDIR`,
+    /// whatever the test's is.
+    fn has_a_runtime_of_its_own(&self, runtime: &Path) {
+        let asked = self.run(r#"printf %s "${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}""#);
+        let there = String::from_utf8_lossy(&asked.stdout).into_owned();
+        assert!(
+            asked.status.success() && Path::new(&there) == runtime,
+            "the far side's jars would go to {there}, not to the test's own {}: {}",
+            runtime.display(),
+            self.said()
+        );
+        assert!(
+            !runtime.join("spyc").exists(),
+            "{there} has a spyc's folder already, so it is somebody's"
+        );
     }
 
     /// The directory for this side's sockets.
@@ -503,14 +564,40 @@ impl SshHost {
     /// until the [`Held`] lets it go, and then fails. A test waits for
     /// [`Held::wait_began`], then kills or stalls the link.
     pub fn hold_far(&self, name: &str, before: &str) -> Held {
+        self.hold_far_then(name, "", before, "exit 1")
+    }
+
+    /// [`Self::hold_far`], but let go it runs the system's `name`, so what the
+    /// far side was asked is answered, late.
+    pub fn hold_far_back(&self, name: &str) -> Held {
+        self.hold_far_then(name, "", "", &as_the_systems(name))
+    }
+
+    /// [`Self::hold_far_back`], but only where its first argument is `first`: any
+    /// other is the system's at once.
+    pub fn hold_far_back_with(&self, name: &str, first: &str) -> Held {
+        let systems = as_the_systems(name);
+        let others = format!("if test \"$1\" != '{first}'; then\n{systems}\nfi\n");
+        self.hold_far_then(name, &others, "", &systems)
+    }
+
+    fn hold_far_then(&self, name: &str, others: &str, before: &str, then: &str) -> Held {
+        // Each hold's own files: by an earlier one's this would have begun already,
+        // and been let go.
+        static HOLDS: AtomicU64 = AtomicU64::new(0);
+        let hold = HOLDS.fetch_add(1, Ordering::Relaxed);
         let held = Held {
             program: self.far_bin().join(name),
-            began: self.dir.path().join(format!("{name}.began")),
-            go: self.dir.path().join(format!("{name}.go")),
+            began: self.dir.path().join(format!("{name}.{hold}.began")),
+            go: self.dir.path().join(format!("{name}.{hold}.go")),
         };
         crate::fork_lock::write_program(
             &held.program,
-            crate::test_programs::far_side_held(&held.began, &held.go, before),
+            crate::test_programs::far_side_held(&held.began, &held.go, before, then).replacen(
+                "#!/bin/sh\n",
+                &format!("#!/bin/sh\n{others}"),
+                1,
+            ),
         )
         .unwrap_or_else(|e| panic!("put a held {name} on the far side: {e}"));
         held
@@ -778,6 +865,8 @@ impl Drop for SshHost {
         for pid in far {
             signal(pid, rustix::process::Signal::KILL);
         }
+        // No start can come there now.
+        crate::test_jars::end_jars_in(&self.runtime);
     }
 }
 
@@ -908,6 +997,8 @@ struct FarSide {
     forwards: bool,
     /// Whether it compresses for a client that asks.
     compresses: bool,
+    /// Whether a connection has one session at a time.
+    one_session: bool,
     /// Whether its login shell runs `~/start-up` first.
     start_up: bool,
     /// The port clients go to in place of `sshd`'s.
@@ -1006,6 +1097,11 @@ fn write_configs(root: &Path, port: u16, helpers: &str, far: &FarSide) {
     } else {
         ""
     };
+    let sessions = if far.one_session {
+        "MaxSessions 1\n"
+    } else {
+        ""
+    };
     let client_port = far.relay.unwrap_or(port);
     let at = |name: &str| root.join(name).display().to_string();
     let profile = std::env::var("LLVM_PROFILE_FILE")
@@ -1028,7 +1124,7 @@ fn write_configs(root: &Path, port: u16, helpers: &str, far: &FarSide) {
          AcceptEnv XDG_STATE_HOME XDG_RUNTIME_DIR\n\
          SetEnv \"HOME={home}\" \"PATH={far_bin}:{no_agents}:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin\"{env}{profile}\n\
          LogLevel VERBOSE\n\
-         {start_up}{helpers}",
+         {sessions}{start_up}{helpers}",
         host_key = at("host_key"),
         authorized = at("authorized_keys"),
         far_bin = at("far-bin"),

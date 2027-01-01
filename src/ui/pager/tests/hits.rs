@@ -311,3 +311,116 @@ fn a_line_that_changed_under_its_hits_is_drawn() {
         }
     }
 }
+
+/// `?` lands on the line the reader is at if it has the word, wherever in it
+/// that is, and `n` goes on up from there. In a long line only what is before
+/// the reader is that way.
+#[test]
+fn a_backward_search_begins_with_the_line_at_the_top() {
+    let committed = |lines: Vec<String>| {
+        let mut view = PagerView::new_plain("a", lines);
+        view.last_body_w.set(40);
+        view.begin_search_backward();
+        "foo".chars().for_each(|c| view.search_push_char(c));
+        assert!(view.commit_search(6));
+        view
+    };
+    let mut view = committed(vec!["x foo".into(), "foo".into()]);
+    assert_eq!(view.current_match_line(), Some(0));
+    view.search_repeat(6);
+    assert_eq!(view.current_match_line(), Some(1));
+
+    let mut view = committed(vec!["x foo foo".into(), "foo".into()]);
+    assert_eq!(view.status_text().as_deref(), Some("?foo  2/3"));
+    view.search_repeat(6);
+    assert_eq!(view.status_text().as_deref(), Some("?foo  1/3"));
+
+    let long = format!("{} foo", "x".repeat(1024));
+    let view = committed(vec![long, "foo".into()]);
+    assert_eq!(view.current_match_line(), Some(1));
+}
+
+/// Whether `?` takes the hits further on in the top line goes by whether that
+/// line fits the screen, not by its length: those of one that fits are in view,
+/// and those of a taller one can be below it.
+#[test]
+fn a_backward_search_takes_the_top_line_as_a_whole_if_it_fits() {
+    let lands = |bytes: usize, width: u16| {
+        let long = format!("{} foo", "x".repeat(bytes));
+        let mut lines = vec!["foo".to_owned(), long];
+        lines.extend(vec!["end".to_owned(); 30]);
+        let mut view = PagerView::new_plain("a", lines);
+        view.last_body_w.set(width);
+        view.last_viewport_h.set(12);
+        view.go_to_line(1);
+        assert_eq!(view.top_place(), (1, 0), "premise");
+        view.begin_search_backward();
+        "foo".chars().for_each(|c| view.search_push_char(c));
+        assert!(view.commit_search(12));
+        view.current_match_line()
+    };
+    let landed = [lands(1100, 200), lands(900, 40)];
+    assert_eq!(
+        landed,
+        [Some(1), Some(0)],
+        "one that fits, and a taller one"
+    );
+}
+
+/// From every row, `/` and `?` land on a hit, and `n` and `N` then come by each
+/// hit once before they are back at it.
+#[test]
+fn n_and_its_opposite_come_by_each_hit_once_a_round() {
+    let long = "foo and more text ".repeat(40);
+    let texts = [
+        "foo",
+        "",
+        "a foo foo",
+        "none",
+        &long,
+        "x foo",
+        "foofoo foo b",
+        "foo",
+    ];
+    let lines: Vec<String> = texts.iter().map(ToString::to_string).collect();
+    let hits: usize = texts.iter().map(|text| text.matches("foo").count()).sum();
+    assert_eq!(hits % 6, 0, "premise: a step of two or three misses some");
+    let mut tops = Vec::new();
+    let mut walk = PagerView::new_plain("a", lines.clone());
+    walk.last_body_w.set(30);
+    while !tops.contains(&walk.top_place()) {
+        tops.push(walk.top_place());
+        walk.scroll_by(1, 6);
+    }
+    assert!(tops.len() > 20, "premise: {tops:?}");
+    for (at, top) in tops.iter().cycle().take(tops.len() * 4).enumerate() {
+        let way = at / tops.len();
+        let (backward, opposite) = (way & 1 == 1, way & 2 == 2);
+        let mut view = PagerView::new_plain("a", lines.clone());
+        view.last_body_w.set(30);
+        view.put_on_top(*top);
+        if backward {
+            view.begin_search_backward();
+        } else {
+            view.begin_search();
+        }
+        "foo".chars().for_each(|c| view.search_push_char(c));
+        assert!(view.commit_search(6));
+        let landed = view.current_hit();
+        let mut seen = Vec::new();
+        for _ in 0..hits {
+            if opposite {
+                view.search_repeat_opposite(6);
+            } else {
+                view.search_repeat(6);
+            }
+            let (hit, of) = view.current_hit().expect("a hit");
+            assert_eq!(of, hits);
+            seen.push(hit);
+        }
+        let case = format!("{top:?}, backward {backward}, `N` {opposite}: {seen:?}");
+        assert_eq!(view.current_hit(), landed, "{case}");
+        seen.sort_unstable();
+        assert!(seen.into_iter().eq(0..hits), "{case}");
+    }
+}

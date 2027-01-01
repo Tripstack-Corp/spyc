@@ -124,8 +124,11 @@ impl App {
     /// another spyc, or saved for `^d`'s session jar while it starts, whose
     /// spyc restores the session as saved. A save then would name this spyc
     /// as the session's again, and the spyc in the jar would restore nothing.
+    /// Nor is it before a restore that waits for a disk (#2675) has made it.
     pub(super) const fn session_out_of_hand(&self) -> bool {
-        self.runtime.released || self.runtime.handover_state.held()
+        self.runtime.released
+            || self.runtime.handover_state.held()
+            || self.runtime.disks.restores.waits()
     }
 
     /// Build the [`Manifest`] from live state: every open project, in switcher
@@ -576,7 +579,7 @@ impl App {
     /// then the work it cuts short (`work_cut_short`), then the
     /// programs it ends that may still run (`unseen_ends`), the lines held for
     /// programs that never got them (`held_lines`), and that
-    /// `^d` keeps them when it would (#1846). `None` when nothing would be
+    /// `^d` twice keeps them when it would (#1846). `None` when nothing would be
     /// lost.
     pub(super) fn what_quitting_ends(&mut self) -> Option<String> {
         self.read_added_hosts();
@@ -594,21 +597,28 @@ impl App {
         }
         let what = what.join("; ");
         Some(if self.detach_keeps_everything() {
-            format!("{what}; ^d detaches and keeps everything running")
+            format!("{what}; ^d twice detaches and keeps all running")
         } else {
             what
         })
     }
 
-    /// What quitting would lose: unwritten archive changes, else what is open
-    /// in an editor, then the processes it ends.
-    fn what_quitting_loses(&mut self) -> Option<String> {
+    /// How many programs a quit ends, every project's tabs and tasks.
+    pub(super) fn running_programs(&self) -> usize {
+        let runs =
+            |pane: &crate::pane::Pane| !pane.is_closed() && !super::detach::lands_unended(pane);
         let running_panes: usize = self
             .runtime
             .every_tab_set()
-            .map(|(_, tabs)| tabs.tabs().iter().filter(|e| !e.pane.is_closed()).count())
+            .map(|(_, tabs)| tabs.tabs().iter().filter(|e| runs(&e.pane)).count())
             .sum();
-        let running = running_panes + self.runtime.background_tasks.running_count();
+        running_panes + self.runtime.background_tasks.running_count()
+    }
+
+    /// What quitting would lose: unwritten archive changes, else what is open
+    /// in an editor, then the processes it ends.
+    fn what_quitting_loses(&mut self) -> Option<String> {
+        let running = self.running_programs();
         let running = (running > 0).then(|| {
             format!(
                 "{running} running process{}",
@@ -668,12 +678,13 @@ impl App {
     /// be lost, and otherwise asks once, `[y/N]`, with no window to beat.
     pub(super) fn quit_command(&mut self) {
         let unseen = self.unseen_everywhere().is_some();
+        self.note_asked_over();
         match self.what_quitting_ends() {
             None => self.quit_now(),
             Some(what) => {
                 let prompt = super::Prompt::simple(
                     super::PromptKind::QuitConfirm,
-                    format!("{what} — quit anyway? [y/N] "),
+                    super::detach::leave_question(Some(&what), "quit"),
                 );
                 self.state.mode = super::Mode::Prompting(if unseen {
                     prompt.answered_once_drawn()
@@ -805,6 +816,7 @@ impl App {
 mod tests {
     use super::App;
     use crate::app::harness_tests::jar_start::end_stand_ins;
+    use crate::app::session_picker::{NAME_COLS, picker_row};
     use crate::pane::jar::test_dir::TestDir;
     use std::time::Duration;
 
@@ -1763,7 +1775,7 @@ mod tests {
     fn a_picker_row_shows_its_names_escaped() {
         use crate::state::sessions::Manifest;
         let one = Manifest::one_project(1, 0, "A\u{202e}B\u{e0041}", "/w/s\u{200d}py", Vec::new());
-        let row = crate::app::session_picker::picker_row(0, &one, "", false);
+        let row = picker_row(0, &one, "", false, NAME_COLS);
         assert!(row.contains(r"A\u{202e}B\u{e0041}"), "{row}");
         assert!(row.contains(r"/w/s\u{200d}py"), "{row}");
         assert!(
@@ -1888,7 +1900,7 @@ mod tests {
             vim: None,
         };
         let one = Manifest::one_project(1, 0, "ONE", "/w/spyc", vec![tab("vim"), tab("zsh")]);
-        let row = crate::app::session_picker::picker_row(0, &one, "", false);
+        let row = picker_row(0, &one, "", false, NAME_COLS);
         assert!(row.starts_with("  [1]  ONE "), "{row}");
         assert!(row.ends_with(" /w/spyc  [vim, zsh]"), "{row}");
 
@@ -1898,17 +1910,17 @@ mod tests {
                 .projects
                 .remove(0),
         );
-        let row = crate::app::session_picker::picker_row(1, &two, "", false);
+        let row = picker_row(1, &two, "", false, NAME_COLS);
         assert!(row.starts_with("  [2]  ONE "), "{row}");
         assert!(row.ends_with(" spyc (2 tabs) · web"), "{row}");
 
-        let running = crate::app::session_picker::picker_row(0, &one, "running", true);
-        let idle = crate::app::session_picker::picker_row(0, &one, "", true);
+        let running = picker_row(0, &one, "running", true, NAME_COLS);
+        let idle = picker_row(0, &one, "", true, NAME_COLS);
         assert!(running.contains(" running "), "{running}");
         assert!(!idle.contains("running"), "{idle}");
         assert_eq!(running.len(), idle.len(), "the column keeps rows aligned");
         assert_eq!(
-            crate::app::session_picker::picker_row(0, &one, "", false).len() + 9,
+            picker_row(0, &one, "", false, NAME_COLS).len() + 9,
             idle.len()
         );
     }

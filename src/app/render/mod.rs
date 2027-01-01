@@ -42,6 +42,7 @@ mod other_column;
 #[cfg(test)]
 mod other_column_tests;
 pub(super) mod overlays;
+mod starting;
 #[cfg(test)]
 mod tiny_terminal_tests;
 mod view_keys;
@@ -384,7 +385,7 @@ impl App {
         if layout.prompt.width == 0 || layout.prompt.height == 0 {
             return;
         }
-        let pl = p.line(&self.view.theme);
+        let pl = self.prompt_line(p);
         let cap = (area.height / 2).max(1);
         let lines = pl.line_count(layout.prompt.width).min(cap);
         if lines <= layout.prompt.height {
@@ -480,6 +481,7 @@ impl App {
             self.view.needs_full_repaint = true;
         }
 
+        let folder_found = self.loop_waker(super::Wake::TabFolder);
         // Bottom pane: drain, sized by `fit_tabs` (uniform across the overlay,
         // TopPane-pager, and default draw paths). `output_dirty` is cleared
         // only on the non-overlay paths, matching `render_inner`.
@@ -489,13 +491,9 @@ impl App {
             if !overlay_active {
                 tabs.active_mut().output_dirty = false;
             }
-            // Pick up any landed live-cwd + kick a stale refresh HERE (the
-            // &mut settle point), so the active pane's status line can read
-            // the cache purely in the draw — `cwd_for_pid` is an `lsof`
-            // fork-exec that must never run on the render thread. Only the
-            // active tab's cwd is shown (render_pane_status_line), so only it
-            // is refreshed.
-            tabs.active_tab_mut().refresh_live_cwd();
+            // The active tab's folder is the only one shown. Looked up HERE, the
+            // &mut settle point, as the draw may not.
+            tabs.active_tab_mut().refresh_live_cwd(folder_found);
         }
 
         // Bottom-scrollback first-frame snap: the opener can't know the viewport
@@ -605,13 +603,15 @@ impl App {
 /// and the list's size, never on where the view was before.
 ///
 /// A page turned also settles whether the list has the claims' cell
-/// (`app::claimed_files::cell`), as the names of another page move anyway.
+/// (`app::claimed_files::cell`), as the names of another page move anyway. Such
+/// a turn may move the cursor to the page beside the one it was turned from.
 ///
 /// Skips the work when nothing changed since the last frame (the
 /// `cached_grid_key` guard). Pure derived state: mutates only the commander's
-/// `cursor.view_top` / `grid_dims` / `page` and the caller's caches, no drawing
-/// or IO. A free fn (not an `App` method) so the borrows on the caller's
-/// `view` / `state` fields stay disjoint; called once per visible column.
+/// `cursor.view_top` / `grid_dims` / `page`, its `cursor.index` on such a turn,
+/// and the caller's caches, no drawing or IO. A free fn (not an `App` method)
+/// so the borrows on the caller's `view` / `state` fields stay disjoint; called
+/// once per visible column.
 fn settle_page(
     rows: &[Row],
     cell: &mut super::claimed_files::ClaimCell,
@@ -641,13 +641,33 @@ fn settle_page(
     if cell.is_changing() && last_gen == commander.list_generation && page.start != last_top {
         // The pages are cut anew with the claims' cell or without, and the one
         // that then holds the cursor may be the last one again, or one further
-        // on. The cell stays as it is then, until the next change.
+        // on.
         let changed_w = gutter(!cell.is_on(), rect.width);
         let mut recut = crate::ui::list_view::Pages::default();
         let changed = recut.around(rows, changed_w, rect, rows_gen, index);
-        if changed.can_stand_for(&page, &commander.page, rows.len()) {
+        let was = commander.page;
+        if changed.can_stand_for(&page, &was, rows.len()) {
             cell.change();
             (marker_w, page, *pages) = (changed_w, changed, recut);
+        } else if let Some(beside) = page.beside(&was, rows.len()) {
+            // A page turned to the next one or the one before goes to the page
+            // of the new cut beside the one it was turned from, the cursor as
+            // far into it as the turn put it, but on no row the user had in
+            // view. Else one who pages with the cursor in a page's last rows
+            // would never see the cell change (#2738). A new cut whose page
+            // beside isn't on the turn's side leaves the cell for the next one.
+            let near = recut.around(rows, changed_w, rect, rows_gen, beside);
+            if near.start.cmp(&was.start) == page.start.cmp(&was.start) {
+                let at = near.start + (index - page.start);
+                let last = near.end(rows.len()).saturating_sub(1);
+                commander.cursor.index = if beside < was.start {
+                    at.min(beside)
+                } else {
+                    at.clamp(beside, last)
+                };
+                cell.change();
+                (marker_w, page, *pages) = (changed_w, near, recut);
+            }
         }
     }
     commander.cursor.view_top = page.start;
@@ -1263,6 +1283,8 @@ mod purity_guard {
         ("render/inner.rs", include_str!("inner.rs")),
         ("render/chrome.rs", include_str!("chrome.rs")),
         ("render/ended.rs", include_str!("ended.rs")),
+        ("render/starting.rs", include_str!("starting.rs")),
+        ("ui/start_steps.rs", include_str!("../../ui/start_steps.rs")),
         ("render/overlays.rs", include_str!("overlays.rs")),
         ("render/activity_hud.rs", include_str!("activity_hud.rs")),
         ("render/agent_hud.rs", include_str!("agent_hud.rs")),

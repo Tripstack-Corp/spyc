@@ -26,6 +26,11 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
+mod base;
+
+use base::commit_at;
+pub use base::names_a_commit;
+
 /// A parsed git worktree entry.
 pub struct Worktree {
     pub path: PathBuf,
@@ -113,7 +118,7 @@ fn opened_head(proxy: gix::worktree::Proxy<'_>) -> Option<(String, String)> {
     Some((head_short(&own), head_branch_label(&own)))
 }
 
-/// Whether `dir` is inside a repository [`list`] and [`add`] can open: the
+/// Whether `dir` is inside a repository [`list`] and [`create`] can open: the
 /// upward `gix::discover` both make, so a `.git` gix can't open as a repo
 /// doesn't count.
 pub fn in_repo(dir: &Path) -> bool {
@@ -236,9 +241,9 @@ fn serialize_worktree_mutation() -> std::sync::MutexGuard<'static, ()> {
 /// the working-tree root (`<repo_parent>/<repo>.worktrees/<branch>`): use an
 /// EXISTING branch `<branch>` if present, else create it at `base` (a ref/rev,
 /// typically the repo's default branch), or HEAD when `base` is `None`. A
-/// `base` that names no commit is an error.
-/// Returns the new worktree's path.
-pub fn add(dir: &Path, branch: &str, base: Option<&str>) -> std::io::Result<PathBuf> {
+/// `base` that names no one commit is an error, whether or not there is a
+/// `<branch>`, and nothing is made.
+pub fn create(dir: &Path, branch: &str, base: Option<&str>) -> std::io::Result<Created> {
     #[cfg(test)]
     let _serial = serialize_worktree_mutation();
     // `gix::discover` (not `gix::open`) so adding from a repo subdirectory
@@ -320,13 +325,28 @@ pub fn add(dir: &Path, branch: &str, base: Option<&str>) -> std::io::Result<Path
 
     materialize_worktree(repo, tree_id, &target, &admin_dir, branch)?;
 
-    Ok(target)
+    Ok(Created {
+        path: target,
+        commit: commit_id.to_hex().to_string(),
+    })
+}
+
+/// A worktree [`create`] made, and the commit it is at.
+pub struct Created {
+    pub path: PathBuf,
+    pub commit: String,
+}
+
+/// [`create`], for a test that only needs the path.
+#[cfg(test)]
+pub fn add(dir: &Path, branch: &str, base: Option<&str>) -> std::io::Result<PathBuf> {
+    create(dir, branch, base).map(|made| made.path)
 }
 
 /// Create the worktree + admin directories, check the branch tree out, and
 /// write the admin files. On **any** failure, remove the partial directories
 /// so a retry with the same branch name is possible — the non-empty-dir guard
-/// in [`add`] would otherwise block it forever. (The branch ref, created
+/// in [`create`] would otherwise block it forever. (The branch ref, created
 /// earlier, is intentionally left in place; an existing branch is reused on
 /// retry.)
 fn materialize_worktree(
@@ -530,24 +550,11 @@ fn lock_contention_is_transient(e: &gix::Error) -> bool {
         })
 }
 
-/// The commit `rev` names in `repo`, a tag's own commit for a tag.
-fn commit_at(repo: &gix::Repository, rev: &str) -> Option<gix::ObjectId> {
-    let id = repo.rev_parse_single(gix::bstr::BStr::new(rev.as_bytes()));
-    let commit = id.ok()?.object().ok()?.peel_to_commit().ok()?;
-    Some(commit.id)
-}
-
-/// Whether `rev` names a commit in the repository `dir` is in, so that
-/// [`add`] takes it for a base.
-pub fn names_a_commit(dir: &Path, rev: &str) -> bool {
-    gix::discover(dir).is_ok_and(|repo| commit_at(&repo, rev).is_some())
-}
-
 /// Resolve `full_ref` (`refs/heads/<branch>`) to its commit id. If the branch
 /// doesn't exist yet, create it at `base` (a ref/rev — typically the repo's
 /// default branch, so a new worktree starts off the trunk, NOT the asking
-/// column's HEAD), or at HEAD when `base` is `None`. A `base` that names no
-/// commit is an error naming it, and nothing is created.
+/// column's HEAD), or at HEAD when `base` is `None`. A `base` that names no one
+/// commit is an error naming it and why, and nothing is created.
 /// `common_dir` is the absolute shared git dir the loose ref is written under.
 fn resolve_or_create_branch(
     repo: &gix::Repository,
@@ -556,6 +563,14 @@ fn resolve_or_create_branch(
     branch: &str,
     base: Option<&str>,
 ) -> std::io::Result<gix::ObjectId> {
+    let named = |base: &str| {
+        commit_at(repo, base).map_err(|why| {
+            std::io::Error::other(format!(
+                "base '{base}' doesn't name one commit in this repository: {why:#}"
+            ))
+        })
+    };
+    let base = base.map(named).transpose()?;
     // `find_reference` checks both loose and packed refs. An existing branch is
     // checked out as-is — `base` only matters when CREATING the branch.
     if let Ok(mut existing) = repo.find_reference(full_ref) {
@@ -569,9 +584,7 @@ fn resolve_or_create_branch(
     gix::refs::FullName::try_from(full_ref)
         .map_err(|e| std::io::Error::other(format!("invalid branch name '{branch}': {e:#}")))?;
     let start_commit = match base {
-        Some(base) => commit_at(repo, base).ok_or_else(|| {
-            std::io::Error::other(format!("base '{base}' names no commit in this repository"))
-        })?,
+        Some(commit) => commit,
         None => repo
             .head_id()
             .map_err(|e| std::io::Error::other(format!("resolve HEAD: {e:#}")))?
@@ -1061,6 +1074,94 @@ mod tests {
             assert_eq!(run_git(&main, &["branch", "--list", "wt"]), "", "{base}");
         }
         assert!(!main.with_file_name("repo.worktrees").exists());
+    }
+
+    /// Nor is a wrong one passed over where the branch is there already.
+    #[test]
+    fn a_wrong_base_is_refused_for_a_branch_there_is() {
+        let (_tmp, main) = init_repo();
+        run_git(&main, &["branch", "wt"]);
+        let refused = add(&main, "wt", Some("mian")).expect_err("a wrong base");
+        assert!(refused.to_string().contains("mian"), "{refused}");
+        assert!(!main.with_file_name("repo.worktrees").exists());
+    }
+
+    /// A short hash that two commits have is refused, saying so.
+    #[test]
+    fn an_ambiguous_base_is_refused_as_ambiguous() {
+        let (_tmp, main) = init_repo();
+        let repo = gix::open(&main).unwrap();
+        let by = gix::actor::Signature {
+            name: "a".into(),
+            email: "a@b".into(),
+            time: gix::date::Time::default(),
+        };
+        let tree = repo.head_tree_id().unwrap().detach();
+        let mut seen = std::collections::BTreeSet::new();
+        let short = (0..).find_map(|n: u32| {
+            let commit = gix::objs::Commit {
+                tree,
+                parents: Vec::new().into(),
+                author: by.clone(),
+                committer: by.clone(),
+                encoding: None,
+                message: n.to_string().into(),
+                extra_headers: Vec::new(),
+            };
+            let id = repo.write_object(&commit).unwrap();
+            let short = id.to_hex_with_len(4).to_string();
+            (!seen.insert(short.clone())).then_some(short)
+        });
+        let short = short.unwrap();
+        let refused = add(&main, "wt", Some(&short)).expect_err("two commits");
+        let said = refused.to_string();
+        assert!(
+            said.contains(&short) && said.contains("ambiguous"),
+            "{said}"
+        );
+        assert_eq!(run_git(&main, &["branch", "--list", "wt"]), "");
+    }
+
+    /// A name that a branch and a tag have for two commits is refused, as git
+    /// refuses to start a branch there; the full name of either is a base, and
+    /// so is the name once both have the same commit.
+    #[test]
+    fn a_name_that_is_a_branch_and_a_tag_is_refused_as_ambiguous() {
+        let (_tmp, main) = init_repo();
+        run_git(&main, &["branch", "v1", "main"]);
+        run_git(&main, &["tag", "v1", "main~1"]);
+        let refused = add(&main, "wt", Some("v1")).expect_err("two commits");
+        let said = refused.to_string();
+        assert!(
+            said.contains("'v1'") && said.contains("ambiguous"),
+            "{said}"
+        );
+        assert_eq!(run_git(&main, &["branch", "--list", "wt"]), "");
+        for (branch, base, at) in [
+            ("of-branch", "refs/heads/v1", "main"),
+            ("of-tag", "refs/tags/v1", "main~1"),
+        ] {
+            add(&main, branch, Some(base)).expect(base);
+            assert_eq!(rev_parse(&main, branch), rev_parse(&main, at), "{base}");
+        }
+        run_git(&main, &["tag", "-f", "v1", "main"]);
+        add(&main, "wt", Some("v1")).expect("one commit");
+    }
+
+    #[test]
+    fn a_base_may_be_any_name_of_a_commit() {
+        let (_tmp, main) = init_repo();
+        let old = rev_parse(&main, "main~1");
+        run_git(&main, &["update-ref", "refs/remotes/origin/topic", &old]);
+        let names = ["HEAD~1", "origin/topic", &old[..7], &old];
+        for (n, base) in names.into_iter().enumerate() {
+            let branch = format!("wt{n}");
+            add(&main, &branch, Some(base)).expect(base);
+            assert_eq!(rev_parse(&main, &branch), old, "{base}");
+        }
+        let gone = "0123456789abcdef0123456789abcdef01234567";
+        add(&main, "wt", Some(gone)).expect_err("no such commit here");
+        assert_eq!(run_git(&main, &["branch", "--list", "wt"]), "");
     }
 
     /// An annotated tag is a start point: the branch is at its commit.

@@ -161,7 +161,7 @@ fn a_session_whose_terminal_closed_is_taken_over() {
     back.wait_drawn(&dirs.mark());
     old.assert_kept(&dirs);
     assert_eq!(session_jars(&dirs).len(), 1);
-    back.type_keys(b"\x04");
+    back.type_keys(b"\x04\x04");
     assert!(back.exit().success(), "{:?}", back.text());
     let mut again = Attached::start(&dirs, &["attach"]);
     again.wait_drawn(&dirs.mark());
@@ -345,6 +345,81 @@ fn the_flag_takes_a_session_from_a_terminal_that_stopped_reading() {
         "the terminal that hung isn't told: {left:?}"
     );
     taker.quit_spyc();
+}
+
+/// `old`, a plain spyc whose tab prints without end, its terminal no longer
+/// reading and full, once `keys` were typed there.
+fn typed_at_a_full_terminal<'a>(old: &'a Plain, keys: &[u8]) -> std::sync::MutexGuard<'a, ()> {
+    old.term.wait_for("the tab's count in view", "n=");
+    let hung = old.term.stop_reading();
+    eventually("spyc to wait in a write to it", || is_full(&old.term));
+    old.term.type_keys(keys);
+    hung
+}
+
+/// The terminal of `term` was given back whole: the shell's screen, its
+/// keyboard and its paste.
+fn assert_put_back(term: &Attached) {
+    let text = term.text();
+    let at = text.rfind(ALT_SCREEN).expect("spyc took the terminal");
+    for undoes in ["\x1b[<1u", "\x1b[?1049l", "\x1b[?2004l", "\x1b[?25h"] {
+        assert!(
+            text[at..].contains(undoes),
+            "no {undoes:?}: {:?}",
+            &text[at..]
+        );
+    }
+}
+
+/// `:q` at a terminal that stopped reading ends the session without waiting
+/// for it, and the terminal is put back once it reads again (#2860).
+#[test]
+fn a_quit_at_a_terminal_that_stopped_reading_ends_the_session() {
+    let dirs = Dirs::new();
+    let _sessions = EndSessions(&dirs);
+    let mut old = plain_running(&dirs, &test_programs::counts_flat_out(), &[]);
+    let program = old.program;
+    let hung = typed_at_a_full_terminal(&old, b":q\ry");
+    eventually("the tab's program to end", || !runs(program));
+    drop(hung);
+    assert!(old.term.exit().success(), "{:?}", old.term.text());
+    assert_put_back(&old.term);
+}
+
+/// The same terminal reads again before spyc has given up on it.
+#[test]
+fn a_quit_at_a_terminal_that_reads_again_in_time_puts_it_back() {
+    let dirs = Dirs::new();
+    let _sessions = EndSessions(&dirs);
+    let mut old = plain_running(&dirs, &test_programs::counts_flat_out(), &[]);
+    let hung = typed_at_a_full_terminal(&old, b":q\ry");
+    std::thread::sleep(Duration::from_millis(500));
+    drop(hung);
+    assert!(old.term.exit().success(), "{:?}", old.term.text());
+    assert_put_back(&old.term);
+}
+
+/// `^d` there hands the session over, its program the one that ran, without
+/// waiting for the terminal, as an `:upgrade` out of a jar does (#2860).
+#[test]
+fn a_detach_at_a_terminal_that_stopped_reading_hands_the_session_over() {
+    let dirs = Dirs::new();
+    let _sessions = EndSessions(&dirs);
+    let mut old = plain_running(&dirs, &test_programs::counts_flat_out(), &[]);
+    let hung = typed_at_a_full_terminal(&old, b"\x04\x04");
+    let spyc = Some(old.spyc.to_string());
+    eventually("the session's own spyc to have the tab", || {
+        let owner = described(&old.tab.0, "owner_pid");
+        described(&old.tab.0, "owner").as_deref() == Some("connected") && owner != spyc
+    });
+    old.assert_kept(&dirs);
+    drop(hung);
+    assert!(old.term.exit().success(), "{:?}", old.term.text());
+    assert_put_back(&old.term);
+    let mut back = Attached::start(&dirs, &["attach", &old.name]);
+    back.wait_drawn(&dirs.mark());
+    old.assert_kept(&dirs);
+    back.quit_spyc();
 }
 
 /// Two `-d` at once leave one owner, one session and one program.

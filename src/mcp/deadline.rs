@@ -87,7 +87,7 @@ pub(super) fn reply_budget(name: &str, args: &Value) -> Duration {
             Duration::from_millis(scope_wait_ms(args)) + Duration::from_secs(2)
         }
         "search_paths" | "search_content" | "list_worktrees" | "git_status" | "git_log"
-        | "git_diff" => READ_TOOL_TIMEOUT,
+        | "git_diff" | "get_file_content" => READ_TOOL_TIMEOUT,
         _ => LOOP_REPLY_TIMEOUT,
     }
 }

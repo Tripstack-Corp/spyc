@@ -26,7 +26,7 @@ fn editor_pid(world: &World) -> Option<i32> {
 
 fn waits(a: &Spyc) {
     let at = a.seen.lock().unwrap().len();
-    a.type_keys(b"\x04");
+    a.type_keys(b"\x04\x04");
     eventually(
         "the ^d waits",
         || drawn_since(&a.seen, at).contains(WAITS),
@@ -122,7 +122,7 @@ fn an_editor_opened_during_the_wait_is_not_ended_by_the_handover() {
         "words not saved\n"
     );
     std::thread::sleep(Duration::from_millis(300));
-    a.type_keys(b"\x04");
+    a.type_keys(b"\x04\x04");
     assert!(a.exit().success(), "the ^d failed: {}", a.tail());
     nothing_lost(&world, &before, "an editor open as the wait ended");
 }
@@ -183,7 +183,7 @@ fn a_detach_after_closing_the_stuck_tab_waits_and_stops() {
     a.type_keys(b"\x01k");
     for stop in [b"\x03", b"\x1b"] {
         let at = a.seen.lock().unwrap().len();
-        a.type_keys(b"\x04");
+        a.type_keys(b"\x04\x04");
         says(&a, at, "detach(Escstops):waitingforaclosedtab");
         let at = a.seen.lock().unwrap().len();
         a.type_keys(stop);
@@ -192,7 +192,7 @@ fn a_detach_after_closing_the_stuck_tab_waits_and_stops() {
     }
     assert!(world.sessions().is_empty(), "it moved the session");
     let at = a.seen.lock().unwrap().len();
-    a.type_keys(b"\x04");
+    a.type_keys(b"\x04\x04");
     says(&a, at, "detach(Escstops)");
     drop(held);
     assert!(a.exit().success(), "the ^d failed: {}", a.tail());
@@ -228,7 +228,7 @@ fn a_held_release_is_refused_while_a_project_moves_out() {
         .map(|(s, _)| s.clone())
         .collect();
     assert_eq!(alphas.len(), TABS, "premise: {:?}", before.starts);
-    a.type_keys(b"\x04");
+    a.type_keys(b"\x04\x04");
     assert!(a.exit().success(), "the ^d failed: {}", a.tail());
     eventually(
         "the session's jar runs its spyc",
@@ -379,7 +379,7 @@ fn a_spyc_killed_at_any_moment_of_the_wait_loses_nothing() {
         if after {
             waits(&a);
         } else {
-            a.type_keys(b"\x04");
+            a.type_keys(b"\x04\x04");
         }
         let ms = rand(if after { 500 } else { 700 });
         let mut held = Some(held);
@@ -445,7 +445,7 @@ fn a_window_closed_during_the_wait_leaves_every_program() {
     make_fifo(&point);
     a.type_keys(b"\x01c\x15cat\r");
     let held = hold(&point, "the new tab's start stands");
-    a.type_keys(b"\x01k\x04");
+    a.type_keys(b"\x01k\x04\x04");
     eventually(
         "the ^d waits",
         || a.text().contains("detach (Esc stops)"),
@@ -515,7 +515,7 @@ fn a_project_moved_out_during_the_wait_ends_in_one_session() {
     make_fifo(&move_point);
     a.type_keys(b"\x01c\x15cat\r");
     let tab_gate = hold(&tab_point, "the new tab's start stands");
-    a.type_keys(b"\x01k\x04");
+    a.type_keys(b"\x01k\x04\x04");
     eventually(
         "the ^d waits",
         || a.text().contains("detach (Esc stops)"),
@@ -565,7 +565,7 @@ fn typing_while_it_waits(world: &World, a: &Spyc, point: &Path, got: &Path) -> G
     a.type_keys(b"\x01c\x15cat\r");
     let held = hold(point, "the new tab's start stands");
     std::fs::remove_file(point).unwrap();
-    a.type_keys(b"\x01k\x04");
+    a.type_keys(b"\x01k\x04\x04");
     let waits = "detach: waiting for the tab cat's jar to start";
     eventually(
         "the ^d waits for the second tab",
@@ -676,7 +676,7 @@ fn what_is_typed_as_the_sessions_jar_starts_stops_it_and_reaches_its_program() {
         || format!("{:?}", world.sessions()),
     );
     nothing_lost(&world, &before, "typed as the session's jar started");
-    a.type_keys(b"\x01k\x04");
+    a.type_keys(b"\x01k\x04\x04");
     assert!(a.exit().success(), "the ^d failed: {}", a.tail());
     nothing_lost(&world, &before, "a ^d after one that was stopped");
     no_check_fired(&world, "a ^d stopped by typing");
@@ -697,7 +697,7 @@ fn esc_as_the_sessions_jar_starts_stops_it() {
     let held = hold(&tab, "the new tab's start stands");
     std::fs::remove_file(&tab).unwrap();
     let before = as_it_stands(&world, 1);
-    a.type_keys(b"\x01k\x04");
+    a.type_keys(b"\x01k\x04\x04");
     eventually(
         "the ^d waits",
         || a.text().contains("detach (Esc stops)"),

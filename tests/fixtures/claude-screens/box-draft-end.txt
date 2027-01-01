@@ -1,0 +1,11 @@
+                              ctrl+y to paste deleted text
+─── ↑ 8 more ───────────────────────────────────────────────
+  line 9 of it\
+  line 10 of it\
+  line 11 of it\
+  line 12 of it\
+  line 13 of it\
+  line 14 of it\
+  line 15 of it
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on

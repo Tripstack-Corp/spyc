@@ -6,11 +6,11 @@ expression: out
 ┌  remote hosts  ────────────────────────────────────┐
 │ Enter programs   t shell tab   c connect           │
 │ D disconnect   a add   P production   x take off   │
-│ / search   q close                                 │
+│ / search   H help   q close                        │
 ├────────────────────────────────────────────────────┤
 │This project's hosts                                │
 │  gpu     gpu.example, not connected                │
-│  studio  192.0.2.7, connected, 1 more running      │
+│  studio  192.0.2.7, connected, 1 without a tab     │
 │Other hosts                                         │
 │  build   build.example, not connected              │
 │  shop    192.0.2.80, production, connected, 2 tabs │
@@ -29,16 +29,16 @@ expression: out
 100 by 24
 ┌  remote hosts  ────────────────────────────────────────────────────────────────────────┐
 │ Enter programs   t shell tab   c connect   D disconnect   a add   P production         │
-│ x take off   / search   q close                                                        │
+│ x take off   / search   H help   q close                                               │
 ├────────────────────────────────────────────────────────────────────────────────────────┤
+│  host    address                    state          tabs  other programs  system        │
 │This project's hosts                                                                    │
-│  gpu     gpu.example, not connected                                                    │
-│  studio  192.0.2.7, connected, 1 more running, macos-aarch64                           │
+│  gpu     gpu.example                not connected                                      │
+│  studio  192.0.2.7                  connected      0     1               macos-aarch64 │
 │Other hosts                                                                             │
-│  build   build.example, not connected                                                  │
-│  shop    192.0.2.80, production, connected, 2 tabs, linux-x86_64                       │
+│  build   build.example              not connected                                      │
+│  shop    192.0.2.80     production  connected      2     0               linux-x86_64  │
 │[EOF]                                                                                   │
-│~                                                                                       │
 │~                                                                                       │
 │~                                                                                       │
 │~                                                                                       │
@@ -52,16 +52,16 @@ expression: out
 
 160 by 24
 ┌  remote hosts  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
-│ Enter programs   t shell tab   c connect   D disconnect   a add   P production   x take off   / search   q close                             │
+│ Enter programs   t shell tab   c connect   D disconnect   a add   P production   x take off   / search   H help   q close                    │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+│  host     address                      state           tabs   other programs   system                                                        │
 │This project's hosts                                                                                                                          │
 │  gpu      gpu.example                  not connected                                                                                         │
-│  studio   192.0.2.7                    connected       macos-aarch64            1 more running                                               │
+│  studio   192.0.2.7                    connected       0      1                macos-aarch64                                                 │
 │Other hosts                                                                                                                                   │
 │  build    build.example                not connected                                                                                         │
-│  shop     192.0.2.80      production   connected       linux-x86_64    2 tabs                                                                │
+│  shop     192.0.2.80      production   connected       2      0                linux-x86_64                                                  │
 │[EOF]                                                                                                                                         │
-│~                                                                                                                                             │
 │~                                                                                                                                             │
 │~                                                                                                                                             │
 │~                                                                                                                                             │
@@ -78,20 +78,20 @@ expression: out
 ┌  remote hosts  ────────────────────────────────────────────────────────────────────────┐
 │ Enter programs   t shell tab   c connect   D disconnect   a add   q close              │
 ├────────────────────────────────────────────────────────────────────────────────────────┤
+│  host    address                    state          tabs  other programs  system        │
 │This project's hosts                                                                    │
-│  gpu     gpu.example, not connected                                                    │
-│  studio  192.0.2.7, connected, 1 more running, macos-aarch64                           │
+│  gpu     gpu.example                not connected                                      │
+│  studio  192.0.2.7                  connected      0     1               macos-aarch64 │
 │Other hosts                                                                             │
-│  build   build.example, not connected                                                  │
-│  shop    192.0.2.80, production, connected, 2 tabs, linux-x86_64                       │
-│[EOF]                                                                                   │
+│  build   build.example              not connected                                      │
+│  shop    192.0.2.80     production  connected      2     0               linux-x86_64  │
 └─────────────────────────────────────────────────────────────────────────────────  All  ┘
 
 100 by 8
 ┌  remote hosts  ────────────────────────────────────────────────────────────────────────┐
 │This project's hosts                                                                    │
-│  gpu     gpu.example, not connected                                                    │
-│  studio  192.0.2.7, connected, 1 more running, macos-aarch64                           │
+│  gpu     gpu.example                not connected                                      │
+│  studio  192.0.2.7                  connected      0     1               macos-aarch64 │
 │Other hosts                                                                             │
-│  build   build.example, not connected                                                  │
+│  build   build.example              not connected                                      │
 └─────────────────────────────────────────────────────────────────────────────────  Top  ┘

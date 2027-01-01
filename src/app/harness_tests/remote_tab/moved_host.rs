@@ -9,7 +9,7 @@ use super::*;
 
 /// The way to `next` by another alias than the one every test host has: its
 /// own `ssh_config`, the alias in place of the `Host` line's.
-fn by_another_alias(next: &Scene, alias: &str) -> Way {
+pub(super) fn by_another_alias(next: &Scene, alias: &str) -> Way {
     let mut way = next.way(None, &[]);
     let config = PathBuf::from(&way.ssh.args[1]);
     let text = std::fs::read_to_string(&config).unwrap();
@@ -121,7 +121,7 @@ fn a_name_moved_to_another_machine_while_connected_reaches_the_new_one() {
 /// The scene's name comes to stand for an address where nothing answers, as
 /// `:remote add` has it: what reaches its first machine from here on went by
 /// the way its tab came.
-fn moves_to_nowhere(scene: &Scene, app: &mut App) {
+pub(super) fn moves_to_nowhere(scene: &Scene, app: &mut App) {
     let way = Way {
         alias: "spyc-test-nowhere".into(),
         ..scene.way(None, &["-o", "HostName=127.0.0.1", "-o", "Port=1"])
@@ -206,6 +206,87 @@ fn an_image_pasted_into_a_tab_left_on_the_first_machine_goes_there() {
         eventually("the image to go with its tab", || {
             !Path::new(&path).exists()
         });
+    });
+}
+
+/// The same by a reload of the configuration: what it says of the files leaves
+/// the user told where the tab runs, which may be a tab of a project out of
+/// view.
+#[test]
+fn a_reload_that_moves_a_host_still_says_where_its_tab_runs() {
+    for (name, out_of_view) in [("mh-told", false), ("mh-told-out", true)] {
+        let Some(scene) = Scene::new(name) else {
+            return;
+        };
+        scene.run(|scene| {
+            let home = scene.dir.path().join("rc");
+            let other = scene.dir.path().join("other");
+            std::fs::create_dir_all(&other).unwrap();
+            std::fs::create_dir_all(home.join("config")).unwrap();
+            let names = |alias: &str| {
+                let text = format!("[remote.hosts]\n{} = \"{alias}\"\n", scene.name);
+                std::fs::write(home.join(".spycrc.toml"), text).unwrap();
+            };
+            let first = scene.ssh.client().host.to_string();
+            names(&first);
+            let mut app = scene.app();
+            scene.tab(&mut app);
+            app.set_pane_focus(false);
+            let tabs_project = app.state.active;
+            let next = "spyc-test-nowhere".to_string();
+            let said = crate::state::with_config_root(&home.join("config"), || {
+                crate::config::with_home_root(&home, || {
+                    if out_of_view {
+                        super::super::projects_open::open(&mut app, &other);
+                        assert_ne!(app.state.active, tabs_project, "premise");
+                    }
+                    names(&next);
+                    app.reload_config();
+                    app.flash_text().unwrap_or_default().to_owned()
+                })
+            });
+            let way = Way {
+                alias: next,
+                ..scene.way(None, &["-o", "HostName=127.0.0.1", "-o", "Port=1"])
+            };
+            crate::remote::ssh::hosts().note_way(scene.name, way);
+            app.switch_project(tabs_project);
+            scene.close(&mut app);
+            assert!(said.contains("reloaded"), "{said}");
+            assert!(said.contains(&first) && said.contains("1 tab"), "{said}");
+        });
+    }
+}
+
+/// The name moves twice, a tab opened at each address: the second time, the
+/// tab on the first machine isn't counted among those on the second.
+#[test]
+fn a_name_moved_twice_counts_the_tabs_on_the_machine_it_left() {
+    let Some(scene) = Scene::new("mh-twice") else {
+        return;
+    };
+    scene.run(|scene| {
+        let mut app = scene.app();
+        scene.tab(&mut app);
+        let second = by_another_alias(scene, "spyc-test-second");
+        let named = &mut app.state.active_project_mut().config.remote.hosts;
+        named.insert(scene.name.into(), second.alias.clone());
+        app.note_moved_hosts([scene.name.to_string()]);
+        crate::remote::ssh::hosts().note_way(scene.name, second);
+        app.dispatch_command(&format!("tab @{} {}", scene.name, scene.noting()));
+        land(&mut app);
+        assert!(tabs(&mut app).active().jarred(), "{}", shown(&mut app));
+        scene.start(2);
+
+        moves_to_nowhere(scene, &mut app);
+        let said = app.flash_text().unwrap_or_default().to_owned();
+        lands_jarred(&mut app);
+        app.close_active_tab_now();
+        scene.close(&mut app);
+        assert!(
+            said.contains("1 tab open there still runs on spyc-test-second"),
+            "{said}"
+        );
     });
 }
 

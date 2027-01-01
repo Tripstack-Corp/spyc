@@ -30,7 +30,7 @@ alphabetical order. Each entry is short: the page it links to has the rest.
   **Scope**.
 - **Column**: one of the two file lists you can have side by side, `a` and `b`. Each
   has its own directory, picks and filter. Some pages call it a commander.
-- **Detach**: free your terminal while spyc runs on, with `^d`
+- **Detach**: free your terminal while spyc runs on, with `^d` twice
   ([details](features/projects.md#detaching-and-attaching)).
 - **Filter**: a pattern you type after `=` to hide the files that don't match, until
   you change directory.

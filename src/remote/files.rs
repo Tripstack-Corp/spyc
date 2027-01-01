@@ -477,11 +477,11 @@ impl<'a> Arriving<'a> {
 
 /// How far a wait goes, as things stand.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Until {
+pub(super) struct Until {
     /// The most bytes the `ssh` may send.
-    most: u64,
+    pub most: u64,
     /// How long it may take, from its start.
-    by: Option<Duration>,
+    pub by: Option<Duration>,
 }
 
 /// Run `script` on the far side with `input`, for as long as somebody holds
@@ -500,8 +500,28 @@ pub(super) fn run(
     run_until(link, script, input, wanted, &mut |_, _| until)
 }
 
+/// [`run`], with `hear` given what has come each time the wait looks.
+pub(super) fn run_heard(
+    link: &Link,
+    script: &str,
+    input: &[u8],
+    limits: Limits,
+    wanted: &Weak<()>,
+    hear: &mut dyn FnMut(&File),
+) -> Result<Ran, Ended> {
+    let until = Until {
+        most: limits.most,
+        by: limits.wait,
+    };
+    let mut look = |out: &File, _| {
+        hear(out);
+        until
+    };
+    run_until(link, script, input, wanted, &mut look)
+}
+
 /// [`run`], as far as `until` says of what has come each time it is asked.
-fn run_until(
+pub(super) fn run_until(
     link: &Link,
     script: &str,
     input: &[u8],

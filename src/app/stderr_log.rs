@@ -243,7 +243,7 @@ impl App {
         };
         let at_bottom = view.scroll >= view.scroll_max(height);
         let fresh = stderr_view(latest, self.runtime.stderr_log.path.as_deref());
-        view.lines = fresh.lines;
+        view.replace_lines(fresh.lines);
         view.title = fresh.title;
         view.stderr_log = fresh.stderr_log;
         view.clamp_state_to_lines();
@@ -573,6 +573,33 @@ mod tests {
             assert!(!beside, "a click beside the notice opened a pager");
             assert!(on, "a click on the notice didn't open the log");
             assert_eq!(app.state.stderr.unread(), 0);
+        });
+    }
+
+    /// A search of the open log stays on its line as the oldest drop off.
+    #[test]
+    fn a_search_of_the_open_log_stays_on_its_line() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            app.set_stderr_log(Some(tmp.path().join("4242.log")));
+            let reading = |lines: [&str; 4], total: u64| StderrSnapshot {
+                lines: lines.iter().map(ToString::to_string).collect(),
+                total,
+                bytes: total,
+                following: true,
+            };
+            app.state.stderr.latest = reading(["one", "two", "a needle", "four"], 4);
+            app.dispatch_command("stderr");
+            let view = app.view.project_mut().pager.as_mut().expect("a pager");
+            view.begin_search();
+            "needle".chars().for_each(|c| view.search_push_char(c));
+            assert!(view.commit_search(20), "premise: a hit");
+            assert_eq!(view.current_match_line(), Some(2), "premise");
+            app.state.stderr.latest = reading(["two", "a needle", "four", "five"], 5);
+            assert!(app.refresh_stderr_pager(), "premise: it is redrawn");
+            let view = app.view.project().pager.as_ref().expect("a pager");
+            assert_eq!(view.current_match_line(), Some(1));
         });
     }
 

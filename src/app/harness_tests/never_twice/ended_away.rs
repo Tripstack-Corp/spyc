@@ -36,9 +36,15 @@ pub(super) fn restore(app: &mut App, saved: &Manifest) {
 
 pub(super) fn settles(app: &mut App) {
     eventually("the tab to run, or to read how it ended", || {
+        // `left_by_a_gone_spyc` changes only what was read, so a claim takes the
+        // record on the disk for a later save, whose jar is asked off the loop: one
+        // that is still there has its tab opened once its answer is taken in.
+        let _ = app.apply_sessions_judged();
         app.apply_pane_starts();
         app.drain_pane_output();
-        let tabs = tabs(app);
+        let Some(tabs) = app.runtime.project_mut().pane_tabs.as_mut() else {
+            return false;
+        };
         tabs.mark_exited();
         let pane = tabs.active();
         // A jar taken back names its program, though that may have ended and its

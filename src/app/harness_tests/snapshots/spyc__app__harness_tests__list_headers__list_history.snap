@@ -5,7 +5,7 @@ expression: out
 60 by 24
 ┌  history  ─────────────────────────────────────────┐
 │ Enter run   i edit   ^D delete   j/k move          │
-│ / search   Esc close                               │
+│ / search   H help   Esc close                      │
 ├────────────────────────────────────────────────────┤
 │    1  make check                                   │
 │    2  git log --oneline                            │
@@ -28,7 +28,7 @@ expression: out
 
 100 by 24
 ┌  history  ─────────────────────────────────────────────────────────────────────────────┐
-│ Enter run   i edit   ^D delete   j/k move   / search   Esc close                       │
+│ Enter run   i edit   ^D delete   j/k move   / search   H help   Esc close              │
 ├────────────────────────────────────────────────────────────────────────────────────────┤
 │    1  make check                                                                       │
 │    2  git log --oneline                                                                │
@@ -52,7 +52,7 @@ expression: out
 
 160 by 24
 ┌  history  ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
-│ Enter run   i edit   ^D delete   j/k move   / search   Esc close                                                                             │
+│ Enter run   i edit   ^D delete   j/k move   / search   H help   Esc close                                                                    │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
 │    1  make check                                                                                                                             │
 │    2  git log --oneline                                                                                                                      │
@@ -76,7 +76,7 @@ expression: out
 
 100 by 12
 ┌  history  ─────────────────────────────────────────────────────────────────────────────┐
-│ Enter run   i edit   ^D delete   j/k move   / search   Esc close                       │
+│ Enter run   i edit   ^D delete   j/k move   / search   H help   Esc close              │
 ├────────────────────────────────────────────────────────────────────────────────────────┤
 │    1  make check                                                                       │
 │    2  git log --oneline                                                                │

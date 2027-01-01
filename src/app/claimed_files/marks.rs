@@ -375,6 +375,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::super::Covers;
+    use super::super::who::outsider_looks_in;
     use super::*;
 
     fn rows(dir: &Path, n: usize) -> Vec<RowData> {
@@ -536,6 +537,56 @@ mod tests {
         let odd = dir.real.join(OsStr::from_bytes(b"\xff"));
         let got = mark_beside_a_glob(Some("/w"), &dir, &HashMap::new(), odd);
         assert_eq!(got, [Some(ClaimMark::One)]);
+    }
+
+    /// Many links to one folder of another worktree, many files claimed there
+    /// and a glob from outside any repository: the claimed files are looked at
+    /// for the folder once, not for each link (#2738).
+    #[test]
+    fn links_to_one_folder_look_at_its_claims_once() {
+        let files = Covers {
+            all: (0..20)
+                .map(|n| Cover::Under(place(&format!("src/f{n}.rs"))))
+                .collect(),
+            named: (0..20)
+                .map(|n| Cover::Under(place(&format!("src/f{n}.rs"))))
+                .collect(),
+            ..Covers::default()
+        };
+        let outside = Covers {
+            all: vec![Cover::Glob {
+                root: None,
+                real: glob::Pattern::new("/x/*").unwrap(),
+                repo: None,
+            }],
+            ..Covers::default()
+        };
+        let looks = |links: usize| {
+            let links: Vec<RowData> = (0..links)
+                .map(|n| RowData {
+                    path: PathBuf::from(format!("/r/link{n}")),
+                    display: String::new(),
+                    kind: EntryKind::Symlink,
+                    deleted: false,
+                    away: false,
+                    entry_id: None,
+                })
+                .collect();
+            let led = links.iter().map(|row| (row.path.clone(), src_of_another()));
+            let led: HashMap<PathBuf, Place> = led.collect();
+            let held = [("a", &files), ("b", &outside)];
+            let mut got = Vec::new();
+            let dir = place("");
+            let looks = outsider_looks_in(|| got = marks(&held, &dir, &led, &links));
+            assert!(
+                got.iter().all(Option::is_some),
+                "premise: each link is marked"
+            );
+            looks
+        };
+        let one = looks(1);
+        assert!(one > 0, "premise: the claimed files are looked at");
+        assert_eq!(looks(40), one);
     }
 
     /// Nor is a glob claimed outside any checkout on a link to the folder.

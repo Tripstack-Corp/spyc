@@ -9,6 +9,7 @@
 //! clear-before-read half of the lost-wakeup protocol.
 
 use super::jarred_tasks::{ended_words, say_let_go};
+use super::tasks::kept_screen;
 use super::{App, TaskStatus, eof_marker_line};
 use crate::pane::TabEntry;
 use crate::pane::pty_host::ExitOutcome;
@@ -200,10 +201,14 @@ impl App {
             // Clear-before-read (paired with the reader CAS).
             capture.host.clear_wake_pending();
             let mut got_data = false;
+            let mut new = 0;
             let mut chunks: Vec<Vec<u8>> = Vec::new();
-            let drain = capture.host.drain(|bytes| chunks.push(bytes.to_vec()));
+            let screens = &mut self.runtime.background_tasks.screens;
+            let most = kept_screen::in_a_pass(screens, capture.original_id);
+            let drain = (capture.host).drain_part(most, |bytes| chunks.push(bytes.to_vec()));
             for chunk in chunks {
                 capture.buffer.extend_from_slice(&chunk);
+                new += chunk.len();
                 got_data = true;
             }
             redraw |= got_data;
@@ -239,7 +244,8 @@ impl App {
                 }
                 // Past its cap, the start of the buffer goes: the pager has
                 // read it, and keeps its lines for the end.
-                capture.buffer.trim();
+                let kept = capture.original_id.and_then(|id| screens.get_mut(&id));
+                kept_screen::printed(&mut capture.buffer, new, &capture.host, kept);
             }
             if capture.finished {
                 // Bounded reap (the reader already saw EOF, so this returns
@@ -281,20 +287,25 @@ impl App {
         // as an exit.
         let mut lapsed = Vec::new();
         let mut divider_appeared = false;
-        for task in &mut self.runtime.background_tasks.tasks {
+        let background = &mut self.runtime.background_tasks;
+        for task in &mut background.tasks {
             if !matches!(task.status, TaskStatus::Running) {
                 continue;
             }
             // Clear-before-read (paired with the reader CAS).
             task.host.clear_wake_pending();
             let was_unread = task.has_unread_output;
+            let mut new = 0;
             let mut chunks: Vec<Vec<u8>> = Vec::new();
-            let drain = task.host.drain(|bytes| chunks.push(bytes.to_vec()));
+            let most = kept_screen::in_a_pass(&background.screens, Some(task.id));
+            let drain = (task.host).drain_part(most, |bytes| chunks.push(bytes.to_vec()));
             for chunk in chunks {
                 task.buffer.extend_from_slice(&chunk);
+                new += chunk.len();
                 task.has_unread_output = true;
             }
-            task.buffer.trim();
+            let kept = background.screens.get_mut(&task.id);
+            kept_screen::printed(&mut task.buffer, new, &task.host, kept);
             // The `[N+]` glyph reflects has_unread_output yes/no, so only its
             // false→true transition needs a redraw — not every chunk.
             if !was_unread && task.has_unread_output {

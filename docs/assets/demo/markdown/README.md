@@ -55,8 +55,8 @@ the take opens on a bare `%` prompt. The AppleScript runs under your own `HOME`.
 and waits that beat vhs's blind `Sleep` against spyc's off-thread preview reload.
 But **its recorder is a glyph rasterizer**, and so is vhs's: spyc emits the mermaid
 bitmap (the footer reports `mermaid diagram · WxH`) and the recorder throws it
-away, leaving a blank area. There is no text fallback — spyc's own
-`detect_image_picker()` notes that halfblocks render nothing useful for a diagram.
+away, leaving a blank area. There is no text fallback: halfblocks render
+nothing useful for a diagram, as `src/terminal/ask.rs` notes.
 So the mermaid beat needs a real screen capture of a real terminal, which is what
 the AppleScript does.
 

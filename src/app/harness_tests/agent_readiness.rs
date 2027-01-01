@@ -755,7 +755,7 @@ fn status_hook_event_metadata_does_not_infer_permission_answers_or_hook_trust() 
     });
 }
 
-fn question_report(app: &mut App, signal: &str, event: &str, call: &str) {
+pub(super) fn question_report(app: &mut App, signal: &str, event: &str, call: &str) {
     let result = app.execute_mcp_command(McpCommand::ReportStatus {
         pane_id: None, pane: None, status: signal.into(), ttl_ms: Some(120_000), note: None,
         session_id: Some("session-1".into()),

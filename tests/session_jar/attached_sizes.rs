@@ -57,7 +57,7 @@ fn an_attached_session_below_the_floor_takes_only_detach() {
     eventually("the session to hear 2x9 and draw", || {
         jar.described("size").as_deref() == Some("2x9") && jar.printed() > printed
     });
-    term.type_keys(b"QQ:q\ry\r\x04");
+    term.type_keys(b"QQ:q\ry\r\x04\x04");
     let _ = term.exit();
     assert!(
         spyc_runs(&jar),

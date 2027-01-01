@@ -1,13 +1,16 @@
-//! What is in the way of a copy, a move or a put, as the user can find it: by its path
-//! from the folder they are in and, when the list leaves it out, the key that shows it.
+//! What is in the way of a copy, a move, a put or a restore, as the user can find it: by
+//! its path from the folder they are in and, when the list leaves it out, the key that
+//! shows it.
 
 use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 
 use super::super::{App, View};
 use super::{Side, Skips};
+use crate::fs::ops::InTheWay;
 use crate::keymap::Action;
 use crate::keymap::live_key::Place;
+use crate::state::graveyard::NotBack;
 use crate::ui::{display_truncate_tail, display_width};
 
 /// The columns of the line a message is made for.
@@ -20,7 +23,7 @@ const MOST_OF_HOW: usize = 38;
 const LEAST_OF_PATH: usize = 8;
 
 /// `path` with each `..` taken with the name before it, as the user reads it.
-fn plain(path: &Path) -> PathBuf {
+pub(in crate::app) fn plain(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for part in path.components() {
         match part {
@@ -60,23 +63,46 @@ impl App {
         let e = match &skips.in_the_way {
             Some(it) => {
                 let hidden = self.how_hidden(&it.at);
-                let said = |at: &str| it.shown_as(at, hidden.as_deref());
-                let with = |at: &str| e.replacen(&it.to_string(), &said(at), 1);
-                // What kind of thing it is comes last, and is what a narrow line cuts.
-                let beside = display_width("error: ") + display_width(&said(""));
-                let room = (LINE + display_width(it.kind)).saturating_sub(beside);
-                let at = self.below_here(&it.at);
-                if display_width(&at) > room {
-                    self.state.note_event(&with(&at));
-                    let end = display_truncate_tail(&at, room.saturating_sub(1));
-                    with(&format!("…{end}"))
-                } else {
-                    with(&at)
-                }
+                self.with_place(e, it, hidden.as_deref(), "error: ")
             }
             None => self.with_places(e, skips),
         };
         self.state.flash_error(format!("error: {e:#}"));
+    }
+
+    /// `e`, which says what is in the way as `it` does, with that one's place as the user
+    /// knows it and `hidden`, how to see it. The path is cut so that this is on the line
+    /// that starts with `before`, and then the event log has the whole of it.
+    fn with_place(&mut self, e: &str, it: &InTheWay, hidden: Option<&str>, before: &str) -> String {
+        let said = |at: &str| it.shown_as(at, hidden);
+        let with = |at: &str| e.replacen(&it.to_string(), &said(at), 1);
+        // What kind of thing it is comes last, and is what a narrow line cuts.
+        let beside = display_width(before) + display_width(&said(""));
+        let room = (LINE + display_width(it.kind)).saturating_sub(beside);
+        let at = self.below_here(&it.at);
+        if display_width(&at) > room {
+            self.state.note_event(&with(&at));
+            let end = display_truncate_tail(&at, room.saturating_sub(1));
+            with(&format!("…{end}"))
+        } else {
+            with(&at)
+        }
+    }
+
+    /// `said`, of the restore that `e` stopped, with what is in its way as the user knows it
+    /// and how to see that where the list leaves it out.
+    pub(in crate::app) fn restore_in_sight(&mut self, said: String, e: &NotBack) -> String {
+        let NotBack::Failed(e) = e else {
+            return said;
+        };
+        let Some(it) = InTheWay::in_error(e) else {
+            return said;
+        };
+        let Some(before) = said.find(&it.to_string()) else {
+            return said;
+        };
+        let hidden = self.how_a_put_is_hidden(&it.at);
+        self.with_place(&said, it, hidden.as_deref(), &said[..before])
     }
 
     /// `e`, which says what was skipped, with how to see what has each place where the list

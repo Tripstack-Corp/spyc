@@ -67,7 +67,7 @@ fn an_order_of_tabs_is_kept_over_a_detach_an_upgrade_and_a_quit() {
     wait_order(&plain, ["aa", "bb", "cc"]);
     plain.type_keys(b"\x01k:tab-order 1\r");
     wait_order(&plain, ["cc", "aa", "bb"]);
-    plain.type_keys(b"\x04");
+    plain.type_keys(b"\x04\x04");
     assert!(plain.exit().success(), "{:?}", plain.text());
 
     let mut back = Attached::start_program(&dirs, &spyc, &["attach"], env);

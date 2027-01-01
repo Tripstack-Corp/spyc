@@ -169,7 +169,7 @@ fn since<'a>(tab: &SavedTab, starts: &'a [Start]) -> Option<&'a Start> {
     if tab.pane_id.is_empty() {
         return None;
     }
-    let runs = tab.jar_program.is_some_and(crate::pane::jar::runs);
+    let runs = tab.jar_program.is_some_and(crate::pane::jar::program_runs);
     let restarts = || {
         (starts.iter())
             .filter(|s| !runs && s.began())
@@ -731,5 +731,18 @@ mod tests {
             (tab.pane_id.as_str(), tab.jar_program.map(|p| p.pid)),
             ("b", Some(20))
         );
+    }
+
+    /// A tab whose saved program runs as another user was saved after any
+    /// restart of its id, as one whose program is this user's was (#2563).
+    #[test]
+    fn a_program_that_runs_as_another_user_is_the_tabs_last() {
+        let Some(program) = crate::proc_group::other_user_tests::others_program() else {
+            return;
+        };
+        let mut tab = ran("a");
+        tab["jar_program"] = serde_json::to_value(program).unwrap();
+        let (id, _, named, _) = read(tab, &[start("b", &["a"], Some(20))]);
+        assert_eq!((id.as_str(), named), ("a", Some(1)));
     }
 }

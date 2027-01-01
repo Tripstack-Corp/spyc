@@ -76,10 +76,10 @@ impl HeldUp {
     /// What helps `leaving` once it has taken this long. A closed tab's start
     /// ends at its own next look, for a `:q` as for a `^d`.
     fn helps(&self, leaving: Leaving) -> String {
-        let key = leaving.key();
+        let command = leaving.command();
         match self {
-            Self::Starting(_) | Self::TakenBack(_) => format!("close it, then {key}"),
-            Self::Closed(_) => format!("{key} waits for it again"),
+            Self::Starting(_) | Self::TakenBack(_) => format!("close it, then {command}"),
+            Self::Closed(_) => format!("{command} waits for it again"),
         }
     }
 }
@@ -170,6 +170,11 @@ impl App {
 
     const fn start_wait(&mut self) -> &mut StartWait {
         &mut self.runtime.handover_state.start_wait
+    }
+
+    /// Whether a `^d` now would wait for a start before anything else.
+    pub(super) fn a_detach_would_wait(&mut self) -> bool {
+        self.held_up_by(Leaving::Detach).is_some()
     }
 
     /// What `leaving` waits for; `None` when nothing is starting, or when it
@@ -406,6 +411,8 @@ impl App {
             InputSink::BottomPane | InputSink::PaneExitedFlash if asked => {}
             _ => return false,
         }
+        // It never comes to `handle_input`, where any other key does this.
+        self.forget_detach_ask();
         let waited = (self.start_wait().asked.take().map(|asked| asked.leaving))
             .or_else(|| self.ends_read_wait().map(|_| Leaving::Detach))
             .or_else(|| self.call_off().map(|(leaving, _)| leaving));

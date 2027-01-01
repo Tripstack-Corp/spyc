@@ -878,7 +878,7 @@ fn session_jar(dirs: &Dirs) -> Option<(String, PathBuf)> {
 /// session's spyc runs on in its own jar. The session's name and socket, and
 /// that spyc's pid.
 fn detach_plain(first: &mut Spyc, dirs: &Dirs, left: &mut Leftovers) -> (String, PathBuf, String) {
-    first.type_keys(b"\x04");
+    first.type_keys(b"\x04\x04");
     eventually("the terminal's spyc ends", || first.exited());
     let mut session = None;
     eventually("a session jar", || {
@@ -1198,7 +1198,9 @@ fn ctrl_d_leaves_no_tab_detached_and_runs_no_program_twice() {
     });
 
     std::fs::write(&told, "").unwrap();
-    first.type_keys(b"\x04");
+    // `Space d` asks for no second press, which an error could take: the
+    // stand-in fails the tabs' jar upgrades.
+    first.type_keys(b" d");
     eventually("the session jar stops this spyc as it starts", || {
         stopped.exists()
     });
@@ -1315,9 +1317,9 @@ fn an_autosave_due_while_the_session_jar_starts_leaves_the_session_to_it() {
         left.0.push(jar);
     }
     std::fs::write(&told, "").unwrap();
-    // A change just before `^d`, in one write so no stall falls between
+    // A change just before `Space d`, in one write so no stall falls between
     // them: an autosave comes due within its debounce, mid-handover.
-    first.type_keys(b":cd ..\r\x04");
+    first.type_keys(b":cd ..\r d");
     eventually("the session jar stops this spyc as it starts", || {
         stopped.exists()
     });
@@ -1373,7 +1375,7 @@ fn ctrl_d_with_no_place_for_the_sessions_jar_keeps_spyc_and_its_tabs() {
     let _open = ModeFor::set(&sessions, 0o755);
     let mut left = Leftovers(Vec::new());
     let (mut first, agent, tab_socket) = spyc_with_a_jarred_tab(&dirs, &mut left);
-    first.type_keys(b"\x04");
+    first.type_keys(b"\x04\x04");
     stayed(&mut first, &dirs, &tab_socket, agent, "can'tdetach");
     assert!(session_jar(&dirs).is_none(), "a session jar started");
 }
@@ -1387,7 +1389,7 @@ fn ctrl_d_whose_save_fails_keeps_spyc_and_its_tabs() {
     let mut left = Leftovers(Vec::new());
     let (mut first, agent, tab_socket) = spyc_with_a_jarred_tab(&dirs, &mut left);
     let _unwritable = ModeFor::set(&dirs.state.join("spyc").join("sessions"), 0o500);
-    first.type_keys(b"\x04");
+    first.type_keys(b"\x04\x04");
     stayed(&mut first, &dirs, &tab_socket, agent, "can'tdetach");
     assert!(session_jar(&dirs).is_none(), "a session jar started");
 }
@@ -1583,7 +1585,7 @@ fn ctrl_d_with_a_slow_session_jar_keeps_spyc_drawing_and_answering() {
     assert!(proxy.reply().is_some(), "the proxy initialized");
     proxy.send("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}");
 
-    first.type_keys(b"\x04");
+    first.type_keys(b" d");
     first.eventually("the session's jar is starting", || waiting.exists());
     let stand_in_pid: i32 = std::fs::read_to_string(&waiting)
         .unwrap()
@@ -1910,12 +1912,10 @@ fn spyc_attach_from_a_newer_install_offers_the_upgrade() {
         !plain.shows("Upgrade it?"),
         "asked with nothing new installed"
     );
-    plain.type_keys(b"\x04");
+    plain.type_keys(b"\x04\x04");
     eventually("the client leaves", || plain.exited());
 
-    // An install the session's spyc hasn't taken. A start time is whole
-    // seconds, so the install has to come more than a second after it.
-    std::thread::sleep(Duration::from_secs(2));
+    // An install the session's spyc hasn't taken: a new file at its path.
     let next = bin.join("spyc.new");
     copy_program(built, &next).unwrap();
     std::fs::rename(&next, &spyc).unwrap();
@@ -1949,10 +1949,10 @@ fn spyc_attach_from_a_newer_install_offers_the_upgrade() {
         .unwrap();
     assert_eq!(now, agent, "the tab's program was started again");
 
-    // Upgraded in place, the spyc keeps its pid and so its start time: the
-    // next attach asks nothing, for there's nothing newer.
+    // The session's spyc runs from the file installed there: the next attach
+    // asks nothing, for there's nothing newer.
     let mut second = second;
-    second.type_keys(b"\x04");
+    second.type_keys(b"\x04\x04");
     eventually("the client leaves", || second.exited());
     let third = Spyc::start_from(&spyc, &dirs, &["attach"]);
     third.eventually("the session drawn", || {

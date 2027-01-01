@@ -340,8 +340,9 @@ fn a_copy_starts_nothing_beside_what_the_originals_program_left() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         let child_at = dir.path().join("child");
+        // The child ignores the hangup from its first moment.
         let program = format!(
-            "sh -c '(trap \"\" HUP TERM; exec tail -f /dev/null) & echo $! > {}; echo $$ >> {}; exec cat'",
+            "sh -c 'trap \"\" HUP TERM; tail -f /dev/null & echo $! > {}; trap - HUP TERM; echo $$ >> {}; exec cat'",
             child_at.display(),
             dir.path().join("pid").display()
         );
@@ -349,7 +350,7 @@ fn a_copy_starts_nothing_beside_what_the_originals_program_left() {
         let first = runs_on.program;
         let child = std::fs::read_to_string(&child_at).unwrap();
         let child: i32 = child.trim().parse().unwrap();
-        let _ends = Ends(vec![child]);
+        let _ends = EndsNamedIn(child_at);
         let _blocked = Blocked::claims();
         let mut app = copied(dir.path(), &saved);
         end_it(first);

@@ -119,6 +119,30 @@ spyc looks up the directory the tab's program is in at the moment you press `^a 
 - Any other path is absolute, and never shortened to `~`.
 - When spyc can't read that directory, every path is absolute.
 - A directory ends in `/`, such as `src/` or `./`. A symlink to a directory doesn't.
+- A relative path that starts with `-` has `./` before it, so that no command takes it
+  for an option.
+- A name with characters that don't show, such as a line break, or one that isn't UTF-8 text
+  isn't typed. spyc says which one it is, and types none of your picks. The same goes for
+  `:prompt`.
+- When the list is on another host, the path [says which](#send-the-path-of-a-file-on-a-host).
+
+### When an agent asks you something
+
+What spyc types could be taken for your answer. So while an agent asks you something, `^a s`,
+`^a P`, `^a i` and your [prompts](../../CONFIGURATION.md#prompt-templates--prompts) send
+nothing, and a message says why. Answer first, then press the key again.
+
+- spyc knows of a question when the agent's hook tells of it or its screen shows it. Claude asks
+  in the place of its input box, so nothing goes to Claude while that box isn't on the screen.
+- An agent that asked you in plain words, with its input box ready, gets the path as ever. It may
+  be your answer. So does one whose box is back after you answered a question, or after its turn
+  failed.
+- Claude's box is known with a long draft scrolled in it, and with the `/` menu or the list of
+  subagents under it. In a pane that isn't in Claude's full-screen mode, a draft taller than the
+  pane hides the top of the box, and then nothing is sent.
+- At any other program, only a list of numbered choices with the cursor on one counts. A
+  program that waits for one key, such as a `[y/N]` in a shell, isn't known to ask.
+- What you type or paste yourself goes to the tab as ever.
 
 ### Large files and pastes
 
@@ -222,6 +246,8 @@ shows 💤 meanwhile.
   later, and spyc says so.
 - After you detach, `:upgrade` or `spyc -r`, the program is still suspended and the tab
   says so. `^z` wakes it.
+- If you close the tab or quit, spyc wakes the program as it asks it to end. So it can
+  save or clean up first, in the quarter of a second that any program has.
 
 ## Activity dots
 
@@ -345,7 +371,9 @@ When a mark looks wrong:
   set up. The source is one of self-reported, program-reported, scrape-fallback (read
   off the screen), output-timing or process-exit (its program has ended). For a Codex tab
   it also says when spyc doesn't know which conversation the tab is in. spyc can't resume
-  it then: when codex starts again, after a crash or by `^a R`, it starts a new one.
+  it then: when codex starts again, after a crash or by `^a R`, it starts a new one. If
+  the tab's command is a script of your own that runs `codex resume --last`, spyc runs
+  the script again as it is, and codex goes on in the last conversation.
 - **`:activity dump`** shows the same for every tab, with the last report of each and
   its recent hook events. An event has its name, tool and ids, and never the arguments,
   prompts or replies. It is what the agent claimed, not proof that a hook ran.
@@ -537,7 +565,8 @@ In a tab on another host, both show [the host's file](#files-on-a-host) in the p
 spyc looks through the last 200 lines of output, those that scrolled away included.
 While `^a v` is open, it looks only at the part of the live tab that fits the pane. The
 newest path that exists wins. A path that was wrapped onto the next row, by the terminal
-or by the agent, is put back together.
+or by the agent, is put back together. A `?` or `!` right after a path, as in "shall I open
+notes.md?", is taken for the sentence's, unless there is a file whose own name ends that way.
 
 spyc skips the text you are typing to Claude, Codex or Antigravity and the status line
 under it. For Codex and Antigravity it also skips a question about approval that is on
@@ -951,7 +980,8 @@ before:
 - **It had none, or spyc saw it end.** `^a R` starts the tab.
 - **It may still run,** as when a spyc before 3.1 ran the tab without a jar. `^a R` looks for it
   first. While it runs, spyc starts nothing and gives the `kill` that ends it. Once it
-  has ended, `^a R` starts the tab. That also holds in a later session.
+  has ended, `^a R` starts the tab. That also holds in a later session. If it runs as
+  another user, as with `sudo`, that `kill` starts with `sudo` too.
 - **Nothing says which program it was.** `^a R` never starts the tab, and the tab says
   that it can't be restarted. Press `^a x` to close it, then `^a c` and give the same
   command.
@@ -1014,7 +1044,8 @@ file. `spyc -r` then goes by what the session says of the program:
 
 An open tab that finds no such jar as it takes its program back is `jar unreachable`
 too. `^a R` on an unreachable tab starts nothing while the jar can't be found, and says
-so. `^a R` on the detached one starts the tab once its program has ended.
+so. The detached one reads `not started` once its program and all it started have ended,
+and `^a R` starts it then.
 
 ### A jar from a newer spyc
 
@@ -1038,7 +1069,8 @@ the program outlived its jar.
 `^a R` starts nothing while the program runs. It gives the `kill` that ends what is
 left, with every pid, then the commands of up to three of them and "and N more". You can
 end them or keep them. Closing the tab keeps them. Once they have ended, `^a R` starts
-the tab, in a later session too.
+the tab, in a later session too. A tab that `spyc -r` left `detached` then reads
+`not started` and says that you can start it. It doesn't start by itself.
 
 - Once the program itself has ended, spyc can't be sure that what still runs in its
   process group belongs to it, since a later program may have the same pid. So `^a R`
@@ -1168,8 +1200,8 @@ the tab as that spyc did.
 
 ### Attach to a session in a jar of its own
 
-spyc can run in a jar too, so it outlives the terminal it was started in. `^d` in the
-file list, or `^a Space d` in the pane, moves it there, and `spyc attach` connects your
+spyc can run in a jar too, so it outlives the terminal it was started in. `^d` twice in
+the file list, or `^a Space d` in the pane, moves it there, and `spyc attach` connects your
 terminal to it. [Detaching and attaching](projects.md#detaching-and-attaching) has the
 commands.
 
@@ -1184,8 +1216,8 @@ under 8 MB, which is all sent at once, can be lost without a word. When a sessio
 answering but hasn't dropped your terminal, the screen stands still, with no message,
 until it goes on. `^\` ends either wait.
 
-**`^d` detaches,** and so does `^\` on a terminal without the kitty keyboard protocol,
-such as Terminal.app. Use `F10` there to open and close the pane. With the protocol, as
+**`^d` twice detaches,** and so does one `^\` on a terminal without the kitty keyboard
+protocol, such as Terminal.app. Use `F10` there to open and close the pane. With the protocol, as
 in Ghostty and kitty, `^\` opens and closes the pane as usual. `^\` counts only as a key
 press of its own, or as the last thing you typed while it connected. A paste that holds
 the character reaches the program whole.
@@ -1208,6 +1240,17 @@ buildbox = "buildbox"
 system it runs, then puts its own `spyc-jar` and `spyc` for that system in its state
 directory there, `~/.local/state/spyc/jar-bin`, unless they are there already.
 
+The small `spyc-jar` (about 1.3 MB) goes first, and a tab can start as soon as it is there.
+`spyc` itself (about 40 MB) follows behind it, slowly enough to leave room for what you type.
+If the connection drops, the copy goes on from where it was once the host is back. What needs
+`spyc` there waits for it, and says how much has come: a
+[folder on the host](#folders-on-a-host), `F`, `L` and the file type in one, and the list of
+programs in [`Space h`](#your-hosts-space-h). Each goes on by itself once the copy is there, and
+`Esc` gives it up. Tabs, agents with their tools, `gf` and pasted images don't need it.
+
+If the host allows only one ssh session at a time (`MaxSessions 1`), `spyc` goes there before
+the first tab starts.
+
 spyc keeps one ssh connection to the host while it runs. It closes the connection when
 it quits, when its window closes or when a plain `kill` ends it. After a `kill -9` the
 connection stays until it drops, or until the next spyc on this machine connects to a
@@ -1216,7 +1259,8 @@ host.
 ### If it doesn't connect
 
 A message says how it went, and `:events` keeps it. When it works, the message is
-`remote buildbox: ready, linux-x86_64, this build put in <directory>`, or `already in`.
+`remote buildbox: ready, linux-x86_64, this build put in <directory>`, or `already in`. It ends
+with `spyc's own program follows` while the large copy is still on its way.
 Otherwise it says one of these:
 
 - **`can't connect`** and what ssh said. The host, or a jump host on the way, can't be
@@ -1283,11 +1327,12 @@ Otherwise it says one of these:
 others spyc knows. Opening it connects to nothing.
 
 ```
+  host       address                    state                       tabs       other programs   system
 This project's hosts
-  buildbox   192.0.2.14      connected                   linux-x86_64   2 tabs         1 more running
-  gpu        192.0.2.31      not connected
+  buildbox   web.example (192.0.2.14)   connected                   2          1                linux-x86_64
+  gpu        192.0.2.31                 not connected
 Other hosts
-  staging    2001:db8::1:7   lost, trying again in 8 s                  1 tab in web
+  staging    2001:db8::1:7              lost, trying again in 8 s   1 in web
 ```
 
 | Key | What it does |
@@ -1301,17 +1346,32 @@ Other hosts
 | `P` | Marks it as a [production host](#production-hosts), or clears the mark |
 | `x` | Takes it off this project's list |
 | `/` | Searches |
+| `H` or `F1` | Explains the list |
 | `q` | Closes the list |
 
-**The second column is the host's address.** For a connected host it is the address your
-connection goes to. For any other it is the one `ssh` would connect to, and it may come in a
-moment after the list opens: spyc asks `ssh -G`, then looks a name up. You see the name
-instead when it isn't found within 5 seconds, or when `ssh` goes through a proxy or a jump
-host, as such a name is looked up over there. The place is empty when there is no more to say
-than the host's name. In a narrow window the system is left out, and `…` shows where other
-words are cut. The state gets shorter, then a long address loses its middle. spyc asks only
-while the list is open, and doesn't save an address. In the reason a connection failed it reads
-`(address)`.
+`H` or `F1` explains the list: what each column means and what each key does. `H` again
+lists the pager's own keys, and `Esc` or `q` goes back to the list. Every other list of spyc's
+that shows its keys at the top has such a help too.
+
+**`tabs`** counts this project's tabs on the host, and `1 in web` is one of the project `web`.
+**`other programs`** counts the programs that spyc started there and that no tab here has.
+Another session or machine may have them, or nobody. `Enter` lists them.
+
+**The `address` column is where the host is.** It has the host name you gave: `web.example`
+for a host added as `me@web.example`, or the `HostName` your ssh configuration has for a short
+name. Its IP address follows in brackets. A host you gave by its IP address shows that. The name
+is the same whether the host is connected or not, and spyc connects by it.
+
+For a connected host the IP address is the one your connection goes to. For any other it is the
+one `ssh` would connect to. It may come in a moment after the list opens, as may a name from your
+ssh configuration: spyc asks `ssh -G`, then looks the name up. You see the name alone when it
+isn't found within 5 seconds, or when `ssh` goes through a proxy or a jump host, as such a name
+is looked up over there. spyc asks only while the list is open, and saves nothing `ssh` says. In
+the reason a connection failed an IP address reads `(address)`.
+
+**In a narrow window** the IP address after a name goes first, then the system. In a narrower one
+each host's line says all this in words, such as `3 programs without a tab here`, and `…` shows
+where they are cut. The state gets shorter, then a long address loses its middle.
 
 **Each project has its own list**, saved with the session. A host gets on it when you open
 a tab there from the project, or add it. `x` on a host that isn't on the list forgets it, if
@@ -1327,7 +1387,8 @@ tab has its program back. If you close such a tab meanwhile, spyc can't end its 
 A disconnect lasts as long as this spyc: after `:upgrade`, or `spyc -r`, the tabs connect to their
 hosts again.
 
-**`Enter` on a connected host lists the programs spyc started there**, each with who has it.
+**`Enter` on a connected host lists the programs spyc started there**, each with who has it,
+its project and its directory.
 `q` goes back to the hosts. spyc asks each connected host once when you open the list. A
 host that doesn't answer in time says so on its own row, and holds up nothing else.
 
@@ -1388,15 +1449,14 @@ neither set nor clear a mark. If you rename a marked host in your configuration 
 a tab you have open there keeps its mark.
 
 ```
-─[1]  web ─PROD[2]  sh@shop  PRODUCTION host shop ── shop:~/ ─────────────
+─[1]  web ─▲[2]  sh@shop ── shop:~/ ──────────────────────────────────────
 ```
 
-**You see it** in red, and as a word when there is no colour. Each tab on the host has `PROD`
-before its number. With too many tabs for the width, only the tab in front keeps it. While such
-a tab is in front the pane's divider is red and, where there is room, names the host. Lines that
-wait in the tab are said in place of that name. The host's row in `Space h` says `production`,
-an agent there has `PROD` on [the agent board](projects.md#the-agent-board), and a file you open
-from the host has `PRODUCTION` before its title.
+**You see it** by a lavender `▲`, or one in reverse video when there is no colour. Each tab on
+the host has one before its number. With too many tabs for the width, only the tab in front
+keeps it. While such a tab is in front the pane's divider is lavender too. An agent there has a `▲` on
+[the agent board](projects.md#the-agent-board), and a file you open from the host has one before
+its title. The host's row in `Space h` says `production`.
 
 **spyc asks once, naming the host,** before it:
 
@@ -1440,8 +1500,12 @@ carries one that size within a few seconds. Otherwise the tabs there would wait 
 show `detached` over and over. What the tab printed since its last copy stays on the host, up
 to 6 MB, and a tab that comes back shows it again, which takes longer on a slow connection.
 A connection that suddenly gets much slower while a copy is on its way can still drop the tabs
-there once. They come back, and no copy that size goes again. A key typed just then may not
-arrive, and spyc says so.
+there once. They come back, and no copy that size goes again for ten minutes. Then spyc tries
+one, as the connection may be fast again. If it is still too slow, the tabs there can drop
+once more, and spyc waits longer before each next try, up to six hours. It tries in the same way
+when no copy has yet shown how fast the connection is, as with a tab that prints a lot from its
+start. A key typed just as
+they drop may not arrive, and spyc says so.
 
 Some things don't work for a remote tab:
 
@@ -1451,6 +1515,37 @@ Some things don't work for a remote tab:
 - It can't become a background task.
 
 Nothing of a remote tab ever runs on this machine, whatever state it is in.
+
+### What a tab shows while it waits
+
+A tab that starts or comes back shows how far it has got, once that takes more than half a
+second. You see this on a new tab, on `^a R`, after `:upgrade` or `spyc -r` and after a lost
+connection:
+
+```
+ Taking this tab's program back from its jar on buildbox…  8 s
+
+ ✓ logging in with ssh                            0.9 s
+ ✓ asking what it is: Linux x86_64                0.3 s
+ ▸ sending spyc-jar, 1.3 MB before compression       5 s
+```
+
+- **The steps.** A tick is a step that is done, with the time it took. `▸` is the one under
+  way, with its seconds, and the longest it can last where spyc knows that.
+- **The bar** fills while spyc copies `spyc-jar` to the host, which it does once for each new
+  build. It counts the bytes that `ssh` has read. `ssh` compresses them on the way, so fewer
+  go over the network, and a few of those counted may not have arrived yet.
+- **The small pepper** moves while the host answers. When no answer has come for 5 seconds, it
+  stands still and the tab says how long ago the last one came.
+- **`still held by spyc 4242 on laptop`** names the spyc that the program was connected to
+  last, with its process id. After a lost connection the jar can take up to 10 seconds to see
+  that it has gone. spyc asks again at least twice a second until then.
+- The last lines say when spyc tries again and what `^a R` and `^a x` do.
+
+The copy goes to a host once, for all its tabs. It goes on when you press `^a R`, and when you
+close a tab while another one waits for that host. It ends when no tab waits for it any more.
+
+A tab on this machine shows the same when its start takes long.
 
 ### A new tab from a folder on a host
 
@@ -1482,13 +1577,16 @@ machine.
 - **`^d`**, `:upgrade`, `:detach project` and `:detach tab` leave the program running,
   and the session that has the tab next takes it back. That is so for a tab still
   waiting for its host too.
-- **`:q`** ends the program, and `spyc -r` starts the tab on its host again.
+- **`:q`** ends the program, and `spyc -r` starts the tab on its host again. If your
+  settings don't name the host yet, the tab says so, and it starts once they do. If its
+  program may still run there, or the host is a [production host](#production-hosts), it
+  waits for your `^a R` instead.
 
 If a key you typed is still on its way to the host, or a dropped connection kept it
 back, `^d` and the others ask first or are refused. For a key that is already lost,
 `:detach` says so once, and goes ahead when you type it again. But `:detach tab` always
 refuses a tab that has stopped asking its host while the program may still run there. Use
-`^d`, then `spyc attach`. spyc can't see whether the program has read what reached its
+`:detach`, then `spyc attach`. spyc can't see whether the program has read what reached its
 jar on the host, so it says nothing about that.
 
 ### Quit when a host can't be reached
@@ -1510,7 +1608,8 @@ jar on the host, so it says nothing about that.
 
 This can happen when the laptop slept, the VPN went or the Wi-Fi changed. The tab comes
 back by itself once the host answers, with the same program and its whole screen. Until
-then the tab says that the link dropped, and its label says `[host away]`.
+then the tab says that the link dropped, and its label says `[host away]`. Once the host
+answers, the tab says that instead, and shows each step until its program is back.
 
 - `ssh` can take 45 seconds to see that a connection has gone. spyc then tries the host
   again after a second, and later every 30 seconds, once for all the tabs there.
@@ -1523,13 +1622,16 @@ then the tab says that the link dropped, and its label says `[host away]`.
 **The host would ask for something**: a password, a key's passphrase or whether you trust
 its key. spyc never asks you for these and doesn't try again by itself, and the tab says
 so. Log in to the host with `ssh` in a terminal, or unlock your key, then press `^a R` on
-the tab. That only tries the host again, and ends nothing.
+the tab. That only tries the host again, and ends nothing. The tab does the same when the
+host's key has changed: `ssh` in a terminal says whether it is that or a key it never saw.
 
 **The program ended or was taken meanwhile.** spyc doesn't start it again or take it back.
 If it ended, the tab shows that, and `^a R` starts it. If another spyc or `spyc attach`
 has it, it stays with them, and the tab says so.
 
-**The host can't be reached** when spyc restores or restarts a tab. The tab says so and
+**The host can't be reached** when spyc restores or restarts a tab. The tab says so, with
+`ssh`'s own words and what they mean where spyc knows it: an address that isn't found, for
+example, often means that the VPN is down. It says when the next try is, and
 keeps trying for as long as it is open. Nothing starts in its place. A new tab says why
 and stays `not started`.
 
@@ -1585,7 +1687,8 @@ there:
   for [any of your hosts](#your-hosts-space-h) that spyc is connected to, even one with no tab:
   `buildbox:/etc/hosts`,
   `buildbox:~/notes.md`, or `buildbox:src/a.rs` from the active tab's folder (from your home
-  there when the tab isn't on that host). `buildbox:` alone shows your home there in the list.
+  there when the tab isn't on that host). A folder, or `buildbox:` alone for your home there, opens
+  in the list.
   A path with no host is on the machine that the list is on
   ([Folders on a host](#folders-on-a-host)). When the list is on a host and the tab is
   here, `J` offers the tab's path with a colon in front, `:~/src/a.rs`: it is on this machine.
@@ -1597,9 +1700,10 @@ there:
   spyc doesn't write to the host, and doesn't notice when the file changes: open it again.
 - **A picture** (a PNG, JPEG, GIF or WebP) fills the screen, as
   [one here does](browsing.md#see-a-picture), and its last row names it by its host. `y` copies
-  the picture, `b` shows it as text and `s` saves a copy where spyc runs. `Y` and `o` are
-  refused, as the file isn't on this machine. spyc keeps the picture in memory only, so nothing
-  is left of it here once you close it.
+  the picture, `b` shows it as text and `s` saves a copy where spyc runs. `Y` copies its
+  path with the host in front, `buildbox:/srv/app/a.png`. `o` is refused, as the file isn't on
+  this machine. spyc keeps the picture in memory only, so nothing is left of it here once you
+  close it.
 
 The prompt row says what it waits for and on which host, and `Esc` gives up, while the file
 comes. After 30 seconds without the whole file, spyc stops by itself. It reads the first 5 MB
@@ -1617,8 +1721,9 @@ While spyc has no connection to the host these keys say so, and work again once 
 
 Other keys at a remote tab:
 
-- **`^a s`** types the host's path for what you selected in the list, by the `map`. A file the
-  map doesn't cover has no path there, so it is refused. A prompt template (`:prompt`) does the
+- **`^a s`** types the host's path for what you selected in a list on this machine, by the `map`.
+  A file the map doesn't cover has no path there, so it is refused. From a list on a host it types
+  [the path there](#send-the-path-of-a-file-on-a-host). A prompt template (`:prompt`) does the
   same.
 - **`^a F`** opens another tab on the same host, in the folder the first was started in.
 - **`!`** runs in the list's folder on this machine, and the previews and `e` are of the list's
@@ -1640,8 +1745,8 @@ clipboard it gets the key as ever, and nothing is sent.
   One image goes at a time for each tab, and a second paste key does nothing until then.
   What else you type goes to the agent at once, so the path comes after it.
 - **If the agent asks you something** when you press the key or as the image arrives, the path
-  isn't pasted, as it could answer the question. The image is removed there and spyc says so.
-  Answer, then press the key again.
+  isn't pasted, as it could answer the question. The same goes for Claude while its input box isn't
+  on the screen. The image is removed there and spyc says so. Answer, then press the key again.
 - **You can go to another tab.** The path goes to the tab you pasted in, unless you closed it or
   started its program again.
 - **20 MB is the most it sends**, counted as a PNG. A slow link takes as long as it takes.
@@ -1665,7 +1770,7 @@ The setting `preview_pasted_images` has no say in this: it is about the copies t
 
 `:cd buildbox:/srv/app` shows that folder in the column you work in, and `:cd buildbox:` your home
 there. The top line then says `buildbox:/srv/app`, and `[read only]` beside it: spyc looks at
-files there and changes nothing. A [production host](#production-hosts) says `PRODUCTION host` too.
+files there and changes nothing. A [production host](#production-hosts) has a `▲` before that.
 
 With two columns the top line is about the one you work in. If the other one is on a host, that
 stands dimly over it: `buildbox:/srv/app`. With less room the path is cut from its start
@@ -1698,7 +1803,8 @@ The folder that `^a C` asks for is read in the same way.
   folder that is really named `:src`.
 - A variable such as `$HOME` is this machine's, so a path on a host that has one is refused, and
   so is another user's home, `~bob`. A folder whose name looks like that opens from the list, by
-  its name when the list shows it, or with `./` in front: `:cd ./$HOME`.
+  its name when the list shows it, or with `./` in front: `:cd ./$HOME`. It also opens by its
+  whole path after the host's name, as `yd` copies it: `:cd buildbox:/srv/$HOME`.
 - `Tab` completes the names in the folder you look at, also in the command of a new tab. It
   doesn't ask the host for others, and says so. After the colon it completes from this machine's
   disk.
@@ -1712,7 +1818,22 @@ The folder that `^a C` asks for is read in the same way.
 
 - **What works:** moving the cursor, `/`, `=`, the masks and sorting, going into folders and up
   again, and `''` to go back. `Enter`, `e` or `v` on a file shows it in the pager,
-  [read only](#files-on-a-host), and a picture as a picture.
+  [read only](#files-on-a-host), and a picture as a picture. `F`
+  [finds a file by its name](#find-a-file-on-a-host).
+- **Copying a path** puts the host in front: `yf`, `yd` and a drag with Ctrl held give
+  `buildbox:/srv/app/a.rs`. Paste it at `J` to come back to that file or folder, or after `:cd` for
+  a folder. The host has the name you gave it in spyc: `scp` takes such a path only if `ssh` knows
+  the host by that name too. `J` doesn't take a name with characters that don't show or with a
+  space at its end, and with a
+  [`map`](../config/remote.md#files-you-open-from-a-host-map) it goes to the file or folder here
+  that the path maps to. A plain drag copies the names alone.
+- **`L`** shows the [long listing](browsing.md#see-sizes-and-details) as it does here: with the names of owners and groups
+  that the host gives, and the times in this machine's time zone. On a folder it shows the tree of
+  its sizes, once the host has counted them. Until then the title says how many files it has
+  counted, and `Esc` ends the count there too. After a minute or 2 million entries the host stops counting, and of a very
+  large tree only the upper folders are listed: the view says so. **`:filetype`** says what the file
+  under the cursor is. Both only read, so nothing in these views deletes, edits or opens a file
+  there.
 - **To come back here:** `:cd :~` or another path with the colon, `''`, a mark, `` ` `` for the
   start folder, or `Space p` for the project's home.
 - **`^s x` and `^s r`** close a second list that is on a host and open it there again, with its
@@ -1725,7 +1846,7 @@ The folder that `^a C` asks for is read in the same way.
   lists the mark as `buildbox:/srv/app`.
 - **A new tab** [opens on the host](#a-new-tab-from-a-folder-on-a-host), in the folder shown.
 - **What is refused:** each key and command that would write, delete, copy, pick, run a program,
-  use git, pin with harpoon or give a path away. It says so in one sentence and does nothing,
+  use git or pin with harpoon. It says so in one sentence and does nothing,
   also not to a file here that has the same path. So does `s` in a pager, as it saves beside the
   list.
 - **What goes by a folder here** goes by the last one the column was in: what your
@@ -1744,6 +1865,47 @@ there can't read, that isn't one, or whose link leads round in a circle is named
 is a lost connection: none of them shows as an empty folder. Of a folder with more than 50,000
 names the first 50,000 are listed, and a message says so. A name with characters that don't show
 is written with escapes, such as `\u{1b}`. Its folder still opens, but such a file isn't asked for.
+
+### Send the path of a file on a host
+
+In a list on a host, `^a s` types the path of the file or folder under the cursor into the tab, as
+it does here:
+
+| The tab is | What it gets |
+|---|---|
+| on this machine, or on some other host | `buildbox:/srv/app/a.rs` |
+| on that host | `/srv/app/a.rs`, whole even when the tab is in `/srv/app` |
+
+- Two of your names for one address are the same host. If the name has been given another address
+  since the tab started, the tab is on some other host.
+- A `map` changes nothing here: you get the file on the host, not its copy on this machine.
+- A folder ends in `/`. A path with a space or another special character is in quotes, so a shell
+  takes it as one word and runs nothing in it.
+- A name with characters that don't show, such as a line break, isn't typed, and spyc says so.
+- `:prompt` and the keys for your [prompts](../../CONFIGURATION.md#prompt-templates--prompts)
+  write the path in the same way.
+- `^a P` is refused there, as it sends what is in a file and not its path.
+
+### Find a file on a host
+
+In a list on a host, `F` finds files and folders by some letters of their path, as it does here.
+It looks below the folder shown, on the host, and the names appear as they are found. `Enter`
+shows a file in the pager, as in the list, and goes into a folder, whose row ends in `/`. While
+the host is still searching and no name fits what you typed, `Enter` does nothing. `Esc`
+closes the finder and stops the search on the host too.
+
+- It only reads the names of what is there, and opens no file. So it doesn't know what your
+  `.gitignore` leaves out, and shows those names too. Hidden files and folders are left out.
+- Folders that builds and package managers fill, such as `node_modules` and `target`, are searched
+  last.
+- It stops after 50,000 names, sooner if the paths are very long, or after 25 seconds. The
+  title then says `only the first 50000 names` or `stopped after 25 s, not all names`. Go to
+  a folder further down to see the rest.
+- The title also says how many folders couldn't be read, as your user there may not or, on a Mac,
+  as they are only in the cloud. It says too if the connection was lost
+  before the end. What was found until then stays.
+- It doesn't go into a link to a folder. It doesn't connect the host either: if there is no
+  connection, it says so.
 
 ### spyc's tools for an agent on a host
 
@@ -1786,8 +1948,9 @@ IPv4 address that the pane shows. Type a label to use what it is on. The idea co
 - **An uppercase label** opens it:
   - a **URL** in your system's handler (`open` on macOS, `xdg-open` on Linux)
   - a **path** in the file list: spyc opens a directory, and for a file goes to its
-    directory with the cursor on it. In a tab on another host, [the host's
-    file](#files-on-a-host) opens in the pager, or as a picture if it is one
+    directory with the cursor on it. A `.`, `?` or `!` right after the path is taken for the
+    sentence's, unless there is a file whose own name ends that way. In a tab on another host,
+    [the host's file](#files-on-a-host) opens in the pager, or as a picture if it is one
   - a **commit** in the pager, in the view that `gd` uses, where `|` changes the layout
   - text from a **pattern of your own**, through the `url` you gave that pattern
   - anything else, such as an IPv4 address, is copied, and a message says so

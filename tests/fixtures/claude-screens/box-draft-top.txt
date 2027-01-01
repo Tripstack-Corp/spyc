@@ -1,0 +1,11 @@
+  scroll wheel is sending arrow keys · pageup/pagedown to…
+────────────────────────────────────────────────────────────
+❯ line 1 of it\
+  line 2 of it\
+  line 3 of it\
+  line 4 of it\
+  line 5 of it\
+  line 6 of it\
+  line 7 of it\
+─── ↓ 23 more ──────────────────────────────────────────────
+  ⏸ manual mode on

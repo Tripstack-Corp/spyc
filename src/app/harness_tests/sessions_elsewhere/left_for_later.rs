@@ -677,6 +677,10 @@ fn a_session_whose_asking_stopped_keeps_its_jars_for_a_later_restore() {
             flash.contains("1 jar(s) didn't answer"),
             "the restore left no jar alone: {flash}"
         );
+        assert!(
+            !flash.contains("unopened"),
+            "the kept tab is counted again as unopened: {flash}"
+        );
         assert!(record(1).jar_sockets().any(|s| s == jar), "its record");
     });
 }

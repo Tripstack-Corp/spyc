@@ -443,7 +443,7 @@
 # tmux it needs `set -g set-clipboard on`; spyc DCS-wraps the escape so tmux
 # forwards it. An oversized selection is refused, with a message, rather
 # than risk a terminal silently truncating it (with `both`, only the local
-# copy is made).
+# copy is made, and spyc says so).
 #
 # `command` (default unset): when set, spyc runs this exact command
 # (whitespace-split into argv, no shell features — wrap it in a script if you
@@ -536,7 +536,7 @@
 # map = { "/home/me/src/app" = "~/src/app" }
 # compression = false
 #
-# `production = true` marks a host red wherever a tab on it shows, and has
+# `production = true` puts a `▲` wherever a tab on the host shows, and has
 # spyc ask before it closes or restarts one or disconnects the host.
 #
 # [remote.hosts.shop]

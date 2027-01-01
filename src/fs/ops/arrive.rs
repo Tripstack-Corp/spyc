@@ -5,13 +5,15 @@
 
 use super::again::is_restored;
 use super::apart::{Apart, There, UntilEnding, is_beside_a_file, reached};
+use super::in_the_way::InTheWay;
+use super::named::{Named as _, takes_names};
 #[cfg(any(not(target_os = "macos"), test))]
 use super::{Copies, copy_tree_by, remove_tree};
 use super::{atomic, kept};
 use crate::signals_elsewhere::SignalsElsewhere;
 use std::fs::{self, File, Permissions};
 use std::io;
-use std::os::unix::fs::PermissionsExt as _;
+use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 
 /// Make a file at `at`, where nothing is, by `fill`, which is handed the path to
@@ -29,7 +31,7 @@ pub fn new_file<T>(
         There::Nothing | There::Copy => None,
     };
     let filled = fill(&made, there).and_then(|filled| {
-        crate::pause::at_once_made("copy.made");
+        reached("copy.made");
         move_new(&made, at, apart.had()).map(|()| filled)
     });
     apart.done(&made, filled.is_ok());
@@ -41,6 +43,42 @@ pub fn new_file<T>(
 /// of it. One that fails leaves nothing. One whose process ends while the parts go into
 /// such a folder leaves those that are in, and the next one brings the others.
 pub fn unpack_new(from: impl io::Read, name: &str, dest: &Path) -> io::Result<()> {
+    unpack_by(from, name, dest, None)
+}
+
+/// [`unpack_new`] of the tarball that `open` gives from its start. Where a path is too long
+/// for the system beside its place, though not in it, the tree is unpacked further up.
+pub fn unpack_where_it_fits<R: io::Read>(
+    open: impl Fn() -> io::Result<R>,
+    name: &str,
+    dest: &Path,
+) -> io::Result<()> {
+    match unpack_new(open()?, name, dest) {
+        Err(e) if e.kind() == io::ErrorKind::InvalidFilename => match fits_above(name, dest) {
+            Some(above) => unpack_by(open()?, name, dest, Some(&above)),
+            None => Err(e),
+        },
+        done => done,
+    }
+}
+
+/// The nearest folder above where `name` in `dest` is unpacked that takes a new file, from
+/// which a tree can be renamed to there and in which no path is longer than it is there.
+fn fits_above(name: &str, dest: &Path) -> Option<PathBuf> {
+    /// More than `/.spyc-copy-XXXXXX` has with what spyc makes in it.
+    const APART: usize = 40;
+    let at = dest.join(name);
+    let joins = fs::symlink_metadata(&at).is_ok_and(|there| there.is_dir());
+    let disk = |at: &Path| fs::metadata(at).ok().map(|there| there.dev());
+    let its_own = disk(if joins { &at } else { dest })?;
+    let room = dest.as_os_str().len().checked_sub(APART)?;
+    let mut above = (dest.ancestors().skip(1)).take_while(|at| disk(at) == Some(its_own));
+    let above = above.find(|at| at.as_os_str().len() <= room && takes_names(&at.join(name)));
+    above.map(Path::to_path_buf)
+}
+
+/// [`unpack_new`], in a copy's folder in `above` when that is given.
+fn unpack_by(from: impl io::Read, name: &str, dest: &Path, above: Option<&Path>) -> io::Result<()> {
     let at = dest.join(name);
     let there = fs::symlink_metadata(&at).is_ok_and(|there| there.is_dir());
     if !there {
@@ -52,19 +90,24 @@ pub fn unpack_new(from: impl io::Read, name: &str, dest: &Path) -> io::Result<()
     // In the folder it joins, which may be on another disk than `dest`, or be the
     // only one of the two that takes a new file.
     let mut refused = None;
-    let tree = match apart.for_a_tree(if there { &at } else { dest }, &elsewhere) {
+    let own = if there { &at } else { dest };
+    let tree = match apart.for_a_tree(above.unwrap_or(own), &elsewhere) {
         // An earlier restore may have brought all of it and closed the folder again.
-        Err(e) if there && e.kind() == io::ErrorKind::PermissionDenied => {
+        Err(e) if there && above.is_none() && e.kind() == io::ErrorKind::PermissionDenied => {
             refused = Some(e);
-            apart.for_a_tree(dest, &elsewhere)?
+            apart.for_a_tree(dest, &elsewhere).at(dest)?
         }
-        tree => tree?,
+        tree => tree.at(above.unwrap_or(own))?,
     };
+    if above.is_some() {
+        kept::gives_as(own, &tree);
+    }
     unpack(from, name, &tree)?;
     let joined = move_all_in(&tree, dest).map_err(|e| match refused {
         Some(refused) if e.kind() == refused.kind() => refused,
         _ => e,
-    })?;
+    });
+    let joined = joined.at(&at)?;
     drop(apart);
     // Last, the innermost first: one may be read-only. A folder of another user's
     // that this one may write to keeps its own.
@@ -161,7 +204,7 @@ fn move_all_in(tree: &Path, dest: &Path) -> io::Result<Vec<(PathBuf, u32)>> {
             for (from, to) in moves[..n].iter().rev() {
                 let _ = move_new(to, from, None);
             }
-            return Err(e);
+            return Err(e).at(to);
         }
     }
     Ok(joined)
@@ -216,8 +259,7 @@ fn nothing_at(at: &Path) -> io::Result<()> {
 }
 
 fn already(at: &Path) -> io::Error {
-    let why = format!("{} already exists", at.display());
-    io::Error::new(io::ErrorKind::AlreadyExists, why)
+    io::Error::new(io::ErrorKind::AlreadyExists, InTheWay::of_a_restore(at))
 }
 
 /// Rename `from`, made by spyc, to `to`, where nothing is. It keeps its mode, and

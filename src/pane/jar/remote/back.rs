@@ -15,7 +15,8 @@ use spyc_jar::client::Refusal;
 use spyc_jar::proto::reason;
 
 use super::super::{ADOPT_WAIT, Signals, Watch};
-use super::{Failure, FarStart, FarTab, Jarred, Link, Lost, Pace, Reached, Ready, Why, ssh};
+use super::{Failure, FarStart, FarTab, Jarred, Link, Lost, Pace, Reached, Ready, Why, ssh, words};
+use crate::remote::Telling;
 
 /// Whether trying a host again may mend `failure`: a connection that couldn't
 /// be made, or went, or that the user ended, or a command the host ended.
@@ -97,10 +98,33 @@ impl FarTab {
         std::mem::take(&mut self.lock().away_changed)
     }
 
+    /// Its start, for `why`, failed as nothing names its host, and nothing of the
+    /// tab's runs there: one that a restore made, or `^a R`, is made once more
+    /// when the settings name it.
+    fn waits_for_a_name(&self, why: Why) {
+        let mut jar = self.lock();
+        jar.unnamed = match why {
+            _ if jar.tried_named => None,
+            Why::New | Why::Found | Why::Back => None,
+            // The key asked for the program it ended by then, not for another's.
+            Why::Again => Some(Why::Restored),
+            Why::Restored | Why::TakenOver | Why::LeftEnded | Why::OnlyBack => Some(why),
+        };
+    }
+
+    /// Why to start it again now that its host is named, once for the tab.
+    pub fn takes_its_name(&self) -> Option<Why> {
+        let mut jar = self.lock();
+        let why = jar.unnamed.take()?;
+        jar.tried_named = true;
+        drop(jar);
+        Some(why)
+    }
+
     /// Its program was just taken back, `pace` being the pause a next
     /// take-back begins with should the connection end as soon.
     pub(super) fn taken_back(&self, pace: Pace) {
-        self.lock().taken = Some((Instant::now(), pace));
+        self.lock().taken = Some((Instant::now(), pace.past_the_hold()));
     }
 }
 
@@ -140,16 +164,38 @@ impl FarStart<'_> {
         // The name may come to stand for another machine meanwhile, and the
         // tab's is then known by something else.
         let same = || self.tab.machine() == *host;
+        let telling = self.says_it_answers(host);
         let wanted = || self.watch.is_none_or(Watch::wanted) && same();
         let reached = hosts.reach_again(host, told, wanted).filter(|_| same());
+        drop(telling);
         if !same() {
             // How many tries it has heard of was of the other's.
             *told = 0;
         }
-        self.tab.is_away(!matches!(reached, Some(Ok(_))));
+        // Said again, should it have answered since it was said last.
+        if self.tab.is_away(!matches!(reached, Some(Ok(_)))) {
+            said.clear();
+        }
         let cut_off = matches!(reached, Some(Err(Failure::CutOff)));
         self.tab.is_cut_off(cut_off);
         reached
+    }
+
+    /// Have the tab say so once its host, which was away, logs spyc in: what follows
+    /// may take long, as the copy of spyc's programs does, and the host isn't away.
+    fn says_it_answers(&self, host: &str) -> Option<Telling<'static>> {
+        let (tab, watch) = (self.tab.clone(), self.watch?.clone());
+        let next = match self.reason {
+            Why::Again => "Ending this tab's program there, then starting it again…",
+            _ if self.tab.jar().may_run() => "Taking this tab's program back from its jar there…",
+            _ => "Starting this tab's program there…",
+        };
+        let line = format!("{} answers again. {next}", self.tab.host);
+        Some(ssh::hosts().tell_of_login(host, move || {
+            if tab.is_away(false) {
+                watch.say(&line);
+            }
+        }))
     }
 
     /// Say `line` on the tab's screen, once in a row.
@@ -166,37 +212,22 @@ impl FarStart<'_> {
     /// fails, as does one no try will reach the host for; any other says so,
     /// and what it waits for.
     pub(super) fn unreached(&self, e: &Failure, said: &mut String) -> anyhow::Result<()> {
+        self.steps().is_unheard();
         let host = &self.tab.host;
         let jar = self.tab.jar();
         if !jar.may_run() && (self.reason == Why::New || !passing(e)) {
+            if matches!(e, Failure::Unnamed(_)) {
+                self.tab.waits_for_a_name(self.reason);
+            }
             anyhow::bail!("{host}: {e}");
         }
         if *e == Failure::CutOff {
             self.say(said, cut_off(host, jar.may_run()));
             return Ok(());
         }
-        let dropped = if self.reason == Why::Back {
-            format!("The link to {host} dropped, and it")
-        } else {
-            host.clone()
-        };
-        let program = if jar.may_run() {
-            "Its program may still run there, so nothing is started until it answers"
-        } else {
-            "Its program starts there once it can be"
-        };
-        let next = if e.would_ask() {
-            format!(
-                "ssh would ask you for something there, and spyc never asks for it here: log in to \
-                 {host} with ssh in a terminal, or unlock your key, then press ^a R to try again"
-            )
-        } else {
-            "trying it again…".into()
-        };
-        self.say(
-            said,
-            format!("{dropped} can't be reached ({e}). {program}; {next}"),
-        );
+        let (dropped, may_run) = (self.reason == Why::Back, jar.may_run());
+        let machine = words::this_machine();
+        self.say(said, words::unreached(host, e, dropped, may_run, machine));
         Ok(())
     }
 

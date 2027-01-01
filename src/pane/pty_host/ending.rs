@@ -21,6 +21,13 @@
 //! first, the jar sends it (`spyc_jar`'s `life`).
 //! Only a jar does this: a tab runs in one.
 //!
+//! A program that `^z` or `:pause` stopped acts on no `SIGTERM` until it goes on, and
+//! was killed as it stood. So a `SIGCONT` follows what asks it, in the same write to its
+//! jar, and its handler is the first thing it runs (#2865). spyc sends it, for a jar of
+//! an earlier spyc has to work too, and only where the tab is stopped: a program
+//! that runs may act on one. A shell with another group in front stays stopped, or it
+//! would go on to its next command; its jar wakes that group alone.
+//!
 //! The loop alone takes a capture's and a task's output, and at a quit it has
 //! stopped; a tab being closed has lost its parser. Left at a full channel,
 //! the reader would keep the program's exit from spyc, with a jar or without:
@@ -50,13 +57,18 @@ pub struct Asks {
     itself: &'static [JarSignal],
     /// Another: what a shell runs, with job control.
     another: &'static [JarSignal],
+    /// It is known to be one program, and no shell that would go on to a next command,
+    /// as the one of `zsh -ic 'a; b'` would.
+    is_one: bool,
 }
 
 impl Asks {
-    /// The same whichever is in front.
+    /// Of a program that may be anything, a `!` command's line of several too: the same
+    /// whichever is in front.
     pub const ANY: Self = Self {
         itself: &[JarSignal::Terminate],
         another: &[JarSignal::Terminate],
+        is_one: false,
     };
 
     /// Of a tab that runs `command`. A shell at a prompt is hung up on; fish,
@@ -74,7 +86,10 @@ impl Asks {
                 ..Self::ANY
             }
         } else if crate::shell::assignments::is_one_program(command) {
-            Self::ANY
+            Self {
+                is_one: !crate::shell::names_an_rc_shell(command),
+                ..Self::ANY
+            }
         } else {
             Self {
                 another: &[JarSignal::Stop, JarSignal::Terminate],
@@ -83,9 +98,10 @@ impl Asks {
         }
     }
 
-    /// Whether they differ by which group is in front.
-    pub fn by_front(self) -> bool {
-        self.itself != self.another
+    /// Whether they differ by which group is in front, for a program that is `stopped`,
+    /// or isn't.
+    pub fn by_front(self, stopped: bool) -> bool {
+        self.itself != self.another || (stopped && !self.is_one)
     }
 
     /// Whether the program is hung up on while it is itself in front.
@@ -95,12 +111,22 @@ impl Asks {
 
     /// Those for a program that is `itself` in front, or isn't; `None` where
     /// that can't be told.
-    pub const fn given(self, itself: Option<bool>) -> &'static [JarSignal] {
+    const fn given(self, itself: Option<bool>) -> &'static [JarSignal] {
         match itself {
             Some(true) => self.itself,
             Some(false) => self.another,
             None => Self::ANY.itself,
         }
+    }
+
+    /// [`Self::given`] for a program that is `stopped`, or isn't. A stopped one goes on
+    /// behind them, but for what may be a shell with another group in front.
+    pub fn given_to(self, itself: Option<bool>, stopped: bool) -> Vec<JarSignal> {
+        let mut asks = self.given(itself).to_vec();
+        if stopped && (itself == Some(true) || self.is_one) {
+            asks.push(JarSignal::Continue);
+        }
+        asks
     }
 }
 
@@ -232,14 +258,15 @@ impl PtyHost {
 
         // The jar's answer comes behind the output, which is read on for it.
         let _reads_on = self.drop_output();
-        let asks: &[JarSignal] = if outlived {
-            &[JarSignal::Hangup]
-        } else if self.asks.by_front() {
-            self.asks.given(self.itself_in_front(grace))
+        let stopped = self.is_stopped_within(grace);
+        let asks = if outlived {
+            let wakes = stopped.then_some(JarSignal::Continue);
+            std::iter::once(JarSignal::Hangup).chain(wakes).collect()
         } else {
-            self.asks.given(None)
+            let itself = (self.asks.by_front(stopped)).then(|| self.itself_in_front(grace));
+            self.asks.given_to(itself.flatten(), stopped)
         };
-        self.ask(pid, asks);
+        self.ask(pid, &asks);
         if self.ends_within(grace, on_linger) {
             return;
         }
@@ -294,7 +321,8 @@ impl PtyHost {
 
     /// Ask a jarred program to end, as [`Self::shutdown`] does first, and wait for
     /// nothing: [`end_asked`] does. A shell is asked only there, once its jar has
-    /// said whether it is itself in front. `None` where there is none to ask over
+    /// said whether it is itself in front, and so is a program just taken back, whose
+    /// jar has yet to say whether it is stopped. `None` where there is none to ask over
     /// a jar's connection.
     pub(crate) fn ask_to_end(&mut self) -> Option<Asking> {
         if self.jar.is_none() || self.closed || self.handed_to_restart() {
@@ -303,10 +331,11 @@ impl PtyHost {
         // A jarred program's output is dropped until its connection ends: a
         // jar's answer comes behind it.
         drop(self.drop_output());
-        if self.asks.by_front() {
+        let stopped = self.is_stopped_within(Duration::ZERO);
+        if self.asks.by_front(stopped) || self.awaits_its_jars_word() {
             return self.jar.as_ref().map(|jar| Asking::Front(jar.ask_front()));
         }
-        self.ask(None, self.asks.given(None));
+        self.ask(None, &self.asks.given_to(None, stopped));
         Some(Asking::Told {
             until: None,
             stopped: false,
@@ -335,7 +364,14 @@ impl PtyHost {
             }
         } else {
             for signal in signals {
-                self.signal_group(pid, *signal);
+                // What it runs in front goes on with it, as at a `^z`.
+                if *signal == JarSignal::Continue
+                    && let Some(pid) = pid.filter(|_| self.exit_status.is_none())
+                {
+                    let _ = self.stop_or_continue(pid, *signal);
+                } else {
+                    self.signal_group(pid, *signal);
+                }
             }
         }
     }
@@ -396,7 +432,8 @@ impl PtyHost {
 /// How far the end of a program [asked to end](PtyHost::ask_to_end) is.
 pub enum Asking {
     /// A shell's: its jar was asked whether it is itself in front, and it
-    /// isn't told to end before that is known.
+    /// isn't told to end before that is known. Or a program's whose jar has yet to
+    /// say whether it is stopped.
     Front(FrontAsked),
     /// It was told to end, and has until then to; `None` before that wait begins.
     /// One that was `stopped` first ends by its kill alone.
@@ -438,14 +475,19 @@ impl Asked<'_> {
         let Asking::Front(front) = &mut self.asking else {
             return;
         };
+        let waits = now < start + grace.min(time / 2);
+        let stopped = self.host.is_stopped_within(Duration::ZERO);
+        if waits && self.host.awaits_its_jars_word() {
+            return;
+        }
         let jar = self.host.jar.as_ref();
         let itself = match jar.map(|jar| jar.front_answer(front)) {
             Some(Poll::Ready(itself)) => itself,
-            Some(Poll::Pending) if now < start + grace.min(time / 2) => return,
+            Some(Poll::Pending) if waits => return,
             Some(Poll::Pending) | None => None,
         };
-        let asks = self.host.asks.given(itself);
-        self.host.ask(None, asks);
+        let asks = self.host.asks.given_to(itself, stopped);
+        self.host.ask(None, &asks);
         self.asking = Asking::Told {
             until: Some(now + grace),
             stopped: asks.contains(&JarSignal::Stop),

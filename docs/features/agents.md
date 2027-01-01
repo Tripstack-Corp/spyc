@@ -198,16 +198,17 @@ claim**. It is advice: spyc never stops a merge itself.
   same text, or if one is a pattern that fits the other. So `src` doesn't cover `src/a.rs`,
   but `src/**` does. It waits 5 minutes at most, or up to 10 if the agent asks. The
   agent can call other tools meanwhile, and the wait ends if the agent cancels it.
-- **`release_scope(id)`** ends a claim.
+- **`release_scope(id)`** ends a claim. No later claim gets its number while spyc runs.
 
 spyc saves the claims with the session, so `spyc -r` brings them back. A claim ends when its
-tab closes. `:agent list` shows the agents, and `:agent registry` their claims.
+tab closes, when spyc removes the worktree it is in or when you drop it from the file's menu. `:agent list` shows the agents, and `:agent registry` their claims.
 
 ### Move around and pick for you
 
 - **`navigate_to`** goes to a directory, or puts the cursor on a file. `~` and a whole path
   are this machine's, also while your list is on another host. The answer comes once
-  the folder has opened, or says why it didn't. While a folder that you, the user, asked for
+  the folder has opened, or says why it didn't. If its disk takes longer than 5 seconds, the
+  answer says that the folder may still open. While a folder that you, the user, asked for
   is opening, spyc refuses this tool and `open_worktree`.
 - **`set_filter`** sets or clears the list's filter. **`pick_files`** adds the files that
   match a pattern to your picks. Both are refused while a folder opens.
@@ -219,9 +220,13 @@ A worktree is a second working directory of the same repository, on a branch of 
 agent can have one, so they don't get in each other's way.
 
 - **`create_worktree(branch, [base], [open])`** makes one beside the repository, in
-  `<repo>.worktrees/<branch>/`, and returns `{branch, path}`. It uses the branch if there is
-  one. If not, it starts one from `base`, or else from the default branch. A `base` that
-  names no commit is refused. `open` shows it in column `b`.
+  `<repo>.worktrees/<branch>/`, and returns `{branch, path, commit}`, where `commit`
+  is the one it starts at. It uses the branch if there is one. If not, it starts one from
+  `base`, or else from the default branch. A `base` that names no commit is refused, also for
+  a branch there is, and so is a short hash that several commits have, or a name that a
+  branch and a tag have for different commits: `refs/heads/v1` or `refs/tags/v1` says which.
+  `HEAD` is that of `PROJECT_HOME`, not of the agent's own worktree. `open` shows it in
+  column `b`.
 - **`list_worktrees`** lists them, each with its branch, how much in it is uncommitted,
   whether it is merged, and the reason given if it is claimed.
 - **`claim_worktree(path, [reason])`** keeps any session from removing a worktree, until
@@ -301,7 +306,7 @@ many. `get_file_content` is asked for one file by name, so it does download that
 
 ### Git
 
-- **`git_status`** gives `{path, staged, unstaged, untracked}` for each changed file.
+- **`git_status`** gives `{path, staged, unstaged, untracked}` for each changed file, by path.
 - **`git_log([limit])`** gives recent commits, as `{short_id, author, time, subject}`.
 - **`git_diff([cached], [unstaged], [base], [paths])`** gives a diff, for the whole worktree
   or only for `paths`, where `.` is the whole worktree. An agent uses it to review its own changes before it commits:
@@ -314,7 +319,8 @@ many. `get_file_content` is asked for one file by name, so it does download that
 `paths` are files or folders, not patterns such as `*.rs`. Each is a whole path, or goes by
 `root`, or by the worktree's top if there is no `root`. A path that names nothing or is
 outside the repository is refused. So is one in a submodule or in another worktree inside this
-one, such as `.claude/worktrees/x`, and the refusal says which `root` to use.
+one, such as `.claude/worktrees/x`, and the refusal says which `root` to use. A staged rename
+is found by either of its names.
 
 An empty diff means that there is no change it can show. It says nothing of:
 
@@ -525,7 +531,8 @@ what Claude shows, and `Esc` goes through once that has been quiet for two secon
 spyc learns the mode from its status line for Claude, so this works only with spyc's hooks
 installed ([Agent orchestration](../AGENT_ORCHESTRATION.md)). Without them, every `Esc` goes
 through. The mode reaches spyc a moment late, so an `Esc` right after `i` can still be held
-back.
+back. And if you press `Esc`, move with `h` or `w` and press `Esc` again at once, the second
+one still interrupts Claude.
 
 After `^d`, `:upgrade`, `:detach` or `:attach`, spyc still knows the mode of a Claude that ran
 on. After a crash, or in a Claude that you start again, it doesn't, and every `Esc` goes through

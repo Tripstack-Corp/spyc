@@ -1,6 +1,7 @@
 //! Which jars spyc upgrades, with real ones: a jar that runs a copy of the
-//! entry it was asked to take runs this build (#2069), and one on a newer build
-//! is never moved to an older one (#1439).
+//! entry it was asked to take runs this build (#2069), one on a newer build is
+//! never moved to an older one (#1439), and a background task's or a `!`
+//! capture's is never asked (#2068).
 
 use super::super::jar_upgrades::{JarUpgrades, Looked};
 use super::jar_start::{built_jar, jar_app, short_dir};
@@ -121,5 +122,40 @@ fn a_stopped_jar_on_a_newer_build_is_not_asked_to_take_an_older_one() {
             says(&socket, "build").as_deref(),
             Some("99.0.0-aaaaaaaaaaaa")
         );
+    });
+}
+
+/// #2068: only tabs' jars are upgraded. A background task's and a `!`
+/// capture's, which are short-lived, keep the build they started with.
+#[test]
+fn a_tasks_and_a_captures_jar_keep_the_build_they_started_with() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let store = dir.path().join("store");
+        let (old, new) = (entry(&store, "old-build"), entry(&store, "new-build"));
+        let mut app = jar_app(dir.path(), old, crate::pane::jar::place::HOLD);
+        let (tab, tab_socket) = open(&mut app, dir.path());
+        app.start_landed_capture("cat", "cat", "cat");
+        app.background_capture();
+        app.start_landed_capture("cat", "cat", "cat");
+        let task = &app.runtime.background_tasks.tasks[0].host;
+        let capture = &app.runtime.pending_capture.as_ref().unwrap().host;
+        let others = [("task", task), ("capture", capture)].map(|(what, host)| {
+            let socket = host.jar_socket().expect("premise: it runs in a jar");
+            (what, socket.to_path_buf())
+        });
+        let builds = || others.each_ref().map(|(what, s)| (*what, says(s, "build")));
+        let old = Some("old-build".to_string());
+        let kept = [("task", old.clone()), ("capture", old)];
+        assert_eq!(builds(), kept, "premise: they run the old build");
+
+        upgrades(&mut app, &new, &tab);
+        assert_eq!(
+            next_look(&mut app, &new, UPGRADE_WAIT),
+            None,
+            "a jar that isn't a tab's was looked at"
+        );
+        assert_eq!(says(&tab_socket, "build").as_deref(), Some("new-build"));
+        assert_eq!(builds(), kept);
     });
 }

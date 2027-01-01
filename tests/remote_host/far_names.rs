@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{Far, build_info, holds_this_build, names_in, this_builds_info, with_config};
+use super::{Far, Setup, build_info, holds_this_build, names_in, this_builds_info, with_config};
 
 /// A directory of the test's, `0700`, by its real path.
 fn scratch() -> (tempfile::TempDir, PathBuf) {
@@ -16,6 +16,14 @@ fn scratch() -> (tempfile::TempDir, PathBuf) {
         .expect("a directory of the test's");
     let root = std::fs::canonicalize(dir.path()).expect("its real path");
     (dir, root)
+}
+
+/// A host whose client sends it `var`.
+fn sends(var: &str) -> Setup<'static> {
+    Setup {
+        runtime_sent: var == "XDG_RUNTIME_DIR",
+        ..Setup::default()
+    }
 }
 
 /// A runtime directory of this machine's whose path leaves ssh no room for its
@@ -85,7 +93,9 @@ fn a_far_variable_holding_a_line_break_is_named_readably() {
     for var in ["XDG_STATE_HOME", "XDG_RUNTIME_DIR"] {
         let (_dir, root) = scratch();
         let value = format!("{}/a\nuid=0", root.display());
-        let Some(mut far) = Far::start() else { return };
+        let Some(mut far) = Far::start_set_up(&sends(var)) else {
+            return;
+        };
         with_config(&mut far, &format!("  SendEnv {var}\n"));
         far.ssh.env.push((var.into(), Some(value.into())));
         let said = match far.connect() {
@@ -116,7 +126,9 @@ fn a_far_variable_ending_in_a_carriage_return_is_refused_and_makes_nothing() {
     for var in ["XDG_STATE_HOME", "XDG_RUNTIME_DIR"] {
         let (_dir, root) = scratch();
         let value = format!("{}/a\r", root.display());
-        let Some(mut far) = Far::start() else { return };
+        let Some(mut far) = Far::start_set_up(&sends(var)) else {
+            return;
+        };
         with_config(&mut far, &format!("  SendEnv {var}\n"));
         far.ssh.env.push((var.into(), Some(value.into())));
         let said = match far.connect() {

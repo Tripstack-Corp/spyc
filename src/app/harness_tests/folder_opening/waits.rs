@@ -101,3 +101,36 @@ fn a_folder_chosen_from_the_history_goes_to_its_top() {
         assert_eq!(top(on), Some(sub));
     });
 }
+
+/// A folder deleted from `J`'s history leaves no search mark on the one that takes
+/// its row.
+#[test]
+fn a_folder_deleted_from_the_history_leaves_no_search_mark() {
+    with_loop(|on| {
+        for dir in ["/b/needle", "/c", "/a/needle", "/d"] {
+            on.app.state.jump_history.push(dir);
+        }
+        on.app.show_jump_history_popup();
+        on.app.snapshot_pane_routing();
+        on.keys("/needle\nN");
+        let marked = |on: &Loop| {
+            let view = on.app.view.project().pager.as_ref().expect("the popup");
+            let line = view.current_match_line().map(|line| &view.lines[line]);
+            line.map(ToString::to_string)
+        };
+        on.keys("n");
+        let first = marked(on);
+        assert!(
+            first.is_some_and(|row| row.contains("/a/needle")),
+            "premise"
+        );
+        on.keys("x");
+        let left = marked(on);
+        let is_b = left.as_ref().is_some_and(|row| row.contains("/b/needle"));
+        assert!(is_b, "{left:?}");
+        on.keys("nx");
+        assert_eq!(marked(on), None);
+        let left = on.app.view.pending_jump_history.clone();
+        assert_eq!(left, Some(vec!["/d".into(), "/c".into()]));
+    });
+}

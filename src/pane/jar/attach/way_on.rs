@@ -77,7 +77,7 @@ fn is_open(session: &Manifest) -> String {
     }
     format!(
         "{name} is open in another terminal, or one whose link hangs: `spyc attach -d {name}` \
-         takes it from there, as `^d` there does"
+         takes it from there, as detaching there does"
     )
 }
 
@@ -172,7 +172,9 @@ pub(super) fn said(restored: Option<&str>) -> String {
                  `spyc` starts a new one"
             )
         }
-        None => "`spyc` starts one, and `^d` in it leaves it running for `spyc attach`".to_owned(),
+        None => {
+            "`spyc` starts one, and `^d` twice in it leaves it running for `spyc attach`".to_owned()
+        }
     }
 }
 
@@ -265,6 +267,19 @@ mod tests {
             "none by that name"
         );
         assert_eq!(to_restore_by(&[], None, |_| false, |_| false), None);
+    }
+
+    /// `^d` asks for a second press (#2866), so where it is named it is twice, and
+    /// a spyc of any version is told of in words that count no press.
+    #[test]
+    fn the_way_to_detach_is_one_that_works() {
+        let new = said(None);
+        assert!(new.contains("`^d` twice in it leaves it running"), "{new}");
+        let open = is_open(&saved("ANISE"));
+        assert!(
+            open.ends_with("takes it from there, as detaching there does"),
+            "{open}"
+        );
     }
 
     /// The command is one a shell takes as it stands, so a name it would change

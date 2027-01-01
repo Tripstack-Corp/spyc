@@ -12,7 +12,8 @@
 //!
 //! The lines come some time after what they say, so no rule reads a time: a
 //! turn is known by its prompt's id, which the hooks name too, and a call by
-//! its own.
+//! its own. A queued prompt's turn is one that began after the tab's in the
+//! file. An older one that is still open there was cut off.
 
 mod questions;
 
@@ -29,6 +30,8 @@ use crate::pane::{AgentActivity, ReportedStatus};
 
 /// The most calls kept, the latest to begin.
 const MAX_CALLS: usize = 32;
+/// The most prompts kept of the turns before the latest.
+const MAX_EARLIER: usize = 32;
 
 /// What has been read of a followed session.
 #[derive(Clone, Copy)]
@@ -103,6 +106,12 @@ impl Call {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TurnFacts {
     pub turn: Option<Turn>,
+    /// The prompts of the turns before it, the oldest first.
+    earlier: VecDeque<String>,
+    /// A turn whose first line wasn't read ended since the latest one began.
+    unseen_ended: bool,
+    /// The latest turn began after such a one.
+    after_unseen: bool,
     pub calls: VecDeque<Call>,
 }
 
@@ -120,18 +129,43 @@ pub struct Said {
 
 impl TurnFacts {
     pub fn began(&mut self, prompt: String, at: Timestamp) {
-        self.turn = Some(Turn {
+        let turn = Turn {
             prompt,
             state: TurnState::Open,
             at,
-        });
+        };
+        let before = self.turn.replace(turn).map(|turn| turn.prompt);
+        let now = self.turn.as_ref().map(|turn| &turn.prompt);
+        if before.as_ref() == now {
+            return;
+        }
+        self.after_unseen = std::mem::take(&mut self.unseen_ended);
+        if let Some(before) = before {
+            if self.earlier.len() == MAX_EARLIER {
+                self.earlier.pop_front();
+            }
+            self.earlier.push_back(before);
+        }
     }
 
-    /// The latest turn's end, which names no prompt.
+    /// Whether the latest turn began after that of `prompt`: one read before
+    /// it, or any other where a turn whose first line wasn't read (one over
+    /// 256 KB) ended just before it, as that turn may be `prompt`'s.
+    fn began_after(&self, prompt: &String) -> bool {
+        let latest = self.turn.as_ref().is_some_and(|t| t.prompt == *prompt);
+        self.earlier.contains(prompt) || (self.after_unseen && !latest)
+    }
+
+    /// The latest turn's end, which names no prompt. With no turn open, and
+    /// none interrupted, the turn that ended wasn't seen to begin.
     pub fn ended(&mut self, at: Timestamp) {
-        if let Some(turn) = self.turn.as_mut().filter(|t| t.state == TurnState::Open) {
-            turn.state = TurnState::Ended;
-            turn.at = at;
+        match self.turn.as_mut() {
+            Some(turn) if turn.state == TurnState::Open => {
+                turn.state = TurnState::Ended;
+                turn.at = at;
+            }
+            Some(turn) if turn.state == TurnState::Interrupted => {}
+            _ => self.unseen_ended = true,
         }
     }
 
@@ -239,8 +273,11 @@ impl TurnFacts {
                 ))
             }
             AgentActivity::Done | AgentActivity::Idle | AgentActivity::Waiting => {
-                live.prompt.as_ref()?;
+                let last = live.prompt.as_ref()?;
                 let turn = turn.filter(|t| t.state == TurnState::Open && !named(&t.prompt))?;
+                if !self.began_after(last) {
+                    return None;
+                }
                 Some(said(
                     AgentActivity::Working,
                     Some(&turn.prompt),

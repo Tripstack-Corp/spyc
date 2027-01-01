@@ -415,7 +415,7 @@ impl Loose {
 
 /// Where a test holds a copy: one in its own process with [`meanwhile`], one in a
 /// spyc it runs with a pause point.
-pub(super) fn reached(point: &'static str) {
+pub fn reached(point: &'static str) {
     #[cfg(test)]
     if let Some((_, run)) = MEANWHILE.with_borrow_mut(|at| at.take_if(|(name, _)| *name == point)) {
         run();
@@ -433,7 +433,7 @@ thread_local! {
 
 /// Test-only: run `run` as this thread's next copy reaches `point`.
 #[cfg(test)]
-pub(super) fn meanwhile(point: &'static str, run: impl FnOnce() + 'static) {
+pub fn meanwhile(point: &'static str, run: impl FnOnce() + 'static) {
     MEANWHILE.set(Some((point, Box::new(run))));
 }
 

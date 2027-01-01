@@ -1,6 +1,7 @@
 //! How a restore brings each tab of a saved project back: the plan its agent
 //! rebuilds, or a fresh start for one whose conversation another spyc runs.
 
+use super::places::{At, Places};
 use super::shell_tab::CopyOf;
 use super::unsent::BackFrom;
 use crate::agent::ResumeAction;
@@ -32,17 +33,27 @@ pub(super) struct TabPlans {
 /// SPYC-TRAP(restore-skips-held-conversations): a resumed tab whose
 /// conversation another spyc runs splits it silently, so the check reads the
 /// plan, not the id alone: a zot's command may name its session.
-/// `claude_home` is spyc's own, where a claude tab's conversation is looked for.
+/// `claude_home` is spyc's own, where a claude tab's conversation is looked for,
+/// and `places` what the disks said of the tabs' folders.
 pub(super) fn restore_plans(
     project: &SavedProject,
     from: BackFrom<'_>,
     held: &Held,
     claude_home: Option<&std::path::Path>,
+    places: &Places,
 ) -> TabPlans {
     let running = from.copy().is_some();
     let mut out = TabPlans::default();
     for tab in &project.tabs {
-        let cwd = if tab.cwd.is_dir() {
+        if places.keeps_back(tab, project.anchor()) {
+            out.plans.push(unlooked(tab));
+            out.tabs.push(match from.copy() {
+                Some(copy) => copys_kept_tab(tab, copy),
+                None => tab.clone(),
+            });
+            continue;
+        }
+        let cwd = if matches!(places.at(&tab.cwd), At::Folder(_)) {
             &tab.cwd
         } else {
             project.anchor()
@@ -80,6 +91,19 @@ pub(super) fn restore_plans(
         });
     }
     out
+}
+
+/// The plan of a tab whose folder's disk hasn't answered. It is taken back from
+/// its jar, with its conversation, or not opened: this starts nothing.
+fn unlooked(tab: &SavedTab) -> crate::agent::RestorePlan {
+    let claude = tab.effective_kind() == crate::state::sessions::AgentKind::Claude;
+    let session = tab.agent_session_id.clone().filter(|_| claude);
+    crate::agent::RestorePlan {
+        command: tab.command.clone(),
+        resume: session.map_or(ResumeAction::None, |session_id| ResumeAction::ClaudeStdin {
+            session_id,
+        }),
+    }
 }
 
 /// Whether `tab` is one an earlier copy left unstarted. A tab on another host
@@ -136,6 +160,17 @@ fn copys_tab(tab: &SavedTab, copy: &CopyOf, refused: bool) -> SavedTab {
         ..SavedRemote::default()
     });
     own
+}
+
+/// [`copys_tab`] for one kept unopened, as its folder hasn't answered: marked a
+/// copy's here, no start of its own marking it, so the copy's next restore holds
+/// it and starts nothing beside the original's.
+fn copys_kept_tab(tab: &SavedTab, copy: &CopyOf) -> SavedTab {
+    let own = copys_tab(tab, copy, false);
+    SavedTab {
+        copy_of: own.copy_of.or_else(|| Some(copy.host.clone())),
+        ..own
+    }
 }
 
 /// `tab` as a restore that starts it fresh keeps it, a copy of a running
@@ -210,7 +245,13 @@ mod tests {
             Some(home),
         );
         let manifest = Manifest::one_project(1, 0, "SAGE", "/tmp", tabs.clone());
-        let plans = restore_plans(&manifest.projects[0], BackFrom::Save, &held, None);
+        let plans = restore_plans(
+            &manifest.projects[0],
+            BackFrom::Save,
+            &held,
+            None,
+            &Places::default(),
+        );
         let json = |tabs: &[SavedTab]| serde_json::to_value(tabs).expect("tabs are JSON");
         let running = json(&plans.tabs[..2]);
         assert_eq!(running, json(&tabs[..2]), "a running jar's record changed");
@@ -226,7 +267,7 @@ mod tests {
             unclaimed: false,
         };
         let copy = BackFrom::Copy(&copy_of);
-        let copy = restore_plans(&manifest.projects[0], copy, &held, None);
+        let copy = restore_plans(&manifest.projects[0], copy, &held, None, &Places::default());
         assert_eq!(
             json(&copy.tabs),
             json(&fresh),
@@ -260,7 +301,13 @@ mod tests {
         );
         let tabs = vec![copys(None), copys(Some(live))];
         let manifest = Manifest::one_project(1, 0, "SAGE", "/tmp", tabs.clone());
-        let plans = restore_plans(&manifest.projects[0], BackFrom::Save, &held, None);
+        let plans = restore_plans(
+            &manifest.projects[0],
+            BackFrom::Save,
+            &held,
+            None,
+            &Places::default(),
+        );
         assert_eq!(plans.tabs[0].jar_program, beside);
         assert_eq!(plans.tabs[0].copy_of.as_deref(), Some("here"));
         assert_eq!(plans.plans[0].command, "codex", "it may resume");
@@ -293,7 +340,8 @@ mod tests {
                 unclaimed,
             };
             let from = BackFrom::Copy(&copy);
-            let plans = restore_plans(&manifest.projects[0], from, &Held::default(), None);
+            let (held, places) = (Held::default(), Places::default());
+            let plans = restore_plans(&manifest.projects[0], from, &held, None, &places);
             assert_eq!(plans.tabs.len(), 2);
             for tab in &plans.tabs {
                 let there = tab.remote.as_ref().expect("still on the other host");
@@ -324,7 +372,7 @@ mod tests {
         let manifest = Manifest::one_project(1, 0, "SAGE", "/tmp", vec![ended.clone()]);
         let json = |tab: &SavedTab| serde_json::to_value(tab).expect("a tab is JSON");
         for (from, kept) in [(BackFrom::Handover, true), (BackFrom::Save, false)] {
-            let plans = restore_plans(&manifest.projects[0], from, &held, None);
+            let plans = restore_plans(&manifest.projects[0], from, &held, None, &Places::default());
             assert_eq!(json(&plans.tabs[0]) == json(&ended), kept);
             assert_eq!(plans.held.is_empty(), kept);
         }
@@ -350,7 +398,7 @@ mod tests {
         let manifest = Manifest::one_project(1, 0, "SAGE", "/tmp", vec![ended.clone()]);
         let json = |tab: &SavedTab| serde_json::to_value(tab).expect("a tab is JSON");
         for from in [BackFrom::Save, BackFrom::SaveOfEarlierBoot] {
-            let plans = restore_plans(&manifest.projects[0], from, &held, None);
+            let plans = restore_plans(&manifest.projects[0], from, &held, None, &Places::default());
             assert_eq!(json(&plans.tabs[0]), json(&ended));
             assert!(plans.held.is_empty(), "started fresh");
         }

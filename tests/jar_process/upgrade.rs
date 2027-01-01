@@ -1418,7 +1418,7 @@ fn a_jars_pause_for_an_upgrade_lengthens_a_lookups_time_to_ask() {
         let control = raw_lookup(&other.socket);
         drop(validated);
         let parked = pause.reached_within("upgrade-parked", PARKED_AT_MOST);
-        let closed = (&control).read(&mut [0u8; 1]).map_err(|e| e.kind());
+        let closed = read_to_its_close(&control).map_err(|e| e.kind());
         (&lookup)
             .write_all(&proto::encode(&Msg::Describe))
             .expect("the question");
@@ -1484,7 +1484,7 @@ fn a_jars_pause_for_an_upgrade_starts_a_lookups_5_s_over_and_nobody_elses() {
         let control = raw_lookup(&other.socket);
         drop(validated);
         let parked = pause.reached_within("upgrade-parked", PARKED_AT_MOST);
-        let closed = (&control).read(&mut [0u8; 1]);
+        let closed = read_to_its_close(&control);
         assert!(
             matches!(closed, Ok(0)),
             "premise: the other jar closes the lookup it welcomed later, unasked: {closed:?}"
@@ -1493,7 +1493,7 @@ fn a_jars_pause_for_an_upgrade_starts_a_lookups_5_s_over_and_nobody_elses() {
         let answer = asked.join().expect("the upgrade's requester");
         let after = raw_lookup(&jar.socket);
         let open_after = !shut_by_the_jar(&lookup);
-        let closed = (&after).read(&mut [0u8; 1]);
+        let closed = read_to_its_close(&after);
         assert!(
             matches!(closed, Ok(0)),
             "premise: the jar closes the lookup it welcomed after the park, unasked: {closed:?}"
@@ -1568,4 +1568,60 @@ fn an_upgrade_refused_otherwise_is_not_asked_again() {
     );
     let ran = std::fs::read_to_string(&checks).expect("the checks counted");
     assert_eq!(ran.trim(), "1", "the upgrade wasn't asked again");
+}
+
+/// What a read of `s`, a connection its jar is to close unasked, comes to. One
+/// a signal interrupts is made again, as in `client.rs`.
+pub fn read_to_its_close(s: &UnixStream) -> std::io::Result<usize> {
+    let mut s = s;
+    loop {
+        match s.read(&mut [0u8; 1]) {
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            read => return read,
+        }
+    }
+}
+
+/// #2117: a handled signal on the reading thread is no answer of the jar's:
+/// the read goes on to the connection's close. The handler has no
+/// `SA_RESTART`, so macOS interrupts the read as Linux does any with a
+/// timeout.
+#[test]
+fn a_read_for_a_close_outlasts_a_signal() {
+    use nix::sys::signal::{SaFlags, SigAction, SigHandler, SigSet, Signal, sigaction};
+    use std::os::unix::thread::JoinHandleExt;
+    static HANDLED: AtomicBool = AtomicBool::new(false);
+    extern "C" fn handled(_: std::ffi::c_int) {
+        HANDLED.store(true, Ordering::SeqCst);
+    }
+    let action = SigAction::new(
+        SigHandler::Handler(handled),
+        SaFlags::empty(),
+        SigSet::empty(),
+    );
+    // SAFETY: the handler only stores to an atomic, and nothing else in this
+    // process handles SIGUSR2.
+    unsafe { sigaction(Signal::SIGUSR2, &action) }.expect("handle SIGUSR2");
+    let (near, far) = UnixStream::pair().expect("a pair");
+    near.set_read_timeout(Some(SETTLE_GUARD)).expect("timeout");
+    let reader = std::thread::spawn(move || read_to_its_close(&near).map_err(|e| e.kind()));
+    // Signals until one has surely found the read waiting.
+    for _ in 0..20 {
+        if reader.is_finished() {
+            break;
+        }
+        #[allow(clippy::unnecessary_cast, reason = "a cast only on some targets")]
+        // SAFETY: `reader` isn't joined yet, so its pthread handle still
+        // names that thread; SIGUSR2 has the handler set above.
+        unsafe {
+            libc::pthread_kill(reader.as_pthread_t() as libc::pthread_t, libc::SIGUSR2);
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert!(
+        HANDLED.load(Ordering::SeqCst),
+        "premise: a signal was handled"
+    );
+    drop(far);
+    assert_eq!(reader.join().expect("the reader"), Ok(0), "not the close");
 }

@@ -154,9 +154,9 @@ fn c6_two_tools_two_answers() {
     });
 }
 
-/// A subagent's question answered by its number stays red until the next hook:
-/// its call is in a file of its own, which spyc doesn't follow. That is today's
-/// fault, not a rule (#2747): once mended, it is `Working`.
+/// A subagent's question whose hook doesn't name the subagent stays red until
+/// the next hook, though answered by its number: nothing says whose file has
+/// its call. One that is named is off with its own call (`subagents_ask`, #2747).
 #[test]
 fn c7_a_subagents_answer_leaves_the_red_until_the_next_hook() {
     let dots = both("approval", |desk| {
@@ -184,12 +184,10 @@ fn c8_esc_with_a_late_file_stays_idle() {
 }
 
 /// A conversation whose last turn was cut off is resumed, and a short turn
-/// ends before any line of it is read: the cut-off turn is taken for a queued
-/// one that began, and the dot stays at working. That is today's fault, not a
-/// rule (#2748): once mended, all three are `Done`, as they are with the strip
-/// off.
+/// ends before any line of it is read. The cut-off turn, still open in the
+/// file, is no queued one that began since (#2748).
 #[test]
-fn c9_a_short_turn_after_a_cut_off_one_reads_as_working() {
+fn c9_a_short_turn_after_a_cut_off_one_is_done() {
     on("resume", |desk| {
         desk.tapes[0].lines.retain(|l| !l.contains(TURN_ENDED));
         desk.file_to(0, "\"end_turn\"");
@@ -197,7 +195,54 @@ fn c9_a_short_turn_after_a_cut_off_one_reads_as_working() {
         let stopped = desk.hook(0, 3);
         let began = desk.file_to(0, PROMPT);
         let end = desk.rest_of_file(0);
-        assert_eq!([stopped, began, end], [Working; 3]);
+        assert_eq!([stopped, began, end], [Done; 3]);
+    });
+}
+
+/// The same, with the file first read once the short turn is over, and a
+/// prompt queued in that turn: its own turn works, and is done.
+#[test]
+fn c9b_a_queued_turn_after_a_cut_off_one_still_works() {
+    on("resume", |desk| {
+        desk.app.cmd_agent_hud("off");
+        let own = |l: &String| l.contains(PROMPT) && l.contains("-000000000025\"");
+        let tape = &mut desk.tapes[0];
+        let ended = tape.lines.iter().position(|l| l.contains(TURN_ENDED));
+        tape.lines.remove(ended.unwrap());
+        let short = tape.lines.iter().position(own).unwrap();
+        let queued: Vec<String> = (tape.lines.iter().skip(short))
+            .map(|l| l.replace("-000000000025\"", "-000000000098\""))
+            .collect();
+        desk.file_to(0, "\"end_turn\"");
+        desk.hook(0, 2);
+        assert_eq!(desk.hook(0, 3), Done);
+        desk.app.cmd_agent_hud("full");
+        desk.follow();
+        assert_eq!(desk.dot(0), Done, "the cut-off turn");
+        assert_eq!(desk.rest_of_file(0), Done, "the short turn");
+        let ends = queued.iter().position(|l| l.contains(TURN_ENDED)).unwrap();
+        assert_eq!(desk.write(0, &queued[..ends]), Working, "the queued one");
+        assert_eq!(desk.write(0, &queued[ends..]), Done);
+    });
+}
+
+/// A prompt whose line is too long to read, as a pasted screenshot makes it,
+/// and a prompt queued while it works: the queued one's own turn works, as
+/// with a prompt of a few words.
+#[test]
+fn c11_a_queued_turn_after_a_prompt_too_long_to_read_works() {
+    on("queued", |desk| {
+        let pad = "x".repeat(crate::agent::tail::MAX_LINE_BYTES);
+        let lines = &mut desk.tapes[0].lines;
+        let first = lines.iter().position(|l| l.contains(PROMPT)).unwrap();
+        let long = lines[first].replace("Tell a long story.", &format!("Tell a long story. {pad}"));
+        assert!(long.len() > crate::agent::tail::MAX_LINE_BYTES, "premise");
+        lines[first] = long;
+        first_turn_done(desk);
+        assert_eq!(desk.file_to(0, PROMPT), Working, "the queued one");
+        assert_eq!(desk.file_to(0, "\"end_turn\""), Working);
+        assert_eq!(desk.hook(0, 3), Done);
+        assert_eq!(desk.rest_of_file(0), Done);
     });
 }
 

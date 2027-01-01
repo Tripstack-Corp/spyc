@@ -4,18 +4,29 @@
 //! (`crate::remote::moved`); the tabs open over it run on, and the user is
 //! told where.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use super::counted;
 use crate::app::App;
 
 impl App {
+    /// [`Self::moved_hosts`], flashed.
+    pub(in crate::app) fn note_moved_hosts(&mut self, names: impl IntoIterator<Item = String>) {
+        let told = self.moved_hosts(names);
+        if !told.is_empty() {
+            self.state.flash_info(told.join("; "));
+        }
+    }
+
     /// Have each host of `names` whose name now stands for another address
-    /// make no new use of its connection, and say where the tabs open over it
-    /// run. Only names this project changed: the connections are the
+    /// make no new use of its connection: where the tabs open over it run, to
+    /// tell the user. Only names this project changed: the connections are the
     /// process's, and another project's configuration may name a host this
     /// one doesn't.
-    pub(in crate::app) fn note_moved_hosts(&mut self, names: impl IntoIterator<Item = String>) {
+    pub(in crate::app) fn moved_hosts(
+        &self,
+        names: impl IntoIterator<Item = String>,
+    ) -> Vec<String> {
         let hosts = crate::remote::ssh::hosts();
         let mut told = Vec::new();
         for name in names {
@@ -29,16 +40,26 @@ impl App {
                 let compresses = self.state.active_project().config.remote.compresses(&name);
                 crate::app::remote_tabs::note_way(&name, &now, compresses);
             }
-            let tabs = self.tabs_by_host().get(&name).map_or(0, |on| {
-                on.here + on.elsewhere.iter().map(|(_, n)| n).sum::<usize>()
-            });
-            if let (Some(left), true) = (followed.left, tabs > 0) {
-                told.push(moved_text(&name, &now, &left, tabs));
+            if let Some(left) = followed.left {
+                let tabs = self.tabs_running_at(&name, &left);
+                if tabs > 0 {
+                    told.push(moved_text(&name, &now, &left, tabs));
+                }
             }
         }
-        if !told.is_empty() {
-            self.state.flash_info(told.join("; "));
-        }
+        told
+    }
+
+    /// How many tabs of host `name`, in every open project, run on the machine at
+    /// `alias`: not those left on one that the name stood for before that.
+    fn tabs_running_at(&self, name: &str, alias: &str) -> usize {
+        let open: HashSet<_> = self.state.open_projects().map(|p| p.id).collect();
+        (self.runtime.every_tab_set())
+            .filter(|(id, _)| open.contains(id))
+            .flat_map(|(_, tabs)| tabs.tabs())
+            .filter_map(|entry| entry.info.far.as_ref())
+            .filter(|far| far.host == name && far.runs_at(alias))
+            .count()
     }
 }
 

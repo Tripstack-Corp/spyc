@@ -5,8 +5,7 @@
 //! closest 256-colour on terminals that don't speak 24-bit.
 //!
 //! Users can override individual colours via `[colors]` in `.spycrc.toml`.
-//! Invalid values are silently ignored so a bad rc file degrades rather than
-//! crashing.
+//! A value it can't read keeps the default, and loading the config names it.
 
 use ratatui::style::{Color, Modifier, Style};
 
@@ -23,8 +22,11 @@ pub const SPICE_HEAT: [(u8, u8, u8); 4] = [
     (0xFF, 0xC4, 0x36), // spark
 ];
 
-/// The mark of a tab or an agent on a production host ([`Theme::production`]).
-pub const PROD: &str = "PROD";
+/// The mark of what is on a production host, a tab, an agent or a file
+/// ([`Theme::production`]). It is one cell wide, and no emoji.
+pub const PROD: &str = "\u{25b2}";
+/// The cells [`PROD`] is drawn in.
+pub const PROD_WIDTH: usize = 1;
 
 /// Runtime colour theme. Every field corresponds to a named colour that can be
 /// overridden by the user's `.spycrc.toml` `[colors]` table.
@@ -148,14 +150,15 @@ impl Theme {
         }
     }
 
-    /// The mark of a production host, which is a word: on red, and in mono in
-    /// reverse video.
+    /// The mark of a production host ([`PROD`], and its word in `Space h`), in
+    /// a calm colour: red and amber say that something is wrong. In mono, reverse
+    /// video.
     pub fn production(&self) -> Style {
         let bold = Style::default().add_modifier(Modifier::BOLD);
         if self.mono {
             bold.add_modifier(Modifier::REVERSED)
         } else {
-            bold.fg(self.cursor_fg).bg(self.delete_warning)
+            bold.fg(self.symlink)
         }
     }
 
@@ -169,8 +172,8 @@ impl Theme {
         }
     }
 
-    /// Apply user overrides from the config. Invalid colour strings are
-    /// silently ignored (the default stays in place).
+    /// Apply user overrides from the config. A colour that can't be read
+    /// leaves the default in place; the config's load warns of it.
     pub fn with_overrides(mut self, overrides: &ColorOverrides) -> Self {
         macro_rules! apply {
             ($field:ident) => {
@@ -387,6 +390,10 @@ pub fn parse_color(s: &str) -> Option<Color> {
 }
 
 fn parse_hex(hex: &str) -> Option<Color> {
+    // The byte ranges below would cut a character of more than one byte.
+    if !hex.is_ascii() {
+        return None;
+    }
     match hex.len() {
         6 => {
             let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
@@ -443,6 +450,15 @@ mod tests {
     fn hex_short() {
         // #abc -> #aabbcc
         assert_eq!(parse_color("#abc"), Some(Color::Rgb(0xaa, 0xbb, 0xcc)));
+    }
+
+    /// Six or three bytes after `#` that aren't all ASCII read as no colour,
+    /// where a cut inside a character would end spyc (#2793).
+    #[test]
+    fn hex_of_other_characters_is_no_colour() {
+        for text in ["#a€bc", "#é", "#ab€", "#ééé"] {
+            assert_eq!(parse_color(text), None, "{text}");
+        }
     }
 
     #[test]

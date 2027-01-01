@@ -781,7 +781,7 @@ fn chk_a_restore_beside_an_attach_starts_one() {
     let mut r = restored_as(&world, &name);
     started(&world, 1, &r);
     std::thread::sleep(Duration::from_secs(2));
-    r.type_keys(b"\x01k\x04");
+    r.type_keys(b"\x01k\x04\x04");
     std::thread::sleep(Duration::from_secs(4));
     println!("^d: {}", r.tail());
     let home = world.home("hz", 0);
@@ -931,7 +931,7 @@ fn chk_a_detach_of_a_waiting_tab_says_so_no_more() {
     let _turn = Turn::take();
     let world = world_pausing_at("none-such");
     let (a, go, name) = waiting_with(&world, &world.home("ha", 1), 1, &[], gated);
-    a.type_keys(b"\x01k\x04");
+    a.type_keys(b"\x01k\x04\x04");
     std::thread::sleep(Duration::from_secs(4));
     shown(&world, &name, "^d as it waits");
     std::fs::write(&go, "").unwrap();

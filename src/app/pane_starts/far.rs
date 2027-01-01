@@ -7,8 +7,8 @@
 use std::sync::{Arc, Weak};
 
 use super::{
-    A_LAPSED_TAB, App, END_WAIT, Earlier, Pane, PaneStart, ProjectId, Wake, jar, place_while,
-    spawn_worker,
+    A_CLOSED_TAB, A_LAPSED_TAB, App, END_WAIT, Earlier, Pane, PaneStart, ProjectId, Wake, jar,
+    place_while, spawn_worker,
 };
 use crate::pane::in_hand::ParserThread;
 use crate::pane::jar::bytes_of;
@@ -116,7 +116,8 @@ impl FarStarts {
     }
 }
 
-fn may_be_lost(bytes: usize) -> String {
+/// What a tab taken back says of input that was on its way.
+pub(super) fn may_be_lost(bytes: usize) -> String {
     let bytes = bytes_of(bytes);
     format!("{bytes} of input may not have reached the program")
 }
@@ -172,7 +173,55 @@ impl App {
         lapsed.shutdown_detached(END_WAIT, A_LAPSED_TAB.into(), self.closes());
     }
 
-    fn tab_of(&mut self, project: ProjectId, tab: &str) -> Option<&mut crate::pane::TabEntry> {
+    /// Start each tab whose start failed for want of its host's name, once for
+    /// each, where its project's settings now name that host (#2816). One whose
+    /// `^a R` would ask is left to that key.
+    pub(in crate::app) fn start_tabs_named_now(&mut self) {
+        let named: Vec<_> = (self.runtime.every_tab_set())
+            .flat_map(|(project, tabs)| tabs.tabs().iter().map(move |e| (project, e)))
+            .filter(|(_, e)| !e.pane.starting())
+            .filter_map(|(project, e)| {
+                let far = e.info.far.as_ref().filter(|f| f.jar().waits_for_a_name())?;
+                let remote = &self.state.project(project)?.config.remote;
+                let alias = remote.hosts.get(&far.host)?.clone();
+                let compresses = remote.compresses(&far.host);
+                (!self.is_production(&far.host))
+                    .then(|| (project, e.info.id.clone(), far.clone(), alias, compresses))
+            })
+            .collect();
+        for (project, tab, far, alias, compresses) in named {
+            crate::app::remote_tabs::note_way(&far.host, &alias, compresses);
+            crate::remote::ssh::hosts().hurry(&far.host);
+            self.start_tab_named_now(project, &tab, &far);
+        }
+    }
+
+    fn start_tab_named_now(&mut self, project: ProjectId, tab: &str, far: &FarTab) {
+        let Some(why) = far.takes_its_name() else {
+            return;
+        };
+        let Some(entry) = self.tab_of(project, tab) else {
+            return;
+        };
+        let (size, command) = (entry.pane.size_to_have(), entry.info.command.clone());
+        match self.start_far_pane_in(project, far, why, &command, size, None) {
+            Ok(stand_in) => {
+                if let Some(entry) = self.tab_of(project, tab) {
+                    // It is starting, so it hasn't failed any more.
+                    entry.info.ended = None;
+                    let failed = std::mem::replace(&mut entry.pane, stand_in);
+                    failed.shutdown_detached(END_WAIT, A_CLOSED_TAB.into(), self.closes());
+                }
+            }
+            Err(e) => self.state.flash_error(format!("pane: {e:#}")),
+        }
+    }
+
+    pub(super) fn tab_of(
+        &mut self,
+        project: ProjectId,
+        tab: &str,
+    ) -> Option<&mut crate::pane::TabEntry> {
         (self.runtime.every_tab_set_mut())
             .find(|(p, _)| *p == project)
             .and_then(|(_, tabs)| tabs.tabs_mut().iter_mut().find(|e| e.info.id == tab))

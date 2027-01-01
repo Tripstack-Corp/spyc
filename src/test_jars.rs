@@ -243,6 +243,79 @@ pub fn live_in_group(said: &str, pid: u32, asker: u32) -> Result<Vec<String>, St
         .collect())
 }
 
+/// End every jar whose socket or lock is under `dir`, a folder of a test's
+/// own, and its program, however the test ends. A jar that answers names its
+/// program. One that doesn't, as one that stands still, is found by its lock,
+/// which names the process that holds it, and its program among its children.
+pub fn end_jars_in(dir: &Path) {
+    for socket in jars_sockets(dir) {
+        let said = spyc_jar::client::describe(&socket).unwrap_or_default();
+        let pid = |key: &str| {
+            said.iter()
+                .find(|(k, _)| k == key)
+                .and_then(|(_, v)| v.parse().ok())
+                .and_then(Pid::from_raw)
+        };
+        let jar = pid("pid").or_else(|| holder_of(&socket));
+        // Read before the jar goes, which leaves them another parent.
+        let programs = pid("program_pid").map_or_else(
+            || {
+                let jar = jar.map(|jar| jar.as_raw_nonzero().get().unsigned_abs());
+                jar.map_or_default(groups_its_children_lead)
+            },
+            |program| vec![program],
+        );
+        // The program first: a jar ended first would leave it a moment
+        // to outlive its terminal. By its pid as well as its group, and
+        // the jar's group with the jar: a program its `pty-child` hasn't
+        // yet made lead a group is in the jar's (#2201).
+        let ended = said.iter().any(|(k, _)| k == "exit");
+        for program in programs {
+            // The pid of one that has ended is anyone's: a process that has
+            // it now leads the group, and with none the group is what the
+            // program left.
+            if ended && started_at(program.as_raw_nonzero().get().unsigned_abs()).is_some() {
+                continue;
+            }
+            signal_program(program, Signal::CONT);
+            signal_program(program, Signal::KILL);
+        }
+        if let Some(jar) = jar {
+            signal_program(jar, Signal::KILL);
+        }
+    }
+}
+
+/// The process that holds the lock of the jar at `socket`: never this one,
+/// whose own locks are no other's to it.
+fn holder_of(socket: &Path) -> Option<Pid> {
+    match spyc_jar::lock::holder(socket) {
+        spyc_jar::lock::Holder::Held(pid) => i32::try_from(pid).ok().and_then(Pid::from_raw),
+        _ => None,
+    }
+}
+
+/// Every socket under `dir`, however deep, and the path of each whose lock is
+/// there without it.
+fn jars_sockets(dir: &Path) -> std::collections::BTreeSet<PathBuf> {
+    use std::os::unix::fs::FileTypeExt;
+    let mut found = std::collections::BTreeSet::new();
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        let path = entry.path();
+        if kind.is_dir() {
+            found.extend(jars_sockets(&path));
+        } else if kind.is_socket() {
+            found.insert(path);
+        } else if path.to_string_lossy().ends_with(".sock.lock") {
+            found.insert(path.with_extension(""));
+        }
+    }
+    found
+}
+
 /// A jar a test started itself, ended with [`end_jar`] when the test is,
 /// passing or not.
 pub struct Ending(pub Child);

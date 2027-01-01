@@ -51,6 +51,7 @@ impl crate::app::App {
             if self.runtime.attach.held_for != attaches {
                 self.runtime.attach.held_for = attaches;
                 self.hold_question_for_new_terminal();
+                self.forget_detach_ask();
             }
             if self.wake_when_written() {
                 return settled;

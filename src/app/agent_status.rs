@@ -435,7 +435,7 @@ impl App {
     /// only there would leave the landing full and the scan's redraw nudge would
     /// busy-spin). Applies the result only if it's for the CURRENT active pane — a late
     /// result for a since-switched pane is discarded, never clobbering the active cache.
-    /// Returns whether the cache changed (the caller sets `needs_draw`).
+    /// Returns whether what is shown changed (the caller sets `needs_draw`).
     pub(crate) fn apply_landed_agent_status(&mut self) -> bool {
         let Some(result) = self.runtime.agent_status_pending.latest() else {
             return false;
@@ -452,10 +452,12 @@ impl App {
                     && result.cwd == active.cwd
                     && result.spawn_epoch_secs == active.agent_epoch_secs()
             });
-        if matches {
-            self.view.agent_status_cache = Some(result);
+        if !matches {
+            return false;
         }
-        matches
+        let shown = self.active_agent_status();
+        self.view.agent_status_cache = Some(result);
+        shown != self.active_agent_status()
     }
 
     /// Pure derivation of a tab's [`AgentActivity`] from output timing — the
@@ -509,7 +511,7 @@ impl App {
             // `run_effects`) or a newer report lands.
             let expired = r.status != AgentActivity::Blocked && now >= r.expiry;
             let superseded = r.yields_to_timing(last_output_at, kind, now);
-            if !expired && !superseded {
+            if !expired && !superseded && !r.said_idle {
                 return r.status;
             }
         }
@@ -662,7 +664,9 @@ impl App {
             .every_tab_set()
             .flat_map(|(_, tabs)| tabs.tabs().iter().map(|tab| tab.info.id.clone()))
             .collect();
-        self.state.codex_recovery.retain(|id, _| open.contains(id));
+        let runtime = &mut self.runtime;
+        (self.state.codex_recovery)
+            .retain(|id, _| open.contains(id) || runtime.task_of_pane(id).is_some());
         let board_said = self.settle_boards(&open);
         // Only track `agent_status` transitions when a Lua handler wants the
         // event (the common case has none → no per-tab bookkeeping). Collect
@@ -904,6 +908,32 @@ mod tests {
             .land(cache(AgentKind::Claude, &cwd, 42));
         app.apply_landed_agent_status();
         assert!(!app.runtime.agent_status_refreshing);
+    }
+
+    /// A look that finds the conversation shown already asks for no frame, or
+    /// each minute's frame of an agent at rest would be drawn twice (#2795).
+    #[test]
+    fn a_look_that_finds_what_is_shown_asks_for_no_frame() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            let wake = app.make_pane_wake();
+            let context = &app.view.project().context_path;
+            let pane = crate::pane::Pane::spawn("cat", 24, 80, tmp.path(), context, wake);
+            let info = crate::pane::TabInfo::new("claude", tmp.path());
+            let started = info.agent_epoch_secs();
+            let tab = crate::pane::TabEntry::new(pane.unwrap(), info);
+            app.runtime.project_mut().pane_tabs = Some(crate::pane::PaneTabs::new(tab));
+            let mut lands = |status: &str| {
+                let mut found = cache(AgentKind::Claude, tmp.path(), started);
+                found.status = Some(status.to_string());
+                app.runtime.agent_status_pending.land(found);
+                app.apply_landed_agent_status()
+            };
+            assert!(!lands("claude"), "the bare name is shown before a look");
+            assert!(lands("claude:abcd"));
+            assert!(!lands("claude:abcd"), "nothing changed");
+        });
     }
 
     #[test]

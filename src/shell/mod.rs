@@ -11,7 +11,7 @@ pub mod expand;
 
 pub use assignments::program_word;
 
-pub use expand::{PanePath, expand_percent, pane_path, pane_path_payload, shell_quote};
+pub use expand::{PanePath, expand_percent, pane_path, pane_path_payload, shell_quote, typeable};
 
 use std::path::Path;
 
@@ -204,7 +204,7 @@ fn never_in_place(line: &str) -> String {
 
 /// Whether a word of `line` names a shell that sources an interactive startup
 /// file, wherever it stands.
-fn names_an_rc_shell(line: &str) -> bool {
+pub fn names_an_rc_shell(line: &str) -> bool {
     line.split(|c: char| c.is_whitespace() || ";&|<>(){}`'\"\\$".contains(c))
         .any(|word| word == "SHELL" || sources_interactive_rc(shell_name(word)))
 }

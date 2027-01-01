@@ -378,8 +378,9 @@ fn a_far_agents_claims_are_bounded() {
         let claim = |paths: Value| json!({ "paths": paths, "intent": "merging" });
         far.refused("register_scope", claim(json!(many)));
         far.refused("register_scope", claim(json!(["x".repeat(300)])));
-        for _ in 0..2 {
-            far.call("register_scope", claim(json!(many[..32])));
+        // Two sets, as the same set again renews the claim made with it.
+        for set in [&many[..32], &many[1..]] {
+            far.call("register_scope", claim(json!(set)));
         }
         let why = far.refused("register_scope", claim(json!(["one/more"])));
         assert!(why.contains("Release a claim"), "{why}");

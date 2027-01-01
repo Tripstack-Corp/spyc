@@ -1,0 +1,14 @@
+❯ Say a menu
+
+                                  12:23 AM claude-haiku-5-5
+⏺ Which one?
+
+  1. Red
+  2. Blue
+
+  Say a number.
+
+✻ Sautéed for 0s · done 12:23 AM
+
+────────────────────────────────────────────────────────────
+  Showing detailed transcript · ctrl+o to toggle · c…verbose

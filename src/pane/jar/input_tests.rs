@@ -6,11 +6,17 @@
 // A module of its own, which the jar's source scans read as a test's.
 #[cfg(test)]
 mod checks {
+    use std::io::Write as _;
+    use std::path::{Path, PathBuf};
     use std::time::Duration;
 
-    use spyc_jar::proto;
+    use spyc_jar::pause::Gate;
+    use spyc_jar::proto::{self, JarSignal};
 
-    use super::super::tests::{END, built_jar, place_in, read_until, short_dir, spawn_in};
+    use super::super::Spec;
+    use super::super::tests::{
+        END, built_jar, new_spec, place_in, read_until, short_dir, spawn_in, spawn_spec,
+    };
     use crate::fork_lock::Fork;
     use crate::pane::pty_host::PtyHost;
 
@@ -569,6 +575,288 @@ mod checks {
             assert!(
                 kept_once_it_went(&host).concat() == paste,
                 "the paste was dropped, refused by the jar: {refused}"
+            );
+        }
+    }
+
+    /// A jar that ends a tab's lease shuts its own writing half and leaves the
+    /// other open, so a paste it isn't reading stays in the write in hand.
+    /// Part of a frame is no frame: the paste goes again whole, the tab says
+    /// nothing of a lost one, and the jar, reading on, never gets it.
+    #[test]
+    fn a_paste_in_hand_as_its_jar_ends_the_lease_goes_again_whole() {
+        let (jar, mut host) = super::super::fake::host_in_fake_jar(std::process::id());
+        let held = jar.hold();
+        let paste = bracketed(&lines(900 << 10, b'h'));
+        host.write_confirmed_pipe(paste.clone())
+            .expect("the paste is taken");
+        jar.ends_the_lease();
+        let again = kept_once_it_went(&host).concat();
+        let said = host.take_jar_notes();
+        assert!(
+            again == paste,
+            "{} of {} bytes go again; the tab said {said:?}",
+            again.len(),
+            paste.len()
+        );
+        assert_eq!(said, Vec::<String>::new());
+        held.go_on();
+        let frames = jar.rest();
+        assert!(
+            !frames
+                .iter()
+                .any(|m| matches!(m, proto::Msg::Input { bytes } if !bytes.is_empty())),
+            "the paste that goes again reached the jar too"
+        );
+    }
+
+    /// A `spyc-jar` that stops at each of `points` whose FIFO a test has made
+    /// in `dir`.
+    fn paused_jar(dir: &Path, points: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let jar = dir.join("paused-jar");
+        crate::fork_lock::write_file(
+            &jar,
+            format!(
+                "#!/bin/sh\nSPYC_JAR_PAUSE={points} SPYC_JAR_PAUSE_DIR='{}' exec '{}' \"$@\"\n",
+                dir.display(),
+                built_jar().display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&jar, std::fs::Permissions::from_mode(0o755)).unwrap();
+        jar
+    }
+
+    fn fifo(at: &Path) {
+        let made = std::process::Command::new("mkfifo").arg(at).fork_status();
+        assert!(made.unwrap().success(), "mkfifo {}", at.display());
+    }
+
+    /// The jar stands at the point of the FIFO `at`, until this is dropped.
+    fn stands_at(at: &Path) -> Gate {
+        let mut held = None;
+        crate::patience::until(
+            "the jar to reach its pause point",
+            Duration::from_millis(10),
+            || {
+                held = Gate::open_now(at).ok();
+                held.is_some()
+            },
+        );
+        held.expect("the jar stands there")
+    }
+
+    /// What came of input sent to a real jar that let its owner go with the
+    /// input still on its way.
+    struct LetGo {
+        /// What the program read, the old owner's input and the new one's.
+        read: Vec<u8>,
+        /// What the old owner kept for the new one, which sent it.
+        again: Vec<u8>,
+        said: Vec<String>,
+    }
+
+    /// Send `paste` to a real jar whose reader stands at a frame ahead of it
+    /// or, with `first_taken`, just behind its first frame. Then its program
+    /// asks to be detached, so the jar lets the owner go with what it sent
+    /// unread. The next owner sends what was kept, the old connection is read
+    /// to its end, and only then does the next owner type `END`.
+    fn let_go_with_input_on_its_way(paste: &[u8], first_taken: bool) -> LetGo {
+        let dir = short_dir();
+        let at = |name: &str| dir.path().join(name);
+        let place = place_in(
+            dir.path(),
+            paused_jar(dir.path(), "owner-acts,input-queues,owner-read-ended"),
+        );
+        let (asks, got) = (at("asks"), at("got"));
+        fifo(&asks);
+        let mut ask = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&asks)
+            .unwrap();
+        // A script, since an interactive shell, as a tab's may be, would put
+        // the `cat` in a background group, which can't read the terminal.
+        let script = at("program");
+        let lines = format!(
+            "stty raw -echo; exec 3<&0; cat <&3 > '{}' & exec '{}' program-events < '{}'",
+            got.display(),
+            built_jar().display(),
+            asks.display()
+        );
+        crate::fork_lock::write_file(&script, lines).unwrap();
+        let program = format!("exec sh '{}'", script.display());
+        let mut host = spawn_in(&place, &program, dir.path()).unwrap();
+        read_until(&host, "program: attached");
+        let socket = host.jar_socket().expect("a jarred tab").to_path_buf();
+        let signals = host.jar_signals().expect("a jar");
+        let written = || {
+            crate::patience::until("the frames to go", Duration::from_millis(10), || {
+                signals.0.out.queued() == 0
+            });
+        };
+        let read = || std::fs::read(&got).unwrap_or_default();
+        let reader = if first_taken {
+            fifo(&at("input-queues"));
+            host.write_confirmed_pipe(paste.to_vec()).expect("taken");
+            let first = stands_at(&at("input-queues"));
+            fifo(&at("owner-acts"));
+            host.signal(JarSignal::Continue).expect("a frame behind it");
+            written();
+            drop(first);
+            let reader = stands_at(&at("owner-acts"));
+            crate::patience::until(
+                "the program to read the first frame",
+                Duration::from_millis(10),
+                || read().len() == 1 << 20,
+            );
+            reader
+        } else {
+            fifo(&at("owner-acts"));
+            host.signal(JarSignal::Continue).expect("a frame before it");
+            let reader = stands_at(&at("owner-acts"));
+            host.write_confirmed_pipe(paste.to_vec()).expect("taken");
+            reader
+        };
+        if paste.len() < 1 << 10 {
+            written();
+        }
+        fifo(&at("owner-read-ended"));
+        ask.write_all(b"detach\n").expect("ask to be detached");
+        let again = kept_once_it_went(&host).concat();
+        let said = host.take_jar_notes();
+        host.sever_jar();
+        std::mem::forget(host);
+        let back = Spec {
+            adopt: Some(socket),
+            retake: true,
+            ..new_spec(&place, "0123456789abcdef")
+        };
+        let forget = crate::pane::earlier::Forget::default();
+        let mut next = spawn_spec(back, &forget, &program, dir.path()).unwrap();
+        if !again.is_empty() {
+            next.write_confirmed_pipe(again.clone()).expect("taken");
+        }
+        drop(reader);
+        drop(stands_at(&at("owner-read-ended")));
+        next.write_all(b"END").expect("taken");
+        crate::patience::until(
+            "the program to read the new owner's END",
+            Duration::from_millis(10),
+            || read().ends_with(b"END"),
+        );
+        next.shutdown(END);
+        LetGo {
+            read: read(),
+            again,
+            said,
+        }
+    }
+
+    /// A real jar lets its owner go, its reader not at the paste yet: part of
+    /// the frame is in the connection, the rest in the write in hand. The
+    /// program reads the paste once, by the next owner, and nothing is said.
+    #[test]
+    fn a_paste_half_way_to_a_real_jar_that_lets_go_is_read_once() {
+        let paste = bracketed(&lines(900 << 10, b'r'));
+        let LetGo { read, again, said } = let_go_with_input_on_its_way(&paste, false);
+        assert!(
+            again == paste,
+            "{} of {} bytes go again; the tab said {said:?}",
+            again.len(),
+            paste.len()
+        );
+        assert_eq!(said, Vec::<String>::new());
+        assert!(
+            read == [&paste[..], b"END"].concat(),
+            "the program read {} bytes of a paste of {}",
+            read.len(),
+            paste.len()
+        );
+    }
+
+    /// The same with input that went whole. A jar acts on nothing of an owner
+    /// it has let go, but spyc can't tell that from one that took it: the input
+    /// never goes again, and the tab says so.
+    #[test]
+    fn input_gone_whole_to_a_real_jar_that_lets_go_is_said_and_never_goes_again() {
+        let paste = bracketed(b"one\ntwo\n");
+        let LetGo { read, again, said } = let_go_with_input_on_its_way(&paste, false);
+        assert!(again.is_empty(), "it would go again: {again:?}");
+        assert!(
+            matches!(&said[..], [note] if note.starts_with("20 of 20 bytes of input may not")),
+            "the tab said {said:?}"
+        );
+        assert_eq!(String::from_utf8_lossy(&read), "END");
+    }
+
+    /// The same with a paste whose first frame the program has read and whose
+    /// second is half way. None of it goes again, the tab says where it was
+    /// cut, and the jar closes the paste ahead of what the next owner types.
+    #[test]
+    fn a_paste_a_real_jar_lets_go_of_half_taken_is_closed_and_never_goes_again() {
+        let paste = bracketed(&lines(2 << 20, b's'));
+        let LetGo { read, again, said } = let_go_with_input_on_its_way(&paste, true);
+        assert!(again.is_empty(), "{} bytes would go again", again.len());
+        assert_eq!(
+            said,
+            [format!(
+                "input cut: {} of {} bytes went, then its jar's connection ended",
+                1 << 20,
+                paste.len()
+            )]
+        );
+        assert!(
+            read == [&paste[..1 << 20], b"\x1b[201~END"].concat(),
+            "the program read {} bytes, which end {:?}",
+            read.len(),
+            String::from_utf8_lossy(&read[read.len().saturating_sub(20)..])
+        );
+    }
+
+    /// What goes again never reached the jar. A frame can be in the socket
+    /// whole, the ping behind it held back, as its jar ends the lease: macOS
+    /// then ends the write with an error alone, which doesn't say how much of
+    /// it went. Each length is at the edge of what a socket holds there
+    /// (8 KiB); Linux's holds them all.
+    #[test]
+    fn input_whole_in_the_socket_as_its_jar_ends_the_lease_never_goes_again() {
+        use super::super::fake::host_in_fake_jar;
+        use proto::Msg;
+        let ahead = proto::encode(&Msg::Ping { n: 0 }).len() + proto::encode(&input(b"")).len();
+        for end in [8185, 8192, 8193] {
+            let (jar, mut host) = host_in_fake_jar(std::process::id());
+            // Nothing waits in the socket: the jar reads no further than a key.
+            jar.hold_after_answering(1);
+            host.write_all(b"K").expect("queued");
+            let link = host.jar_signals().expect("a jar");
+            crate::patience::until(
+                "the jar to answer the key",
+                Duration::from_millis(1),
+                || link.0.input.pairs_answered() == 1,
+            );
+            let typed = vec![b'i'; end - ahead];
+            host.write_all(&typed).expect("queued");
+            crate::patience::until(
+                "the input to go to the connection's writer",
+                Duration::from_millis(1),
+                || link.0.out.sent_together().len() == 2,
+            );
+            jar.ends_the_lease();
+            let again = kept_once_it_went(&host).concat();
+            let said = host.take_jar_notes();
+            drop((link, host));
+            jar.hold().go_on();
+            let took = jar.rest().contains(&input(&typed));
+            assert!(
+                again.is_empty() || (again == typed && !took),
+                "ending at byte {end}: {} bytes go again, and the jar took them: {took}",
+                again.len()
+            );
+            assert!(
+                !again.is_empty() || said.iter().any(|n| n.contains("may not have reached")),
+                "ending at byte {end}: nothing goes again, and the tab said {said:?}"
             );
         }
     }

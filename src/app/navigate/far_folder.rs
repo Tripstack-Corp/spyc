@@ -16,6 +16,7 @@ use std::sync::{Arc, Weak};
 
 use anyhow::{Result, bail};
 
+use super::far_told::{disconnected, shown_on, standing};
 use super::{After, FarFile, FarWant, Seek, Want};
 use crate::app::pager_handler::FarLook;
 use crate::app::state::Side;
@@ -23,17 +24,20 @@ use crate::app::state::typed::{TypedPath, after_the_colon, unexpandable};
 use crate::app::{App, Effect};
 use crate::fs::Listing;
 use crate::remote::far_list::{self, Said};
+use crate::remote::far_tell::Question;
 use crate::remote::files::{self, Answer, Ask, Tell};
 use crate::remote::{Link, Ready, far_path, ssh};
 
 /// What may be at the path.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum How {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum How {
     Folder,
     /// A file is the answer too, to be shown.
     OrFile,
     /// A file is looked for in the list of its folder.
     LeadsTo,
+    /// Names there, of which the host is to tell.
+    Told(Question),
 }
 
 /// How to connect a host the user named.
@@ -46,7 +50,7 @@ struct Way {
 /// How the user named the host: by a `:cd <host>:<path>`, or by the key of a
 /// mark there.
 #[derive(Debug)]
-struct Named {
+pub(super) struct Named {
     /// The whole of what was typed, which may be the name of a folder here. A
     /// mark on a host is never one here.
     typed: Option<String>,
@@ -101,6 +105,19 @@ fn whole(path: &Path, home: &str) -> PathBuf {
 }
 
 impl FarOpen {
+    /// The folder at `path` on `host`, which isn't connected for it.
+    pub(super) fn folder(host: String, path: PathBuf, look: FarLook, wanted: Weak<()>) -> Self {
+        Self {
+            host,
+            path,
+            how: How::Folder,
+            named: None,
+            look,
+            wanted,
+            tell: Tell::default(),
+        }
+    }
+
     /// Have the read `tell` how much of a picture has come.
     pub(in crate::app) fn tells(&mut self, tell: Tell) {
         self.tell = tell;
@@ -113,22 +130,33 @@ impl FarOpen {
         if typed.is_some() && here.symlink_metadata().is_ok() {
             return Ok(FarOpened::Here);
         }
-        if typed.is_some()
-            && let Some(why) = unexpandable(&self.host, &self.path.to_string_lossy())
-        {
+        // A whole path may be one that was copied there, with a `$` in a name: only
+        // the host can tell, and `list` says this once it has.
+        if let Some(why) = self.unexpandable().filter(|_| !self.path.is_absolute()) {
             bail!(why);
         }
         let led = self.look_there();
         // An answer lost by the user's own disconnect isn't one the link lost.
         if led.is_err() && self.is_cut_off() {
-            return self.disconnected();
+            return disconnected(&self.host);
         }
         led
+    }
+
+    /// Why the host isn't to be asked for what the user typed after its name.
+    fn unexpandable(&self) -> Option<String> {
+        self.named.as_ref()?.typed.as_ref()?;
+        unexpandable(&self.host, &self.path.to_string_lossy())
     }
 
     /// [`Self::follow`], on the host.
     fn look_there(&self) -> Result<FarOpened> {
         let (link, ready) = self.reach()?;
+        if let How::Told(question) = &self.how {
+            let on = (&*self.host, &link, &ready);
+            return super::far_told::told(on, question, &self.look, &self.wanted)
+                .map(FarOpened::File);
+        }
         let path = whole(&self.path, &ready.home);
         // A file is the likelier, and an answer to that names a folder too.
         if self.how == How::OrFile && files::askable(&path) {
@@ -162,17 +190,7 @@ impl FarOpen {
     fn reach(&self) -> Result<(Link, Ready)> {
         let (hosts, host) = (ssh::hosts(), &self.host);
         let Some(named) = &self.named else {
-            // Its connection may be there for a while yet, and isn't used.
-            if self.is_cut_off() {
-                return self.disconnected();
-            }
-            let Some(standing) = hosts.connected(host) else {
-                bail!(
-                    "spyc has no link to {host} now: :remote connect {host} makes one, and the \
-                     list stays as it is"
-                );
-            };
-            return Ok(standing);
+            return standing(host);
         };
         let Some(way) = &named.way else {
             let said = |text: &str| spyc_jar::clean::shown_name(text);
@@ -203,11 +221,6 @@ impl FarOpen {
         ssh::hosts().is_cut_off(&self.host)
     }
 
-    fn disconnected<T>(&self) -> Result<T> {
-        let host = &self.host;
-        bail!("you disconnected {host}: :remote connect {host} first, to look at its files")
-    }
-
     fn list(&self, link: &Link, ready: &Ready, path: &Path) -> Result<FarOpened> {
         let ask = |path: &Path| far_list::ask(link, ready, &self.host, path, &self.wanted);
         let (said, row) = match (ask(path)?, path.parent(), path.file_name()) {
@@ -226,7 +239,10 @@ impl FarOpen {
                 );
             }
             Said::NotAFolder => return self.no(path, "isn't a folder"),
-            Said::Gone => return self.no(path, GONE),
+            Said::Gone => match self.unexpandable() {
+                Some(why) => bail!(why),
+                None => return self.no(path, GONE),
+            },
             Said::Refused => return self.no(path, REFUSED),
             Said::Circle => return self.no(path, "is a link that leads round in a circle"),
             Said::Failed(why) => {
@@ -255,12 +271,6 @@ impl FarOpen {
 const GONE: &str = "isn't there";
 const REFUSED: &str = "can't be read by your user there";
 
-/// `path` on `host`, as the user is told of it.
-fn shown_on(host: &str, path: &Path) -> String {
-    let named = format!("{host}:{}", path.to_string_lossy());
-    spyc_jar::clean::shown_path(&named, spyc_jar::client::SHOWN_AT_MOST)
-}
-
 impl App {
     /// `want` made one for the host, if its `path` as the column has it is on
     /// one. A seek of another kind is of a path here.
@@ -277,7 +287,7 @@ impl App {
         self.asks_far(want, host.to_string(), there, how, None);
     }
 
-    fn asks_far(
+    pub(super) fn asks_far(
         &self,
         want: &mut Want,
         host: String,
@@ -286,7 +296,11 @@ impl App {
         named: Option<Named>,
     ) {
         let wanted = Arc::new(());
-        want.far = Some(FarWant::new(shown_on(&host, &path), wanted.clone()));
+        want.far = Some(FarWant::new(
+            host.clone(),
+            shown_on(&host, &path),
+            wanted.clone(),
+        ));
         want.seek = Seek::FarFolder(Box::new(FarOpen {
             look: self.far_look(&host),
             host,
@@ -446,7 +460,7 @@ impl App {
 
     /// `Enter` or `e` on what isn't a folder in a column on another host: its
     /// file shown, or the folder a link leads to.
-    pub(super) fn far_entry(path: PathBuf) -> Want {
+    pub(in crate::app) fn far_entry(path: PathBuf) -> Want {
         Want {
             after: After::Stay,
             ..Want::new(path, Seek::OrFile, "")

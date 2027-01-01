@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 use super::git_view_session::{DiffScope, GitViewKind};
 use super::{App, Effect, state};
 
+pub(super) mod walks;
+
 /// The git worker's answer to `req`; none to a walk the column no longer waits
 /// for, nor to a look that finds the exclude files as they were, so it wakes
 /// nothing.

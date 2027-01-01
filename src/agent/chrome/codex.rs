@@ -17,7 +17,7 @@ pub fn codex_output_len(lines: &[String]) -> usize {
 }
 
 /// Whether codex's composer is on `lines`, over a footer that is known.
-pub(super) fn composer_shown(lines: &[String]) -> bool {
+pub fn codex_composer_shown(lines: &[String]) -> bool {
     composer_start(lines).is_some()
 }
 

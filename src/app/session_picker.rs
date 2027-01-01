@@ -22,7 +22,10 @@ use super::landing::spawn_worker;
 use super::{App, Effect, Wake};
 use crate::pane::jar::start_mark::{AskedMarks, mark_asked};
 use crate::state::sessions::{AgentKind, Around, Judged, Manifest, SavedProject};
+use crate::ui::pager::column_names::ColumnNames;
+use crate::ui::pager::list_help::SESSION_NAMES;
 use crate::ui::pager::list_keys::ListKeys;
+use crate::ui::{display_pad_right, display_width};
 
 /// The most columns of a `-r` picker row's session name, project path, tab
 /// labels and conversations, and of a several-project row's list: one hostile
@@ -33,26 +36,44 @@ const ROW_PATH_COLS: usize = 50;
 const ROW_LIST_COLS: usize = 30;
 const ROW_PROJECTS_COLS: usize = 110;
 
+/// The columns a row pads its name to at the least, its status and its age.
+pub(super) const NAME_COLS: usize = 22;
+const STATUS_COLS: usize = 9;
+const SAVED_COLS: usize = 14;
+
+/// A session's name in its row. It and what the session holds came off disk: each
+/// part is cleaned and cut by the one cleaner (#1868).
+fn shown_name(manifest: &Manifest) -> String {
+    if manifest.name.is_empty() {
+        "(unnamed)".to_owned()
+    } else {
+        spyc_jar::clean::shown(&manifest.name, ROW_NAME_COLS)
+    }
+}
+
+/// The columns the names of `manifests` take, so that what follows one is under its
+/// name on every row.
+fn name_cols(manifests: &[Manifest]) -> usize {
+    let widths = manifests.iter().map(|m| display_width(&shown_name(m)));
+    widths.max().unwrap_or(0).max(NAME_COLS)
+}
+
 /// One `-r` picker row. With one project it reads as a session always has: the
 /// project's path, its tab labels and its agents' conversations. With several,
-/// the projects take the path's place. `status_column` makes room for the
+/// the projects take the path's place. `name_cols` is what the names of all the rows
+/// take ([`name_cols`]), and `status_column` makes room for the
 /// `status` ([`row_status`]) when any row carries one.
 pub(super) fn picker_row(
     index: usize,
     manifest: &Manifest,
     status: &str,
     status_column: bool,
+    name_cols: usize,
 ) -> String {
     let age = crate::state::sessions::format_relative_time(manifest.epoch_secs);
-    // A session's name and what it holds came off disk: each part cleaned
-    // and cut by the one cleaner (#1868).
-    let name = if manifest.name.is_empty() {
-        "(unnamed)".to_owned()
-    } else {
-        spyc_jar::clean::shown(&manifest.name, ROW_NAME_COLS)
-    };
+    let name = display_pad_right(&shown_name(manifest), name_cols);
     let status = if status_column {
-        format!("{status:<9}")
+        format!("{status:<STATUS_COLS$}")
     } else {
         String::new()
     };
@@ -63,7 +84,10 @@ pub(super) fn picker_row(
             ROW_PROJECTS_COLS,
         ),
     };
-    let row = format!("  [{}]  {name:<22} {status}{age:<14} {place}", index + 1);
+    let row = format!(
+        "  [{}]  {name} {status}{age:<SAVED_COLS$} {place}",
+        index + 1
+    );
     match manifest.saved_where() {
         Some(saved) => format!("{row} — {saved}; spyc can't see whether it still runs there"),
         None => row,
@@ -127,10 +151,10 @@ pub(super) fn row_status(judged: Option<&Judged>) -> &'static str {
     }
 }
 
-/// The `-r` picker's lines: `[n] new session`, then a row per session.
-pub(super) fn picker_lines(manifests: &[Manifest], judged: &[Option<Judged>]) -> Vec<String> {
-    // A session saved elsewhere is marked as that, never as running (#1848).
-    let statuses: Vec<&str> = manifests
+/// What each session's row says of it. One saved elsewhere is marked as that,
+/// never as running (#1848).
+fn row_statuses(manifests: &[Manifest], judged: &[Option<Judged>]) -> Vec<&'static str> {
+    manifests
         .iter()
         .enumerate()
         .map(|(i, m)| {
@@ -140,15 +164,39 @@ pub(super) fn picker_lines(manifests: &[Manifest], judged: &[Option<Judged>]) ->
                 row_status(judged.get(i).and_then(Option::as_ref))
             }
         })
-        .collect();
+        .collect()
+}
+
+/// The names of the columns of [`picker_lines`], each over its own.
+fn picker_names(manifests: &[Manifest], judged: &[Option<Judged>]) -> ColumnNames {
+    let statuses = row_statuses(manifests, judged);
+    let has_status = statuses.iter().any(|s| !s.is_empty());
+    let status = if has_status { STATUS_COLS } else { 0 };
+    let [name, says, saved, project] = SESSION_NAMES;
+    let widths = [
+        (name, name_cols(manifests) + 1),
+        (says, status),
+        (saved, SAVED_COLS + 1),
+        (project, 1),
+    ];
+    // After `  [1]  `.
+    ColumnNames::of(7, widths)
+}
+
+/// The `-r` picker's lines: `[n] new session`, then a row per session.
+pub(super) fn picker_lines(manifests: &[Manifest], judged: &[Option<Judged>]) -> Vec<String> {
+    let statuses = row_statuses(manifests, judged);
     let status_column = statuses.iter().any(|s| !s.is_empty());
+    let name_cols = name_cols(manifests);
     let mut lines = vec!["  [n]  new session".to_string()];
     lines.extend(
         manifests
             .iter()
             .zip(&statuses)
             .enumerate()
-            .map(|(i, (manifest, status))| picker_row(i, manifest, status, status_column)),
+            .map(|(i, (manifest, status))| {
+                picker_row(i, manifest, status, status_column, name_cols)
+            }),
     );
     lines
 }
@@ -386,19 +434,19 @@ impl App {
     }
 
     /// Draw the `-r` picker's rows again, as its sessions' jars have said.
-    fn redraw_session_picker(&mut self) {
+    pub(super) fn redraw_session_picker(&mut self) {
         let Some(manifests) = &self.state.pending_sessions else {
             return;
         };
         let lines = picker_lines(manifests, &self.state.session_verdicts);
+        let names = picker_names(manifests, &self.state.session_verdicts);
         let picker = self
             .view
             .project_mut()
-            .pager
-            .as_mut()
-            .filter(|v| v.picker == Some(crate::ui::pager::PickerKind::Sessions));
+            .view_that(|v| v.picker == Some(crate::ui::pager::PickerKind::Sessions));
         if let Some(view) = picker {
             view.lines = crate::ui::pager::PagerView::new_plain("", lines).lines;
+            view.column_names = Some(names);
             self.view.needs_full_repaint = true;
         }
     }
@@ -505,11 +553,13 @@ impl App {
         judged: Vec<Option<Judged>>,
     ) {
         let lines = picker_lines(&manifests, &judged);
+        let names = picker_names(&manifests, &judged);
         self.state.pending_sessions = Some(manifests);
         self.state.session_verdicts = judged;
         self.state.session_pick = None;
         let mut view = crate::ui::pager::PagerView::new_plain(title, lines);
         view.list_keys = Some(ListKeys::SESSIONS);
+        view.column_names = Some(names);
         // A row has the number that picks it, which isn't its line's.
         view.show_line_numbers = false;
         view.picker_cursor = Some(Self::SESSION_PICKER_HEADER_ROWS);
@@ -519,13 +569,15 @@ impl App {
 
     /// Forget the `-r` picker's rows. A take-over waiting in it is dropped,
     /// and a flash says so: its record is this spyc's already, so `spyc -r`
-    /// restores it once this spyc has quit. Whether one was.
+    /// restores it once this spyc has quit. So is a restore that waits for a
+    /// disk. Whether one was.
     pub(crate) fn drop_pending_sessions(&mut self) -> bool {
         self.state.pending_sessions = None;
         self.state.session_pick = None;
         self.runtime.sessions_judged.rows.clear();
+        let dropped = self.drop_waiting_restore();
         let Some(name) = self.state.taking_over.take() else {
-            return false;
+            return dropped;
         };
         self.state.flash_info(format!(
             "take-over of {name} stopped; `spyc -r` restores it after you quit"

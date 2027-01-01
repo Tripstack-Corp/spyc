@@ -144,7 +144,7 @@ impl Look {
 }
 
 impl App {
-    /// Take the places that landed and, with the board in view (`shown`),
+    /// Take the places that landed and, with the board open (`shown`),
     /// start a look at each agent due one.
     pub(super) fn settle_board_places(&mut self, shown: bool, now: Instant) {
         self.runtime.pickers.boards.places.take_landed(shown);

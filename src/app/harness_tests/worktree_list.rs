@@ -653,7 +653,7 @@ fn with_no_thread_to_be_had_the_list_opens_undated() {
     trees.add("a", 7_200, 7_200);
     trees.driven(|app| {
         app.worktree_list();
-        let landed = &mut app.runtime.worktree_rows.results;
+        let landed = &mut app.runtime.pickers.worktree_rows.results;
         assert!(landed.wait(Duration::from_secs(5)));
         crate::app::landing::tests::with_no_threads(|| app.apply_worktree_rows());
         assert!(row_of(app, "a").contains(" ? "), "{:#?}", rows(app));

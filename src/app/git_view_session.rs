@@ -573,6 +573,8 @@ fn build_content(kind: GitViewKind) -> Result<(Option<String>, GitViewContent), 
             Ok((None, GitViewContent::Show(show)))
         }
         GitViewKind::Blame { repo_root, path } => {
+            #[cfg(test)]
+            crate::fs::read_watch::on_look(&repo_root);
             let path = names::one_in_index(&repo_root, path);
             let model = blame::blame(&repo_root, &path).map_err(|e| not("git blame", e))?;
             Ok((None, GitViewContent::Blame(model)))

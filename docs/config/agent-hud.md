@@ -31,7 +31,7 @@ The strip you get without asking keeps out of the way:
 It reads files on your disk, the ones the agent writes, only for the tab in
 view. It sends nothing and changes no agent's settings. While the agent is idle
 it draws only as what it shows changes: its figures dim once they are a minute
-old, and a plan window resets.
+old, a plan window resets, and once a minute the time the agent has run goes on.
 
 `"full"` named in a file or with `:agent hud` is not the same as the default:
 it leaves the agent six rows, not 14, and shows in a narrow pane too.

@@ -13,14 +13,11 @@ fn title(app: &App) -> Option<String> {
     app.view.project().pager.as_ref().map(|v| v.title.clone())
 }
 
-/// `H`, the pager's help, over whatever pager is open.
+/// `H`, a help, over whatever pager is open.
 fn open_help(app: &mut App) {
     app.handle_key(key('H')).unwrap();
-    assert_eq!(
-        title(app).as_deref(),
-        Some(crate::ui::pager::PAGER_HELP_TITLE),
-        "H opened no help"
-    );
+    let view = app.view.project().pager.as_ref();
+    assert!(view.is_some_and(PagerView::is_help), "H opened no help");
 }
 
 fn press(app: &mut App, code: KeyCode) {

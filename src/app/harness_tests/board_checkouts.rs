@@ -7,7 +7,9 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::agent_board::{THREE, board, lines, settle};
+use crossterm::event::KeyCode;
+
+use super::agent_board::{THREE, board, lines, press, settle};
 use super::blocked_label::hook_to;
 use super::many_agents::{Many, with_projects};
 use super::project_tabs::agent_tab_in;
@@ -165,5 +167,35 @@ fn a_second_turn_end_counts_down() {
         settle(t, 1, &mut RunCtx::for_test());
         let row = row(t, "aproj:1");
         assert!(row.ends_with("waiting: 1 shell"), "{row:?}");
+    });
+}
+
+/// A branch that was read stays on its row while the board's help, or what an agent
+/// posted, is over the board.
+#[test]
+fn a_branch_stays_under_what_covers_the_board() {
+    with_projects(THREE, 0, |t| {
+        let home = t.home(0);
+        repo(&home);
+        t.agent(0);
+        super::board_posts::posts(t, 0, 0, json!({"text": "it builds"}));
+        for keys in ["H", "u", "uH"] {
+            t.app.clear_pager();
+            settle(t, 1, &mut RunCtx::for_test());
+            board(t);
+            looked(t, 1);
+            settle(t, 1, &mut RunCtx::for_test());
+            assert!(row(t, "aproj:1").contains("trunk"), "premise");
+            for key in keys.chars() {
+                press(t, KeyCode::Char(key));
+                settle(t, 2, &mut RunCtx::for_test());
+            }
+            for _ in keys.chars() {
+                press(t, KeyCode::Char('q'));
+            }
+            settle(t, 3, &mut RunCtx::for_test());
+            let row = row(t, "aproj:1");
+            assert!(row.contains("trunk"), "after {keys}: {row:?}");
+        }
     });
 }

@@ -174,11 +174,12 @@ struct Ran {
 
 /// `screen` without what bash 3.2 may say of a `$(…)` where it has job control:
 /// it and the child both put the child in its group, and the later one can fail.
-/// It says so typed at a shell too, and runs the line all the same.
+/// It says so typed at a shell too, and runs the line all the same. macOS's
+/// `/bin/sh` is that bash, by its own name.
 fn without_race(screen: &str) -> String {
     let lines = screen.split_inclusive('\n');
     lines
-        .filter(|line| !line.contains("bash: child setpgid ("))
+        .filter(|line| !line.contains("sh: child setpgid ("))
         .collect()
 }
 

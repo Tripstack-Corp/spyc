@@ -366,6 +366,143 @@ fn a_harpoon_slot_inside_an_archive_comes_back_to_it() {
     });
 }
 
+/// #2687: a slot whose file the archive no longer has is said to be gone, as one
+/// on disk is, with the archive mounted and without.
+#[test]
+fn a_harpoon_slot_an_archive_no_longer_has_is_said_to_be_gone() {
+    for unmounted in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let _cwd = CwdGuard;
+            let dir = std::fs::canonicalize(tmp.path()).unwrap();
+            let archive = dir.join("pkg.zip");
+            build_zip(&archive);
+            let mut app = App::test_app(dir.clone());
+            app.state.active_project_mut().home = Some(dir);
+            app.reconcile_harpoon();
+            mount_inline(&mut app, &archive, &tmp.path().join("staging"));
+            let list = app.state.cur_mut().harpoon.as_mut().unwrap();
+            for slot in ["src/old.rs", "src/main.rs", "src/deep"] {
+                list.append(archive.join(slot));
+            }
+            if unmounted {
+                let fx = app.cmd_archive("unmount");
+                settle(&mut app, fx);
+                assert!(!app.state.mounts.contains(&archive), "premise");
+            }
+            for (slot, says) in [
+                (1, "harpoon: gone — old.rs"),
+                (2, "harpoon[2]"),
+                (3, "harpoon[3]"),
+            ] {
+                let fx = app.harpoon_jump(slot);
+                settle(&mut app, fx);
+                let said = app.flash_text().unwrap_or_default();
+                assert_eq!(said, says, "unmounted: {unmounted}");
+                // An error gives way to a notice once a frame has shown it.
+                app.state.note_flash_drawn();
+            }
+        });
+    }
+}
+
+/// And so is one whose folder the archive no longer has either.
+#[test]
+fn a_harpoon_slot_whose_folder_has_left_the_archive_is_said_to_be_gone() {
+    for unmounted in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let _cwd = CwdGuard;
+            let dir = std::fs::canonicalize(tmp.path()).unwrap();
+            let archive = dir.join("pkg.zip");
+            build_zip(&archive);
+            let mut app = App::test_app(dir.clone());
+            app.state.active_project_mut().home = Some(dir);
+            app.reconcile_harpoon();
+            mount_inline(&mut app, &archive, &tmp.path().join("staging"));
+            let list = app.state.cur_mut().harpoon.as_mut().unwrap();
+            list.append(archive.join("gone/old.rs"));
+            if unmounted {
+                let fx = app.cmd_archive("unmount");
+                settle(&mut app, fx);
+            }
+            let fx = app.harpoon_jump(1);
+            settle(&mut app, fx);
+            let said = app.flash_text().unwrap_or_default();
+            assert_eq!(said, "harpoon: gone — old.rs", "unmounted: {unmounted}");
+        });
+    }
+}
+
+/// Nor has the archive one that was deleted or renamed in it, though that isn't
+/// written yet: its list doesn't show it.
+#[test]
+fn a_harpoon_slot_deleted_or_renamed_in_its_archive_is_said_to_be_gone() {
+    for renamed in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let _cwd = CwdGuard;
+            let dir = std::fs::canonicalize(tmp.path()).unwrap();
+            let archive = dir.join("pkg.zip");
+            build_zip(&archive);
+            let mut app = App::test_app(dir.clone());
+            app.state.active_project_mut().home = Some(dir);
+            app.reconcile_harpoon();
+            mount_inline(&mut app, &archive, &tmp.path().join("staging"));
+            let slot = archive.join("README.md");
+            let list = app.state.cur_mut().harpoon.as_mut().unwrap();
+            list.append(slot.clone());
+            let fx = if renamed {
+                vec![Effect::FileOp(crate::app::file_ops::FileOp::RenameEach {
+                    pairs: vec![(slot, archive.join("READ-ME.md"))],
+                    is_move: true,
+                })]
+            } else {
+                app.apply(&Action::Down(1)).unwrap();
+                app.apply(&Action::RemovePrompt(None)).unwrap();
+                app.handle_remove_confirm_key(key('y'))
+            };
+            settle(&mut app, fx);
+            assert!(app.mount_is_dirty(&archive), "premise: it is pending");
+            app.state.note_flash_drawn();
+            let fx = app.harpoon_jump(1);
+            settle(&mut app, fx);
+            let said = app.flash_text().unwrap_or_default();
+            assert_eq!(said, "harpoon: gone — README.md", "renamed: {renamed}");
+        });
+    }
+}
+
+/// One in an archive inside another isn't gone while that one isn't open, as
+/// after a restart: what is in it isn't known.
+#[test]
+fn a_harpoon_slot_in_an_unopened_archive_inside_another_is_not_said_to_be_gone() {
+    for unmounted in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let _cwd = CwdGuard;
+            let dir = std::fs::canonicalize(tmp.path()).unwrap();
+            let archive = dir.join("outer.zip");
+            build_nested_zip(&archive);
+            let mut app = App::test_app(dir.clone());
+            app.state.active_project_mut().home = Some(dir);
+            app.reconcile_harpoon();
+            mount_inline(&mut app, &archive, &tmp.path().join("staging"));
+            let list = app.state.cur_mut().harpoon.as_mut().unwrap();
+            list.append(archive.join("bundle.zip/deep/note.txt"));
+            if unmounted {
+                let fx = app.cmd_archive("unmount");
+                settle(&mut app, fx);
+            }
+            let fx = app.harpoon_jump(1);
+            settle(&mut app, fx);
+            let said = app.flash_text().unwrap_or_default();
+            let says = "harpoon: note.txt is in bundle.zip, which isn't open: open that first";
+            assert_eq!(said, says, "unmounted: {unmounted}");
+        });
+    }
+}
+
 /// The `Hh` menu's pick goes where `H1` does, by `Enter` and by its digit.
 #[test]
 fn a_harpoon_menu_pick_inside_an_archive_comes_back_to_it() {

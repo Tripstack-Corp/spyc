@@ -28,6 +28,7 @@ use super::in_hand::InHand;
 
 #[cfg(test)]
 mod closed_tests;
+mod drain;
 #[cfg(test)]
 mod ended_tests;
 mod ending;
@@ -194,6 +195,9 @@ pub struct PtyHost {
     jar_facts: super::jar::JarFacts,
     /// The wait for the end of a jar that runs and couldn't be reached.
     unreached_exit: Option<super::jar::ExitWatch>,
+    /// The program a tab was restored beside, and the wait for the end of what
+    /// runs of it.
+    left_exit: Option<(super::jar::JarProcess, super::jar::ExitWatch)>,
     /// The start this host stands in for (`leave_start`).
     start: Option<super::jar::Watch>,
     /// Whether a start in the tab's place ran (`super::earlier::Forget`).
@@ -203,6 +207,9 @@ pub struct PtyHost {
     /// Its jar's word, once it comes, on whether its program was stopped
     /// ([`Self::found_suspended`]).
     suspended: Option<super::jar::SuspendedAnswer>,
+    /// The program was stopped here, or its jar said that it was, and hasn't been
+    /// continued since.
+    stopped: AtomicBool,
     adopted: bool,
     /// Its program had ended before this spyc took it back, and its screen says so.
     ended_away: bool,
@@ -332,6 +339,11 @@ impl PtyHost {
             }
             None => (None, spawn_native(&spec, &argv, &env)?),
         };
+        #[cfg(test)]
+        spawned
+            .3
+            .process_id()
+            .inspect(|pid| crate::test_noted::note(*pid));
         let adopted = jar.as_ref().and_then(|j| j.adoption.as_ref());
         let size = adopted.map_or((spec.rows, spec.cols), |a| a.size);
         let mut host = Self::running(Some(reads), spawned, size, spec.debug_dump);
@@ -384,17 +396,12 @@ impl PtyHost {
         self.adoption.take()
     }
 
-    /// Whether the snapshot its jar was taken back with says the program asked
-    /// for pastes to be marked. It restores the whole screen, so off the loop.
-    pub fn snapshot_marks_pastes(&self) -> bool {
-        use super::engine::{Engine as _, TerminalScreen as _};
-        (self.adoption.as_ref())
-            .and_then(|a| a.snapshot.as_ref())
-            .is_some_and(|s| {
-                super::jar::snapshots::engine_from(s, (s.rows, s.cols))
-                    .screen()
-                    .bracketed_paste()
-            })
+    /// The adoption's snapshot alone, for a task: its replay begins there.
+    pub const fn take_snapshot(&mut self) -> Option<spyc_jar::proto::Snapshot> {
+        match &mut self.adoption {
+            Some(adoption) => adoption.snapshot.take(),
+            None => None,
+        }
     }
 
     /// The thread a host's reader will run on.
@@ -442,10 +449,12 @@ impl PtyHost {
             jar_tokens: None,
             jar_facts: super::jar::JarFacts::NONE,
             unreached_exit: None,
+            left_exit: None,
             start: None,
             forget: super::earlier::Forget::default(),
             adoption: None,
             suspended: None,
+            stopped: AtomicBool::new(false),
             adopted: false,
             ended_away: false,
             taking_back: false,
@@ -555,53 +564,6 @@ impl PtyHost {
         if let Some(p) = pending {
             p.store(false, Ordering::Release);
         }
-    }
-
-    /// Drain all pending events, dispatching byte chunks to
-    /// `on_bytes` and updating `closed` / `exit_status` when the
-    /// reader thread observes EOF. Mirrors what `Pane::drain_output`
-    /// did pre-refactor — extracted here so `BackgroundTask` can
-    /// reuse the same lifecycle.
-    pub fn drain<F: FnMut(&[u8])>(&mut self, mut on_bytes: F) -> DrainResult {
-        // Read before the channel, which has all the reader read by then. A
-        // tab's parser may have taken the close, its host a task's since.
-        let read_out = self.closed_atomic.load(Ordering::Acquire);
-        let mut closes = false;
-        let Some(rx) = self.event_rx.as_ref() else {
-            return DrainResult {
-                newly_closed: false,
-            };
-        };
-        while let Ok(event) = rx.try_recv() {
-            if self.debug_dump
-                && let PtyEvent::Bytes(ref bytes) = event
-            {
-                super::append_pty_debug(bytes);
-            }
-            match event {
-                // The bell of a pane this host was.
-                PtyEvent::Bytes(bytes) if bytes.is_empty() => {}
-                PtyEvent::Bytes(bytes) => {
-                    if let Some(jar) = &self.snapshots {
-                        jar.count_read(bytes.len());
-                    }
-                    on_bytes(&bytes);
-                }
-                PtyEvent::Closed => closes = true,
-            }
-        }
-        let newly_closed = !self.closed && (closes || read_out);
-        if closes || newly_closed {
-            self.closed = true;
-            // Non-blocking harvest — never call wait() here,
-            // it blocks the render loop. mark_exited (a
-            // helper on the consumer) can retry on
-            // subsequent ticks.
-            if let Ok(Some(status)) = self.child.try_wait() {
-                self.exit_status = Some(status);
-            }
-        }
-        DrainResult { newly_closed }
     }
 
     /// The loop's single, bounded exit reap. Call ONLY after a drain
@@ -739,14 +701,21 @@ impl PtyHost {
     /// task's `^C` do: through its jar when it runs in one.
     #[cfg(unix)]
     pub fn signal(&self, signal: JarSignal) -> anyhow::Result<()> {
+        let stops = matches!(signal, JarSignal::Stop | JarSignal::Continue);
         if let Some(jar) = &self.jar {
-            return Ok(jar.send(signal)?);
+            jar.send(signal)?;
+        } else {
+            let pid = self.unreaped()?;
+            match signal {
+                JarSignal::Stop | JarSignal::Continue => self.stop_or_continue(pid, signal),
+                _ => kill_group_checked(pid, local_signal(signal)),
+            }?;
         }
-        let pid = self.unreaped()?;
-        match signal {
-            JarSignal::Stop | JarSignal::Continue => self.stop_or_continue(pid, signal),
-            _ => kill_group_checked(pid, local_signal(signal)),
+        if stops {
+            self.stopped
+                .store(signal == JarSignal::Stop, Ordering::Release);
         }
+        Ok(())
     }
 
     /// Stop the group `program` leads and then the one in front of its
@@ -1454,14 +1423,20 @@ mod panic_drop_tests {
         let (jar, host) = host_in_fake_jar(bystander.0.id());
         let connection = host.jar_signals().expect("premise: the host is jarred");
         let held = jar.hold();
-        // More than the connection holds, so what is queued after waits in the
-        // outbox until the jar reads.
-        for _ in 0..200_000 {
-            host.signal(JarSignal::Continue)
-                .expect("premise: a frame is queued");
-        }
+        // Two frames, each larger than the connection holds: the jar may take
+        // the one it was waiting for, and what is queued behind the other waits
+        // in the outbox until it reads. Many small ones take a busy machine
+        // longer to queue than spyc gives a jar that reads nothing
+        // (`WRITE_STALL`), and the connection ends before the Kill.
+        let filler = "x".repeat(2 << 20);
+        connection.tell(&[("filler 1", &filler), ("filler 2", &filler)]);
         host.signal(JarSignal::Kill)
             .expect("premise: the Kill is queued");
+        let kill = spyc_jar::proto::encode(&Msg::Signal {
+            signal: JarSignal::Kill as i32,
+        })[4];
+        let last = || connection.queued_kinds().last() == Some(&kill);
+        assert!(last(), "premise: the Kill waits behind them");
         let worker = std::thread::spawn(move || {
             crate::terminal::this_thread_runs_the_tui();
             let _host = host;

@@ -1461,6 +1461,7 @@ fn spycs_sources(root: &Path) -> Vec<String> {
             name != "tests.rs"
                 && name != "test_support.rs"
                 && name != "test_dir.rs"
+                && name != "test_jars.rs"
                 && name != "fake.rs"
                 && !name.ends_with("_tests.rs")
                 && !p.contains("_tests/")

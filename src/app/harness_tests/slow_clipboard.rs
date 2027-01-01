@@ -503,3 +503,44 @@ fn an_older_helper_stores_nothing_while_a_newer_copy_is_under_way() {
         });
     }
 }
+
+/// With `via = "both"`, a copy too large for the terminal reaches only this
+/// machine's clipboard, and what is said once it has says so (#2793).
+#[test]
+fn a_copy_too_large_for_the_terminal_with_both_says_where_it_went() {
+    let text = "x".repeat(LARGE);
+    let mut wrong = Vec::new();
+    for in_a_pager in [true, false] {
+        with_helper("cat > got", |app, _| {
+            app.state.active_project_mut().config.clipboard.via = crate::config::ClipboardVia::Both;
+            copy(app, &text, in_a_pager);
+            until_said(app, "yanked");
+            let now = said(app);
+            if !now.contains("this machine") || !now.contains("too large") {
+                wrong.push(format!("pager {in_a_pager}: {now:?}"));
+            }
+        });
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// With `via = "both"`, a copy too large for the terminal that this machine's
+/// helper fails too gives both reasons: the helper's alone would send a user
+/// over SSH to mend a clipboard there (#2793).
+#[test]
+fn a_copy_that_neither_way_of_both_takes_says_why_of_each() {
+    let text = "x".repeat(LARGE);
+    let mut wrong = Vec::new();
+    for in_a_pager in [true, false] {
+        with_helper("cat > got; exit 3", |app, _| {
+            app.state.active_project_mut().config.clipboard.via = crate::config::ClipboardVia::Both;
+            copy(app, &text, in_a_pager);
+            until_said(app, "clipboard: ");
+            let now = said(app);
+            if !now.contains("exit status: 3") || !now.contains("too large") {
+                wrong.push(format!("pager {in_a_pager}: {now:?}"));
+            }
+        });
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}

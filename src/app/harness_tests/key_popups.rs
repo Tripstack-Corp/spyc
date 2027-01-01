@@ -165,16 +165,18 @@ fn a_row_is_there_when_its_key_can_do_something() {
     });
 }
 
-/// On another host spyc sends the pane no file, so neither row that would is there.
+/// On another host spyc reads no file for the pane, so only the row for the path is there.
 #[test]
-fn a_column_on_a_host_has_no_file_to_send() {
+fn a_column_on_a_host_has_a_path_to_send_and_no_contents() {
     with_tabs(&["claude"], |t| {
         let there = std::path::Path::new("/srv");
         let dir = crate::remote::far_path::held("buildbox", there).unwrap();
         t.app.state.cur_mut().listing.dir = dir;
         let keys = keys_after(&mut t.app, ctrl('a'));
-        assert!(!keys.iter().any(|k| k == "s" || k == "P"), "{keys:?}");
-        assert!(keys.iter().any(|k| k == "Esc"), "{keys:?}");
+        assert!(!keys.iter().any(|k| k == "P"), "{keys:?}");
+        for sent in ["s", "Esc"] {
+            assert!(keys.iter().any(|k| k == sent), "{keys:?}");
+        }
     });
 }
 

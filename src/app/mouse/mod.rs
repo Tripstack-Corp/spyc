@@ -245,6 +245,16 @@ impl ChromeSelection {
     }
 }
 
+/// What a press on a chrome row landed on, for a second one to be told from it: the
+/// session's name is a target apart from the rest of its row (#1680).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChromePress {
+    /// The screen row.
+    pub y: u16,
+    /// Whether it was on the status bar's session segment.
+    pub on_session: bool,
+}
+
 /// How close together two presses on one chrome row have to be to read as a
 /// double-click. The interval every desktop toolkit settles near; spyc cannot
 /// read the host's own setting through a pty, so it picks the same number.
@@ -253,9 +263,9 @@ pub const DOUBLE_CLICK: std::time::Duration = std::time::Duration::from_millis(4
 /// Is a press on `target` at `now` the second half of a double-click?
 ///
 /// `prev` is the previous press — what it landed on and when. A chrome row's
-/// target is its screen row alone, not the column: a double-click drifts a cell
-/// or two, and the gesture selects the whole row anyway, so requiring the same
-/// column would fail exactly the presses it is meant to catch. A file row's is
+/// target is a [`ChromePress`], with no column: a double-click drifts a cell
+/// or two, and the gesture takes the whole row or name anyway, so requiring the
+/// same column would fail exactly the presses it is meant to catch. A file row's is
 /// its column and path.
 ///
 /// Pure, and takes `now` rather than reading the clock, so the boundary is
@@ -575,7 +585,7 @@ impl super::App {
                 self.set_pane_focus(true);
                 Vec::new()
             }
-            MouseSink::NameSession => self.open_command_line_holding(self.session_name_line()),
+            MouseSink::NameSession => self.press_session_name(ev, now),
             MouseSink::PaneTab(index) => self.press_tab_label(ev, index),
             MouseSink::PastedImage => self.open_shown_preview(),
             MouseSink::Paste => vec![Effect::PasteFromClipboard],
@@ -663,6 +673,7 @@ impl super::App {
                     .modifiers
                     .contains(crossterm::event::KeyModifiers::CONTROL),
             is_prompting: matches!(self.state.mode, super::Mode::Prompting(_)),
+            prompt_over_capture: self.question_over_a_capture(self.view.last_keys.last),
             confirm_choice: self.confirm_choice_under(ev),
             confirm_waiting: matches!(
                 &self.state.mode,

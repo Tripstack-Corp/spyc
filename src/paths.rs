@@ -6,6 +6,51 @@
 //! jump targets ergonomic (`~/src`, `$HOME/bin`).
 
 use std::path::PathBuf;
+use std::time::Duration;
+
+/// How long a start waits for the disk of a folder it is to be in.
+pub const QUICK: Duration = Duration::from_millis(300);
+
+/// The folder spyc is started in, asked once. macOS's `getcwd` looks at the
+/// folder it names: where that disk doesn't answer, the one the shell says
+/// (`$PWD`) is it.
+pub fn start_dir() -> std::io::Result<PathBuf> {
+    static DIR: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| start_dir_by(std::env::current_dir, QUICK, std::env::var_os("PWD")).ok())
+        .clone()
+        .ok_or_else(|| std::io::Error::other("the folder spyc is in can't be told"))
+}
+
+fn start_dir_by(
+    getcwd: impl FnOnce() -> std::io::Result<PathBuf> + Send + 'static,
+    wait: Duration,
+    pwd: Option<std::ffi::OsString>,
+) -> std::io::Result<PathBuf> {
+    asked_within(wait, getcwd).unwrap_or_else(|e| {
+        let pwd = pwd.map(PathBuf::from).filter(|dir| dir.is_absolute());
+        pwd.ok_or(e)
+    })
+}
+
+/// Whether `dir` is a folder, by a disk that answers within `wait`.
+pub fn is_there_within(wait: Duration, dir: &std::path::Path) -> bool {
+    let dir = dir.to_path_buf();
+    asked_within(wait, move || crate::fs::folder_is_there(&dir)).unwrap_or(false)
+}
+
+/// What `ask` says, on a thread of its own, if it does within `wait`.
+fn asked_within<T: Send + 'static>(
+    wait: Duration,
+    ask: impl FnOnce() -> T + Send + 'static,
+) -> std::io::Result<T> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let work = move || {
+        let _ = tx.send(ask());
+    };
+    crate::threads::refusable(std::thread::Builder::new()).spawn(work)?;
+    let said = rx.recv_timeout(wait);
+    said.map_err(|_| std::io::ErrorKind::TimedOut.into())
+}
 
 /// Expand `~` at the start and `$VAR` / `${VAR}` everywhere, then return
 /// the result as a `PathBuf`.
@@ -206,6 +251,52 @@ mod containment_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `spyc attach` starts the session's spyc elsewhere when the folder it had
+    /// doesn't answer, and that spyc says what it waits for.
+    #[test]
+    fn a_folder_that_doesnt_answer_in_time_is_none_to_start_in() {
+        let tmp = tempfile::tempdir().unwrap();
+        let long = std::time::Duration::from_secs(600);
+        assert!(super::is_there_within(long, tmp.path()));
+        assert!(!super::is_there_within(long, &tmp.path().join("gone")));
+        let slow = crate::fs::read_watch::ReadWatch::holding_looks(tmp.path());
+        assert!(!super::is_there_within(
+            std::time::Duration::ZERO,
+            tmp.path()
+        ));
+        assert_eq!(slow.reads_on_this_thread(), 0);
+    }
+
+    /// macOS's `getcwd` looks at the folder it names: a start on a disk that
+    /// doesn't answer goes by what the shell says, and one with no such word
+    /// can't tell.
+    #[test]
+    fn a_start_in_a_folder_that_doesnt_answer_goes_by_the_shells_word() {
+        let caller = std::thread::current().id();
+        let silent = || {
+            let (gate, held) = std::sync::mpsc::channel::<()>();
+            let ask = move || {
+                assert_ne!(std::thread::current().id(), caller, "the start waits");
+                let _ = held.recv();
+                Ok(PathBuf::from("/late"))
+            };
+            (gate, ask)
+        };
+        let said = |pwd: Option<&str>| {
+            let (_gate, ask) = silent();
+            super::start_dir_by(ask, std::time::Duration::ZERO, pwd.map(Into::into)).ok()
+        };
+        assert_eq!(said(Some("/w/two")), Some(PathBuf::from("/w/two")));
+        assert_eq!(said(Some("two")), None, "not an absolute path");
+        assert_eq!(said(None), None);
+        let here = super::start_dir_by(
+            || Ok(PathBuf::from("/w/one")),
+            std::time::Duration::from_secs(600),
+            Some("/w/two".into()),
+        );
+        assert_eq!(here.unwrap(), PathBuf::from("/w/one"), "it answers");
+    }
 
     /// [`expand`] would make one `$` of a `$$`.
     #[test]

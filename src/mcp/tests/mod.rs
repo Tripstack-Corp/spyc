@@ -1084,6 +1084,23 @@ fn collect_pids_follows_a_rewritten_root() {
     );
 }
 
+/// #2675: a root is recorded as it was given, with no look at its disk, which
+/// may not answer. One given through a link is found all the same.
+#[test]
+fn a_root_is_recorded_without_a_look_at_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (real, link) = (tmp.path().join("real"), tmp.path().join("link"));
+    std::fs::create_dir(&real).unwrap();
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let state = tmp.path().join("state");
+    std::fs::create_dir(&state).unwrap();
+    crate::state::with_state_root(&state, || crate::mcp::record_roots(&[link.as_path()]));
+    let ours = std::process::id();
+    let recorded = std::fs::read_to_string(state.join(format!("mcp-{ours}.root"))).unwrap();
+    assert_eq!(recorded, link.to_str().unwrap(), "its disk was asked");
+    assert_eq!(collect_project_pids_in(&real, &state), vec![ours]);
+}
+
 /// A spyc that died without tearing down leaves its sidecar and socket, and
 /// one that died as it restarted the word that it does (#2273). They are
 /// swept at the next start, and a live one's never are.

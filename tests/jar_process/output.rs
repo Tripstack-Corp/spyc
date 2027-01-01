@@ -207,6 +207,57 @@ fn a_captures_jar_keeps_every_byte_after_an_acknowledgement_inside_an_event() {
     assert_eq!(text.matches('b').count(), 1_000_000);
 }
 
+/// A capture whose owner took all its jar held, more than a window of it, and
+/// went without a word of having read it, stands where it stood: the jar keeps
+/// all of it for the next owner, and has room for no more. It prints on once
+/// that one has acknowledged some, in the moment its going makes the room:
+/// while it was there a window was still unread, at which the program waits,
+/// and with no owner the program has the whole ring.
+#[test]
+fn a_capture_prints_on_as_the_going_of_its_owner_makes_the_room() {
+    const WINDOW: u64 = 32_768;
+    let goes = |jar: &Jar, owner: Client| {
+        owner.drop_connection();
+        eventually("the owner's lease to end", || {
+            described(jar, "owner") != "connected"
+        });
+    };
+    let printed = |jar: &Jar| printed_in(&described(jar, "log"));
+    let mut jar = Jar::keeping_its_exit(
+        &["--ring", &RING.to_string(), "--window", &WINDOW.to_string()],
+        &sh(&format!("{MILLION_BS}; echo; echo END")),
+    );
+    // It stops once one more read (8 KiB) might not fit beside the unread.
+    while_it_grows(
+        "the jar to fill its ring",
+        || printed(&jar),
+        |n| n > RING - 8_192,
+    );
+    let full = printed(&jar);
+
+    let mut took_it_all = jar.connect(Role::Owner);
+    took_it_all.send(&Msg::Replay { from: 0 }).expect("replay");
+    read_while_it_comes(&mut took_it_all, false, |s| s.next_offset == Some(full));
+    goes(&jar, took_it_all);
+
+    let (mut owner, welcome) = jar.welcome(Role::Owner);
+    let Msg::Welcome { head, .. } = welcome else {
+        unreachable!()
+    };
+    assert_eq!(head, full, "nothing was acknowledged");
+    let acked = full - WINDOW;
+    owner.send(&Msg::Ack { offset: acked }).expect("ack");
+    // The jar answers in order, so the acknowledgement is in.
+    assert!(answers_ping(&mut owner, 7), "the jar took the ack");
+    assert_eq!(printed(&jar), full, "a window is still unread");
+    goes(&jar, owner);
+    while_it_grows(
+        "the program to fill the ring again",
+        || printed(&jar),
+        |n| n > acked + RING - 8_192,
+    );
+}
+
 /// Whoever asks from before a log that starts inside an event, a reader from the
 /// first byte or an owner from an older snapshot, is told what is gone, up to
 /// that byte, and gets all from there on, across an upgrade too.

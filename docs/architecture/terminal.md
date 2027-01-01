@@ -56,8 +56,8 @@ was sent. A frame is handed over in one flush, from the synchronized update's
 begin to its end: `term_out::frame` holds the flushes ratatui makes on the way.
 A write straight to standard output from the loop waits on such a
 terminal again, and can land between a frame's bytes: code that must write the
-terminal itself (the probe at a start, a foreground program, the way out) first
-waits for the writer (`term_out::drain`).
+terminal itself (the probe at a start, a foreground program) first waits for the
+writer (`term_out::drain`). The way out waits for it too, never without end.
 
 **A terminal that attaches and doesn't read is looked at later (#2212).**
 `drain` has no limit, so nothing on an attach's way calls it
@@ -86,6 +86,18 @@ then, so `terminal::typed_early` reads a key's `CSI u` form too.
 the probe's wait at most: past it the client is ended all the same, and puts its
 terminal back itself. A terminal whose look is put off is sent no reset, which
 would take the shell's own keyboard flags and title.
+
+A quit, and a handover by `^d` or `:upgrade`, waits as long
+(`terminal::restore_screen`, #2860). A terminal that hasn't read by then is put back as
+one its session was taken from is (`terminal::taken::put_back`): what it holds is
+dropped, the restore string waits there for it to read again, and what spyc still
+has to say goes to the run's log, as a print would wait for the terminal too. The
+tabs end or are handed on without it. macOS keeps the ended process until the
+terminal has read that string. An `:upgrade` in place is refused at such a terminal,
+before anything is saved or let go (`App::terminal_unread`): the new image writes to
+the same terminal before its loop runs, and would answer no agent until it reads.
+One that stops between that look and the loop's end is put back in the same way,
+and the new image starts on it.
 
 <!-- SPYC-TRAP: restore-write-never-waits -->
 The SIGTERM/SIGHUP teardown (`src/terminal/signal_end.rs`) writes its restore

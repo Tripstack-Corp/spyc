@@ -20,6 +20,13 @@
 //! other way, is the measure of a host nothing was sent to yet; with neither,
 //! [`FIRST`] bytes.
 //!
+//! A link given up on may be fast again, and nothing small enough to show it
+//! may be due, as every tab there has a full scrollback. So once a snapshot
+//! was lost, or took longer than [`BUDGET`], one goes after a while whatever
+//! the measure says ([`Again`], #2860). The same goes for a link that nothing
+//! has measured, as where every tab printed a lot from its start. On a link still too slow it can cost
+//! the tabs there their lease, so each wait is longer than the one before.
+//!
 //! A snapshot not sent costs nothing now: the jar keeps what was printed
 //! since the one it holds, and a take-back replays it.
 
@@ -36,6 +43,13 @@ use crate::pane::jar::front::FRONT_PINGS;
 /// inside the jar's lease, as another tab's ping waits behind it.
 pub(in crate::pane::jar) const BUDGET: Duration =
     Duration::from_secs(OWNER_DEADLINE.as_secs() * 2 / 5);
+
+/// How long after a link gave a snapshot up one goes there again, measure or
+/// none: the first time, how many times longer after each one given up since,
+/// and the longest.
+const AGAIN_AFTER: Duration = Duration::from_mins(10);
+const AGAIN_LONGER: u32 = 4;
+const AGAIN_AT_MOST: Duration = Duration::from_hours(6);
 
 /// The bytes a host's link is trusted with before anything has measured it:
 /// 2 s at 1 Mbit/s.
@@ -69,6 +83,18 @@ struct Crossing {
     queued: Instant,
 }
 
+/// A link that gave a snapshot up, by losing it or by taking longer than
+/// [`BUDGET`], or that nothing has measured, and when one goes there whatever
+/// the measure says.
+#[derive(Clone, Copy)]
+struct Again {
+    /// The bytes of the largest given up, or passed over unmeasured: one as large that arrives in time
+    /// shows the link carries them.
+    bytes: u64,
+    due: Instant,
+    after: Duration,
+}
+
 #[derive(Default)]
 struct Host {
     /// The last measure of the link up to the host's jars.
@@ -76,6 +102,45 @@ struct Host {
     /// A take-back's fetch, the other way.
     fetched: Option<Crossed>,
     crossing: Option<Crossing>,
+    again: Option<Again>,
+}
+
+impl Host {
+    /// A snapshot crossed as `c` says, or was lost.
+    fn measured(&mut self, c: Crossed) {
+        self.sent = Some(c);
+        if c.took > BUDGET {
+            let after = self.again.map_or(AGAIN_AFTER, |a| {
+                a.after.saturating_mul(AGAIN_LONGER).min(AGAIN_AT_MOST)
+            });
+            self.again = Some(Again {
+                bytes: self.again.map_or(c.bytes, |a| a.bytes.max(c.bytes)),
+                due: Instant::now() + after,
+                after,
+            });
+        } else if self.again.is_some_and(|a| c.bytes >= a.bytes) {
+            self.again = None;
+        }
+    }
+
+    /// A snapshot of `bytes` wasn't sent. With no measure of the link, one may
+    /// never come: it is tried after a while, as one that gave a snapshot up.
+    fn passed_over(&mut self, bytes: u64) {
+        if self.sent.or(self.fetched).is_none() && self.again.is_none() {
+            self.again = Some(Again {
+                bytes,
+                due: Instant::now() + AGAIN_AFTER,
+                after: AGAIN_AFTER,
+            });
+        }
+    }
+
+    /// Whether `bytes` go now, none being on its way.
+    fn takes(&self, bytes: u64) -> bool {
+        let measure = self.sent.or(self.fetched);
+        measure.map_or(bytes <= FIRST, |c| c.carries(bytes))
+            || self.again.is_some_and(|a| a.due <= Instant::now())
+    }
 }
 
 /// Whether a snapshot goes to a jar on a host now.
@@ -86,7 +151,8 @@ pub(in crate::pane::jar) enum Verdict {
     /// Another is on its way to the host: two would each wait behind the
     /// other. One is sent when that one has arrived.
     Busy,
-    /// The link hasn't shown that it carries that much in time.
+    /// The link hasn't shown that it carries that much in time, and isn't due
+    /// to be tried again.
     TooSlow,
 }
 
@@ -102,10 +168,10 @@ fn with<T>(host: &str, f: impl FnOnce(&mut Host) -> T) -> T {
 /// is on its way from then.
 pub(in crate::pane::jar) fn send(host: &str, bytes: u64) -> Verdict {
     let verdict = with(host, |h| {
-        let measure = h.sent.or(h.fetched);
         if h.crossing.is_some() {
             Verdict::Busy
-        } else if !measure.map_or(bytes <= FIRST, |c| c.carries(bytes)) {
+        } else if !h.takes(bytes) {
+            h.passed_over(bytes);
             Verdict::TooSlow
         } else {
             let ping = PINGS.fetch_add(1, Ordering::Relaxed);
@@ -142,7 +208,7 @@ pub(in crate::pane::jar) fn answered(host: &str, n: u64) {
             "snapshot of {} bytes to {host} arrived in {took:?}",
             c.bytes
         );
-        h.sent = Some(Crossed {
+        h.measured(Crossed {
             bytes: c.bytes,
             took,
         });
@@ -151,7 +217,8 @@ pub(in crate::pane::jar) fn answered(host: &str, n: u64) {
 
 /// The connection that sent ping `n` ended before its answer. `lost`: not by
 /// this spyc's doing, so the snapshot ahead of it may be why, and the link is
-/// taken to carry it no faster than in the jar's lease.
+/// taken to carry it no faster than in the jar's lease, until it is tried again
+/// ([`Again`]).
 pub(in crate::pane::jar) fn unanswered(host: &str, n: u64, lost: bool) {
     with(host, |h| {
         let unanswered = h.crossing.take_if(|c| c.ping == n);
@@ -164,7 +231,7 @@ pub(in crate::pane::jar) fn unanswered(host: &str, n: u64, lost: bool) {
         if let Some(c) = unanswered
             && lost
         {
-            h.sent = Some(Crossed {
+            h.measured(Crossed {
                 bytes: c.bytes,
                 took: c.queued.elapsed().max(OWNER_DEADLINE),
             });
@@ -178,6 +245,16 @@ pub(in crate::pane::jar) fn fetched(host: &str, bytes: u64, took: Duration) {
         crate::spyc_debug!("snapshots of {bytes} bytes from {host} fetched in {took:?}");
         with(host, |h| h.fetched = Some(Crossed { bytes, took }));
     }
+}
+
+/// As if the wait after the last snapshot `host`'s link gave up were over.
+#[cfg(test)]
+pub(in crate::pane::jar) fn a_while_later(host: &str) {
+    with(host, |h| {
+        if let Some(again) = &mut h.again {
+            again.due = (again.due.checked_sub(again.after)).expect("up that long");
+        }
+    });
 }
 
 #[cfg(test)]
@@ -229,5 +306,140 @@ mod tests {
         unanswered(host, ping, true);
         assert_eq!(send(host, 1 << 20), Verdict::TooSlow, "sent again");
         assert!(matches!(send(host, 400 << 10), Verdict::Send(_)));
+    }
+
+    /// The ping of the snapshot of `bytes` that goes to `host`.
+    fn goes(host: &str, bytes: u64, what: &str) -> u64 {
+        match send(host, bytes) {
+            Verdict::Send(ping) => ping,
+            other => panic!("{what}: {other:?}"),
+        }
+    }
+
+    /// The snapshot of ping `n` on its way to `host`, as if queued `ago`.
+    fn queued(host: &str, ago: Duration) {
+        with(host, |h| {
+            let c = h.crossing.as_mut().expect("one is on its way");
+            c.queued = c.queued.checked_sub(ago).expect("up that long");
+        });
+    }
+
+    /// A link that lost a large snapshot is sent one again after a while, and
+    /// only one: lost too, it is waited for anew. One that arrives in time ends
+    /// that (#2860).
+    #[test]
+    fn a_link_that_lost_a_snapshot_is_tried_once_after_each_wait() {
+        let (host, large) = ("carried-tried", 2 << 20);
+        fetched(host, 100 << 20, Duration::from_secs(1));
+        let ping = goes(host, large, "as the fetch showed");
+        unanswered(host, ping, true);
+        for tried in 1..=3 {
+            assert_eq!(send(host, large), Verdict::TooSlow, "before try {tried}");
+            a_while_later(host);
+            let ping = goes(host, large, "after a while");
+            assert_eq!(send(host, 1), Verdict::Busy, "one at a time");
+            unanswered(host, ping, true);
+        }
+        a_while_later(host);
+        let ping = goes(host, large, "after a while");
+        answered(host, ping);
+        let ping = goes(host, large, "over a link that carried one");
+        unanswered(host, ping, false);
+        goes(host, large, "over a link that carried one");
+    }
+
+    /// Each wait after a loss is longer than the one before, up to the longest:
+    /// a link that is slow for good costs its tabs few leases (#2860).
+    #[test]
+    fn each_wait_to_try_a_link_again_is_longer() {
+        let mut link = Host::default();
+        let lost = Crossed {
+            bytes: 2 << 20,
+            took: OWNER_DEADLINE,
+        };
+        let waits: Vec<u64> = (0..5)
+            .map(|_| {
+                link.measured(lost);
+                let again = link.again.expect("it is tried again");
+                assert!(!link.takes(lost.bytes), "at once");
+                again.after.as_secs() / 60
+            })
+            .collect();
+        assert_eq!(waits, [10, 40, 160, 360, 360]);
+        link.measured(Crossed {
+            took: Duration::from_secs(1),
+            ..lost
+        });
+        link.measured(lost);
+        assert_eq!(link.again.map(|a| a.after), Some(AGAIN_AFTER), "anew");
+    }
+
+    /// One that arrived, but too late to be sent again, is waited for as a
+    /// lost one is. A small one that arrives meanwhile, slowly, doesn't end the
+    /// wait (#2860).
+    #[test]
+    fn a_link_that_was_slow_once_is_tried_again_after_a_while() {
+        let (host, large) = ("carried-late", 2 << 20);
+        fetched(host, 100 << 20, Duration::from_secs(1));
+        let ping = goes(host, large, "as the fetch showed");
+        queued(host, BUDGET * 2);
+        answered(host, ping);
+        assert_eq!(send(host, large), Verdict::TooSlow);
+        let ping = goes(host, 64 << 10, "a small one");
+        queued(host, BUDGET / 2);
+        answered(host, ping);
+        assert_eq!(send(host, large), Verdict::TooSlow);
+        a_while_later(host);
+        goes(host, large, "after a while");
+    }
+
+    /// A large snapshot was lost, then a small one of another tab: the small
+    /// one arriving, slowly, says nothing of the large, which still goes after
+    /// a while (#2860).
+    #[test]
+    fn a_small_snapshot_lost_after_a_large_one_leaves_the_large_one_its_try() {
+        let (host, large, small) = ("carried-both", 2 << 20, 64 << 10);
+        fetched(host, 100 << 20, Duration::from_secs(1));
+        let ping = goes(host, large, "as the fetch showed");
+        unanswered(host, ping, true);
+        let ping = goes(host, small, "as the lost one's pace allows");
+        unanswered(host, ping, true);
+        a_while_later(host);
+        let ping = goes(host, small, "after a while");
+        queued(host, BUDGET / 2);
+        answered(host, ping);
+        a_while_later(host);
+        goes(host, large, "after a while");
+    }
+
+    /// Tabs that print a lot from their start never have a snapshot small
+    /// enough to go unmeasured, so a large one goes after a while, once: lost,
+    /// it is waited for as any other (#2860).
+    #[test]
+    fn a_link_nothing_has_measured_is_tried_after_a_while() {
+        let (host, large) = ("carried-unmeasured", 2 << 20);
+        assert_eq!(send(host, large), Verdict::TooSlow);
+        assert_eq!(send(host, large), Verdict::TooSlow, "at once");
+        a_while_later(host);
+        let ping = goes(host, large, "after a while");
+        unanswered(host, ping, true);
+        assert_eq!(send(host, large), Verdict::TooSlow, "lost");
+        a_while_later(host);
+        let ping = goes(host, large, "after another while");
+        answered(host, ping);
+        goes(host, large, "over a link that carried one");
+    }
+
+    /// A link that only ever carried a small snapshot slowly is never tried
+    /// with a large one: nothing was given up there, and it would lose every
+    /// tab its lease.
+    #[test]
+    fn a_link_known_as_slow_by_a_small_snapshot_is_never_tried() {
+        let host = "carried-slow";
+        let ping = goes(host, 128 << 10, "the first");
+        queued(host, BUDGET / 2);
+        answered(host, ping);
+        a_while_later(host);
+        assert_eq!(send(host, 2 << 20), Verdict::TooSlow);
     }
 }

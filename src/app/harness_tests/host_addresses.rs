@@ -19,6 +19,7 @@ use super::many_agents::Many;
 use super::projects_open::leader;
 use super::remote_hosts::{frame, with_hosts};
 use super::*;
+use crate::remote::address::At;
 use crate::remote::ssh::hosts;
 use crate::remote::{Ready, Ssh, Target};
 
@@ -83,7 +84,7 @@ fn goes_to(t: &mut Many, at: &'static [(&'static str, &'static str)]) {
     t.app.runtime.pickers.hosts.addresses.ask = Arc::new(move |alias| {
         let mut known = at.iter();
         let (_, at) = known.find(|(host, _)| alias.starts_with(host))?;
-        Some((*at).to_string())
+        Some((*at).into())
     });
 }
 
@@ -175,7 +176,7 @@ fn nothing_is_asked_or_kept_with_the_picker_closed() {
         t.app.runtime.pickers.hosts.addresses.ask = Arc::new(move |_| {
             let nth = count.fetch_add(1, Ordering::SeqCst);
             let _ = gate.lock().unwrap().recv();
-            Some(format!("192.0.2.{nth}"))
+            Some(format!("192.0.2.{nth}").as_str().into())
         });
         round(t);
         assert!(!t.app.addresses_awaited(), "asked with no picker open");
@@ -202,8 +203,15 @@ struct Connection<'a> {
 
 impl<'a> Connection<'a> {
     fn new(dir: &Path, name: &'a str, at: &str) -> Self {
+        Self::by(dir, name, "x", Some(at))
+    }
+
+    /// One made with `alias` given to `ssh`, which goes through a proxy where it
+    /// can't say an address.
+    fn by(dir: &Path, name: &'a str, alias: &str, at: Option<&str>) -> Self {
         let said = dir.join("said");
-        let note = format!("Authenticated to x ([{at}]:22) using \"publickey\".\r\n");
+        let at = at.map_or_else(|| "via proxy".into(), |at| format!("[{at}]:22"));
+        let note = format!("Authenticated to x ({at}) using \"publickey\".\r\n");
         std::fs::write(&said, note).unwrap();
         let program = dir.join("ssh");
         crate::fork_lock::write_program(
@@ -220,7 +228,7 @@ impl<'a> Connection<'a> {
             program,
             ..Ssh::system(dir.join("c"))
         };
-        let master = hosts().master(&ssh, name, "x").unwrap_or_else(|e| {
+        let master = hosts().master(&ssh, name, alias).unwrap_or_else(|e| {
             hosts().end(name);
             panic!("the stand-in didn't connect: {e}")
         });
@@ -277,6 +285,184 @@ fn a_connected_hosts_address_is_its_connections() {
     });
 }
 
+/// Have `ssh` say that an alias of `known` goes by a name, to an IP address if any.
+fn names_are(t: &mut Many, known: &'static [(&'static str, &'static str, Option<&'static str>)]) {
+    t.app.runtime.pickers.hosts.addresses.ask = Arc::new(move |alias| {
+        let (_, name, ip) = known.iter().find(|(known, ..)| *known == alias)?;
+        Some(At {
+            name: Some((*name).into()),
+            ip: ip.map(|ip| ip.parse().unwrap()),
+        })
+    });
+}
+
+/// Have the user's own files give `ssh` `alias` for `host`.
+fn given(t: &mut Many, host: &str, alias: &str) {
+    let named = &mut t.app.state.active_project_mut().config.remote.hosts;
+    named.insert(host.into(), alias.into());
+}
+
+/// A host given by a name shows it, connected or not, whether as `user@host` or as a
+/// short name of the user's `ssh` configuration. After it is the IP address the
+/// connection goes to, or else the one the name was found at. Opened with the host
+/// connected already, the list says the same.
+#[test]
+fn a_name_stays_as_its_host_connects() {
+    for (host, alias, name) in [
+        ("ha-user", "me@web.example", "web.example"),
+        ("ha-short", "short", "inner.example"),
+        ("ha-uri", "ssh://me@web.example:2222", "web.example"),
+        // Its own configuration has another name for it.
+        ("ha-both", "me@both", "both"),
+    ] {
+        with_hosts(&[], |t| {
+            given(t, host, alias);
+            names_are(
+                t,
+                &[
+                    ("me@web.example", "web.example", Some("192.0.2.7")),
+                    (
+                        "ssh://me@web.example:2222",
+                        "web.example",
+                        Some("192.0.2.7"),
+                    ),
+                    ("short", "inner.example", Some("192.0.2.7")),
+                    ("me@both", "another.example", Some("192.0.2.7")),
+                ],
+            );
+            let dir = tempfile::tempdir().unwrap();
+            let reads = |t: &mut Many, ip: &str, state: &str| {
+                all_in(t);
+                let whole = format!("{name} ({ip})");
+                comes_to_say(t, host, &[host, &whole, state]);
+                for width in [140, 100, 60] {
+                    let row = row(t, host, width);
+                    assert!(says(&row, &[host, name, state]), "{width}: {row:?}");
+                    assert!(!row.contains(&format!(" {ip}")), "{width}: {row:?}");
+                }
+            };
+            open(t);
+            reads(t, "192.0.2.7", "not connected");
+            let connection = Connection::by(dir.path(), host, alias, Some("192.0.2.14"));
+            reads(t, "192.0.2.14", " connected");
+            open(t);
+            reads(t, "192.0.2.14", " connected");
+            drop(connection);
+            reads(t, "192.0.2.7", "not connected");
+        });
+    }
+}
+
+/// The name of a host given by one stands before `ssh` has answered, and when it
+/// never does.
+#[test]
+fn a_given_name_waits_for_no_answer() {
+    with_hosts(&[], |t| {
+        given(t, "ha-early", "me@web.example");
+        open(t);
+        comes_to_say(t, "ha-early", &["ha-early", "web.example", "not connected"]);
+        all_in(t);
+        let row = row(t, "ha-early", 120);
+        assert!(!row.contains('('), "{row:?}");
+    });
+}
+
+/// A host reached through a proxy has its name alone, connected or not: its IP
+/// address isn't known here.
+#[test]
+fn a_proxied_host_has_its_name_alone() {
+    with_hosts(&[], |t| {
+        names_are(
+            t,
+            &[
+                ("inner", "inner.example", None),
+                ("me@inner.example", "inner.example", None),
+            ],
+        );
+        for (host, alias) in [("ha-proxied", "inner"), ("ha-behind", "me@inner.example")] {
+            given(t, host, alias);
+            let dir = tempfile::tempdir().unwrap();
+            for connected in [false, true] {
+                let _connection = connected.then(|| Connection::by(dir.path(), host, alias, None));
+                open(t);
+                all_in(t);
+                let state = if connected {
+                    " connected"
+                } else {
+                    "not connected"
+                };
+                comes_to_say(t, host, &[host, "inner.example", state]);
+                for width in [140, 100, 60] {
+                    let row = row(t, host, width);
+                    assert!(says(&row, &["inner.example", state]), "{width}: {row:?}");
+                    assert!(!row.contains('('), "{width}: {row:?}");
+                }
+            }
+        }
+    });
+}
+
+/// Where a name was found is no word on where its connection went: one that says no
+/// IP address has none after its name.
+#[test]
+fn a_connection_that_says_no_ip_address_shows_none() {
+    with_hosts(&[], |t| {
+        given(t, "ha-silent", "short");
+        names_are(t, &[("short", "inner.example", Some("192.0.2.7"))]);
+        let dir = tempfile::tempdir().unwrap();
+        let _connection = Connection::by(dir.path(), "ha-silent", "short", None);
+        open(t);
+        all_in(t);
+        comes_to_say(
+            t,
+            "ha-silent",
+            &["ha-silent", "inner.example", " connected"],
+        );
+        let row = row(t, "ha-silent", 140);
+        assert!(!row.contains('('), "{row:?}");
+    });
+}
+
+/// A host given by its IP address shows that, with no name and no brackets.
+#[test]
+fn a_host_given_by_its_ip_address_shows_that() {
+    with_hosts(&[], |t| {
+        given(t, "ha-number", "me@192.0.2.7");
+        goes_to(t, &[("me@192.0.2.7", "192.0.2.7")]);
+        let dir = tempfile::tempdir().unwrap();
+        for connected in [false, true] {
+            let at = Some("192.0.2.7");
+            let _connection =
+                connected.then(|| Connection::by(dir.path(), "ha-number", "me@192.0.2.7", at));
+            open(t);
+            all_in(t);
+            let state = if connected {
+                " connected"
+            } else {
+                "not connected"
+            };
+            comes_to_say(t, "ha-number", &["ha-number  ", "192.0.2.7  ", state]);
+            assert_eq!(row(t, "ha-number", 120).matches("192.0.2.7").count(), 1);
+        }
+    });
+}
+
+/// Another project may give the host's name to another machine, and the connection
+/// is the process's: a connected host has the name its own connection was made by.
+#[test]
+fn a_connected_hosts_name_is_its_connections() {
+    with_hosts(&[], |t| {
+        given(t, "ha-other", "me@new.example");
+        let dir = tempfile::tempdir().unwrap();
+        let at = Some("192.0.2.14");
+        let _connection = Connection::by(dir.path(), "ha-other", "me@old.example", at);
+        open(t);
+        all_in(t);
+        let words = ["ha-other", "old.example (192.0.2.14)", " connected"];
+        comes_to_say(t, "ha-other", &words);
+    });
+}
+
 /// A `HostName` with escapes in it reaches no frame as one.
 #[test]
 fn a_hostname_with_escapes_is_text_in_the_frame() {
@@ -325,26 +511,36 @@ fn holding(dir: &Path, text: &str) -> Vec<std::path::PathBuf> {
     found
 }
 
-/// An address is in the picker's rows alone: not in the session, the saved hosts,
-/// a message or the event log.
+/// An address and the name `ssh` gives are in the picker's rows alone: not in the
+/// session, the saved hosts, a message or the event log.
 #[test]
 fn an_address_is_written_nowhere() {
     const AT: &str = "192.0.2.231";
+    const NAME: &str = "inner.example";
     with_hosts(&["build"], |t| {
-        goes_to(t, &[("build", AT), ("box", AT)]);
+        names_are(
+            t,
+            &[
+                ("build.example", NAME, Some(AT)),
+                ("box.example", NAME, Some(AT)),
+            ],
+        );
         t.app.dispatch_command("remote add box box.example");
         open(t);
         all_in(t);
-        assert!(row(t, "box", 120).contains(AT), "premise: it is shown");
+        let shown = row(t, "box", 120);
+        assert!(says(&shown, &[NAME, AT]), "premise: they are shown");
         let manifest = serde_json::to_string(&t.app.build_manifest()).unwrap();
-        assert!(!manifest.contains(AT), "{manifest}");
         press(t, KeyCode::Char('q'));
         t.app.dispatch_command("events");
         let events = lines(&t.app).unwrap_or_default().join("\n");
-        assert!(!events.contains(AT), "{events}");
         let root = t.homes[0].parent().unwrap().to_path_buf();
         assert!(!holding(&root, "box.example").is_empty(), "premise");
-        assert_eq!(holding(&root, AT), Vec::<std::path::PathBuf>::new());
+        for text in [AT, NAME] {
+            assert!(!manifest.contains(text), "{manifest}");
+            assert!(!events.contains(text), "{events}");
+            assert_eq!(holding(&root, text), Vec::<std::path::PathBuf>::new());
+        }
     });
 }
 
@@ -403,5 +599,56 @@ fn an_address_comes_in_while_another_host_connects() {
         drop(held);
         let words = ["build", "192.0.2.14", "not connected"];
         assert!(says(&build, &words), "{build:?}");
+    });
+}
+
+/// The list's help keeps the addresses, whether the picker or `:remote list` is
+/// under it: they are there as it closes, and no host is asked about again. One that
+/// comes in meanwhile is there too.
+#[test]
+fn an_address_stays_under_the_help() {
+    with_hosts(&["build", "gpu"], |t| {
+        let (go, gate) = mpsc::channel::<()>();
+        let gate = Mutex::new(gate);
+        let asked = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&asked);
+        t.app.runtime.pickers.hosts.addresses.ask = Arc::new(move |alias| {
+            count.fetch_add(1, Ordering::SeqCst);
+            if alias == "gpu.example" {
+                let _ = gate.lock().unwrap().recv();
+                return Some("192.0.2.31".into());
+            }
+            Some("192.0.2.14".into())
+        });
+        for listed in [false, true] {
+            asked.store(0, Ordering::SeqCst);
+            if listed {
+                t.app.clear_pager();
+                round(t);
+                t.app.dispatch_command("remote list");
+                round(t);
+            } else {
+                open(t);
+            }
+            eventually("the first address", || {
+                round(t);
+                lines(&t.app).is_some_and(|l| l.concat().contains("192.0.2.14"))
+            });
+            press(t, KeyCode::Char('H'));
+            round(t);
+            go.send(()).unwrap();
+            all_in(t);
+            press(t, KeyCode::Esc);
+            round(t);
+            let shown = lines(&t.app).expect("the list").join("\n");
+            for at in ["192.0.2.14", "192.0.2.31"] {
+                assert!(shown.contains(at), "listed {listed}: no {at} in\n{shown}");
+            }
+            assert_eq!(
+                asked.load(Ordering::SeqCst),
+                2,
+                "listed {listed}: asked again"
+            );
+        }
     });
 }

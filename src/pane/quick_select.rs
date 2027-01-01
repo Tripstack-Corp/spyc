@@ -37,6 +37,7 @@ use std::collections::HashMap;
 use regex::Regex;
 
 use super::engine::TerminalScreen;
+use super::pathref::MARKS;
 use crate::ui::display_width;
 
 /// Reserved keys we mustn't generate as labels: `q`/`Q` exits the
@@ -83,6 +84,8 @@ impl MatchKind {
 #[derive(Debug, Clone)]
 pub struct Match {
     pub text: String,
+    /// The [`MARKS`] printed right after a path, which may be its name's own.
+    pub marks: String,
     pub kind: MatchKind,
     /// 1- or 2-letter label ([`assign_labels`]). Lowercase only;
     /// the dispatch layer reads the [`Intent`] from how it is typed.
@@ -332,9 +335,15 @@ pub fn scan(shown: &Shown, patterns: &[(Regex, MatchKind)]) -> Vec<Match> {
                     continue;
                 }
                 claimed.push((start, end));
+                let after = &line.text[end..];
+                let marks = match kind {
+                    MatchKind::Path => after.len() - after.trim_start_matches(MARKS).len(),
+                    _ => 0,
+                };
                 let (row, col) = line.place(start);
                 out.push(Match {
                     text: text.to_string(),
+                    marks: after[..marks].to_string(),
                     kind: kind.clone(),
                     label: String::new(),
                     row,

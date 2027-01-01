@@ -130,7 +130,7 @@ fn stopped_by_ctrl_c(keys: &[u8]) {
     assert!(p.got().iter().all(|b| *b == b'x'), "not as it was pasted");
     assert!(p.a.child.try_wait().unwrap().is_none(), "{}", p.a.tail());
     assert!(p.world.sessions().is_empty(), "a session's own jar started");
-    p.a.type_keys(b"\x04");
+    p.a.type_keys(b"\x04\x04");
     assert!(p.a.exit().success(), "the ^d failed: {}", p.a.tail());
     nothing_lost(&p.world, &p.before, "a ^d after a stopped wait");
 }

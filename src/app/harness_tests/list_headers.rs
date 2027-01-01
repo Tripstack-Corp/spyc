@@ -23,6 +23,7 @@ use crate::ui::pager::pager_inner_area;
 use crate::ui::remote_hosts::{Board, More, Row, State};
 use crate::ui::remote_programs::{Program, Programs};
 
+mod help;
 mod places;
 
 /// One of spyc's lists, as `open` opens it.
@@ -99,8 +100,10 @@ fn hosts(t: &mut Many) {
         },
     ]);
     let view = t.app.view.project().pager.as_ref().unwrap();
-    let lines = made_up.lines(t.app.hosts_room(view), &t.app.view.theme);
+    let room = t.app.hosts_room(view);
+    let lines = made_up.lines(room, &t.app.view.theme);
     let view = pager(&mut t.app);
+    view.column_names = made_up.column_names(room);
     view.picker_cursor = made_up.line_of("studio");
     (view.lines, view.remote_hosts) = (lines.into(), Some(made_up));
 }
@@ -127,8 +130,10 @@ fn programs(t: &mut Many) {
         String::new(),
     );
     let view = t.app.view.project().pager.as_ref().unwrap();
-    let lines = made_up.lines(t.app.hosts_room(view), &t.app.view.theme);
+    let room = t.app.hosts_room(view);
+    let lines = made_up.lines(room, &t.app.view.theme);
     let view = pager(&mut t.app);
+    view.column_names = made_up.column_names(room);
     view.picker_cursor = Some(0);
     (view.lines, view.remote_programs) = (lines.into(), Some(made_up));
 }
@@ -280,12 +285,15 @@ fn opened(list: &List, size: (u16, u16), test: impl FnOnce(&mut Many)) {
 struct Drawn {
     buf: Buffer,
     area: Rect,
+    /// The row its list begins on, under its keys and its columns' names.
+    top: u16,
 }
 
 fn draw(app: &mut App) -> Drawn {
     let buf = drawn(app);
     let area = pager_inner_area(buf.area, pager(app));
-    Drawn { buf, area }
+    let top = pager(app).last_content_area.get().y;
+    Drawn { buf, area, top }
 }
 
 impl Drawn {
@@ -320,20 +328,23 @@ impl Drawn {
         rule.map_or(0, |y| y - self.area.y - 1)
     }
 
-    /// The rows the list has inside the box, under its keys.
+    /// The rows the list has inside the box, under its keys and its columns'
+    /// names, which take one row at most.
     fn list_rows(&self) -> std::ops::Range<u16> {
         let keys = self.key_rows();
         let from = self.area.y + 1 + keys + u16::from(keys > 0);
-        from..self.area.bottom() - 1
+        assert!((from..=from + 1).contains(&self.top), "{} rows", self.top);
+        self.top..self.area.bottom() - 1
     }
 
     /// The text drawn on row `y` of the list and the column it starts in, or
-    /// `None` below the last.
+    /// `None` below the last. The `…` of one cut at the edge is no text of the list's.
     fn text(&self, y: u16) -> Option<(u16, String)> {
         let row = self.row(y);
         let text = row.trim_matches('\u{2502}');
         let from = text.len() - text.trim_start().len() + 1;
         let text = text.trim();
+        let text = text.strip_suffix('…').unwrap_or(text);
         (!text.is_empty() && text != "~" && text != "[EOF]")
             .then(|| (self.area.x + u16::try_from(from).unwrap(), text.to_owned()))
     }
@@ -524,7 +535,7 @@ fn the_rows_stay_as_the_keys_change() {
             let keys = |shown: &Drawn| shown.weights();
             assert_ne!(keys(&after), keys(&before), "{w} columns: the keys");
             // One row of a thread's keys would do where an agent's take two.
-            let last = after.row(after.list_rows().start - 2);
+            let last = after.row(after.area.y + after.key_rows());
             other += usize::from(last.trim_matches(['\u{2502}', ' ']).is_empty());
         });
     }

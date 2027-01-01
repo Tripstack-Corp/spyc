@@ -41,7 +41,7 @@ use said::{said_closed, say_once};
 pub use settle::settle_root;
 #[cfg(test)]
 pub use settle::{settle_root_at, settle_root_in};
-pub use stored::{open_stored, say_refused, stored_refused};
+pub use stored::{is_held, open_stored, say_refused, stored_refused};
 pub use trial::takes_a_file;
 
 #[cfg(test)]

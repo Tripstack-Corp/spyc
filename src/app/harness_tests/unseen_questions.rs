@@ -296,3 +296,238 @@ fn the_offer_to_wire_an_agent_waits_until_no_question_stands() {
         });
     });
 }
+
+/// What `effects` typed to the task in front.
+fn typed_to_the_task(effects: &[Effect]) -> Option<&[u8]> {
+    match effects {
+        [Effect::SendToCapture { bytes }] => Some(bytes),
+        _ => None,
+    }
+}
+
+/// A `!` command in front, as `:fg` brings a task back, and the question of a large pipe begun
+/// before come up over it.
+fn asked_over_a_task(test: impl FnOnce(&mut App, &str)) {
+    let tmp = short_dir();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = crate_dir();
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
+        assert!(app.open_landed_tab_in("cat", &dir));
+        app.state.mode = Mode::Normal;
+        app.start_landed_capture("cat", "cat", "cat");
+        app.runtime.file_results.land((
+            app.state.active,
+            crate::app::file_ops::FileOutcome::PipedContent {
+                payload: vec![b'x'; crate::pane::pty_host::MAX_INPUT_BYTES + 1],
+                count: 1,
+                skipped: 0,
+            },
+        ));
+        tick(&mut app, &mut RunCtx::for_test());
+        assert!(app.runtime.pending_capture.is_some(), "premise: it runs");
+        let asked = question(&app).expect("premise: asked");
+        assert!(asked.contains("to pane? [y/N]"), "premise: {asked}");
+        test(&mut app, &asked);
+    });
+}
+
+/// Whether `effects` are the pipe's, which its question's `y` sends.
+fn piped(effects: &[Effect]) -> bool {
+    matches!(
+        effects,
+        [Effect::SendToPane {
+            input: crate::app::effect::PaneInput::ConfirmedPipe { .. },
+            ..
+        }]
+    )
+}
+
+/// #2780: what is typed before the question is drawn is the task's, `y` too. The next key
+/// answers, and the task has the keys again.
+#[test]
+fn a_question_over_a_task_takes_the_key_typed_once_it_is_drawn() {
+    asked_over_a_task(|app, asked| {
+        let before = typed(app, KeyCode::Char('y'));
+        assert_eq!(typed_to_the_task(&before), Some(&b"y"[..]), "{before:?}");
+        assert_eq!(question(app).as_deref(), Some(asked), "it was answered");
+        read(app);
+        drawn(app);
+        let ahead = taken(app, KeyCode::Char('y'));
+        assert_eq!(typed_to_the_task(&ahead), Some(&b"y"[..]), "{ahead:?}");
+        assert_eq!(question(app).as_deref(), Some(asked), "it was answered");
+
+        let answer = typed(app, KeyCode::Char('y'));
+        assert!(piped(&answer), "the task got the answer: {answer:?}");
+        assert_eq!(question(app), None, "the question got no key");
+        let after = typed(app, KeyCode::Char('y'));
+        assert_eq!(typed_to_the_task(&after), Some(&b"y"[..]), "{after:?}");
+    });
+}
+
+/// The same of a paste, which answers nothing.
+#[test]
+fn a_paste_at_a_question_over_a_task_is_not_the_tasks() {
+    asked_over_a_task(|app, asked| {
+        let paste = |app: &mut App| {
+            read(app);
+            app.runtime.inputs_handled += 1;
+            app.handle_paste("secret".to_string())
+        };
+        let before = paste(app);
+        assert_eq!(typed_to_the_task(&before), Some(&b"secret"[..]));
+        drawn(app);
+        let after = paste(app);
+        assert!(after.is_empty(), "the task got it: {after:?}");
+        assert_eq!(question(app).as_deref(), Some(asked));
+    });
+}
+
+/// A task that ends leaves its output in front, and the question up over it still has the keys.
+#[test]
+fn a_question_over_a_task_keeps_the_keys_when_the_task_ends() {
+    asked_over_a_task(|app, _| {
+        drawn(app);
+        app.runtime.pending_capture = None;
+        assert!(app.view.project().pager.is_some(), "premise: its output");
+        typed(app, KeyCode::Char('y'));
+        assert_eq!(question(app), None, "the question got no key");
+    });
+}
+
+/// The task's screen can cover the prompt row, so the question is drawn over it.
+#[test]
+fn a_question_over_a_task_is_drawn_over_its_screen() {
+    asked_over_a_task(|app, _| {
+        app.view.project_mut().pager.as_mut().unwrap().full_width = true;
+        let buf = super::clicks::drawn(app);
+        let shown = buf.content().iter().map(ratatui::buffer::Cell::symbol);
+        let shown: String = shown.collect();
+        assert!(shown.contains("to pane? [y/N]"), "it isn't drawn");
+    });
+}
+
+/// A click on the question's `y` answers it, once it was seen, and types nothing to the task.
+#[test]
+fn a_click_answers_a_question_over_a_task() {
+    let _lock = crate::mouse_test_lock();
+    asked_over_a_task(|app, asked| {
+        crate::set_mouse_capture_for_test(true);
+        let click = |app: &mut App| {
+            let (x, y) = super::clicks::drawn_at(app, "[y/N]");
+            read(app);
+            app.runtime.inputs_handled += 1;
+            app.handle_mouse(crossterm::event::MouseEvent {
+                kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+                column: x + 1,
+                row: y,
+                modifiers: KeyModifiers::NONE,
+            })
+        };
+        let before = click(app);
+        assert!(before.is_empty(), "the task got it: {before:?}");
+        assert_eq!(question(app).as_deref(), Some(asked), "it was answered");
+        drawn(app);
+        let after = click(app);
+        crate::set_mouse_capture_for_test(false);
+        assert!(piped(&after), "the task got it: {after:?}");
+        assert_eq!(question(app), None, "the click answered nothing");
+    });
+}
+
+/// A help page over a command's output hides the prompt row, so a frame of it shows no question.
+/// A key typed as the output is back, before the next frame, answers nothing.
+#[test]
+fn a_question_hidden_by_a_help_page_is_not_seen_until_the_output_is_back() {
+    asked_over_a_task(|app, asked| {
+        app.runtime.pending_capture = None;
+        typed(app, KeyCode::Char('H'));
+        let help = app.view.project().pager.as_ref();
+        assert!(
+            help.is_some_and(crate::ui::pager::PagerView::is_help),
+            "premise: the help"
+        );
+        drawn(app);
+        typed(app, KeyCode::Char('q'));
+        assert!(app.capture_is_in_front(), "premise: the output is back");
+        typed(app, KeyCode::Char('y'));
+        assert_eq!(question(app).as_deref(), Some(asked), "it was answered");
+    });
+}
+
+/// #2780: the question of a script that runs on waits while a `!` command runs in front, as it
+/// does over the editor. Any key but `y` stops the script, and a key meant for the command, a
+/// password's too, would be that. It comes up once the command has ended.
+#[test]
+fn a_running_scripts_question_waits_while_a_task_runs() {
+    let tmp = short_dir();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let mut app = App::test_app_in_jars(crate_dir(), &tmp);
+        app.start_landed_capture("cat", "cat", "cat");
+        app.runtime.lua_inflight = Some(crate::app::lua::LuaInflight {
+            name: "slow".to_string(),
+            started_at: RunCtx::for_test()
+                .last_refresh
+                .checked_sub(std::time::Duration::from_secs(3))
+                .unwrap(),
+            prompted: false,
+        });
+        tick(&mut app, &mut RunCtx::for_test());
+        assert!(app.runtime.pending_capture.is_some(), "premise: it runs");
+        assert_eq!(question(&app), None, "asked over the task");
+        drawn(&mut app);
+        let key = typed(&mut app, KeyCode::Char('n'));
+        assert_eq!(typed_to_the_task(&key), Some(&b"n"[..]), "{key:?}");
+        assert!(
+            app.runtime.lua_inflight.is_some(),
+            "the task's key stopped the script"
+        );
+
+        app.runtime.pending_capture = None;
+        tick(&mut app, &mut RunCtx::for_test());
+        let asked = question(&app).unwrap_or_else(|| panic!("never asked: {:?}", app.flash_text()));
+        assert!(asked.contains("keep waiting?"), "another question: {asked}");
+    });
+}
+
+/// A full-screen image hides the prompt row, so a frame of it shows no question. A key typed as
+/// the image goes, before the next frame, answers nothing (#2780).
+#[test]
+fn a_question_hidden_by_a_full_screen_image_is_not_seen_until_it_goes() {
+    let tmp = short_dir();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let mut app = App::test_app_in_jars(crate_dir(), &tmp);
+        let picture = image::DynamicImage::new_rgb8(4, 1);
+        let picker = ratatui_image::picker::Picker::halfblocks();
+        let protocol = crate::app::image_ops::raster_to_protocol(picture, &picker, 1, 1).unwrap();
+        app.view.image_view = Some(crate::app::ImageView {
+            protocol,
+            encoded: Vec::<u8>::new().into(),
+            ext: "png",
+            dims: (4, 1),
+            origin: crate::app::image_ops::ImageOrigin::Pending { seq: 0 },
+            dark: false,
+            flash: None,
+        });
+        app.runtime.lua_inflight = Some(crate::app::lua::LuaInflight {
+            name: "slow".to_string(),
+            started_at: RunCtx::for_test()
+                .last_refresh
+                .checked_sub(std::time::Duration::from_secs(3))
+                .unwrap(),
+            prompted: false,
+        });
+        tick(&mut app, &mut RunCtx::for_test());
+        let asked = question(&app).expect("premise: asked");
+        assert!(asked.contains("keep waiting?"), "premise: {asked}");
+        drawn(&mut app);
+        typed(&mut app, KeyCode::Esc);
+        assert!(app.view.image_view.is_none(), "premise: the image went");
+        typed(&mut app, KeyCode::Char('n'));
+        assert_eq!(
+            question(&app).as_deref(),
+            Some(asked.as_str()),
+            "it was answered"
+        );
+        assert!(app.runtime.lua_inflight.is_some(), "the script was stopped");
+    });
+}

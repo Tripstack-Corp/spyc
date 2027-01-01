@@ -137,6 +137,10 @@ fn settle(app: &mut App, effects: Vec<Effect>) {
                 Effect::Graveyard(op) => {
                     app.file_graveyard_outcome(crate::app::graveyard_ops::run_graveyard_op(op));
                 }
+                // A folder of a mount is open at once.
+                Effect::ChangeDir { ref path, .. } if app.state.mounts.contains(path) => {
+                    app.change_folder(effect);
+                }
                 // A mount re-issues the `ChangeDir` that was waiting for it.
                 Effect::ChangeDir {
                     path,

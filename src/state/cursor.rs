@@ -1,7 +1,7 @@
 //! The cursor in a listing: the selected row and the top row the viewport shows.
 
 /// Cursor position within a listing: the selected index and the viewport's top row.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Cursor {
     /// Flat index into the listing.
     pub index: usize,

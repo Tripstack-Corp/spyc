@@ -5,7 +5,8 @@
 //! at a time, on a worker: a jar on this build already is left alone, any other
 //! is asked to upgrade, and its `upgraded` answer must name this build.
 //!
-//! Never a jar mid-turn (its tab working, waiting on the user or on its
+//! Never the jar of a background task or a `!` command, which is short-lived and
+//! keeps the build it started with (#2068). Never a jar mid-turn (its tab working, waiting on the user or on its
 //! background work), one still starting, one on a newer version than this
 //! spyc's (#1439), or one another spyc owns (only a tab this spyc holds is
 //! looked at). One look at a time, though not one upgrade: a
@@ -149,7 +150,7 @@ impl App {
         if self.say_store_fallback(crate::pane::jar::store::ready().as_ref()) {
             ctx.draw.mark(3);
         }
-        if !self.runtime.jar_upgrades.may_look() || !self.startup_settled_for_jars() {
+        if !self.runtime.jar_upgrades.may_look() || !self.settled_for_upgrades() {
             return;
         }
         let Some(entry) = upgrade_target(crate::pane::jar::store::ready()) else {
@@ -231,7 +232,13 @@ impl App {
             .runtime
             .every_tab_set()
             .flat_map(|(_, tabs)| tabs.tabs().iter())
-            .filter(|e| !e.pane.is_closed() && e.pane.host.jar_signals().is_some())
+            // One on another host has no socket here, and its jar takes no build
+            // from here.
+            .filter(|e| {
+                !e.pane.is_closed()
+                    && e.pane.host.jar_signals().is_some()
+                    && e.pane.jar_socket().is_some()
+            })
             .collect();
         let tabs: Vec<Candidate> = entries
             .iter()

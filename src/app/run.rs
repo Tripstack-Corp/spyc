@@ -581,6 +581,9 @@ impl App {
         // Last: each tab's own end above ran beside these.
         self.see_closes_out_at_the_end("quit");
         self.save_far_ends(&far_ended);
+        if ends_jars {
+            self.let_kept_claims_go();
+        }
         self.close_event_log();
     }
 

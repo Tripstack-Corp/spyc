@@ -117,6 +117,10 @@ fn sources() -> Vec<Source> {
             include_str!("state_end.rs"),
         ),
         whole("tests/jar_process/stopped.rs", include_str!("stopped.rs")),
+        whole(
+            "tests/jar_process/exit_hold.rs",
+            include_str!("exit_hold.rs"),
+        ),
         whole("tests/jar_adopt.rs", include_str!("../jar_adopt.rs")),
         whole("tests/jar_attach.rs", include_str!("../jar_attach.rs")),
         whole("tests/jar_differ.rs", include_str!("../jar_differ.rs")),
@@ -343,6 +347,14 @@ const KEPT: &[Kept] = &[
         PROMISED,
     ),
     kept(
+        "tests/jar_process/exit_hold.rs",
+        "assert_held_from_the_exit",
+        Shape::ClockVerdict,
+        "assert!(held >= HOLD, \"the jar kept the exit for only {held:?}\");",
+        1,
+        "the least the jar promises to keep an exit, by the times the program and the jar left: load only lengthens it",
+    ),
+    kept(
         "tests/jar_process/upgrade.rs",
         "trickling_reader",
         Shape::Deadline,
@@ -509,14 +521,6 @@ const KEPT: &[Kept] = &[
         "std::thread::sleep(Duration::from_secs(5));",
         1,
         "past the 2 s a restore waits before typing /resume: spyc reports no decision not to type",
-    ),
-    kept(
-        "tests/jar_adopt.rs",
-        "spyc_attach_from_a_newer_install_offers_the_upgrade",
-        Shape::SleepThenAssert,
-        "std::thread::sleep(Duration::from_secs(2));",
-        1,
-        "a start time is whole seconds: the install must come a second after it",
     ),
     kept(
         "tests/jar_attach.rs",

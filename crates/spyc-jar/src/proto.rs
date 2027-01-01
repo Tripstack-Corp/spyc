@@ -53,8 +53,9 @@ pub mod reason {
     /// record. When the new image took over and couldn't resume, the jar
     /// holds its program and serves nothing else (`held.rs`).
     pub const UPGRADE_FAILED: u16 = 7;
-    /// A request this jar can't act on: no `hello` first, a value out of
-    /// range, or a kind a client doesn't send.
+    /// A request this jar can't act on, or more than it keeps: input refused
+    /// so may be sent again. The reason table in
+    /// `docs/architecture/jars/wire-v1.md` names each cause.
     pub const INVALID: u16 = 8;
     /// A signal for a program that has ended, with nothing left on its
     /// terminal.

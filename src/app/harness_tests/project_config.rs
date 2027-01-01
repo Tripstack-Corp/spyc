@@ -927,6 +927,30 @@ fn project_name_leaves_a_file_an_editor_may_hold() {
     });
 }
 
+/// What a reload adds to its own note is shown with it, after an error of the
+/// same pass, but not with what a frame has shown already nor with work under
+/// way, whose flash goes as that ends.
+#[test]
+fn what_a_reload_adds_is_shown_beside_its_own_note() {
+    with_three(|t| {
+        let state = &mut t.app.state;
+        let mut adds = |flash: fn(&mut crate::app::state::AppState), drawn: bool| {
+            state.flash = None;
+            flash(state);
+            if drawn {
+                state.note_flash_drawn();
+            }
+            state.flash_info_too("moved".into());
+            state.clear_progress_flash();
+            state.flash.take().expect("a flash").text
+        };
+        assert_eq!(adds(|s| s.flash_info("read"), false), "moved; read");
+        assert_eq!(adds(|s| s.flash_error("broken"), false), "broken; moved");
+        assert_eq!(adds(|s| s.flash_info("read"), true), "moved");
+        assert_eq!(adds(|s| s.flash_progress("copying"), false), "moved");
+    });
+}
+
 /// #1612: `[pane] jars = false` in your own file does nothing, which is said
 /// once: by the start, or by the reload that first reads it. No later reload
 /// says it over its own note, and no project opened beside says it again.

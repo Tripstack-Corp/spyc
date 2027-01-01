@@ -40,7 +40,10 @@ four tiers, with a visible-approval override for Codex and agy:
    until you settle the tab. Claude Code says `working` once as a turn starts and
    nothing more until it ends, on an interrupt too, so a long turn keeps its dot
    and its project's chip after the `working` report from its hook runs out,
-   whether or not its project is in view.
+   whether or not its project is in view. Claude Code runs no hook when it is
+   interrupted but says `idle`, so an `idle` that comes after a `working` report
+   turns the dot to idle at once, wherever the interrupt came from, or once a
+   subagent's question is answered. It never takes a `blocked` off.
 3. **Scrape fallback** — for a state an agent's hooks can't report, spyc reads
    its *visible screen* for a known prompt: agy's tool approval or Codex's
    complete command, file-edit, MCP-tool and network approval forms. Codex scans
@@ -89,7 +92,10 @@ Semantically reported `blocked` is **latched**: it stays red until you settle th
 **Enter** to answer it, **Esc** or **`^c`** to dismiss it — or the agent files a
 newer report. In a Claude Code tab each question waits by itself: a key ends the
 one in front, and what the main agent does next ends its own, not a subagent's
-([below](#each-question-waits-by-itself)). No timer or stray output bounces it off. The dismissal keys count
+([below](#each-question-waits-by-itself)). No timer or stray output bounces it off. `^[` counts as
+**Esc** where the program gets the same byte for both. One that asked for the kitty keyboard
+protocol gets a key of its own, and what it does with that isn't known, so there `^[` leaves the
+dot as it is. The dismissal keys count
 because no hook reports one: Claude Code ends a declined turn as a user
 interrupt, and `Stop` doesn't fire on an interrupt, so by the hooks alone the
 keystroke is the only signal spyc gets.
@@ -104,7 +110,7 @@ mends the dot by it (`src/agent/turn_facts.rs`):
 
 | The file says | The dot |
 |---|---|
-| a turn began that no hook has named (`turnPromptId`) | `done`, `idle` or `waiting` turns to `working`: a queued prompt's turn. Its `Stop` hook ends it, or the file's `turn_duration` |
+| a turn began that no hook has named (`turnPromptId`), after the one the dot is about | `done`, `idle` or `waiting` turns to `working`: a queued prompt's turn. Its `Stop` hook ends it, or the file's `turn_duration` |
 | the turn was interrupted | `working` turns to `idle`, though spyc saw no key |
 | the call a question is about started, ended or was refused | that question is off. With the last one `blocked` turns to `working`, or to what the main agent said since |
 | a subagent that asked has finished | its questions are off, in the same way |
@@ -146,18 +152,37 @@ compared. What can't be placed leaves the dot as it was. It can still be wrong:
   same as a subagent's whose hook doesn't name it. Enter typed into a question's
   text, before its last answer. With the strip off, a number typed into the first
   question's text, then Enter, ends the second's too.
-- **Done while a queued turn works:** until the file's line is read.
+- **Done while a queued turn works:** until the file's line is read; and for the
+  whole of it, when the turn before it was interrupted and the line that began it
+  wasn't read, or that line was over 32 turns ago. An older turn that is still
+  open in the file was cut off, so where the order isn't known the tab stays
+  `done`, which has you look. A turn whose first line wasn't read (one over
+  256 KB, as a pasted screenshot makes it, or more than 16 MB back as the file is
+  first read) and that ended orders the next: a turn begun after it counts as
+  queued.
+- **Working after a short turn:** a conversation cut off and resumed reads
+  `working` until the file's line of the new turn is read, when its file was first
+  read more than 16 MB back from inside the turn before the one cut off.
 - **Working after the end:** a queued turn whose `Stop` hook didn't run, until the
-  file's own end of the turn; and a resumed conversation whose last turn was cut
-  off, after a turn so short that it ended before its first line was read.
+  file's own end of the turn.
 
 **Every other tab keeps to its hooks, its keys and its output:** the strip off
 (`:agent hud off`) or without room; an image over the whole window, until it
 closes; a tab out of view, until it is in view and its file is read; a new
 session whose file isn't there yet when a hook reports, until the next report; a
 remote tab; another agent; and, for its turns, a Claude Code whose hooks name no
-`prompt_id`. There a tool allowed or refused by its number stays red until the
-next hook, and a queued prompt's turn reads `done`.
+`prompt_id`. There:
+
+- **A tool allowed or refused by its number stays red** until the next hook, or
+  Enter, Esc or `^c`. The number may have been typed into a text while the question
+  still waits, so spyc doesn't guess.
+- **A queued prompt's turn reads `done`** until that report runs out after five
+  minutes. From there it goes by what Claude says of itself, or by its output.
+
+**Without spyc's hooks** a tab shows what Claude says of itself (OSC 7501), and
+stays red while that is `blocked`, whatever number is typed. No recording shows
+whether Claude says so at each question. Where it says nothing, only output
+counts, and a Claude that waits for you reads as idle: install the hooks.
 
 #### Each question waits by itself
 
@@ -188,6 +213,16 @@ So a question answered where spyc sees neither a key nor the file, by the mouse
 with the strip off, say, is red until its subagent ends, or you press Enter. A
 hook that names no agent is taken for the main agent's, so with an older Claude
 Code any question ends with the next hook.
+
+**A tab made a task** (`:pane-to-task`) keeps its questions and its reports, and
+its agent's hooks still land there. A task shows no dot. Under `:fg` the keys
+that answer a question in a tab answer it too. Once it is a tab again the dot is
+what the agent last said, red if a question waits. The tab's screen is kept too,
+and read again then, for the approvals of Codex and agy that no hook reports. A
+task that `^d` or `:upgrade` handed over has its screen from its jar.
+
+**A session file that goes missing** answers nothing, and its questions stay
+red. Once it is back it is read again, and answers those whose calls it has.
 
 `:why-status` names the source as `session file` and says how long after the
 line's own time it was read.
@@ -680,20 +715,26 @@ version-line clash; this handles the *semantic* overlap.
 another agent can see that and **wait** on a conflicting merge. spyc is
 **advisory** — it informs and offers a wait primitive; it never blocks a merge
 itself and never auto-spawns agents. The registry is **in-memory**, **session-
-persisted** (survives `-r`), and a claim is **auto-released when its tab closes**.
+persisted** (survives `-r`), and a claim is **auto-released when its tab closes**,
+or when spyc removes the worktree all its paths are in (`remove_worktree`,
+`clean_worktree` or `W d`). A dropped `merging` claim lets a merge that waits on it
+go on. A worktree removed outside spyc keeps its claims.
 
 ### MCP verbs
 
 | Verb | What it does |
 |------|--------------|
-| `register_scope(paths, intent, pr?, note?)` | Claim a file set. `intent` = `editing` (informational) or `merging` (blocks others' waits). Returns `{claim_id, conflicting_merges}`. |
+| `register_scope(paths, intent, pr?, note?)` | Claim a file set. `intent` = `editing` (informational) or `merging` (blocks others' waits). Returns `{claim_id, conflicting_merges}`. The same agent's claim of the same paths with the same intent renews its claim: the same `claim_id`, a new time, and `renewed: true`. `not_patterns` names a path that isn't read as a glob, which covers only itself, and `still_holds` says in one line which other claims the agent holds. |
 | `list_scopes()` | The whole registry — who's touching what, intents, PRs. Check before you merge. A claim's intent reads `unknown` when a later spyc saved one this spyc doesn't know; it blocks no one. |
 | `wait_for_scope_clear(paths, timeout_ms?)` | **Block** until no *other* owner's `merging` claim overlaps `paths`, or the timeout fires (default 5 min, hard cap 10 min). Returns `{outcome: cleared|timed_out, conflicts}`. Your own claims never block you. Your other calls are answered while it waits. Cancelling the call ends it, and so does closing the connection. One connection holds 8 waits at most. |
-| `release_scope(id)` | Drop a claim (also automatic on tab close). |
+| `release_scope(id)` | Drop a claim (also automatic on tab close). Its id isn't given again while spyc runs, so a late release drops no other claim. |
 
 `paths` are literal paths or globs (`src/app/*.rs`), a list or one alone as a string; overlap is checked either
-direction. Only **`merging`** claims block a wait — `editing` is purely
-informational.
+direction. Braces stand for the paths they make (`src/{a,b}.rs`), and brackets are
+read as the characters they are as well as a glob's, so `app/[id]/*.tsx` is on
+the files of the folder `app/[id]`. Only **`merging`** claims block a wait — `editing` is purely
+informational. The answer to `report_status done` ends with the same line of what
+the agent still holds.
 
 ### The canonical merge-train workflow
 
@@ -738,8 +779,11 @@ rebasing. Non-overlapping merges proceed in parallel untouched.
   hands: a list has it from when you open a folder or change its page, filter,
   sort or size while the project has an agent's tab or a row is claimed. A claim
   by another project's agent that lands in a list without the column is marked
-  at your next such change, or at a later one where a page turned would pass names
-  by with the column, and the status bar names it meanwhile. A list under 11
+  at your next such change, and the status bar names it meanwhile. A page turned
+  then goes to the page beside the one you were on, cut with the column, so no
+  name is passed by: the cursor may land a few rows from where the turn alone
+  would put it. A turn from the last page to the first, or back, waits for the
+  change after. A list under 11
   columns has none.
 - **A marked directory**: the status bar says `claims inside: claude@2`, or
   `ci:claude@2` in short, for who claimed something in it, and `claimed:` for a
@@ -750,11 +794,14 @@ rebasing. Non-overlapping merges proceed in parallel untouched.
   for each agent, this project's first, with the key that goes to its tab, what
   the claim is for (`merging` before `editing`, then the latest) and its age. An
   agent of another project is `web › claude`, and it and a tab past the ninth
-  have no key. Under a directory's agent are up to three of the paths it
+  have no key. Below the rule, the menu `.` opens has a row for each agent under
+  `Claimed by:` that drops its claims on the entry. It asks first, naming the agent
+  and how many paths they hold, and says that a merge waiting on a `merging` one goes
+  on. A line of an agent that ends while the menu is open goes. Under a directory's agent are up to three of the paths it
   claimed there, and how many more; one in another worktree is shown whole,
   and one behind a link as the link shows it. On a screen too short for all of
   it these lines give way, never the menu's own: first the paths go, then the
-  agents after the first are counted, then one line is left, `Claimed by: ^a 1
+  rows that drop a claim, then the agents after the first are counted, then one line is left, `Claimed by: ^a 1
   jar_campaign and 2 more`, whose count opens `:agent registry`. A menu that
   fills the screen by itself has them in its top border, `a.rs · claimed: ^a 1
   claude +2`, or `claimed inside:` on a directory, whose name is cut for it as a
@@ -821,7 +868,7 @@ A bare `Esc` to a Claude whose vim prompt is in INSERT mode only leaves that
 mode, so it retires nothing; `Shift-Esc`, `^a Esc` and `^c` do in any mode. When
 the `working` report of a turn that a hook opened runs out, the dot goes by
 output, but the `Esc` guard still takes the turn for running until a newer
-report or an interrupt (`src/pane/tabs/esc.rs`).
+report, an interrupt or Claude's own `idle` or `done` (`src/pane/tabs/esc.rs`).
 
 A closed pane retires live reports, scrape attention and pending question
 recovery, and stops using output timing to drive activity. Diagnostics show

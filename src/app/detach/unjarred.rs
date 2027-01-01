@@ -59,7 +59,7 @@ impl TabJar {
 /// Whether `pane` stands in for a program that didn't start here, its start
 /// landed and the stand-in's own end not read yet: nothing runs in it, and its
 /// tab reads as ended a moment later.
-fn lands_unended(pane: &Pane) -> bool {
+pub(in crate::app) fn lands_unended(pane: &Pane) -> bool {
     !pane.is_closed() && !pane.starting() && !pane.host.jarred() && pane.process_id().is_none()
 }
 
@@ -207,6 +207,23 @@ impl App {
             .or_else(|| self.unjarred_work().find(ends))
     }
 
+    /// How many tabs of any project have a program that is running and runs on
+    /// through a detach: in a jar, or anywhere once spyc has one of its own,
+    /// since spyc then stays as it is.
+    pub(super) fn tabs_that_run_on(&mut self) -> usize {
+        let spyc_stays = self.runtime.own_jar.is_some();
+        (self.runtime.every_tab_set_mut())
+            .flat_map(|(_, tabs)| tabs.tabs_mut())
+            .map(|e| match TabJar::of_pane(&mut e.pane) {
+                _ if e.info.suspended || e.pane.starting() => false,
+                Some(TabJar::Jarred) => true,
+                Some(TabJar::Outside) => spyc_stays,
+                _ => false,
+            })
+            .filter(|runs_on| *runs_on)
+            .count()
+    }
+
     /// The tab of any project a handover refuses for.
     fn unjarred_tab(&mut self) -> Option<Unjarred> {
         let state = &self.state;
@@ -261,8 +278,15 @@ impl App {
     }
 
     /// Why a handover, which would end it, is refused for an editor, or any
-    /// program, open in the top pane or column `b` of a project: to close it.
+    /// program, open in the top pane or column `b` of a project: to close it. Or
+    /// for a restore that waits for a disk: what spyc has until then is saved
+    /// nowhere, and would be handed over as the session.
     pub(in crate::app) fn open_in_front(&self) -> Option<String> {
+        if self.runtime.disks.restores.waits() {
+            return Some(
+                "its session waits for a disk to be restored; Esc there goes on without it".into(),
+            );
+        }
         (self.state.open_projects()).find_map(|p| self.open_in_front_of(p.id))
     }
 

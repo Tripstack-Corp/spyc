@@ -1,0 +1,28 @@
+---
+source: src/app/pane_starts/shown_tests.rs
+expression: terminal.backend()
+---
+"       ▄▄▄██▄   Can't reach shop.                                                                   "
+"    ▄████████   This Mac can't find its address. Is the VPN or the network down?                    "
+"  ▄███████▀▀    ssh says: Could not resolve hostname shop.example.com: nodename nor servname        "
+"████▀▀▀▀        provided, or not known                                                              "
+"                Your program there is left alone; it may still be running.                          "
+"                                                                                                    "
+"                ✗ logging in with ssh  0.1 s                                                        "
+"                Next try in 13 s                                                                    "
+"                                                                                                    "
+"                spyc goes on asking for as long as the tab is open. ^a R ends its program there and "
+"                starts it again. ^a x ends its program there, if it can, and closes the tab.        "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "

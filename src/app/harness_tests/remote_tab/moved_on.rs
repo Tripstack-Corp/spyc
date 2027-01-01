@@ -144,7 +144,7 @@ fn a_take_back_with_no_thread_keeps_its_program() {
         drop(app);
         let mut next = scene.app();
         // Its stand-in has the three it needs; the worker gets none.
-        crate::threads::with_threads(3, || next.restore_session(&manifest));
+        crate::threads::with_threads(LOOKS + 3, || next.restore_session(&manifest));
         land(&mut next);
         eventually("the tab to say why", || {
             shown(&mut next).contains("no thread could be started")
@@ -256,7 +256,7 @@ fn a_remote_tab_still_waiting_for_its_host_holds_up_no_move() {
         scene.unreachable();
         app.restore_session(&manifest);
         eventually("the tab to say it waits for its host", || {
-            shown(&mut app).contains("can't be reached")
+            shown(&mut app).contains("Can't reach rt-mvwait.")
         });
         assert_eq!(app.what_cant_move(app.state.active), None);
         assert_eq!(app.tab_to_move(""), Some(0), "{:?}", app.flash_text());
@@ -301,7 +301,7 @@ fn a_start_named_since_the_restore_looked_is_found() {
         scene.unreachable();
         app.restore_session(&manifest);
         eventually("the tab to have looked, and to wait for its host", || {
-            shown(&mut app).contains("Its program starts there once it can be")
+            shown(&mut app).contains("Your program starts there once spyc can reach it.")
         });
         std::fs::rename(&aside, &marks).expect("the mark put back");
         scene.note_way(None, &[]);

@@ -275,7 +275,7 @@ fn a_session_whose_terminal_closes_in_its_quits_save_is_restored_whole() {
 fn a_session_whose_spyc_is_killed_in_its_detachs_save_is_restored_whole() {
     restored_whole(
         SAVING,
-        |owner| owner.type_keys(b"\x04"),
+        |owner| owner.type_keys(b"\x04\x04"),
         the_one_at,
         rustix::process::Signal::KILL,
     );

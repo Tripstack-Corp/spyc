@@ -13,12 +13,15 @@ use super::git::{HeadBranch, RepoPlace, Walk, read_head_branch, walk_status};
 use crate::fs::Listing;
 
 mod asked;
+mod blank;
 mod install;
 mod opening;
 mod project;
+mod real;
 mod seek;
 mod shown;
 pub(in crate::app) use asked::AskedOn;
+pub(in crate::app) use blank::BlankRequest;
 pub(in crate::app) use opening::{
     After, DROPPED, FolderAsked, FolderOpen, Folders, Found, Opening, TypedAhead, Want,
 };

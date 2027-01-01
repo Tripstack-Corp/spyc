@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 
 use crossterm::event::{Event, KeyCode};
 
+use super::FarFile;
 use crate::Tui;
 use crate::app::file_ops::FileOp;
 use crate::app::file_ops::PagerDest;
@@ -132,7 +133,11 @@ impl App {
             // An opening of its own, though it has ended already.
             self.state.folders.asked += 1;
             self.settle_in(side, want.agents);
+            let gone = self.slot_not_in_its_archive(side, &want);
             self.arrive(side, want.focus, want.on_ok);
+            if let Some(gone) = gone {
+                self.state.flash_error(gone);
+            }
             if let After::Remember(typed) = want.after {
                 self.state.jump_history.push(&typed);
             }
@@ -299,7 +304,11 @@ impl App {
         };
         self.state
             .flash_error(failure(&opening.want.err_prefix, &why));
+        let typed_at_it = self.is_at(side) && opening.users && !opening.want.agents;
         self.back_from(side, &opening);
+        if typed_at_it {
+            self.note_failed_open();
+        }
         // As after any effect that failed. What was typed, and the rest of a
         // script, are for a folder that isn't open.
         if self.is_at(side) {
@@ -391,7 +400,8 @@ impl App {
         if agents {
             typed.clear();
         }
-        let mut to = if folder {
+        // A word on a file leaves the list the keys.
+        let mut to = if folder || matches!(far, Some(FarFile::Word { .. })) {
             InputSink::Resolver
         } else {
             InputSink::PagerKey
@@ -704,7 +714,7 @@ impl App {
         let ahead = self.state.folders.typed_ahead.as_ref();
         let ahead = ahead.is_some_and(|ahead| self.is_where_typed(ahead));
         if self.coming_split_has_the_keys() || (col.opening.is_none() && !ahead) {
-            return self.is_the_splits(event);
+            return self.is_the_splits(event) || self.typed_for_a_failed_folder(event);
         }
         let agents = col.opening.as_ref().is_some_and(|o| o.want.agents);
         let acts_on_rows = agents && !ahead && !col.unread;

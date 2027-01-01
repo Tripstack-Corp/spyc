@@ -5,8 +5,8 @@
 //!
 //! It ends only the program the start was for: a jar that is another process
 //! than the record names is left alone, and so is one another spyc owns. It is
-//! asked, then killed after a grace, as a landed tab's is, a shell too
-//! (`pty_host::ending`).
+//! asked, then killed after a grace, as a landed tab's is, a shell and one that is
+//! stopped too (`pty_host::ending`).
 //!
 //! A silent jar is asked again for [`END_HELD_WAIT`], past the longest a
 //! running one answers nothing, while spyc runs on; a spyc that leaves waits
@@ -18,12 +18,12 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use spyc_jar::client::{Client, Refusal, met_in};
-use spyc_jar::proto::{JarSignal, Msg, reason};
+use spyc_jar::proto::{self, JarSignal, Msg, reason};
 
 use super::Asks;
 use super::link::EXIT_WAIT;
 use super::take::{Holder, LET_GO_POLL, OwnedElsewhere, holder_at_most};
-use super::{END_HELD_WAIT, JarProcess, PING_EVERY, held, place, runs, tokens};
+use super::{END_HELD_WAIT, JarProcess, PING_EVERY, held, place, program_runs, runs, tokens};
 
 /// The jar a start was to ask first, whose program is to end with its tab.
 #[derive(Debug, Clone)]
@@ -37,9 +37,44 @@ pub struct LeftJar {
     pub tokens: PathBuf,
     /// What asks its program to end (`PtyHost::asks`).
     pub asks: Asks,
+    token: Kept,
+}
+
+/// The token a jar had as its record was made, none where there was none.
+#[derive(Clone)]
+struct Kept(Option<Vec<u8>>);
+
+/// Never what it is: a record may be printed.
+impl std::fmt::Debug for Kept {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.0.is_some() { "kept" } else { "none" })
+    }
 }
 
 impl LeftJar {
+    /// The jar at `socket`, whose token is kept in `tokens`: as a process, and
+    /// its program, when the record names them.
+    ///
+    /// SPYC-TRAP(jar-never-twice): its token is read now. A jar starts its program
+    /// at an owner's hello, and by the time this one's end is asked for the tab's
+    /// next start may have another at the same path, which refuses this token.
+    /// Where the record names no process nothing else tells the two apart.
+    pub fn new(
+        socket: PathBuf,
+        process: Option<JarProcess>,
+        program: Option<JarProcess>,
+        tokens: PathBuf,
+    ) -> Self {
+        Self {
+            token: Kept(tokens::load_in(&tokens, &socket)),
+            socket,
+            process,
+            program,
+            tokens,
+            asks: Asks::ANY,
+        }
+    }
+
     /// This jar, its tab running `command`.
     pub fn running(mut self, command: &str) -> Self {
         self.asks = Asks::of(command);
@@ -70,10 +105,9 @@ impl LeftJar {
                     |e: anyhow::Error| e.context("it didn't answer"),
                 ));
             }
-            let token = tokens::load_in(&self.tokens, &self.socket)
-                .context("this spyc has no token for it")?;
+            let token = (self.token.0.as_deref()).context("this spyc has no token for it")?;
             let wait = left.min(EXIT_WAIT);
-            match place::connect_owner_at_most(&self.tokens, &self.socket, wait, &token) {
+            match place::connect_owner_at_most(&self.tokens, &self.socket, wait, token) {
                 Ok((client, _)) if !self.is_its(&client) => return Ok(false),
                 Ok((client, welcome)) => match end_through(client, &welcome, self.asks, grace) {
                     Ok(()) => return Ok(true),
@@ -81,6 +115,8 @@ impl LeftJar {
                     Err(e) => last = Some(e),
                 },
                 Err(e) if met_in(&e).is_some() => return Err(e),
+                // It has gone, whatever answers at its path now.
+                Err(_) if self.replaced() => break,
                 Err(e) => match e.downcast_ref::<Refusal>().map(|r| r.reason) {
                     Some(reason::OWNER_PRESENT) => match holder_at_most(&self.socket, wait) {
                         Some(Holder::Other(_)) => return Ok(false),
@@ -97,7 +133,7 @@ impl LeftJar {
         }
         // A jar that goes as its program ends has reaped it.
         anyhow::ensure!(
-            self.program.is_none_or(|p| !runs(p)),
+            self.program.is_none_or(|p| !program_runs(p)),
             "it has gone, and its program runs on"
         );
         Ok(true)
@@ -105,7 +141,16 @@ impl LeftJar {
 
     /// Whether the jar the record names may still hold the program.
     fn held(&self) -> bool {
-        self.process.is_none_or(runs) && held(Some(&self.socket), self.process).is_some()
+        self.process.is_none_or(runs)
+            && held(Some(&self.socket), self.process).is_some()
+            && !self.replaced()
+    }
+
+    /// Whether another start keeps its token there, which it does only once it
+    /// has seen this jar gone ([`super::start_token`]).
+    fn replaced(&self) -> bool {
+        let its = |now: Vec<u8>| self.token.0.as_ref().is_none_or(|token| now == *token);
+        !tokens::load_in(&self.tokens, &self.socket).is_none_or(its)
     }
 
     /// Whether `client` reached the jar the record names: another may have
@@ -133,23 +178,22 @@ fn end_through(
     let until = Instant::now() + grace + EXIT_WAIT;
     // A jar stopped partway through a frame holds nobody past that.
     client.rest_by(until);
-    let asks = if asks.by_front() {
-        match front_of(&mut client, grace) {
-            Ok(Front::Ended) => return Ok(()),
-            Ok(Front::Group(group)) if group != 0 => asks.given(Some(leads(welcome, group))),
-            Ok(Front::Group(_) | Front::Unsaid) => asks.given(None),
-            Err(e) => {
-                // As below.
-                let _ = tell(&client, JarSignal::Kill);
-                return Err(e);
-            }
+    let asks = match asks_for(&mut client, welcome, asks, grace) {
+        Ok(Some(asks)) => asks,
+        Ok(None) => return Ok(()),
+        Err(e) => {
+            // As below.
+            let _ = tell(&client, JarSignal::Kill);
+            return Err(e);
         }
-    } else {
-        asks.given(None)
     };
-    for signal in asks {
-        tell(&client, *signal)?;
-    }
+    // In one write, as `Signals::send_each`: this spyc may go, having sent all or none.
+    let frame = |signal: &JarSignal| {
+        proto::encode(&Msg::Signal {
+            signal: *signal as i32,
+        })
+    };
+    client.send_raw(&asks.iter().flat_map(frame).collect::<Vec<u8>>())?;
     let mut sent = Instant::now();
     let mut kill_at = Some(sent + grace);
     while Instant::now() < until {
@@ -173,6 +217,50 @@ fn end_through(
         }
     }
     anyhow::bail!("its program was told to end, and no exit came")
+}
+
+/// What asks the program of the jar that `welcome`d to end, of `asks`, the jar given
+/// `wait` for each thing it is asked first: which group is in front, where that may
+/// matter, and whether the program is stopped. The front comes first: the jar says that
+/// once, and it would be lost on the wait for the other. `None` once it has ended.
+fn asks_for(
+    client: &mut Client,
+    welcome: &Msg,
+    asks: Asks,
+    wait: Duration,
+) -> anyhow::Result<Option<Vec<JarSignal>>> {
+    let itself = if asks.by_front(true) {
+        match front_of(client, wait)? {
+            Front::Ended => return Ok(None),
+            Front::Group(group) if group != 0 => Some(leads(welcome, group)),
+            Front::Group(_) | Front::Unsaid => None,
+        }
+    } else {
+        None
+    };
+    let stopped = is_stopped(client, welcome, wait)?;
+    Ok(stopped.map(|stopped| asks.given_to(itself, stopped)))
+}
+
+/// Whether the program is stopped, by its jar's description of itself, waited for at
+/// most `wait`; "can't tell" is no. `None` once it has ended.
+fn is_stopped(client: &mut Client, welcome: &Msg, wait: Duration) -> anyhow::Result<Option<bool>> {
+    let until = Instant::now() + wait;
+    client.send(&Msg::Describe)?;
+    while Instant::now() < until {
+        match client.recv(LET_GO_POLL)? {
+            Some(Msg::Description { fields }) => {
+                let program = match welcome {
+                    Msg::Welcome { child_pid, .. } => Some(*child_pid).filter(|pid| *pid != 0),
+                    _ => None,
+                };
+                return Ok(Some(super::kitty_owner::stopped(&fields, program)));
+            }
+            Some(msg) if is_the_exit(client, &msg)? => return Ok(None),
+            Some(_) | None => {}
+        }
+    }
+    Ok(Some(false))
 }
 
 fn tell(client: &Client, signal: JarSignal) -> anyhow::Result<()> {
@@ -344,13 +432,7 @@ mod tests {
         let stop = Arc::new(AtomicBool::new(false));
         let jar = jar_that_stops(UnixListener::bind(&socket).unwrap(), at, stop.clone());
         let stops = StopsJar(socket.clone(), stop);
-        let left = LeftJar {
-            socket,
-            process: None,
-            program: None,
-            tokens: place.tokens,
-            asks: Asks::ANY,
-        };
+        let left = LeftJar::new(socket, None, None, place.tokens);
         let closes = crate::pane::Closes::default();
         closes.end_in_its_jar("tab x".into(), left);
         closes.leaving();
@@ -379,5 +461,139 @@ mod tests {
     #[test]
     fn a_jar_stopped_in_its_exit_holds_no_quit_and_has_the_kill() {
         assert!(killed_at_a_jar_that_stops(StopsIn::Exit));
+    }
+
+    /// A jar that has gone while its program, another user's, runs on hasn't
+    /// ended it, and the tab's end says so.
+    #[test]
+    fn a_program_that_runs_on_as_another_user_isnt_said_to_have_ended() {
+        let Some(program) = crate::proc_group::other_user_tests::others_program() else {
+            return;
+        };
+        let dir = TestDir::new("jl");
+        let left = LeftJar::new(
+            dir.path().join("gone.sock"),
+            Some(super::super::test_dir::gone_jar()),
+            Some(program),
+            dir.path().join("tokens"),
+        )
+        .running("sudo make");
+        let why = match left.end_its_program(Duration::ZERO, || None) {
+            Ok(ended) => panic!("it runs on, and nothing said so: {ended}"),
+            Err(why) => why.to_string(),
+        };
+        assert!(why.contains("its program runs on"), "{why}");
+    }
+
+    /// The tab's next jar, on `listener`, whose token is `next`: it starts its
+    /// program at an owner's hello, and ends it at a kill. Whether it was asked,
+    /// and told to end, once `stop` is set.
+    fn next_jar(
+        listener: UnixListener,
+        stop: Arc<AtomicBool>,
+    ) -> std::thread::JoinHandle<(bool, bool)> {
+        std::thread::spawn(move || {
+            let (mut asked, mut killed) = (false, false);
+            for conn in listener.incoming() {
+                if stop.load(SeqCst) {
+                    break;
+                }
+                let Ok(mut conn) = conn else { continue };
+                let Ok(Some(Msg::Hello { role, token, .. })) = proto::read_msg(&mut conn) else {
+                    continue;
+                };
+                if role != Role::Owner || token != b"next" {
+                    continue;
+                }
+                asked = true;
+                let _ = proto::write_msg(&mut conn, &welcome());
+                while let Ok(Some(msg)) = proto::read_msg(&mut conn) {
+                    if matches!(msg, Msg::Signal { signal } if signal == JarSignal::Kill as i32) {
+                        killed = true;
+                        let exited = Msg::Exited {
+                            code: 9,
+                            signaled: true,
+                        };
+                        let _ = proto::write_msg(&mut conn, &exited);
+                    }
+                }
+            }
+            (asked, killed)
+        })
+    }
+
+    /// The tab's last jar goes as its end is asked for, seen to run, and the tab's
+    /// next start has another at the same path: that one is asked nothing, or it
+    /// would run its program for a start that may give it up; and nothing it runs
+    /// is ended. So too where the record names no process of the last one, which
+    /// nothing but its token then tells from the next.
+    #[test]
+    fn the_end_of_the_last_jar_leaves_the_next_one_alone() {
+        use crate::fork_lock::Fork as _;
+        use std::os::unix::process::CommandExt as _;
+        for named in [true, false] {
+            let dir = TestDir::new("place");
+            let place = place_in(dir.path(), PathBuf::from("no-jar"));
+            place.prepare().unwrap();
+            let socket = place.socket("tab");
+            tokens::save(&place, &socket, b"last").unwrap();
+            let mut last = std::process::Command::new("cat")
+                .process_group(0)
+                .stdin(std::process::Stdio::piped())
+                .fork_spawn()
+                .unwrap();
+            let listens = std::cell::RefCell::new(Some(UnixListener::bind(&socket).unwrap()));
+            let process = super::super::process_of(last.id()).filter(|_| named);
+            let left = LeftJar::new(socket.clone(), process, None, place.tokens.clone());
+            assert!(left.held(), "premise: its last jar runs");
+            let stop = Arc::new(AtomicBool::new(false));
+            let next = std::cell::RefCell::new(None);
+            let last = std::cell::RefCell::new(&mut last);
+            // Asked once it has seen the last jar run.
+            let ended = left.end_its_program(Duration::ZERO, || {
+                next.borrow_mut().get_or_insert_with(|| {
+                    last.borrow_mut().kill().unwrap();
+                    last.borrow_mut().wait().unwrap();
+                    drop(listens.take());
+                    std::fs::remove_file(&socket).unwrap();
+                    tokens::save(&place, &socket, b"next").unwrap();
+                    super::super::start_mark::mark_start(&place, &socket, "tab", Vec::new())
+                        .unwrap()
+                        .keep();
+                    next_jar(UnixListener::bind(&socket).unwrap(), stop.clone())
+                });
+                None
+            });
+            let next = next.into_inner().expect("premise: it looked");
+            let marks = super::super::start_mark::left_in(&place.tokens);
+            drop(StopsJar(socket, stop));
+            let (asked, killed) = next.join().unwrap();
+            assert!(!killed, "named {named}: the next one's program was ended");
+            assert!(!asked, "named {named}: the next one was asked: {ended:?}");
+            let unasked = marks.iter().any(|m| m.unasked);
+            assert!(unasked, "named {named}: {marks:?}");
+            assert!(matches!(ended, Ok(true)), "named {named}: {ended:?}");
+        }
+    }
+
+    /// As above, the next jar there before the end is first asked for.
+    #[test]
+    fn the_end_of_a_jar_gone_before_leaves_the_next_one_alone() {
+        let dir = TestDir::new("place");
+        let place = place_in(dir.path(), PathBuf::from("no-jar"));
+        place.prepare().unwrap();
+        let socket = place.socket("tab");
+        tokens::save(&place, &socket, b"last").unwrap();
+        let left = LeftJar::new(socket.clone(), None, None, place.tokens.clone());
+        tokens::save(&place, &socket, b"next").unwrap();
+        super::super::start_mark::mark_start(&place, &socket, "tab", Vec::new())
+            .unwrap()
+            .keep();
+        let stop = Arc::new(AtomicBool::new(false));
+        let next = next_jar(UnixListener::bind(&socket).unwrap(), stop.clone());
+        let ended = left.end_its_program(Duration::ZERO, || None);
+        drop(StopsJar(socket, stop));
+        assert_eq!(next.join().unwrap(), (false, false), "(asked, killed)");
+        assert!(matches!(ended, Ok(true)), "{ended:?}");
     }
 }

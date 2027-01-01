@@ -134,7 +134,7 @@ fn a_session_open_in_another_terminal_is_said_to_be() {
     second.quit_spyc();
     assert!(
         said.contains(&format!("{open} is open in another terminal"))
-            && said.contains("`^d`")
+            && said.contains("as detaching there does")
             && !said.contains(&old),
         "{said}"
     );

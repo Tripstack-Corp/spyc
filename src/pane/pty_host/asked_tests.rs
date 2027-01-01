@@ -2,7 +2,7 @@
 //! ([`end_asked`]): what each jar is sent, and in which order, where one
 //! answers and others say nothing.
 
-use spyc_jar::proto::JarSignal::{Hangup, Kill, Stop, Terminate};
+use spyc_jar::proto::JarSignal::{Continue, Hangup, Kill, Stop, Terminate};
 use spyc_jar::proto::Msg;
 
 use super::*;
@@ -11,6 +11,9 @@ use crate::patience::HANG_GUARD;
 
 /// Each program's pid, as its jar reports it, and so its group.
 const PROGRAM: u32 = 4242;
+
+/// A program of which spyc doesn't know what it is, as a `!` command's.
+const ANYTHING: &str = "";
 
 /// A program on another host, a shell at its prompt or not.
 fn far(shell: bool) -> (FakeJar, PtyHost) {
@@ -152,4 +155,65 @@ fn a_short_wait_leaves_time_between_the_terminate_and_the_kill() {
     assert_eq!(take_asked(), [Terminate, Terminate, Kill, Kill]);
     let told = vec![Terminate; 2];
     assert!(seen.borrow().contains(&told), "killed as they were told");
+}
+
+/// #2865: a stopped program is continued behind what asks it, where that reaches it: not
+/// a shell with another group in front, or maybe so, which would go on to its next command.
+#[test]
+fn only_a_stopped_program_that_is_asked_itself_is_continued() {
+    for (command, front, sent) in [
+        ("prog", 0, &[Terminate, Continue][..]),
+        ("prog", 977, &[Terminate, Continue][..]),
+        ("bash", PROGRAM, &[Terminate, Hangup, Continue][..]),
+        ("fish", PROGRAM, &[Hangup, Continue][..]),
+        ("bash", 977, &[Terminate][..]),
+        ("bash", 0, &[Terminate][..]),
+        ("a; b", PROGRAM, &[Terminate, Continue][..]),
+        ("a; b", 977, &[Stop, Terminate][..]),
+        ("a; b", 0, &[Terminate][..]),
+        ("zsh -ic 'a; b'", PROGRAM, &[Terminate, Continue][..]),
+        ("zsh -ic 'a; b'", 977, &[Terminate][..]),
+        ("env FOO=1 bash -ic 'a; b'", 977, &[Terminate][..]),
+        (ANYTHING, PROGRAM, &[Terminate, Continue][..]),
+        (ANYTHING, 977, &[Terminate][..]),
+        (ANYTHING, 0, &[Terminate][..]),
+    ] {
+        for side_by_side in [true, false] {
+            let (mut jar, mut host) = far(false);
+            host.asks = if command == ANYTHING {
+                Asks::ANY
+            } else {
+                Asks::of(command)
+            };
+            host.end_grace = Some(Duration::from_secs(3));
+            jar.send(&Msg::Foreground { pgid: front });
+            host.suspend(false).expect("stop it");
+            take_asked();
+            if side_by_side {
+                let mut all = [asked("tab", &mut host)];
+                end_asked(&mut all, HANG_GUARD, &|| false, |_| {});
+            } else {
+                host.shutdown(HANG_GUARD);
+            }
+            let told = take_asked();
+            let told = told.strip_suffix(&[Kill]).unwrap_or(&told);
+            assert_eq!(told, sent, "{command}, {front} in front, {side_by_side}");
+        }
+    }
+}
+
+/// The `SIGCONT` comes right behind the ask, nothing between them that a spyc that goes
+/// could stop at.
+#[test]
+fn a_stopped_programs_continue_comes_right_behind_its_ask() {
+    let (jar, mut host) = far(false);
+    host.asks = Asks::of("prog");
+    host.suspend(false).expect("stop it");
+    let signal = |signal| Msg::Signal {
+        signal: signal as i32,
+    };
+    while jar.next() != signal(Stop) {}
+    let _asking = host.ask_to_end().expect("one to ask");
+    while jar.next() != signal(Terminate) {}
+    assert_eq!(jar.next(), signal(Continue));
 }

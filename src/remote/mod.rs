@@ -3,7 +3,8 @@
 //! It keeps one ssh connection to each host, a `ControlMaster` every helper command runs through
 //! ([`ssh`]), and the bootstrap through it ([`bootstrap`]): the far side's
 //! target and directories, the store entry this build needs there, and the
-//! push of this build's `spyc-jar` and `spyc` when it isn't there. A tab's jar
+//! push of this build's `spyc-jar` when it isn't there, `spyc` behind it
+//! ([`behind`]). A tab's jar
 //! there is started, and asked after, by [`far_jar`], and an image pasted into
 //! the tab is put there by [`images`]. A host that is away is
 //! tried again for all its tabs at once ([`away`]). How each host stands, and
@@ -11,7 +12,9 @@
 //! connected is, [`address`]'s. The directory there for the
 //! sockets its agents reach spyc by is kept by [`tools_dir`]. Where
 //! this build keeps the binaries of the other targets is [`binaries`]'s. What a
-//! file there holds is [`files`]', and what a folder there does [`far_list`]'s.
+//! file there holds is [`files`]', what a folder there does [`far_list`]'s and
+//! what is below one [`far_find`]'s.
+//! What `L` and the file type show of files there is [`far_tell`]'s.
 //!
 //! spyc connects by nothing it reads in ssh's configuration, and never reads its
 //! keys: a host is an alias handed
@@ -24,12 +27,15 @@
 
 pub mod address;
 mod away;
+mod behind;
 pub mod binaries;
 pub mod bootstrap;
 mod control;
+pub mod far_find;
 pub mod far_jar;
 pub mod far_list;
 pub mod far_path;
+pub mod far_tell;
 pub mod files;
 pub mod first_folder;
 pub mod given_up;
@@ -50,10 +56,13 @@ use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+pub use away::Telling;
+pub use behind::Part;
 pub use binaries::Source;
 pub use bootstrap::{Ready, Sources, connect, word};
+pub use said::{SPYCS_WORDS, gave_up_words};
 pub use ssh::{Alive, ForwardRequest, ForwardSpec, HELPER_OPTIONS, Hosts, Link, Ssh};
-pub use standing::Standing;
+pub use standing::{Busy, Standing};
 pub use target::Target;
 
 /// Where this build's binaries for a target are, for a push.
@@ -96,6 +105,8 @@ pub enum Failure {
     CantConnect(String),
     /// The user disconnected it, and hasn't asked for it since.
     CutOff,
+    /// Nothing names host `.0`, so there is no way to it.
+    Unnamed(String),
     /// The connection went while spyc was doing `step`.
     Lost { step: &'static str, said: String },
     /// The command that did `step` ended before it answered, and the connection
@@ -142,7 +153,7 @@ impl Failure {
             return false;
         };
         WOULD_ASK.iter().any(|asks| said.contains(asks))
-            || (ssh::login_gave_up(said) && said.contains("https://"))
+            || (said::login_gave_up(said) && said.contains("https://"))
     }
 }
 
@@ -153,6 +164,7 @@ impl fmt::Display for Failure {
         match self {
             Self::CantConnect(said) => write!(f, "can't connect: {}", clean(said)),
             Self::CutOff => f.write_str("you disconnected it"),
+            Self::Unnamed(host) => write!(f, "spyc knows no host named {}", clean(host)),
             Self::Ended { step, said } if said.is_empty() => write!(
                 f,
                 "the host ended spyc's command while {step}, though the connection stands"

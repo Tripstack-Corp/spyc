@@ -266,7 +266,7 @@ fn a_quit_through_the_client_takes_nothing_of_the_shells() {
 
 #[test]
 fn a_detach_takes_nothing_of_the_shells() {
-    for detach in [&b"\x04"[..], b"\x1c"] {
+    for detach in [&b"\x04\x04"[..], b"\x1c"] {
         let dirs = Dirs::new();
         let _jar = session(&dirs, NAME);
         let mut term = Attached::start(&dirs, &["attach", NAME]);
@@ -330,7 +330,7 @@ fn a_quit_writes_the_cwd_file_of_the_last_terminal_alone() {
         std::os::unix::fs::symlink(&linked, &second).unwrap();
         let mut one = Attached::start_env(&dirs, &["attach", NAME], &[("SPYC_CWD_FILE", &first)]);
         one.wait_drawn(NAME);
-        one.type_keys(b"\x04");
+        one.type_keys(b"\x04\x04");
         assert!(one.exit().success(), "{:?}", one.text());
         let_go(&dirs, &jar);
         let folder = dirs.project.file_name().unwrap().to_str().unwrap();

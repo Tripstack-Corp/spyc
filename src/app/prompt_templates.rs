@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 
 use super::App;
 use super::effect::{Effect, PaneInput, PaneTarget};
+use crate::remote::far_path;
 use crate::shell::PanePath;
 
 /// A template split at its tokens, with every path it names already checked.
@@ -61,7 +62,7 @@ impl std::fmt::Display for ComposeError {
             Self::NonUtf8(p) => write!(
                 f,
                 "prompt: {} isn't a UTF-8 path, so it can't be typed",
-                p.display()
+                far_path::shown(p).unwrap_or_else(|| spyc_jar::clean::seen(&p.to_string_lossy()))
             ),
             Self::Empty("%i") => write!(f, "prompt: the inventory is empty, so %i names nothing"),
             Self::Empty(token) => write!(f, "prompt: nothing selected for {token}"),
@@ -197,10 +198,15 @@ impl App {
             .and_then(|text| text.renamed(|paths| self.as_the_tab_has(paths)));
         match named {
             Ok(text) => {
+                let input = PaneInput::Prompt(text);
+                // Before the keyboard goes there: the next `Enter` would answer.
+                if self.input_would_answer(&PaneTarget::Active, &input) {
+                    return Vec::new();
+                }
                 self.set_pane_focus(true);
                 vec![Effect::SendToPane {
                     target: PaneTarget::Active,
-                    input: PaneInput::Prompt(text),
+                    input,
                     on_ok: Some(format!("prompt '{name}' typed — Enter sends it")),
                     err_prefix: Some("prompt failed"),
                 }]

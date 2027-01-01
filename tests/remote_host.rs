@@ -17,7 +17,7 @@ use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 
-use spyc::remote::{Alive, Failure, Hosts, Ready, Source, Sources, Ssh, Target, connect};
+use spyc::remote::{Alive, Failure, Hosts, Ready, Source, Sources, Ssh, Target};
 
 #[path = "../src/patience.rs"]
 mod patience;
@@ -66,6 +66,9 @@ mod own_starts;
 
 #[path = "remote_host/lost.rs"]
 mod lost;
+
+#[path = "remote_host/jar_first.rs"]
+mod jar_first;
 
 use patience::Patience;
 
@@ -149,6 +152,19 @@ impl Far {
             .map(|e| e.expect("an entry").path())
             .collect()
     }
+}
+
+/// [`spyc::remote::connect`], then the wait for the `spyc` that follows its jar.
+fn connect(
+    hosts: &Hosts,
+    ssh: &Ssh,
+    name: &str,
+    alias: &str,
+    sources: &(dyn Fn(Target) -> Result<Sources, Failure> + Sync),
+) -> Result<Ready, Failure> {
+    let ready = spyc::remote::connect(hosts, ssh, name, alias, sources)?;
+    hosts.wait_for_spyc(name).map_err(Failure::Other)?;
+    Ok(ready)
 }
 
 /// This test build's binaries, for this machine's own target; no other.

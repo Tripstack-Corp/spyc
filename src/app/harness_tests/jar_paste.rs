@@ -234,6 +234,61 @@ fn a_key_that_may_be_lost_is_said_as_the_tab_is_taken_back() {
     });
 }
 
+/// The input's worker gets no further once the jar's connection has ended, as
+/// on a machine too busy to run it, and spyc waits for it no longer: what it
+/// had in hand goes to no program. As the tab is taken back, spyc says so.
+#[test]
+fn input_given_up_as_the_tab_is_taken_back_is_said() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let mut app = App::test_app(tmp.path().to_path_buf());
+        let jar = taken_back(&mut app, 0);
+        let stalled = tabs(&mut app).active_mut().host.stall_input();
+        type_into(&mut app, b"kk");
+        jar.vanish();
+        eventually("the tab's lease lapsed", || {
+            let tab = tabs(&mut app).active_mut();
+            tab.drain_output();
+            tab.lease_lapsed()
+        });
+        assert!(app.retake_lapsed_tabs(), "the tab is taken back");
+        let said = app.flash_text().unwrap_or_default();
+        assert!(
+            said.contains("2 bytes of input may not have reached the program"),
+            "spyc said: {said:?}"
+        );
+        drop(stalled);
+    });
+}
+
+/// The same as the connection ends with a key unanswered, of which the tab has a
+/// note of its own: spyc says both, the one never in place of the other.
+#[test]
+fn input_given_up_is_said_beside_a_key_that_may_be_lost() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let mut app = App::test_app(tmp.path().to_path_buf());
+        let jar = taken_back(&mut app, 0);
+        jar.hold_answers();
+        type_into(&mut app, b"K");
+        jar.until_an_answer_is_held();
+        jar.vanish();
+        eventually("the key's note, its lease lapsed", || {
+            let tab = tabs(&mut app).active_mut();
+            tab.drain_output();
+            tab.lease_lapsed() && tab.host.input_queued() == 0
+        });
+        let stalled = tabs(&mut app).active_mut().host.stall_input();
+        type_into(&mut app, b"kk");
+        assert!(app.retake_lapsed_tabs(), "the tab is taken back");
+        let said = app.flash_text().unwrap_or_default();
+        for lost in ["1 of 1 byte of input may not", "2 bytes of input may not"] {
+            assert!(said.contains(lost), "spyc said: {said:?}");
+        }
+        drop(stalled);
+    });
+}
+
 /// A task taken back from its jar reads the replay itself. Moved to a tab, it
 /// leaves its pane none to wait for: a paste there goes at once, marked as
 /// what the task read says.

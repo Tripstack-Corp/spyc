@@ -20,6 +20,7 @@ use super::{App, Effect, PendingCapture, SigOk, state};
 use spyc_jar::proto::JarSignal;
 
 mod done_counts;
+pub(super) mod kept_screen;
 mod viewer;
 mod was_tab;
 pub use done_counts::DoneCounts;
@@ -115,8 +116,10 @@ pub struct BackgroundTasks {
     /// By a task's id, what it keeps of the tab it was, for the tab it is
     /// again.
     pub resumes: std::collections::BTreeMap<u32, resumes::Kept>,
-    /// By a task's id, the ids of the tab it was, while its program runs.
+    /// By a task's id, the tab it was, while its program runs.
     pub was_tabs: std::collections::BTreeMap<u32, was_tab::WasTab>,
+    /// By a task's id, the screen of the tab it was, while its program runs.
+    pub screens: std::collections::BTreeMap<u32, kept_screen::KeptScreen>,
 }
 
 impl BackgroundTasks {
@@ -126,6 +129,7 @@ impl BackgroundTasks {
             next_id: 1,
             resumes: std::collections::BTreeMap::new(),
             was_tabs: std::collections::BTreeMap::new(),
+            screens: std::collections::BTreeMap::new(),
         }
     }
 
@@ -469,13 +473,12 @@ impl App {
         // resize event.
         let _ = task.host.resize(rows, cols);
 
-        // Replay the captured output through a fresh parser so
-        // the visible grid reflects what the user saw in the
-        // task viewer. Same scrollback budget Pane::spawn_with_env
-        // uses (10K rows).
-        let mut parser =
-            <crate::pane::PaneEngine as crate::pane::engine::Engine>::new(rows, cols, 10_000);
-        crate::pane::engine::Engine::process(&mut parser, &task.buffer);
+        // Replay the captured output so the visible grid reflects
+        // what the user saw in the task viewer, over what the tab
+        // it was had shown.
+        let tasks = &mut self.runtime.background_tasks;
+        let (parser, flags_owner) =
+            tasks.screen_for_tab(id, &task.buffer, task.host.foreground_pgrp(), (rows, cols));
 
         // Wake a paused task — it's user-facing now, no point
         // leaving SIGSTOP'd.
@@ -508,16 +511,19 @@ impl App {
         // wake would fire a spurious `Wake::Sink` for what is now a pane
         // (double-wake alongside `Wake::Pane`).
         task.host.clear_wake_slot();
-        let pane = Pane::adopt_on(thread, task.host, parser, wake);
+        let mut pane = Pane::adopt_on(thread, task.host, parser, wake);
+        if let Some(group) = flags_owner {
+            pane.flags_pushed_by(group);
+        }
         let mut info = TabInfo::new(&cmd, &cwd);
         info.relabel(&label);
         info.suspended = still.is_some();
-        self.give_back_ids(id, &mut info);
         let kept = self.runtime.background_tasks.resumes.remove(&id);
         let to_do = kept.as_ref().map_or("", resumes::Kept::to_do);
         if let Some(kept) = kept {
             kept.give(&mut info);
         }
+        self.give_back_tab(id, &mut info);
         let entry = TabEntry::new(pane, info);
 
         self.state.active_project_mut().focus = state::Focus::Pane;
@@ -546,8 +552,8 @@ impl App {
     /// accumulates from the demote point. We don't seed from
     /// `screen.contents()` because the task buffer is ANSI bytes
     /// (so rebuild via `ansi-to-tui` works) and `screen.contents()`
-    /// is plain text — seeding would erase colour. Acceptable;
-    /// can revisit if users hit it.
+    /// is plain text — seeding would erase colour. The tab the task
+    /// becomes again has its screen back (`tasks/kept_screen.rs`).
     /// `:exec`: run the executable under the cursor as a `!` capture, as
     /// `!./name` would, so its output streams into the live pager.
     pub(super) fn execute_entry(&mut self) {
@@ -623,17 +629,19 @@ impl App {
             }
             return;
         }
-        // The buffer starts empty but for this: a program asks for marked
-        // pastes once, and a tab made of the task starts from its buffer.
-        let buffer = if pane.bracketed_paste_enabled() {
+        let marks = pane.bracketed_paste_enabled();
+        let kept = resumes::kept(&mut info, &pane);
+        // Stop the parser worker and reclaim the byte receiver so
+        // the background task's drain still sees raw bytes.
+        let (host, screen, flags_owner) = pane.take_host_and_screen();
+        // The buffer starts empty, as the screen may end in the middle of a
+        // sequence, but for this with no screen: a program asks for marked
+        // pastes once, and the tab made of the task would start from its buffer.
+        let buffer = if marks && screen.is_none() {
             crate::pane::paste::mode(true).to_vec()
         } else {
             Vec::new()
         };
-        let kept = resumes::kept(&mut info, &pane);
-        // Stop the parser worker and reclaim the byte receiver so
-        // the background task's drain still sees raw bytes.
-        let host = pane.take_host();
         // A pane host carries no sink wake (the pane woke via its now-stopped
         // parser worker), so install one for the task — its reader thread is
         // still alive and will fire `Wake::Sink` on bytes/EOF. Self-wake sweeps
@@ -656,12 +664,10 @@ impl App {
 
         let id = self.runtime.background_tasks.allocate_id();
         let label = info.label.as_given(AsGiven::TaskTitle).to_owned();
-        let was = was_tab::WasTab::of(&info);
-        self.runtime.background_tasks.was_tabs.insert(id, was);
         let task = BackgroundTask {
             id,
             title: label.clone(),
-            cmd_display: info.command,
+            cmd_display: info.command.clone(),
             host,
             buffer: buffer.into(),
             status: TaskStatus::Running,
@@ -676,6 +682,12 @@ impl App {
             why: None,
         };
         self.runtime.background_tasks.tasks.push(task);
+        let was = was_tab::WasTab::of(info, screen.is_some());
+        self.runtime.background_tasks.was_tabs.insert(id, was);
+        if let Some(screen) = screen {
+            let kept = kept_screen::KeptScreen::of_tab(screen, flags_owner);
+            self.runtime.background_tasks.screens.insert(id, kept);
+        }
         self.view.needs_full_repaint = true;
         let shown = crate::pane::tabs::shown_label(&label);
         let waits = if kept.waits() {

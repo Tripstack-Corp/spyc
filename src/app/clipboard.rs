@@ -7,11 +7,18 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::landing::{Landing, spawn_worker};
-use super::{App, ClipMsg, Effect, PaneInput, PaneTarget, Wake};
+use super::{App, ClipMsg, Effect, PaneInput, PaneTarget, Prompt, PromptKind, Wake};
 use crate::clipboard::helper::{Copied, Copies, Copying};
+use crate::fs::EntryKind;
 use crate::keymap::PanePrefix;
+use crate::remote::far_path;
+use crate::ui::prompt::PromptLine;
+use crate::ui::status::truncate_middle;
 
 pub(super) mod answer;
+
+/// The most columns of a folder's name that a prompt says it goes into.
+const INTO_NAME: usize = 30;
 
 /// What a `p` says that waits for what a yank still copies.
 pub(super) const PUT_WAITS: &str = "p waits for the inventory";
@@ -61,9 +68,10 @@ impl App {
     /// the system clipboard. When picks are active, yanks all of them
     /// newline-separated. Always absolute paths so the receiving
     /// shell resolves them correctly regardless of where the user
-    /// pastes them. The user's recurring real-world ask was a clean
-    /// way to grab a path for one-off shell commands like `git
-    /// restore <path>` without opening a pane.
+    /// pastes them, and one on another host with its host in front.
+    /// The user's recurring real-world ask was a clean way to grab a
+    /// path for one-off shell commands like `git restore <path>`
+    /// without opening a pane.
     pub fn yank_paths_to_clipboard(&mut self) -> Vec<Effect> {
         let paths = self.state.selection_paths();
         if paths.is_empty() {
@@ -72,7 +80,7 @@ impl App {
         }
         let text: String = paths
             .iter()
-            .map(|p| p.display().to_string())
+            .map(|p| far_path::copied(p))
             .collect::<Vec<_>>()
             .join("\n");
         let ok = if paths.len() == 1 {
@@ -88,7 +96,7 @@ impl App {
     /// it.
     pub fn yank_dir_to_clipboard(&self) -> Vec<Effect> {
         vec![Effect::CopyToClipboard {
-            text: self.state.cur().listing.dir.display().to_string(),
+            text: far_path::copied(&self.state.cur().listing.dir),
             ok: ClipMsg::SinglePath,
         }]
     }
@@ -138,10 +146,10 @@ impl App {
 
     /// ^W s — write the current selection as shell-quoted paths to the
     /// pane's stdin, anchored on that pane's cwd ([`pane_path_payload`]), a
-    /// directory ending in `/`; to a tab on another host, the paths its host's
-    /// `map` gives them. A trailing space is appended so the user can keep typing without
-    /// concatenating against the last path. No newline — let the user decide
-    /// when to submit.
+    /// directory ending in `/`; each as the tab's own machine has it
+    /// (`as_the_tab_has`). A trailing space is appended so the user can keep
+    /// typing without concatenating against the last path. No newline — let the
+    /// user decide when to submit.
     pub fn send_selection_to_pane(&mut self) -> Vec<Effect> {
         if self.runtime.project().pane_tabs.is_none() {
             self.state.flash_error(super::pane_tabs::NO_PANE);
@@ -310,6 +318,46 @@ impl App {
                 dest,
             })]
         }
+    }
+
+    /// `p` as it is drawn. A `c` or an `M` says which folder that is there it goes into,
+    /// as `M conf.o` would else read as a new name.
+    pub(super) fn prompt_line<'a>(&'a self, p: &'a Prompt) -> PromptLine<'a> {
+        let into = matches!(p.kind, PromptKind::CopyTo | PromptKind::MoveTo)
+            .then(|| self.goes_into(p.buffer.trim()))
+            .flatten();
+        p.line(&self.view.theme, into)
+    }
+
+    /// `into conf.o/` for a copy or a move to `dest`, a folder that an open column lists,
+    /// hidden or not. The lists alone are asked: this is for the draw, and a disk may not
+    /// answer. So a folder in none of them is passed over, and so is a link, which may lead
+    /// to no folder.
+    fn goes_into(&self, dest: &str) -> Option<String> {
+        if dest.is_empty() {
+            return None;
+        }
+        let sources = self.state.selection_paths();
+        let dest = match sources.as_slice() {
+            [only] if dest_references_name(dest) => {
+                expand_dest_name(dest, &only.file_name()?.to_string_lossy())
+            }
+            _ if dest_references_name(dest) => return None,
+            _ => dest.to_owned(),
+        };
+        let at = super::file_ops::plain(&resolve_dest(&dest, self.state.asked_dir()));
+        // One onto itself is refused.
+        if sources.contains(&at.as_path()) {
+            return None;
+        }
+        let (folder, name) = (at.parent()?, at.file_name()?.to_str()?);
+        let mut lists = (self.state.active_sides()).map(|side| &self.state.col(side).listing);
+        let there = lists.any(|list| {
+            let is_it = |e: &crate::fs::Entry| e.kind == EntryKind::Dir && e.name == name;
+            list.dir == folder && list.entries.iter().any(is_it)
+        });
+        let shown = truncate_middle(&spyc_jar::clean::shown(name, usize::MAX), INTO_NAME);
+        there.then(|| format!("into {shown}/"))
     }
 
     /// Set the flash message based on the result of a mutating operation.
@@ -489,11 +537,9 @@ impl super::App {
     /// error carries every attempt's reason, since "yank failed" with no cause is
     /// the report that wastes an afternoon.
     ///
-    /// The cost of that rule, deliberate and worth knowing: under `Both` over
-    /// SSH, an oversized selection's OSC-52 refusal is discarded when the local
-    /// helper succeeds — so the text reached the *server's* clipboard only, and
-    /// the user is told "yanked". `Both` + SSH is exactly the configuration where
-    /// the swallowed error is the one they needed; `via = "osc52"` reports it.
+    /// Under `Both`, an oversized selection's OSC-52 refusal goes with the local
+    /// helper's success: the user is told that the text is on this machine's
+    /// clipboard only, and why, which over SSH is the server's (#2793).
     ///
     /// OSC 52 is attempted first under `Both`: it can fail *knowably* (payload over
     /// the size limit), and a real error beats the local helper's silent
@@ -520,7 +566,8 @@ impl super::App {
                 .command
                 .as_deref(),
         ) {
-            self.spawn_clipboard_write(Some((ok.to_owned(), place)), move |copying, taken| {
+            let says = Some((ok.to_owned(), place));
+            self.spawn_clipboard_write(says, None, move |copying, taken| {
                 crate::clipboard::copy_via_user_command(&cmd, &Arc::new(text), copying, taken)
             });
             return Ok(Delivery::UnderWay);
@@ -542,9 +589,14 @@ impl super::App {
         }
         if local {
             // With `both`, what the terminal was sent is on the user's
-            // clipboard, so the helper has nothing to add to that.
-            let says = (!sent).then(|| (ok.to_owned(), place));
-            self.spawn_clipboard_write(says, move |copying, taken| {
+            // clipboard, so the helper has nothing to add to that. What the
+            // terminal refused, as a copy too large for it, is only here.
+            let ok = match &refused {
+                Some(why) => format!("{ok}, on this machine's clipboard only: {why}"),
+                None => ok.to_owned(),
+            };
+            let says = (!sent).then_some((ok, place));
+            self.spawn_clipboard_write(says, refused.clone(), move |copying, taken| {
                 crate::clipboard::copy(&Arc::new(text), copying, taken)
             });
         }
@@ -574,7 +626,7 @@ impl super::App {
         self.give_up_waiting_copies();
         let says = Some((ok.to_owned(), SaidIn::Image));
         self.say_it_copies(SaidIn::Image);
-        self.spawn_clipboard_write(says, move |copying, _taken| {
+        self.spawn_clipboard_write(says, None, move |copying, _taken| {
             crate::clipboard::copy_image(&encoded, copying)
         });
     }
@@ -609,11 +661,12 @@ impl super::App {
 
     /// Run a clipboard write on a detached worker (the `graveyard_ops`
     /// template), which lands what `says` once the helper has the text, and why
-    /// if it doesn't get it. The worker lives as long as the helper: an X11 one
-    /// stays to serve the text.
+    /// if it doesn't get it, with why the terminal `refused` it first. The worker
+    /// lives as long as the helper: an X11 one stays to serve the text.
     fn spawn_clipboard_write(
         &self,
         says: Option<(String, SaidIn)>,
+        refused: Option<String>,
         write: impl FnOnce(&mut Copying, &mut dyn FnMut()) -> std::io::Result<Copied> + Send + 'static,
     ) {
         let results = || {
@@ -624,11 +677,13 @@ impl super::App {
         let mut copying = self.runtime.copies.turns.begin();
         let place = says.as_ref().map(|(_, place)| *place);
         let failed = move |why: String| {
+            let first = refused.map_or_else(String::new, |refused| format!("{refused}; "));
             place.map(|place| CopySaid {
                 place,
-                said: Err(format!("clipboard: {why}")),
+                said: Err(format!("clipboard: {first}{why}")),
             })
         };
+        let stopped = failed.clone();
         let work = move || {
             let mut ok = says.map(|(ok, place)| CopySaid {
                 place,
@@ -643,7 +698,7 @@ impl super::App {
                 Err(e) => failed(format!("{e:#}")),
             }
         };
-        spawn_worker(results(), work, failed);
+        spawn_worker(results(), work, stopped);
     }
 
     /// Copy the answer that was read, and drain what each clipboard write landed

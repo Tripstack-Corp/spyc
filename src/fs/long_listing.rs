@@ -9,6 +9,8 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
+use super::entry::{EntryKind, kind_suffix};
+
 /// Per-row data for the long-listing table. One field per column.
 struct LongRow {
     inode: String,
@@ -26,6 +28,10 @@ struct LongRow {
     birth: String,
     name: String,
 }
+
+/// The most bytes of spaces that all rows together take for the names' column. A
+/// row wider than its share runs past the column.
+const NAME_PADDING: usize = 16 << 20;
 
 /// Column order: header text + `true` for right-aligned (numeric) cells.
 ///
@@ -74,26 +80,148 @@ impl LongRow {
     }
 }
 
+/// What a row shows of one path, before it is laid out: what a host sends of a
+/// path there (`remote::far_tell`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Facts {
+    /// The mode with the bits of the file's kind.
+    pub mode: u32,
+    pub inode: u64,
+    pub links: u64,
+    pub owner: String,
+    pub group: String,
+    pub bytes: u64,
+    pub blocks: u64,
+    /// Seconds since the epoch, as the other times.
+    pub modified: i64,
+    /// `None` where the disk doesn't say.
+    pub accessed: Option<i64>,
+    pub changed: i64,
+    pub born: Option<i64>,
+    /// Where a link leads.
+    pub target: Option<String>,
+    /// It is here in name only ([`super::not_here`]).
+    pub away: bool,
+}
+
+/// The names of the users and groups seen so far.
+///
+/// Memoize owner/group name resolution per uid/gid: `uzers::get_user_by_uid`
+/// / `get_group_by_gid` are NSS lookups, which on an LDAP/AD-backed machine
+/// hit the network. A directory's files almost all share a handful of
+/// uids/gids, so caching collapses `L` from one round-trip *per row* (which
+/// could stall seconds-to-minutes on a big listing) to one *per distinct id*.
+#[derive(Default)]
+pub struct Names {
+    users: HashMap<u32, String>,
+    groups: HashMap<u32, String>,
+}
+
+impl Facts {
+    /// Those of `path`, or why they can't be had. Blocks.
+    pub fn read(path: &Path, names: &mut Names) -> std::io::Result<Self> {
+        use std::os::unix::fs::MetadataExt;
+        let md = fs::symlink_metadata(path)?;
+        let (uid, gid) = (md.uid(), md.gid());
+        let owner = names.users.entry(uid);
+        let owner =
+            owner.or_insert_with(|| lookup_user_name(uid).unwrap_or_else(|| uid.to_string()));
+        let group = names.groups.entry(gid);
+        let group =
+            group.or_insert_with(|| lookup_group_name(gid).unwrap_or_else(|| gid.to_string()));
+        let target = md.file_type().is_symlink().then(|| fs::read_link(path));
+        Ok(Self {
+            mode: md.mode(),
+            inode: md.ino(),
+            links: md.nlink(),
+            owner: owner.clone(),
+            group: group.clone(),
+            bytes: md.len(),
+            blocks: md.blocks(),
+            modified: md.mtime(),
+            accessed: md.accessed().ok().map(since_epoch),
+            changed: md.ctime(),
+            born: md.created().ok().map(since_epoch),
+            target: target
+                .and_then(Result::ok)
+                .map(|target| target.display().to_string()),
+            away: super::not_here::is_away(path, &md),
+        })
+    }
+
+    fn row(self, name: &str) -> LongRow {
+        let time = |at: Option<i64>| at.map_or_else(|| "-".to_string(), format_local_time);
+        LongRow {
+            name: self.name_shown(name),
+            inode: self.inode.to_string(),
+            mode: format_mode(self.mode),
+            oct: format!("{:04o}", self.mode & 0o7777),
+            links: self.links.to_string(),
+            size: crate::fs::ops::format_size(self.bytes),
+            bytes: self.bytes.to_string(),
+            blocks: self.blocks.to_string(),
+            mtime: time(Some(self.modified)),
+            atime: time(self.accessed),
+            ctime: format_local_time_from_unix(self.changed),
+            birth: time(self.born),
+            owner: self.owner,
+            group: self.group,
+        }
+    }
+
+    /// The same `ls -F` decoration the directory listing uses (dir `/`, exec
+    /// `*`), and where a link leads.
+    fn name_shown(&self, name: &str) -> String {
+        let kind = match kind_char(self.mode) {
+            'd' => EntryKind::Dir,
+            'l' => EntryKind::Symlink,
+            '-' if self.mode & 0o111 != 0 => EntryKind::Executable,
+            _ => EntryKind::File,
+        };
+        let base = format!("{name}{}", kind_suffix(kind));
+        if let Some(target) = &self.target {
+            return format!("{base} -> {target}");
+        }
+        if self.away {
+            return format!("{base} (not on this Mac)");
+        }
+        base
+    }
+}
+
 /// Produce a tabular `ls -l`-on-steroids listing: one header row plus one
 /// data row per path, in [`LONG_COLUMNS`] order (name first, then mode, size,
 /// mtime, ownership, then the forensic columns). Symlinks render as
-/// `name -> target` in the NAME column. Column widths are computed once
-/// across all rows so everything aligns. Unreadable paths render as
+/// `name -> target` in the NAME column. Unreadable paths render as
 /// `?? <path>: <error>` lines after the table.
 pub fn format_long_listing(paths: &[&Path]) -> Vec<String> {
-    let mut rows: Vec<LongRow> = Vec::with_capacity(paths.len());
+    let mut names = Names::default();
+    let told = paths.iter().map(|path| {
+        let facts = Facts::read(path, &mut names);
+        let name = || {
+            let whole = || path.display().to_string();
+            path.file_name()
+                .map_or_else(whole, |n| n.to_string_lossy().into_owned())
+        };
+        match facts {
+            Ok(facts) => Ok((name(), facts)),
+            Err(e) => Err(format!("{}: {e}", path.display())),
+        }
+    });
+    table(told)
+}
+
+/// The table of what was `told` of each path: its name and facts, or a line for
+/// after the table that says why there are none. Column widths are computed once
+/// across all rows so everything aligns, but for a name too long to pad very many
+/// others to.
+pub fn table(told: impl Iterator<Item = Result<(String, Facts), String>>) -> Vec<String> {
+    let mut rows: Vec<LongRow> = Vec::new();
     let mut errors: Vec<String> = Vec::new();
-    // Memoize owner/group name resolution per uid/gid: `uzers::get_user_by_uid`
-    // / `get_group_by_gid` are NSS lookups, which on an LDAP/AD-backed machine
-    // hit the network. A directory's files almost all share a handful of
-    // uids/gids, so caching collapses `L` from one round-trip *per row* (which
-    // could stall seconds-to-minutes on a big listing) to one *per distinct id*.
-    let mut uid_cache: HashMap<u32, String> = HashMap::new();
-    let mut gid_cache: HashMap<u32, String> = HashMap::new();
-    for path in paths {
-        match fs::symlink_metadata(path) {
-            Ok(md) => rows.push(make_long_row(path, &md, &mut uid_cache, &mut gid_cache)),
-            Err(e) => errors.push(format!("?? {}: {e}", path.display())),
+    for one in told {
+        match one {
+            Ok((name, facts)) => rows.push(facts.row(&name)),
+            Err(why) => errors.push(format!("?? {why}")),
         }
     }
 
@@ -122,6 +250,7 @@ fn compute_column_widths(rows: &[LongRow]) -> [usize; 14] {
             widths[i] = widths[i].max(cell.width());
         }
     }
+    widths[0] = widths[0].min(NAME_PADDING / rows.len().max(1));
     widths
 }
 
@@ -168,122 +297,6 @@ fn write_cell(s: &mut String, val: &str, width: usize, right: bool) {
 }
 
 #[cfg(unix)]
-fn make_long_row(
-    path: &Path,
-    md: &fs::Metadata,
-    uid_cache: &mut HashMap<u32, String>,
-    gid_cache: &mut HashMap<u32, String>,
-) -> LongRow {
-    use std::os::unix::fs::{MetadataExt, PermissionsExt};
-    let inode = md.ino().to_string();
-    let mode = format_mode(md);
-    let oct = format!("{:04o}", md.permissions().mode() & 0o7777);
-    let links = md.nlink().to_string();
-    let uid = md.uid();
-    let owner = uid_cache
-        .entry(uid)
-        .or_insert_with(|| lookup_user_name(uid).unwrap_or_else(|| uid.to_string()))
-        .clone();
-    let gid = md.gid();
-    let group = gid_cache
-        .entry(gid)
-        .or_insert_with(|| lookup_group_name(gid).unwrap_or_else(|| gid.to_string()))
-        .clone();
-    let size = crate::fs::ops::format_size(md.len());
-    let bytes = md.len().to_string();
-    let blocks = md.blocks().to_string();
-    let mtime = md
-        .modified()
-        .ok()
-        .map_or_else(|| "-".to_string(), format_local_time);
-    let atime = md
-        .accessed()
-        .ok()
-        .map_or_else(|| "-".to_string(), format_local_time);
-    let ctime = format_local_time_from_unix(md.ctime(), md.ctime_nsec());
-    let birth = md
-        .created()
-        .ok()
-        .map_or_else(|| "-".to_string(), format_local_time);
-    let name = name_with_target(path, md);
-    LongRow {
-        inode,
-        mode,
-        oct,
-        links,
-        owner,
-        group,
-        size,
-        bytes,
-        blocks,
-        mtime,
-        atime,
-        ctime,
-        birth,
-        name,
-    }
-}
-
-#[cfg(not(unix))]
-fn make_long_row(
-    path: &Path,
-    md: &fs::Metadata,
-    _uid_cache: &mut HashMap<u32, String>,
-    _gid_cache: &mut HashMap<u32, String>,
-) -> LongRow {
-    let mode = format_mode(md);
-    let size = crate::fs::ops::format_size(md.len());
-    let bytes = md.len().to_string();
-    let mtime = md
-        .modified()
-        .ok()
-        .map_or_else(|| "-".to_string(), format_local_time);
-    let name = name_with_target(path, md);
-    LongRow {
-        inode: "-".to_string(),
-        mode,
-        oct: "-".to_string(),
-        links: "-".to_string(),
-        owner: "-".to_string(),
-        group: "-".to_string(),
-        size,
-        bytes,
-        blocks: "-".to_string(),
-        mtime,
-        atime: "-".to_string(),
-        ctime: "-".to_string(),
-        birth: "-".to_string(),
-        name,
-    }
-}
-
-fn name_with_target(path: &Path, md: &fs::Metadata) -> String {
-    let base = display_name(path, md);
-    if md.file_type().is_symlink()
-        && let Ok(target) = fs::read_link(path)
-    {
-        return format!("{base} -> {}", target.display());
-    }
-    if super::not_here::is_away(path, md) {
-        return format!("{base} (not on this Mac)");
-    }
-    base
-}
-
-fn display_name(path: &Path, md: &fs::Metadata) -> String {
-    let base = path.file_name().map_or_else(
-        || path.display().to_string(),
-        |n| n.to_string_lossy().into_owned(),
-    );
-    // Same `ls -F` decoration the directory listing uses (dir `/`, exec `*`),
-    // via the shared classifier rather than a second hand-rolled copy.
-    format!(
-        "{base}{}",
-        crate::fs::entry::kind_suffix(crate::fs::entry::classify(md))
-    )
-}
-
-#[cfg(unix)]
 fn lookup_user_name(uid: u32) -> Option<String> {
     uzers::get_user_by_uid(uid).map(|u| u.name().to_string_lossy().into_owned())
 }
@@ -293,15 +306,22 @@ fn lookup_group_name(gid: u32) -> Option<String> {
     uzers::get_group_by_gid(gid).map(|g| g.name().to_string_lossy().into_owned())
 }
 
-fn format_local_time(t: std::time::SystemTime) -> String {
-    let secs = match t.duration_since(std::time::UNIX_EPOCH) {
-        Ok(d) => d.as_secs() as i64,
-        Err(_) => return "—".to_string(),
-    };
-    format_local_time_from_unix(secs, 0)
+/// Whole seconds since the epoch, one before it as -1.
+fn since_epoch(at: std::time::SystemTime) -> i64 {
+    at.duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|since| i64::try_from(since.as_secs()).ok())
+        .unwrap_or(-1)
 }
 
-fn format_local_time_from_unix(secs: i64, _nsec: i64) -> String {
+fn format_local_time(secs: i64) -> String {
+    if secs < 0 {
+        return "—".to_string();
+    }
+    format_local_time_from_unix(secs)
+}
+
+fn format_local_time_from_unix(secs: i64) -> String {
     let Ok(ts) = jiff::Timestamp::from_second(secs) else {
         return "—".to_string();
     };
@@ -310,56 +330,31 @@ fn format_local_time_from_unix(secs: i64, _nsec: i64) -> String {
         .to_string()
 }
 
-/// Format as `drwxr-xr-x` style. On non-Unix we only have kind info so we
-/// render the first character from the file type and `?` for the rest.
-fn format_mode(md: &fs::Metadata) -> String {
+/// Format as `drwxr-xr-x` style.
+fn format_mode(mode: u32) -> String {
     let mut out = String::with_capacity(10);
-    out.push(kind_char(md));
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mode = md.permissions().mode();
-        for (shift, _) in [(6, 0), (3, 1), (0, 2)] {
-            let bits = (mode >> shift) & 0b111;
-            out.push(if bits & 0b100 != 0 { 'r' } else { '-' });
-            out.push(if bits & 0b010 != 0 { 'w' } else { '-' });
-            out.push(if bits & 0b001 != 0 { 'x' } else { '-' });
-        }
-    }
-    #[cfg(not(unix))]
-    for _ in 0..9 {
-        out.push('?');
+    out.push(kind_char(mode));
+    for shift in [6, 3, 0] {
+        let bits = (mode >> shift) & 0b111;
+        out.push(if bits & 0b100 != 0 { 'r' } else { '-' });
+        out.push(if bits & 0b010 != 0 { 'w' } else { '-' });
+        out.push(if bits & 0b001 != 0 { 'x' } else { '-' });
     }
     out
 }
 
-fn kind_char(md: &fs::Metadata) -> char {
-    let ft = md.file_type();
-    if ft.is_dir() {
-        return 'd';
+/// Special files render with their `ls -l` glyph rather than collapsing to a
+/// plain `-` (which mislabels FIFOs/sockets/devices as regular files).
+const fn kind_char(mode: u32) -> char {
+    match mode & 0o170_000 {
+        0o040_000 => 'd',
+        0o120_000 => 'l',
+        0o010_000 => 'p',
+        0o140_000 => 's',
+        0o020_000 => 'c',
+        0o060_000 => 'b',
+        _ => '-',
     }
-    if ft.is_symlink() {
-        return 'l';
-    }
-    // Special files render with their `ls -l` glyph rather than collapsing to
-    // a plain `-` (which mislabels FIFOs/sockets/devices as regular files).
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::FileTypeExt as _;
-        if ft.is_fifo() {
-            return 'p';
-        }
-        if ft.is_socket() {
-            return 's';
-        }
-        if ft.is_char_device() {
-            return 'c';
-        }
-        if ft.is_block_device() {
-            return 'b';
-        }
-    }
-    '-'
 }
 
 #[cfg(test)]
@@ -378,7 +373,7 @@ mod tests {
         let path = tmp.path().join("sock");
         let _listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
         let md = std::fs::symlink_metadata(&path).unwrap();
-        assert_eq!(kind_char(&md), 's');
+        assert_eq!(kind_char(std::os::unix::fs::MetadataExt::mode(&md)), 's');
     }
 
     #[cfg(unix)]
@@ -538,6 +533,46 @@ mod tests {
             assert!(row.contains(&owner), "row missing owner {owner}: {row}");
             assert!(row.contains(&group), "row missing group {group}: {row}");
         }
+    }
+
+    /// One long name among very many files leaves the table near the size of what
+    /// it says: 50,000 rows as wide as that name would hold 100 MB of spaces.
+    #[test]
+    fn one_long_name_among_many_does_not_widen_them_all() {
+        let facts = |target: Option<String>| Facts {
+            mode: 0o100_644,
+            inode: 7,
+            links: 1,
+            owner: "me".into(),
+            group: "staff".into(),
+            bytes: 3,
+            blocks: 8,
+            modified: 1_700_000_000,
+            accessed: None,
+            changed: 5,
+            born: None,
+            target,
+            away: false,
+        };
+        let long = "t".repeat(1000);
+        let of = |files: usize| {
+            let link = ("l".repeat(255), facts(Some(long.clone())));
+            let rest = (1..files).map(|n| (format!("f{n:05}"), facts(None)));
+            table(std::iter::once(link).chain(rest).map(Ok))
+        };
+        let few = of(20);
+        let column = display_col_of(&few[0], "MODE").unwrap();
+        for row in &few[1..] {
+            assert_eq!(char_at_display_col(row, column), Some('-'), "{row:?}");
+        }
+        let many = of(50_000);
+        assert!(many[1].contains(&long), "the long one is whole");
+        let column = display_col_of(&many[0], "MODE").unwrap();
+        for row in &many[2..] {
+            assert_eq!(char_at_display_col(row, column), Some('-'), "{row:?}");
+        }
+        let held: usize = many.iter().map(String::len).sum();
+        assert!(held < 32 << 20, "{} MB", held >> 20);
     }
 
     #[test]

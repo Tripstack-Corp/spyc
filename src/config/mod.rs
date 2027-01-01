@@ -862,6 +862,17 @@ macro_rules! color_overrides {
             fn merge(&mut self, other: ColorOverrides) {
                 $(merge_color(&mut self.$field, other.$field);)+
             }
+
+            /// Leave out those set to a colour spyc can't read, so that each
+            /// keeps what an earlier file gave it, and return their names.
+            fn drop_unread(&mut self) -> Vec<&'static str> {
+                let unread = |value: &mut String| crate::ui::theme::parse_color(value).is_none();
+                let mut names = Vec::new();
+                $(if self.$field.take_if(unread).is_some() {
+                    names.push(stringify!($field));
+                })+
+                names
+            }
         }
     };
 }
@@ -957,6 +968,17 @@ pub fn with_home_root<R>(root: &std::path::Path, body: impl FnOnce() -> R) -> R 
     HOME_OVERRIDE.with(|h| *h.borrow_mut() = Some(root.to_path_buf()));
     let _g = std::mem::DropGuard::new((), |()| HOME_OVERRIDE.with(|h| *h.borrow_mut() = None));
     body()
+}
+
+/// Test-only: `work` for another thread, with the home [`with_home_root`]
+/// pinned on this one.
+#[cfg(test)]
+pub fn on_this_home<T>(work: impl FnOnce() -> T) -> impl FnOnce() -> T {
+    let home = HOME_OVERRIDE.with(|h| h.borrow().clone());
+    move || match home {
+        Some(home) => with_home_root(&home, work),
+        None => work(),
+    }
 }
 
 #[cfg(test)]

@@ -418,6 +418,7 @@ fn paste_into_open_finder_filters_not_pane() {
             walk_rx: None,
             walk_complete: true,
             passed: crate::fs::Tally::default(),
+            there: None,
             top: crate::fs::finder::TopK::default(),
         });
         app.handle_paste("foo\n".to_string());
@@ -571,6 +572,7 @@ mod broken_config_ways;
 mod check_view_3;
 mod claim_marks;
 mod claimed_files;
+mod claims_kept;
 mod claims_paged;
 mod claims_popup;
 mod claims_pressed;
@@ -590,13 +592,16 @@ mod column_state;
 mod command_settings;
 mod config_saves;
 mod copied_tabs;
+mod copies_and_picks;
 mod copy_answer;
 mod ctrl_w;
 mod cwd_file;
 mod default_strip;
+mod detach_asks;
 mod detach_at_work;
 mod detach_reads;
 mod detach_waits;
+mod detach_words;
 mod diff_outline;
 mod disk_tree;
 mod ended_words;
@@ -712,6 +717,7 @@ mod row_clicks;
 mod saved_in_time;
 mod script_work;
 mod second_commander;
+mod send_at_a_question;
 mod send_selection;
 mod sessions_elsewhere;
 mod setenv;
@@ -721,6 +727,8 @@ mod ssh_agent_links;
 mod ssh_names;
 mod start_fresh;
 mod startup_commands;
+mod stays_old;
+mod stopped_ends;
 pub(super) mod stuck_start;
 mod tab_completion;
 mod tab_cwd;
@@ -728,6 +736,7 @@ pub(super) mod tab_order;
 mod tab_order_model;
 mod taken_back_whole;
 mod task_tab_ids;
+mod task_tab_screen;
 mod thinking_history;
 mod tiny_terminal_input;
 mod transcript_codex;

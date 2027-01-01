@@ -14,7 +14,7 @@ pub struct EscWatch {
     /// `Esc` and no statusline reported another mode.
     left_insert: bool,
     /// The turn's `working` report ran out, not the turn: nothing has been
-    /// reported and no interrupt sent since.
+    /// reported, no interrupt sent and no end told by Claude itself since.
     outlasted: bool,
     /// The mode the spyc that handed the tab over knew, which counts until this
     /// one's first statusline.
@@ -35,6 +35,12 @@ impl EscWatch {
     pub(super) const fn reported(&mut self) {
         self.outlasted = false;
         self.turn_as_saved = false;
+    }
+
+    /// Claude Code said itself that it is idle or done, once the report had
+    /// run out.
+    pub(super) const fn said_over(&mut self) {
+        self.outlasted = false;
     }
 
     /// The `working` report of an open turn ran out.
@@ -99,7 +105,8 @@ impl TabInfo {
         }
         Some(SavedVim {
             mode: Some(self.vim_mode()?),
-            turn_open: self.turn_open && (self.esc.outlasted || self.reported.is_some()),
+            turn_open: self.turn_open
+                && (self.esc.outlasted || self.reported.as_ref().is_some_and(|r| !r.said_idle)),
         })
     }
 

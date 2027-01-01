@@ -525,7 +525,7 @@ mod checks {
     #[test]
     fn no_reader_waits_for_the_end_of_a_pipe_another_spawn_can_hold() {
         /// Where a pipe stays, and why.
-        const EXCEPTIONS: [(&str, usize, &str); 15] = [
+        const EXCEPTIONS: [(&str, usize, &str); 16] = [
             (
                 "crates/spyc-jar/src/cli.rs",
                 3,
@@ -567,6 +567,13 @@ mod checks {
                 1,
                 "a far agent's door's stop line (#2182): it ends by `shutdown`, which \
                  reaches the accepting thread whoever else holds a copy",
+            ),
+            (
+                "src/remote/behind.rs",
+                1,
+                "the input of the `ssh` that takes `spyc` to a host (#2874), written at the \
+                 pace of the answers: its script counts the bytes and ends at the last, and a \
+                 copy given up has its `ssh` killed, so none waits for the pipe's end",
             ),
             (
                 "src/remote/tools_dir.rs",

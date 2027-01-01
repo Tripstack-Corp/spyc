@@ -120,9 +120,9 @@ fn forty_claims_on_one_folder_are_a_line_an_agent() {
     });
 }
 
-/// A project closed under an open menu: its agent's line says that the tab has
-/// closed and goes nowhere. One closed under a menu of its own takes the menu
-/// along.
+/// A project closed under an open menu: its agent's line leaves the menu, which
+/// claims an open tab no longer holds never keep (#2679), and goes nowhere. One
+/// closed under a menu of its own takes the menu along.
 #[test]
 fn a_line_of_a_closed_project_goes_nowhere() {
     pointed(|t| {
@@ -136,7 +136,6 @@ fn a_line_of_a_closed_project_goes_nowhere() {
         t.app.close_project_now(t.ids[1]);
         assert!(!popup(t).is_empty(), "the menu is of the project in view");
         key(t, KeyCode::Enter);
-        assert_eq!(flash(t), Some("that tab has closed"));
         assert_eq!(whereabouts(t), was);
         assert!(!menu_head(t).concat().contains("bproj"));
     });

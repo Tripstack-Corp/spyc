@@ -402,6 +402,7 @@ fn a_mode_named_holds_in_every_project_open_and_opened_after() {
                 closed: Vec::new(),
                 new: NewProject::read(&at, &at, &places),
                 saved: Some(Box::new(saved.clone())),
+                places: crate::app::session_restore::places::Places::default(),
             });
             let at = made(dir, "handed");
             (saved.home, saved.start_dir) = (Some(at.clone()), at);

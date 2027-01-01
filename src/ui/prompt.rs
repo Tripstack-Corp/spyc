@@ -20,6 +20,8 @@ pub struct PromptLine<'a> {
     pub vi_mode: Option<ViMode>,
     /// Drawn dimmed while `buffer` is empty: what Enter would submit.
     pub suggestion: Option<&'a str>,
+    /// Drawn dimmed after the buffer: what comes of it.
+    pub outcome: Option<String>,
 }
 
 impl PromptLine<'_> {
@@ -113,6 +115,9 @@ impl PromptLine<'_> {
             if let Some(ghost) = ghost {
                 runs.push((ghost.to_string(), ghost_style));
             }
+        }
+        if let Some(outcome) = &self.outcome {
+            runs.push((format!("  {outcome}"), ghost_style));
         }
         runs
     }
@@ -247,6 +252,7 @@ mod tests {
             cursor_pos: Some(10),
             vi_mode: Some(ViMode::Insert),
             suggestion: None,
+            outcome: None,
         };
         assert_eq!(prompt.line_count(200), 1, "fits on one row when wide");
         let narrow = prompt.line_count(20);
@@ -266,6 +272,7 @@ mod tests {
             cursor_pos: None,
             vi_mode: None,
             suggestion: None,
+            outcome: None,
         };
         let rows = render_prompt_rows(&prompt, 20, prompt.line_count(20));
         assert!(
@@ -291,6 +298,7 @@ mod tests {
             cursor_pos: None,
             vi_mode: None,
             suggestion: None,
+            outcome: None,
         };
         let out = render_prompt_to_string(&prompt, 40);
         insta::assert_snapshot!(out);
@@ -311,6 +319,7 @@ mod tests {
             cursor_pos: Some(14), // one past the final `t`
             vi_mode: Some(ViMode::Insert),
             suggestion: None,
+            outcome: None,
         };
         assert_eq!(render_prompt_to_string(&prompt, 40), "[I] !this is a test_");
     }
@@ -327,6 +336,7 @@ mod tests {
             cursor_pos: Some(5), // on the `i` of `is`
             vi_mode: Some(ViMode::Insert),
             suggestion: None,
+            outcome: None,
         };
         assert_eq!(render_prompt_to_string(&prompt, 40), "[I] !this is a test");
     }
@@ -345,6 +355,7 @@ mod tests {
                 cursor_pos: Some(pos),
                 vi_mode: Some(ViMode::Normal),
                 suggestion: None,
+                outcome: None,
             };
             let out = render_prompt_to_string(&prompt, 40);
             assert!(
@@ -363,6 +374,7 @@ mod tests {
             cursor_pos: Some(buffer.chars().count()),
             vi_mode: Some(mode),
             suggestion: Some("~/src/spyc/Cargo.toml"),
+            outcome: None,
         }
     }
 
@@ -404,6 +416,7 @@ mod tests {
         let typed = PromptLine {
             buffer: "~/src/spyc/Cargo.toml",
             suggestion: None,
+            outcome: None,
             ..jump_prompt(&theme, "", ViMode::Insert)
         };
         assert_eq!(prompt.line_count(12), typed.line_count(12));
@@ -420,6 +433,7 @@ mod tests {
             cursor_pos: Some(5),
             vi_mode: Some(ViMode::Insert),
             suggestion: None,
+            outcome: None,
         };
         let out = render_prompt_to_string(&prompt, 40);
         insta::assert_snapshot!(out);
@@ -435,6 +449,7 @@ mod tests {
             cursor_pos: Some(0),
             vi_mode: Some(ViMode::Normal),
             suggestion: None,
+            outcome: None,
         };
         let out = render_prompt_to_string(&prompt, 40);
         insta::assert_snapshot!(out);

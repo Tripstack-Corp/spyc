@@ -377,6 +377,26 @@ fn mcp_create_worktree_starts_a_new_branch_at_the_repos_default_branch() {
     });
 }
 
+/// The default branch is the branch, also beside a tag of its name.
+#[test]
+fn mcp_create_worktree_starts_at_the_default_branch_beside_a_tag_of_its_name() {
+    let run_git = crate::git::test_support::run_git;
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let a = std::fs::canonicalize(tmp.path()).unwrap().join("a");
+        init_repo(&a);
+        let default = run_git(&a, &["symbolic-ref", "--short", "HEAD"]);
+        run_git(&a, &["tag", default.trim()]);
+        run_git(&a, &["commit", "-q", "--allow-empty", "-m", "newer"]);
+        let tip = run_git(&a, &["rev-parse", "HEAD"]);
+        run_git(&a, &["checkout", "-q", "-b", "topic", "HEAD~1"]);
+        let mut app = App::test_app(a.clone());
+        app.state.active_project_mut().home = Some(a);
+        let path = created_at(create_worktree(&mut app, "fresh", None));
+        assert_eq!(run_git(&path, &["rev-parse", "HEAD"]), tip);
+    });
+}
+
 /// A `base` the caller names wrong is refused, naming it. The default branch
 /// spyc finds itself may have no local copy: the worktree then starts at HEAD.
 #[test]
@@ -406,6 +426,31 @@ fn mcp_create_worktree_refuses_a_base_that_doesnt_exist() {
             run_git(&path, &["rev-parse", "HEAD"]),
             run_git(&a, &["rev-parse", "HEAD"])
         );
+    });
+}
+
+/// The answer names the commit the new tree is at, of a new branch and of one
+/// there was, so a caller sees what it will work on.
+#[test]
+fn mcp_create_worktree_names_the_commit_it_starts_at() {
+    let run_git = crate::git::test_support::run_git;
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let a = std::fs::canonicalize(tmp.path()).unwrap().join("a");
+        init_repo(&a);
+        let default = run_git(&a, &["symbolic-ref", "--short", "HEAD"]);
+        run_git(&a, &["branch", "older"]);
+        run_git(&a, &["commit", "-q", "--allow-empty", "-m", "newer"]);
+        let mut app = App::test_app(a.clone());
+        app.state.active_project_mut().home = Some(a.clone());
+        for (branch, starts) in [("new", default.trim()), ("older", "older")] {
+            let McpResponse::Ok { message } = create_worktree(&mut app, branch, None) else {
+                panic!("{branch} not made");
+            };
+            let v: serde_json::Value = serde_json::from_str(&message).unwrap();
+            let commit = run_git(&a, &["rev-parse", starts]);
+            assert_eq!(v["commit"], commit.trim(), "{branch}");
+        }
     });
 }
 

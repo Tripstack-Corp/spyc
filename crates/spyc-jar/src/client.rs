@@ -24,6 +24,7 @@ use crate::proto::{self, Msg, Role};
 
 pub mod rest;
 mod rule;
+mod written;
 pub use rule::{UnknownKind, met_in};
 
 /// A jar's refusal of a `hello`: its reason (`proto::reason`) and text. A
@@ -517,6 +518,8 @@ struct Unwritten {
     /// how many bytes typed it carries, oldest first.
     kinds: std::collections::VecDeque<(u8, usize)>,
     ended: bool,
+    /// An `Input` frame among `kinds` may have gone whole ([`written::write_counted`]).
+    unsure: bool,
     /// Whoever waits for the writer's end: each hears it as its channel
     /// closes, a wake no look can miss, since it is set up under the lock
     /// `ended` is read under.
@@ -669,11 +672,12 @@ impl Outbox {
     /// can't have acted on it: a jar acts on whole frames alone. Asked of a
     /// connection that has ended: this end closes too, and its writer, whose
     /// write then fails, is waited for up to `bound`. One still in a write
-    /// then may yet send it.
+    /// then may yet send it, and one whose last write doesn't say how far it
+    /// got may have.
     pub fn input_never_went(&self, bound: Duration) -> bool {
         self.close_and_wait(bound);
         let writing = self.writing.lock();
-        writing.ended && writing.kinds.iter().any(|(k, _)| proto::is_input(*k))
+        writing.ended && !writing.unsure && writing.kinds.iter().any(|(k, _)| proto::is_input(*k))
     }
 
     /// How many bytes typed the `Input` frames sent here and never written
@@ -720,7 +724,7 @@ impl Outbox {
         #[cfg(any(test, feature = "test-support"))]
         self.closing.store(true, Ordering::Release);
         if self.queue.send(Queued::Close).is_err() {
-            let _ = self.sock.shutdown(std::net::Shutdown::Both);
+            written::shut(&self.sock);
         }
     }
 
@@ -728,7 +732,7 @@ impl Outbox {
     /// written, however much was waiting. The jar reads what was already
     /// sent, then the end.
     pub fn abort(&self) {
-        let _ = self.sock.shutdown(std::net::Shutdown::Both);
+        written::shut(&self.sock);
         #[cfg(any(test, feature = "test-support"))]
         self.closing.store(true, Ordering::Release);
         let _ = self.queue.send(Queued::Close);
@@ -785,7 +789,10 @@ fn write_queued(
             Ok(Queued::Close) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
         };
         crate::pause::at_once_ready("outbox-write");
-        let wrote = write_counted(sock, &bytes);
+        let (wrote, unsure) = written::write_counted(sock, &bytes, &lens);
+        if unsure {
+            writing.lock().unsure = true;
+        }
         queued.fetch_sub(lens.iter().sum(), Ordering::AcqRel);
         let mut end = 0;
         for len in lens {
@@ -798,21 +805,7 @@ fn write_queued(
             break;
         }
     }
-    let _ = sock.shutdown(std::net::Shutdown::Both);
-}
-
-/// Write `bytes`, and say how many went: fewer once a write fails.
-fn write_counted(mut sock: &UnixStream, bytes: &[u8]) -> usize {
-    use std::io::Write as _;
-    let mut wrote = 0;
-    while wrote < bytes.len() {
-        match sock.write(&bytes[wrote..]) {
-            Ok(n) if n > 0 => wrote += n,
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-            _ => break,
-        }
-    }
-    wrote
+    written::shut(sock);
 }
 
 fn self_write(c: &Client) -> Arc<Mutex<UnixStream>> {
@@ -1341,6 +1334,35 @@ pub mod tests {
                 "an input of {len} bytes"
             );
         }
+    }
+
+    /// A jar that ends the lease shuts its writing half alone and leaves what
+    /// the client sent unread: the client's own end still shuts, so a write in
+    /// hand ends, and an input cut off in it is known never to have gone.
+    #[test]
+    fn an_outbox_shut_after_its_jar_shut_its_writing_half_ends_its_write() {
+        let (client, mut jar) = pair();
+        let (_rx, out) = client
+            .split_queued(Duration::from_secs(3600), Duration::from_secs(3600))
+            .unwrap();
+        out.send(&Msg::Input {
+            bytes: vec![b'k'; 1 << 20],
+        })
+        .unwrap();
+        // Its write is in hand: part of it waits in the socket.
+        assert!(crate::jar::ready(
+            &jar,
+            rustix::event::PollFlags::IN,
+            crate::patience::HANG_GUARD
+        ));
+        jar.shutdown(std::net::Shutdown::Write).unwrap();
+        out.abort();
+        assert!(out.input_never_went(crate::patience::HANG_GUARD));
+        assert_eq!(
+            next(&mut jar),
+            None,
+            "the jar reads part of a frame, then the end"
+        );
     }
 
     /// An outbox no writer serves, over `sock`, and what it queues.

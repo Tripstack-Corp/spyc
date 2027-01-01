@@ -25,24 +25,29 @@ mod own_source;
 mod replaces;
 mod special;
 
+#[cfg(test)]
+pub use apart::meanwhile;
 #[cfg(target_os = "macos")]
 pub use apart::remove_tree as remove_unpacked;
 #[cfg(any(not(target_os = "macos"), test))]
 pub use apart::take_what_purges_left;
-pub use apart::{Apart, Left, end_running, end_with_the_last, take_away_now, untimed};
+pub use apart::{Apart, Left, end_running, end_with_the_last, reached, take_away_now, untimed};
 #[cfg(test)]
 pub use arrive::copy_over;
 #[cfg(any(not(target_os = "macos"), test))]
 pub use arrive::move_or_copy_new;
 #[cfg(not(target_os = "macos"))]
 pub use arrive::unpack_for;
-pub use arrive::{new_file, unpack_new};
+#[cfg(test)]
+pub use arrive::unpack_new;
+pub use arrive::{new_file, unpack_where_it_fits};
 #[cfg(target_os = "macos")]
 pub use flushed::kept_by_the_trash;
-pub use in_the_way::{InTheWay, as_listed};
+pub use in_the_way::{InTheWay, as_listed, or_what_is_no_folder};
 pub use moved::NotKept;
 #[cfg(test)]
 pub use moved::nothing_is_given;
+pub use named::failed_at;
 pub use one_name::{Skipped, Why, is_new_form};
 pub use own_source::Copies;
 pub use replaces::{Look, May, Stopped, lands_at};
@@ -339,7 +344,10 @@ fn copy_file(
     let old = match (!free).then(|| fs::metadata(&at)).transpose() {
         Ok(old) => old,
         Err(e) if e.kind() == io::ErrorKind::NotFound => None,
-        Err(e) => return Err(e).at(&place),
+        Err(e) => {
+            let verb = copies.sources.verb();
+            return Err(in_the_way::or_what_is(e, src, dst, verb)).at(&place);
+        }
     };
     if let Some(old) = &old {
         if !old.is_file() && !old.is_dir() {

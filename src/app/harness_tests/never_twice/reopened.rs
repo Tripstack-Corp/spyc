@@ -361,7 +361,7 @@ fn a_tab_whose_program_left_a_child_doesnt_start_as_its_jar_goes() {
     reopened_as_its_jar_goes(program, |app, dir, first, going| {
         let child = std::fs::read_to_string(dir.join("child")).unwrap();
         let child: i32 = child.trim().parse().unwrap();
-        let _ends = Ends(vec![child]);
+        let _ends = EndsNamedIn(dir.join("child"));
         assert!(runs(child), "premise: it outlived the close");
         let waits = |app: &mut App| {
             !tabs(app).active().starting() || held_text(app).contains("left something running")

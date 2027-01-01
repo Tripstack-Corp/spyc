@@ -70,6 +70,8 @@ under `~/.config/spyc/projects/`, never in a repo's `.spycrc.toml`:
 - `unix`, `command`, `lua`, `jump` and `prompt`;
 - the actions marked "your own files only" in the table below.
 
+A repo's file that binds one gets a `config:` warning that names its keys.
+
 ## `^a` and `^w` in the pane
 
 spyc keeps `^a` and `^w` for its pane keys, so a program in the pane doesn't get

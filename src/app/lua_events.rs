@@ -43,6 +43,9 @@ pub struct LuaEventState {
     /// `spyc.on` registrations are installed then, and only its callbacks are
     /// still in the worker, since a reload drops the ones before it.
     pub(super) loads_pending: u32,
+    /// The last load has landed and its `startup` is still to fire: another
+    /// script had the worker. Each run that lands tries again.
+    pub(super) startup_due: bool,
     /// `true` while `handle_lua_done` is applying a finished run's requests
     /// (and the effects they translate to) this iteration. `settle_lua_events`
     /// treats a cwd/project change seen under this flag as Lua-caused: it
@@ -85,9 +88,10 @@ impl App {
     /// Lua is disabled.
     ///
     /// **Busy-skip:** if a script is already running, the event is DROPPED (not
-    /// queued) — an event fired during a running script re-fires on the next
-    /// occurrence, and single-worker serialization stays intact. This also
-    /// bounds runaway event queueing.
+    /// queued) and this returns `false` — an event fired during a running script
+    /// re-fires on the next occurrence, and single-worker serialization stays
+    /// intact. This also bounds runaway event queueing. `startup` has no next
+    /// occurrence, so `handle_lua_done` keeps it due (`startup_due`).
     ///
     /// The re-entrancy guard lives in the CALLER (`settle_lua_events`), not
     /// here: only `dir_changed`/`project_changed` can be caused by a Lua
@@ -97,14 +101,14 @@ impl App {
     ///
     /// No user-facing flash — events are automatic, so an event that can't fire
     /// (busy) is silent, never a "lua busy" line.
-    pub(super) fn fire_lua_event(&mut self, event: &str, payload: serde_json::Value) {
-        self.fire_lua_events(vec![(event, payload)]);
+    pub(super) fn fire_lua_event(&mut self, event: &str, payload: serde_json::Value) -> bool {
+        self.fire_lua_events(vec![(event, payload)])
     }
 
     /// Fire each of `events` as [`Self::fire_lua_event`] does, behind one busy
     /// check made before any job is submitted: the worker starts a submitted
     /// job at once, so a check after it would drop the events behind it.
-    fn fire_lua_events(&mut self, events: Vec<(&str, serde_json::Value)>) {
+    fn fire_lua_events(&mut self, events: Vec<(&str, serde_json::Value)>) -> bool {
         let handled: Vec<_> = events
             .into_iter()
             .filter_map(|(event, payload)| {
@@ -113,12 +117,12 @@ impl App {
             })
             .collect();
         if handled.is_empty() || !self.ensure_lua_worker() {
-            return;
+            return true;
         }
         // Skip (drop) rather than queue when a script is running: bounds runaway
         // event queueing and keeps the single-worker guarantee.
         if self.runtime.lua.as_ref().is_some_and(LuaWorker::is_busy) {
-            return;
+            return false;
         }
         let snapshot = self.lua_snapshot();
         // One job per handler. Serial worker → they run back-to-back; each
@@ -135,6 +139,7 @@ impl App {
                 );
             }
         }
+        true
     }
 
     /// Fire the low-frequency `spyc.on` state-change events — `dir_changed` (the
@@ -300,9 +305,13 @@ mod tests {
     /// Block until the worker signals a finished job, then drain it. Panics on
     /// timeout so a wedged worker fails the test instead of hanging.
     fn wait_and_drain(app: &mut App, rx: &mpsc::Receiver<Message>) -> Vec<Effect> {
+        wait_for_a_job(rx);
+        app.handle_lua_done().1
+    }
+
+    fn wait_for_a_job(rx: &mpsc::Receiver<Message>) {
         rx.recv_timeout(Duration::from_secs(5))
             .expect("a lua job completed");
-        app.handle_lua_done().1
     }
 
     /// Write `init.lua` under a temp config root and load it (installing its
@@ -534,9 +543,11 @@ mod tests {
 
     /// An `init.lua` whose every run waits for `open` and takes it down, so a
     /// test says when each load ends, and whose `startup` hook says "booted".
+    /// Its command `slow` and its script `slow.lua` wait the same for `slow_gate`.
     struct GatedInit {
         cfg: tempfile::TempDir,
         gate: std::path::PathBuf,
+        slow_gate: std::path::PathBuf,
     }
 
     impl GatedInit {
@@ -544,14 +555,27 @@ mod tests {
         fn load(app: &mut App, rx: &mpsc::Receiver<Message>) -> Self {
             let cfg = tempfile::tempdir().unwrap();
             let gate = cfg.path().join("gate");
+            let slow_gate = cfg.path().join("slow_gate");
             let body = format!(
                 "repeat local open = io.open({gate:?}) until open\n\
                  os.remove({gate:?})\n\
                  spyc.command('other', function() spyc.notify('other') end)\n\
+                 spyc.command('slow', function()\n\
+                 repeat local open = io.open({slow_gate:?}) until open\n\
+                 spyc.notify('slow') end)\n\
                  spyc.on('startup', function() spyc.notify('booted') end)"
             );
             std::fs::write(cfg.path().join("init.lua"), body).unwrap();
-            let init = Self { cfg, gate };
+            let script = format!(
+                "repeat local open = io.open({slow_gate:?}) until open\nspyc.notify('slow')"
+            );
+            std::fs::create_dir(cfg.path().join("lua")).unwrap();
+            std::fs::write(cfg.path().join("lua/slow.lua"), script).unwrap();
+            let init = Self {
+                cfg,
+                gate,
+                slow_gate,
+            };
             init.open();
             crate::state::with_config_root(init.cfg.path(), || app.load_init_lua());
             let _ = wait_and_drain(app, rx);
@@ -564,6 +588,37 @@ mod tests {
         /// Let one run of it end.
         fn open(&self) {
             std::fs::write(&self.gate, "").unwrap();
+        }
+
+        /// Start its command `slow`, and see it run.
+        fn start_slow(app: &mut App) {
+            let _ = app.dispatch_lua_command("slow").expect("a Lua command");
+            Self::sees_it_run(app);
+        }
+
+        /// Start the script `slow.lua` as a key bound to it does, which a reload
+        /// under way leaves in place, and see it run.
+        fn start_slow_script(&self, app: &mut App) {
+            let _ =
+                crate::state::with_config_root(self.cfg.path(), || app.apply_lua_binding("slow"));
+            Self::sees_it_run(app);
+        }
+
+        fn sees_it_run(app: &App) {
+            crate::patience::until("the script to run", Duration::from_millis(1), || {
+                app.runtime.lua.as_ref().unwrap().is_busy()
+            });
+        }
+
+        /// From its next load on, it fails with "broken".
+        fn break_it(&self) {
+            let gate = &self.gate;
+            let body = format!(
+                "repeat local open = io.open({gate:?}) until open\n\
+                 os.remove({gate:?})\n\
+                 error('broken')"
+            );
+            std::fs::write(self.cfg.path().join("init.lua"), body).unwrap();
         }
 
         /// Reload it, as `^R` does.
@@ -625,6 +680,80 @@ mod tests {
             init.open();
             let _ = wait_and_drain(&mut app, &rx);
             assert_boots_once(&mut app, &rx);
+        });
+    }
+
+    /// #2689: a script that starts between a load's end and its landing holds the worker, and
+    /// the load's `startup` hook runs once that script has ended.
+    #[test]
+    fn a_startup_hook_waits_for_the_script_under_way() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            let rx = attach_lua_worker(&mut app);
+            let init = GatedInit::load(&mut app, &rx);
+
+            init.reload(&mut app);
+            init.open();
+            wait_for_a_job(&rx);
+            init.start_slow_script(&mut app);
+            let _ = app.handle_lua_done();
+            assert_eq!(app.runtime.lua_events.loads_pending, 0, "premise: landed");
+            assert_eq!(app.flash_text(), None, "the hook ran beside the script");
+
+            std::fs::write(&init.slow_gate, "").unwrap();
+            let _ = wait_and_drain(&mut app, &rx);
+            assert_eq!(app.flash_text(), Some("slow"), "premise: the script ended");
+            assert_boots_once(&mut app, &rx);
+        });
+    }
+
+    /// #2689: a script that ends before a reload does leaves the reload's error to be said.
+    #[test]
+    fn a_reloads_error_is_said_after_another_jobs_outcome_drains_first() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            let rx = attach_lua_worker(&mut app);
+            let init = GatedInit::load(&mut app, &rx);
+
+            init.break_it();
+            let _ = app.dispatch_lua_command("other").expect("a Lua command");
+            init.reload(&mut app);
+            let _ = wait_and_drain(&mut app, &rx);
+            assert_eq!(app.flash_text(), Some("other"), "premise: it lands first");
+
+            init.open();
+            let _ = wait_and_drain(&mut app, &rx);
+            let said = app.flash_text().unwrap_or_default();
+            assert!(said.contains("broken"), "the error went unsaid: {said:?}");
+        });
+    }
+
+    /// The error of a script the user stopped is no news to them, and that of a reload queued
+    /// behind it is.
+    #[test]
+    fn a_stopped_scripts_error_goes_unsaid_and_the_reloads_behind_it_is_said() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            let rx = attach_lua_worker(&mut app);
+            let init = GatedInit::load(&mut app, &rx);
+
+            init.break_it();
+            GatedInit::start_slow(&mut app);
+            let no = crossterm::event::KeyCode::Char('n').into();
+            let _ = app.handle_lua_runaway_confirm_key(no);
+            assert_eq!(app.flash_text(), Some("lua: ':slow' aborted"), "premise");
+            init.reload(&mut app);
+            app.state.flash = None;
+            let _ = wait_and_drain(&mut app, &rx);
+            assert_eq!(app.flash_text(), None, "the stopped script's error");
+
+            init.open();
+            let _ = wait_and_drain(&mut app, &rx);
+            let said = app.flash_text().unwrap_or_default();
+            assert!(said.contains("broken"), "the error went unsaid: {said:?}");
         });
     }
 

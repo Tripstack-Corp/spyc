@@ -342,10 +342,12 @@ fn a_call_its_spyc_had_part_of_cancelled_in_the_follow_goes_nowhere() {
 /// message is counted as it is written, and one that fails isn't.
 #[test]
 fn a_message_written_with_no_writers_thread_is_counted_too() {
-    let (ours, spyc) = UnixStream::pair().unwrap();
+    let (ours, spyc) = crate::fork_lock::pair_unforked().unwrap();
+    let end = ours.try_clone().unwrap();
     let mut up = Upstream::new(ours, IO_TIMEOUT).unwrap();
     assert_eq!([up.send("{}"), up.send("{}")], [1, 2]);
-    drop(spyc);
+    // Not a drop alone: a program another test starts may hold a copy of it.
+    crate::fork_lock::close_unforked(spyc, end);
     assert_eq!(up.send("{}"), 3);
     assert_eq!(up.end(), 2);
 }

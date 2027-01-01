@@ -192,7 +192,7 @@ fn row_once_seen(tmp: &Path, start: &Path, to: &Path, real: &Path) -> String {
         while !arrived.exists() || tabs(&mut app).tabs()[0].live_cwd() != real {
             patience.tick(|| format!("arrived: {}", arrived.exists()));
             if arrived.exists() {
-                tabs(&mut app).tabs_mut()[0].refresh_live_cwd();
+                tabs(&mut app).tabs_mut()[0].refresh_live_cwd(std::sync::Arc::new(|| {}));
             }
             std::thread::sleep(std::time::Duration::from_millis(5));
         }

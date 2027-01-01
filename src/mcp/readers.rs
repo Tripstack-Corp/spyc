@@ -687,10 +687,12 @@ pub(super) fn status_json(top: &Path) -> Result<String, String> {
     Ok(Value::Array(status_rows(&entries)).to_string())
 }
 
-/// The rows of [`status_json`].
+/// The rows of [`status_json`], by path: the walk gives them in no fixed order.
 pub(super) fn status_rows(entries: &[crate::git::status::StatusEntry]) -> Vec<Value> {
-    entries
-        .iter()
+    let mut by_path: Vec<_> = entries.iter().collect();
+    by_path.sort_unstable_by(|a, b| a.rela_path.cmp(&b.rela_path));
+    by_path
+        .into_iter()
         .map(|e| {
             json!({
                 "path": e.rela_path,

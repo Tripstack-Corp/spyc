@@ -155,14 +155,28 @@ impl App {
         // Saved before the claim goes, so whoever wins it next reads the copy.
         let saved = self.save_what_a_restore_kept(leaves_some);
         if !(leaves_some && saved) {
-            claim.keep();
+            self.runtime
+                .handover_state
+                .kept_claims
+                .extend(claim.keep(read));
             return;
         }
         // A test holds a restore here, its claim still held (#1882).
         crate::pause::at("restore.saved");
         let says_so = record.is_some_and(|record| self.leave_the_rest_of(read, record, held));
         if !says_so {
-            claim.keep();
+            self.runtime
+                .handover_state
+                .kept_claims
+                .extend(claim.keep(read));
+        }
+    }
+
+    /// The last of a quit: the claims this spyc's restores kept go, each where
+    /// nothing can be told by it any more (`claim`).
+    pub(in crate::app) fn let_kept_claims_go(&mut self) {
+        for kept in self.runtime.handover_state.kept_claims.drain(..) {
+            kept.let_go();
         }
     }
 
@@ -364,11 +378,12 @@ struct Record {
 }
 
 impl Holding {
-    /// Keep the claim: the restore acted on the session. A spyc's own claim
-    /// never refuses it (`claim`), and the next save of the session as this
-    /// spyc's is a generation of its own.
-    pub(super) fn keep(mut self) {
-        let _kept = self.claim.take();
+    /// Keep the claim, on the session `read`: the restore acted on it. A
+    /// spyc's own claim never refuses it (`claim`), and the next save of the
+    /// session as this spyc's is a generation of its own. What is returned may
+    /// go with this spyc's quit.
+    fn keep(mut self, read: &Manifest) -> Option<claim::Kept> {
+        self.claim.take()?.keep(read)
     }
 }
 
@@ -540,7 +555,7 @@ fn claim_to_restore(read: &Manifest) -> Claiming {
     }
     let claim = match claim::claim_session(read, &Shown::default()) {
         Ok(Ok(claim)) => claim,
-        Ok(Err(refused)) if is_this_spyc(&refused.who) => return Claiming::Won(Holding::default()),
+        Ok(Err(refused)) if refused.who.is_this_spyc() => return Claiming::Won(Holding::default()),
         Ok(Err(refused)) => {
             return Claiming::Lost(format!("which {} took first", refused.who.named()));
         }
@@ -584,12 +599,6 @@ fn same_save(a: &Manifest, b: &Manifest) -> bool {
         (open, rest)
     };
     claim::generation(a) == claim::generation(b) && held(a) == held(b)
-}
-
-/// Whether `who` is this spyc: its pid and start.
-fn is_this_spyc(who: &claim::Claimant) -> bool {
-    let me = claim::Claimant::this_spyc();
-    who.pid == me.pid && who.process_started == me.process_started
 }
 
 #[cfg(test)]

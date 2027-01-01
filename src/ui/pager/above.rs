@@ -188,7 +188,7 @@ impl PagerView {
         if !self.is_going_to_a_hit() {
             return;
         }
-        let top = self.top_place();
+        let top = self.search_begins(self.height_or_a_guess());
         let Search::Active {
             matches, backward, ..
         } = &self.search

@@ -23,7 +23,7 @@ fn a_handover_starts_no_tab_whose_failed_start_was_told_to_end() {
     runs_only_its_own(&world, a.pid(), TABS - 1, &mut seen);
     let started = world.starts().len();
     let shown = a.text().len();
-    a.type_keys(b"\x01k\x04");
+    a.type_keys(b"\x01k\x04\x04");
     assert!(a.exit().success(), "the ^d failed: {}", &a.text()[shown..]);
     let states = || -> Vec<String> {
         let tabs = saved_tabs(&world);

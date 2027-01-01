@@ -120,8 +120,8 @@ impl ImageOrigin {
             Self::File { path } => (path.display().to_string(), "path"),
             Self::Transcript { prompt, .. } => (prompt.clone(), "prompt"),
             // Nothing textual behind it yet — the prompt is still being typed.
-            // And a path on another host isn't one to use here.
-            Self::Pending { .. } | Self::Far { .. } => (String::new(), "nothing"),
+            Self::Pending { .. } => (String::new(), "nothing"),
+            Self::Far { .. } => (self.label(), "path"),
         }
     }
 }

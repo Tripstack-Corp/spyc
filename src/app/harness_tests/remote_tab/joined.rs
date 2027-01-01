@@ -13,8 +13,9 @@ fn crash(scene: &Scene, mut app: App) {
 }
 
 /// `spyc -r` with only so many threads to be had: whether the tab's take-back
-/// is refused at its stand-in, its worker or not at all, the program that runs
-/// on its host is still the tab's, for this spyc's save and the next's restore.
+/// is refused at the look at its folder, at its stand-in, at its worker or not
+/// at all, the program that runs on its host is still the tab's, for this
+/// spyc's save and the next's restore.
 #[test]
 fn a_take_back_refused_its_thread_keeps_the_program_on_its_host() {
     let Some(scene) = Scene::new("rt-no-thread") else {
@@ -26,7 +27,7 @@ fn a_take_back_refused_its_thread_keeps_the_program_on_its_host() {
         let (manifest, _) = saved(&mut app);
         crash(scene, app);
         let mut wrong = Vec::new();
-        for left in 0..6 {
+        for left in 0..LOOKS + 6 {
             let mut app = scene.app();
             crate::threads::with_threads(left, || app.restore_session(&manifest));
             if app.runtime.project().pane_tabs.is_none() {
@@ -68,7 +69,7 @@ fn a_restart_after_a_refused_take_back_starts_none_beside_the_first() {
         let (manifest, _) = saved(&mut app);
         crash(scene, app);
         let mut app = scene.app();
-        crate::threads::with_threads(3, || app.restore_session(&manifest));
+        crate::threads::with_threads(LOOKS + 3, || app.restore_session(&manifest));
         land(&mut app);
         turn(&mut app);
         assert!(shown(&mut app).contains("no thread"), "premise");

@@ -8,11 +8,14 @@ bypasses all three.
 ## Creating one
 
 ```
-create_worktree(branch, base?, open?)  →  {branch, path}
+create_worktree(branch, base?, open?)  →  {branch, path, commit}
 ```
 
 - Existing branch is reused; otherwise it is created off `base` (default: the
-  repo's default branch).
+  repo's default branch). `commit` is where the worktree starts. A `base` that
+  names no commit, or several (a short hash, or a branch and a tag of one name),
+  is refused. `HEAD` is that of `project_home`, not of your own worktree: name
+  your branch to start from it.
 - Lands in a sibling `<repo>.worktrees/<branch>/`, always anchored on the **main**
   repo even when called from inside a linked worktree.
 - The repo is your project's: `project_home`'s, else your own pane's for a
@@ -128,6 +131,10 @@ release_scope(id)                          # the `claim_id` you got
 - Declare **before** touching or merging files. The returned
   `conflicting_merges` tells you immediately whether someone is mid-merge on
   paths you care about.
+- The same paths with the same intent, claimed again from your tab, renew the
+  claim you have: `renewed: true` and the same id. There is no older one to
+  release. Release it only when you, and any subagent of yours that claimed
+  the same paths, are done with them.
 - `intent: "merging"` is the stronger claim — `wait_for_scope_clear` blocks only
   on other owners' `merging` claims, not on `editing` ones.
 - `wait_for_scope_clear` parks in spyc's event loop (no busy-wait). Default

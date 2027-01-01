@@ -16,6 +16,7 @@ use crate::agent::status_hook::StatusHookEvent;
 use crate::app::effect::{PaneInput, PaneTarget};
 use crate::mcp_cmd::McpCommand;
 use crate::pane::AgentActivity;
+use crate::pane::engine::{ProgramEvent, ProgramState, ProgramStatus};
 use crate::pane::jar::test_dir::TestDir;
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -484,5 +485,130 @@ fn an_esc_that_leaves_insert_mode_keeps_an_outlasted_turn() {
         settle(&mut app, Duration::from_mins(6));
         assert!(press(&mut app, esc()).is_some());
         assert_eq!(press(&mut app, esc()), None);
+    });
+}
+
+/// The active tab's claude says `state` about itself (OSC 7501).
+fn says(app: &mut App, state: ProgramState) {
+    let tabs = app.runtime.project_mut().pane_tabs.as_mut();
+    let info = tabs.expect("a pane tab").active_info_mut();
+    info.program_said(&ProgramEvent::Status(ProgramStatus {
+        id: String::new(),
+        state,
+        blocked_on: None,
+        app: "claude-code".into(),
+    }));
+}
+
+/// A claude tab with the keyboard in a turn that a hook opened, its prompt in
+/// `mode`, and claude saying itself that it works.
+fn in_a_turn(tmp: &TestDir, mode: &str) -> App {
+    let mut app = agent_app(tmp, tmp.path(), "claude");
+    app.set_pane_focus(true);
+    hook(&mut app, "working", "UserPromptSubmit");
+    says(&mut app, ProgramState::Working);
+    statusline(&mut app, &vim(mode));
+    settle(&mut app, Duration::ZERO);
+    app
+}
+
+/// A long turn interrupted from another device sends no hook, but claude says
+/// that it is idle, or done where its `Stop` was lost. That ends the turn for
+/// the guard, once its report has run out or before (#2806).
+#[test]
+fn a_long_turn_that_claude_says_is_over_holds_no_esc() {
+    for (over, first) in [
+        (ProgramState::Idle, true),
+        (ProgramState::Idle, false),
+        (ProgramState::Done, false),
+    ] {
+        let tmp = short_dir();
+        crate::state::with_state_root(tmp.path(), || {
+            let mut app = in_a_turn(&tmp, "NORMAL");
+            if first {
+                says(&mut app, over);
+            }
+            settle(&mut app, Duration::from_mins(6));
+            if !first {
+                assert_eq!(active(&app).activity, AgentActivity::Working, "premise");
+                assert_eq!(press(&mut app, esc()), None, "the turn runs");
+                says(&mut app, over);
+            }
+            let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+            press(&mut app, enter);
+            settle(&mut app, Duration::from_mins(6));
+            assert_eq!(active(&app).activity, AgentActivity::Idle);
+            assert!(press(&mut app, esc()).is_some(), "{over:?}, {first}");
+            hook(&mut app, "working", "UserPromptSubmit");
+            settle(&mut app, Duration::ZERO);
+            assert_eq!(press(&mut app, esc()), None, "the next turn");
+        });
+    }
+}
+
+/// The same before the report runs out: the dot is idle at once, and neither
+/// the guard nor a spyc that the tab is handed to takes the turn for running.
+/// Claude at work again is working again, with no new hook.
+#[test]
+fn claudes_idle_after_a_working_report_counts_at_once() {
+    let tmp = short_dir();
+    crate::state::with_state_root(tmp.path(), || {
+        let mut app = in_a_turn(&tmp, "NORMAL");
+        assert!(active(&app).vim_to_carry().unwrap().turn_open, "premise");
+        says(&mut app, ProgramState::Idle);
+        settle(&mut app, Duration::ZERO);
+        assert_eq!(active(&app).activity, AgentActivity::Idle);
+        assert!(!active(&app).vim_to_carry().unwrap().turn_open);
+        says(&mut app, ProgramState::Working);
+        settle(&mut app, Duration::ZERO);
+        assert_eq!(active(&app).activity, AgentActivity::Working);
+        assert_eq!(press(&mut app, esc()), None, "it is at work");
+        assert!(active(&app).vim_to_carry().unwrap().turn_open);
+        says(&mut app, ProgramState::Idle);
+        settle(&mut app, Duration::ZERO);
+        assert!(press(&mut app, esc()).is_some());
+    });
+}
+
+/// `Esc`, a key and `Esc` before a statusline: the key may have moved in NORMAL
+/// mode or gone back to INSERT, so spyc can't tell whether the second `Esc`
+/// stopped the turn. Claude says so (#2806).
+#[test]
+fn an_esc_that_stopped_the_turn_unseen_leaves_the_dot_idle() {
+    for (key, stopped) in [('h', true), ('i', false)] {
+        let tmp = short_dir();
+        crate::state::with_state_root(tmp.path(), || {
+            let mut app = in_a_turn(&tmp, "INSERT");
+            press(&mut app, esc());
+            let key = KeyEvent::new(KeyCode::Char(key), KeyModifiers::NONE);
+            press(&mut app, key);
+            assert!(press(&mut app, esc()).is_some(), "it goes through");
+            settle(&mut app, Duration::from_secs(10));
+            assert_eq!(active(&app).activity, AgentActivity::Working);
+            assert_eq!(press(&mut app, esc()), None, "held in NORMAL");
+            if stopped {
+                says(&mut app, ProgramState::Idle);
+                settle(&mut app, Duration::from_secs(10));
+                assert_eq!(active(&app).activity, AgentActivity::Idle);
+                assert!(press(&mut app, esc()).is_some());
+            }
+        });
+    }
+}
+
+/// Claude is idle after a long turn and then at work again with no hook, as a
+/// queued prompt's turn may be: the spyc it is handed to holds `Esc` too.
+#[test]
+fn a_turn_told_by_claude_alone_is_handed_over_as_running() {
+    let tmp = short_dir();
+    crate::state::with_state_root(tmp.path(), || {
+        let mut app = in_a_turn(&tmp, "NORMAL");
+        settle(&mut app, Duration::from_mins(6));
+        for (state, runs) in [(ProgramState::Idle, false), (ProgramState::Working, true)] {
+            says(&mut app, state);
+            settle(&mut app, Duration::from_mins(6));
+            let carried = active(&app).vim_to_carry().unwrap();
+            assert_eq!(carried.turn_open, runs, "{state:?}");
+        }
     });
 }

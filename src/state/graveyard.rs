@@ -165,6 +165,12 @@ impl Graveyard {
     /// can decide what to do on failure (don't unlink if archiving
     /// fails).
     pub fn write_entry(src: &Path) -> std::io::Result<Entry> {
+        Self::write_held(src).map(|(entry, _)| entry)
+    }
+
+    /// [`Self::write_entry`], for a `src` that is removed next: until the lock is
+    /// dropped, no spyc brings the entry back ([`Self::take_back`]).
+    pub fn write_held(src: &Path) -> std::io::Result<(Entry, Held)> {
         let name = src
             .file_name()
             .ok_or_else(|| std::io::Error::other("path has no filename"))?;
@@ -173,7 +179,7 @@ impl Graveyard {
         let folder = src.parent().filter(|at| !at.as_os_str().is_empty());
         let folder = std::fs::canonicalize(folder.unwrap_or(Path::new(".")));
         let orig_path = folder.map_or_else(|_| src.to_path_buf(), |folder| folder.join(name));
-        Self::write_entry_as(src, &name.to_string_lossy(), orig_path)
+        Self::write_held_as(src, &name.to_string_lossy(), orig_path)
     }
 
     /// Like `write_entry` but with caller-supplied display name (the
@@ -186,6 +192,14 @@ impl Graveyard {
         display_name: &str,
         orig_path: PathBuf,
     ) -> std::io::Result<Entry> {
+        Self::write_held_as(src, display_name, orig_path).map(|(entry, _)| entry)
+    }
+
+    fn write_held_as(
+        src: &Path,
+        display_name: &str,
+        orig_path: PathBuf,
+    ) -> std::io::Result<(Entry, Held)> {
         let md = std::fs::symlink_metadata(src)?;
         let kind = if md.file_type().is_symlink() {
             EntryKind::Symlink
@@ -232,9 +246,9 @@ impl Graveyard {
             header.set_mode(mode & 0o7777);
             builder.append_data(&mut header, display_name, file)
         };
-        Self::archive(EntryKind::File, display_name, orig_path, append, || {
-            (1, len)
-        })
+        let sizes = || (1, len);
+        Self::archive(EntryKind::File, display_name, orig_path, append, sizes)
+            .map(|(entry, _)| entry)
     }
 
     /// A new entry: `append` puts its one root, named `display_name`, in
@@ -245,7 +259,7 @@ impl Graveyard {
         orig_path: PathBuf,
         append: impl FnOnce(&mut Archive) -> std::io::Result<()>,
         sizes: impl FnOnce() -> (u64, u64),
-    ) -> std::io::Result<Entry> {
+    ) -> std::io::Result<(Entry, Held)> {
         let dir = graveyard_dir()
             .ok_or_else(|| std::io::Error::other("no $HOME / $XDG_STATE_HOME for graveyard"))?;
         crate::state::private::make_dir(&dir)?;
@@ -255,11 +269,16 @@ impl Graveyard {
         let json_path = dir.join(format!("{id}.json"));
 
         let tar_file = crate::state::private::open_file(&tar_path, rustix::fs::OFlags::TRUNC)?;
+        // Until its `.json` is there: a spyc that starts removes an old one without, which
+        // a killed spyc left (`state::health`), unless it is held.
+        let held = tar_file.try_clone()?;
+        let _ = rustix::fs::flock(&held, rustix::fs::FlockOperation::LockExclusive);
         if let Err(e) = pack(tar_file, append) {
             // What there is of it would keep a full disk full.
             let _ = crate::state::private::remove(&tar_path);
             return Err(e);
         }
+        crate::fs::ops::reached("graveyard.packed");
 
         // Walk to count files + sum uncompressed bytes. Done
         // separately from the tar pass so failures during the walk
@@ -282,8 +301,19 @@ impl Graveyard {
         // orphan tarball (cleaned up by health check) rather than
         // an entry with no payload.
         let json = serde_json::to_string_pretty(&entry).map_err(std::io::Error::other)?;
-        crate::state::private::write(&json_path, json.as_bytes())?;
-        Ok(entry)
+        crate::state::private::write(&json_path, json.as_bytes()).inspect_err(|_| {
+            let _ = crate::state::private::remove(&tar_path);
+        })?;
+        // An older spyc looks at no lock, and a disk may have none. What was archived is
+        // removed once this says it is here.
+        let there = crate::state::private::look(&tar_path);
+        if !there.is_ok_and(|it| it.is_open_in(&held).unwrap_or(false)) {
+            let _ = crate::state::private::remove(&json_path);
+            return Err(std::io::Error::other(
+                "its archive was removed as it was written",
+            ));
+        }
+        Ok((entry, Held(held)))
     }
 
     /// Restore `entry`'s tarball into `dest_dir`: all of it, once it
@@ -292,13 +322,17 @@ impl Graveyard {
     /// user pick a different destination. Preserves mode bits and
     /// mtime.
     pub fn restore(entry: &Entry, dest_dir: &Path) -> std::io::Result<()> {
-        let tarball = zstd::stream::read::Decoder::new(Self::stored(entry)?)?;
-        std::fs::create_dir_all(dest_dir)?;
-        crate::fs::ops::unpack_new(tarball, &entry.filename, dest_dir)
+        use crate::fs::ops::{or_what_is_no_folder, unpack_where_it_fits};
+        let tarball = || zstd::stream::read::Decoder::new(Self::stored(entry)?);
+        // Before anything is made: it may not open.
+        drop(tarball()?);
+        std::fs::create_dir_all(dest_dir).map_err(|e| or_what_is_no_folder(e, dest_dir))?;
+        unpack_where_it_fits(tarball, &entry.filename, dest_dir)
     }
 
     /// [`Self::restore`], and the entry leaves the graveyard. One that another restore or
-    /// a purge has is left to it.
+    /// a purge has is left to it. So is one whose source is still being removed: what is
+    /// there yet would be taken for restored already, and then go.
     pub fn take_back(entry: &Entry, dest_dir: &Path) -> Result<(), NotBack> {
         let _on_its_way = OnItsWay::begin_as(entry, Way::Back).map_err(|way| {
             NotBack::Taken(match way {
@@ -306,8 +340,14 @@ impl Graveyard {
                 Way::ToTrash => "it is on its way to the system trash",
             })
         })?;
-        if Self::stored(entry).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
-            return Err(NotBack::Taken("it has left the graveyard already"));
+        match Self::stored(entry) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Err(NotBack::Taken("it has left the graveyard already"));
+            }
+            Ok(file) if crate::state::private::is_held(&file) => {
+                return Err(NotBack::Taken("it is still being removed"));
+            }
+            _ => {}
         }
         Self::restore(entry, dest_dir).map_err(NotBack::Failed)?;
         Self::delete_entry(entry);
@@ -319,7 +359,10 @@ impl Graveyard {
         let dir = graveyard_dir()
             .ok_or_else(|| std::io::Error::other("no $HOME / $XDG_STATE_HOME for graveyard"))?;
         let tar_path = dir.join(format!("{}.tar.zst", entry.id));
-        Ok(crate::state::private::open_stored(&tar_path)?.0)
+        let stored = crate::state::private::open_stored(&tar_path);
+        Ok(stored
+            .map_err(|e| crate::fs::ops::failed_at(e, &tar_path))?
+            .0)
     }
 
     /// Delete `entry`'s spyc artifacts (.json and .tar.zst). Used
@@ -431,6 +474,16 @@ impl Graveyard {
             }
         }
         (trashed, errors)
+    }
+}
+
+/// The lock on an entry's archive, which [`Graveyard::write_held`] gives.
+pub struct Held(std::fs::File);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        // A child on its way to its `exec` has the file open too.
+        let _ = rustix::fs::flock(&self.0, rustix::fs::FlockOperation::Unlock);
     }
 }
 
@@ -749,6 +802,50 @@ mod tests {
         set_mode(&proj, 0o755);
         set_mode(&proj.join("sub"), 0o755);
         (entry, tempdir().unwrap())
+    }
+
+    /// What was removed was there, so it can be there again, though the folder it is
+    /// unpacked in has a longer path than its own place.
+    #[test]
+    fn a_restore_goes_to_the_longest_path() {
+        const LONGEST: usize = libc::PATH_MAX as usize - 1;
+        crate::state::with_state_root(fresh_root().path(), || {
+            let work = tempdir().unwrap();
+            let file = work.path().join("a.txt");
+            std::fs::write(&file, "alpha").unwrap();
+            let file = Graveyard::write_entry(&file).unwrap();
+            let (folder, _) = removed_folder(|_| {});
+            // With the `/` before it, how far below its folder the longest path of each goes.
+            for (entry, inner, below) in [(&file, "a.txt", 6), (&folder, "proj/sub/b.txt", 15)] {
+                for short in [0, 1, 5, 10, 20, 30, 40, 60] {
+                    let top = tempdir().unwrap();
+                    let mut dest = std::fs::canonicalize(top.path()).unwrap();
+                    let top = dest.clone();
+                    let len = LONGEST - below - short;
+                    while dest.as_os_str().len() + 202 < len {
+                        dest.push("d".repeat(100));
+                    }
+                    let rest = len - dest.as_os_str().len() - 1;
+                    // Two names where one would be too long.
+                    if rest > 200 {
+                        dest.push("e".repeat(100));
+                    }
+                    dest.push("f".repeat(len - dest.as_os_str().len() - 1));
+                    std::fs::create_dir_all(&dest).unwrap();
+
+                    let back = Graveyard::restore(entry, &dest);
+                    assert!(back.is_ok(), "{inner}, {short} to spare: {back:?}");
+                    assert!(dest.join(inner).exists(), "{inner}, {short} to spare");
+                    for at in dest.ancestors().take_while(|at| at.starts_with(&top)) {
+                        let left = names(at);
+                        assert!(
+                            !left.iter().any(|name| name.starts_with(".spyc-copy-")),
+                            "{inner}, {short} to spare: {left:?}"
+                        );
+                    }
+                }
+            }
+        });
     }
 
     /// Its place is its own, not that of what it leads to.
@@ -1156,6 +1253,95 @@ mod tests {
             let packed = super::pack(Room(room), |tar| tar.append_path_with_name(&src, "a.txt"));
             assert_eq!(packed.is_ok(), room == 1 << 20, "{room}: {packed:?}");
         }
+    }
+
+    /// Another spyc that starts looks for what a killed one left, as this one has the
+    /// archive whole and its `.json` still to write. What was removed is removed after.
+    #[test]
+    fn a_spyc_that_starts_leaves_an_entry_that_is_being_written() {
+        let root = fresh_root();
+        crate::state::with_state_root(root.path(), || {
+            let work = tempdir().unwrap();
+            let src = work.path().join("x.txt");
+            std::fs::write(&src, "hi").unwrap();
+            let state = root.path().to_path_buf();
+            crate::fs::ops::meanwhile("graveyard.packed", move || {
+                crate::state::health::check(&state);
+            });
+            let entry = Graveyard::write_entry(&src).unwrap();
+            assert_eq!(Graveyard::load().entries.len(), 1);
+            let back = work.path().join("back");
+            Graveyard::restore(&entry, &back).unwrap();
+            assert_eq!(std::fs::read_to_string(back.join("x.txt")).unwrap(), "hi");
+        });
+    }
+
+    /// The computer slept for days as it was written.
+    #[test]
+    fn a_spyc_that_starts_leaves_an_entry_whose_writing_took_days() {
+        let root = fresh_root();
+        crate::state::with_state_root(root.path(), || {
+            let work = tempdir().unwrap();
+            let src = work.path().join("x.txt");
+            std::fs::write(&src, "hi").unwrap();
+            let state = root.path().to_path_buf();
+            crate::fs::ops::meanwhile("graveyard.packed", move || {
+                let dir = state.join("graveyard");
+                let then = std::time::SystemTime::now() - std::time::Duration::from_hours(48);
+                for name in names(&dir) {
+                    let file = std::fs::File::options().write(true).open(dir.join(name));
+                    file.unwrap().set_modified(then).unwrap();
+                }
+                crate::state::health::check(&state);
+            });
+            Graveyard::write_entry(&src).unwrap();
+            assert_eq!(Graveyard::load().entries.len(), 1);
+        });
+    }
+
+    /// A disk that is full by then: each try would leave a whole archive on it.
+    #[test]
+    fn an_entry_whose_json_cant_be_written_leaves_no_archive() {
+        let root = fresh_root();
+        crate::state::with_state_root(root.path(), || {
+            let work = tempdir().unwrap();
+            let src = work.path().join("x.txt");
+            std::fs::write(&src, "hi").unwrap();
+            let dir = graveyard_dir().unwrap();
+            let within = dir.clone();
+            crate::fs::ops::meanwhile("graveyard.packed", move || {
+                for name in names(&within) {
+                    let json = name.replace(".tar.zst", ".json");
+                    std::fs::create_dir(within.join(json)).unwrap();
+                }
+            });
+            assert!(Graveyard::write_entry(&src).is_err());
+            let left = names(&dir);
+            assert!(
+                !left.iter().any(|name| name.ends_with(".tar.zst")),
+                "{left:?}"
+            );
+        });
+    }
+
+    /// As an older spyc removes it, which looks at no lock.
+    #[test]
+    fn an_entry_whose_archive_goes_as_it_is_written_is_an_error() {
+        let root = fresh_root();
+        crate::state::with_state_root(root.path(), || {
+            let work = tempdir().unwrap();
+            let src = work.path().join("x.txt");
+            std::fs::write(&src, "hi").unwrap();
+            let dir = graveyard_dir().unwrap();
+            let within = dir.clone();
+            crate::fs::ops::meanwhile("graveyard.packed", move || {
+                for name in names(&within) {
+                    std::fs::remove_file(within.join(name)).unwrap();
+                }
+            });
+            assert!(Graveyard::write_entry(&src).is_err());
+            assert_eq!(names(&dir), [""; 0]);
+        });
     }
 
     #[test]

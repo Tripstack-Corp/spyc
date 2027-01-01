@@ -401,7 +401,7 @@ pub fn connect_owner(
     wait: std::time::Duration,
     token: &[u8],
 ) -> anyhow::Result<(spyc_jar::client::Client, spyc_jar::proto::Msg)> {
-    super::start_mark::asking(tokens, socket)?;
+    super::start_mark::asking(tokens, socket, token)?;
     connect(socket, spyc_jar::proto::Role::Owner, wait, token)
 }
 
@@ -412,7 +412,7 @@ pub fn connect_owner_asking(
     token: &[u8],
     waiting: impl FnMut() -> bool,
 ) -> anyhow::Result<(spyc_jar::client::Client, spyc_jar::proto::Msg)> {
-    super::start_mark::asking(&place.tokens, socket)?;
+    super::start_mark::asking(&place.tokens, socket, token)?;
     connect_asking(socket, spyc_jar::proto::Role::Owner, token, waiting)
 }
 
@@ -471,7 +471,7 @@ pub fn connect_owner_at_most(
     wait: std::time::Duration,
     token: &[u8],
 ) -> anyhow::Result<(spyc_jar::client::Client, spyc_jar::proto::Msg)> {
-    super::start_mark::asking(tokens, socket)?;
+    super::start_mark::asking(tokens, socket, token)?;
     connect_at_most(socket, spyc_jar::proto::Role::Owner, wait, token)
 }
 

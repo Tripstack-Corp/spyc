@@ -319,7 +319,7 @@ fn below_the_floor_no_key_acts() {
 #[test]
 fn below_the_floor_detach_still_works() {
     let forms: [(&str, Vec<KeyEvent>); 3] = [
-        ("^d", vec![ctrl('d')]),
+        ("^d", vec![ctrl('d'), ctrl('d')]),
         ("Space d", vec![key(' '), key('d')]),
         ("^a Space d", vec![ctrl('a'), key(' '), key('d')]),
     ];
@@ -549,6 +549,7 @@ fn below_the_floor_detach_passes_through_a_prompt() {
             "y answered the prompt below the floor"
         );
         input_key(app, ctrl('d'));
+        input_key(app, ctrl('d'));
         assert!(
             app.runtime.handover_state.asked,
             "^d did not detach through the prompt"
@@ -568,6 +569,7 @@ fn below_the_floor_a_key_bound_to_command_detach_detaches() {
         );
         app.handle_resize(9, 2);
         drawn(app);
+        input_key(app, press_key(KeyCode::F(8)));
         input_key(app, press_key(KeyCode::F(8)));
         assert!(
             app.runtime.handover_state.asked,
@@ -639,6 +641,7 @@ fn below_the_floor_a_key_mapped_to_detach_passes_through_a_prompt() {
         app.handle_resize(9, 2);
         drawn(app);
         input_key(app, press_key(KeyCode::F(8)));
+        input_key(app, press_key(KeyCode::F(8)));
         assert!(
             app.runtime.handover_state.asked,
             "F8, mapped to detach, did not detach through the prompt"
@@ -656,9 +659,12 @@ fn detach_below_the_floor_over(
     is_open: fn(&App) -> bool,
 ) -> Vec<String> {
     let forms: [(&str, Vec<KeyEvent>); 3] = [
-        ("^d", vec![ctrl('d')]),
+        ("^d", vec![ctrl('d'), ctrl('d')]),
         ("Space d", vec![key(' '), key('d')]),
-        ("F8, mapped to detach", vec![press_key(KeyCode::F(8))]),
+        (
+            "F8, mapped to detach",
+            vec![press_key(KeyCode::F(8)), press_key(KeyCode::F(8))],
+        ),
     ];
     let mut kept = Vec::new();
     for (name, keys) in &forms {

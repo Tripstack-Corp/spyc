@@ -1,6 +1,7 @@
-//! The terminal of a session taken to another (`spyc attach -d`), put back as
-//! it was before spyc without waiting for it to read: it may be one whose SSH
-//! link hangs, which looks alive from here. Its writer thread may be stuck in
+//! The terminal of a session taken to another (`spyc attach -d`), or of a spyc
+//! that ends (`terminal::restore_screen`, #2860), put back as it was before spyc
+//! without waiting for it to read: it may be one whose SSH link hangs, which
+//! looks alive from here. Its writer thread may be stuck in
 //! a write, which on Linux holds every other write to the terminal off, so
 //! what waits in the terminal is dropped until that write is done.
 
@@ -30,9 +31,7 @@ pub fn leave(said: &str, typed: bool) {
     super::stranded::drop_unread();
     let until = Instant::now() + TRIED_FOR;
     if !caught_up {
-        while !term_out::drained_within(TRY_EVERY) && Instant::now() < until {
-            drop_output();
-        }
+        make_room(until);
     }
     let mut last = last_words(caught_up, &super::held_images::delete_all());
     last.push_str(said);
@@ -43,6 +42,26 @@ pub fn leave(said: &str, typed: bool) {
     put(last.as_bytes(), until);
     modes_as_before();
     crate::stderr_capture::without_terminal();
+}
+
+/// Put back a terminal that hasn't taken what spyc wrote in the time it was
+/// given: what it hasn't read is dropped, and what puts it back, `deletes` first,
+/// waits there for it to read again. After it nothing of the writer's reaches the terminal.
+pub(super) fn put_back(deletes: &str) {
+    term_out::abandon();
+    let until = Instant::now() + TRIED_FOR;
+    make_room(until);
+    let last = last_words(false, deletes);
+    put(last.as_bytes(), until);
+    modes_as_before();
+}
+
+/// Drop what the terminal hasn't read until the write in hand has ended, or
+/// `until`.
+fn make_room(until: Instant) {
+    while !term_out::drained_within(TRY_EVERY) && Instant::now() < until {
+        drop_output();
+    }
 }
 
 /// What puts the terminal back, `deletes` first, for one that `caught_up` or one

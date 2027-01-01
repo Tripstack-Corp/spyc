@@ -160,7 +160,14 @@ fn unlisted_group(leader: u32) -> bool {
     i32::try_from(leader)
         .ok()
         .and_then(rustix::process::Pid::from_raw)
-        .is_some_and(|group| rustix::process::test_kill_process_group(group).is_ok())
+        .is_some_and(|group| group_is_there(rustix::process::test_kill_process_group(group)))
+}
+
+/// Whether a group is there, by what a signal to it `answers`: one whose every
+/// process is another user's refuses it.
+#[cfg(any(target_os = "linux", test))]
+pub(super) fn group_is_there(answers: rustix::io::Result<()>) -> bool {
+    answers != Err(rustix::io::Errno::SRCH)
 }
 
 #[cfg(not(target_os = "linux"))]

@@ -377,7 +377,7 @@ fn a_spyc_started_mid_ctrl_d_offers_none_of_its_jars() {
     drop(hold(&go, "the first spyc stands at app.new"));
     a.wait_drawn("alpha-files.txt");
     let before = running(&world, &[(a.pid(), TABS)]);
-    a.type_keys(b"\x04");
+    a.type_keys(b"\x04\x04");
     assert!(a.exit().success(), "the ^d failed: {}", a.tail());
     let gate = hold(&go, "the session jar's spyc stands at app.new");
     let jars: Vec<PathBuf> = before.jars.keys().cloned().collect();
@@ -428,7 +428,7 @@ fn a_spyc_started_mid_upgrade_offers_none_of_its_jars() {
     drop(hold(&go, "the first spyc stands at app.new"));
     a.wait_drawn("alpha-files.txt");
     let before = running(&world, &[(a.pid(), TABS)]);
-    a.type_keys(b"\x04");
+    a.type_keys(b"\x04\x04");
     assert!(a.exit().success(), "the ^d failed: {}", a.tail());
     drop(hold(&go, "the session jar's spyc stands at app.new"));
     eventually(
@@ -525,7 +525,7 @@ fn a_ctrl_d_restores_its_own_save_not_a_newer_crashed_one_under_its_name() {
             || s.tail(),
         );
     }
-    a.type_keys(b"\x04");
+    a.type_keys(b"\x04\x04");
     assert!(a.exit().success(), "A's ^d failed: {}", a.tail());
     let gate = hold(&go, "the spyc in A's session jar stands at app.new");
     let a_saved = world
@@ -685,7 +685,7 @@ fn spyc_r_mid_ctrl_d_restores_only_a_copy() {
     drop(hold(&go, "the first spyc stands at app.new"));
     a.wait_drawn("alpha-files.txt");
     let before = running(&world, &[(a.pid(), TABS)]);
-    a.type_keys(b"\x04");
+    a.type_keys(b"\x04\x04");
     assert!(a.exit().success(), "the ^d failed: {}", a.tail());
     let gate = hold(&go, "the session jar's spyc stands at app.new");
     let jars: Vec<PathBuf> = before.jars.keys().cloned().collect();
@@ -733,7 +733,7 @@ fn spyc_r_mid_upgrade_restores_only_a_copy() {
     drop(hold(&go, "the first spyc stands at app.new"));
     a.wait_drawn("alpha-files.txt");
     let before = running(&world, &[(a.pid(), TABS)]);
-    a.type_keys(b"\x04");
+    a.type_keys(b"\x04\x04");
     assert!(a.exit().success(), "the ^d failed: {}", a.tail());
     drop(hold(&go, "the session jar's spyc stands at app.new"));
     eventually(
@@ -1430,11 +1430,30 @@ pub fn spyc_r_picks(world: &World, d: &Spyc, number: u8) {
 /// The jars the sessions spyc `pid` saved name as its tabs' that it
 /// opened, or as its tasks': none it keeps saved, unopened.
 fn jars_opened_by(world: &World, pid: i32) -> Vec<PathBuf> {
-    let mut opened = Vec::new();
-    for m in world.saved().into_iter().filter(|m| m.pid == Some(pid)) {
-        opened.extend(m.jars.iter().filter(|j| !m.unopened.contains(j)).cloned());
-    }
-    opened
+    world
+        .saved()
+        .into_iter()
+        .filter(|m| m.pid == Some(pid))
+        .flat_map(|m| m.opened)
+        .collect()
+}
+
+/// #2356: a jar a record keeps with an unopened tab, and that a tab it opened
+/// has too, counts as opened.
+#[test]
+fn a_jar_kept_unopened_and_opened_too_counts_as_opened() {
+    let record = serde_json::json!({
+        "name": "S", "pid": 1, "epoch_secs": 1,
+        "projects": [{"tabs": [
+            {"jar_socket": "/both", "unopened": true},
+            {"jar_socket": "/both"},
+            {"jar_socket": "/kept", "unopened": true},
+        ]}],
+        "tasks": [{"jar_socket": "/task"}],
+    });
+    let saved = Saved::parse(&record).expect("premise: a record");
+    let opened: Vec<PathBuf> = ["/both", "/task"].map(PathBuf::from).into();
+    assert_eq!(saved.opened, opened);
 }
 
 /// The jars of the tabs the sessions spyc `pid` saved keep, unopened.
@@ -1551,7 +1570,7 @@ fn spyc_r_before_a_ctrl_d_jar_starts_restores_only_a_copy() {
         .fork_output();
     let (mut a, jars) = plain(&world, spyc, ("ha", "alpha"), Runs::Tabs, None);
     let before = running(&world, &[(a.pid(), jars)]);
-    a.type_keys(b"\x04");
+    a.type_keys(b"\x04\x04");
     let gate = hold(&go, "the ^d worker stands before the jar starts");
     let name = world
         .saved()
@@ -1737,7 +1756,7 @@ fn dead_detach() -> (World, String, Vec<PathBuf>) {
         .fork_output();
     let (mut a, n) = plain(&world, spyc, ("ha", "alpha"), Runs::Tabs, None);
     let _before = running(&world, &[(a.pid(), n)]);
-    a.type_keys(b"\x04");
+    a.type_keys(b"\x04\x04");
     let gate = hold(&go, "the ^d worker stands before the jar starts");
     let saved = world
         .saved()
@@ -1834,7 +1853,7 @@ fn a_stopped_jar_of_a_live_givers_session_holds_no_frame_back() {
     let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
     let (a, n) = plain(&world, spyc, ("ha", "alpha"), Runs::Tabs, None);
     let _before = running(&world, &[(a.pid(), n)]);
-    a.type_keys(b"\x04");
+    a.type_keys(b"\x04\x04");
     let gate = hold(&go, "the ^d worker stands before the jar starts");
     let saved = world
         .saved()
@@ -2089,7 +2108,7 @@ fn a_killed_session_jar_holds_no_session() {
     drop(hold(&go, "the first spyc stands at app.new"));
     a.wait_drawn("alpha-files.txt");
     let _before = running(&world, &[(a.pid(), TABS)]);
-    a.type_keys(b"\x04");
+    a.type_keys(b"\x04\x04");
     let gate = hold(&go, "the session's own spyc stands at app.new");
     let saved = world
         .saved()

@@ -290,10 +290,7 @@ impl App {
             return (false, Vec::new());
         }
         // The job finished (jobs are serial + busy-guarded, so one outcome ⇒
-        // the in-flight job is done). If the inflight slot is already `None`,
-        // the user aborted via the runaway prompt (which flashed + cleared it),
-        // so suppress the abort error the outcome carries — it's not news.
-        let user_aborted = self.runtime.lua_inflight.is_none();
+        // the in-flight job is done).
         self.runtime.lua_inflight = None;
         // Dismiss the runaway modal if it's still up (the job beat the user to
         // the answer).
@@ -309,15 +306,15 @@ impl App {
         let held = self.runtime.handover_state.held();
         let mut effects = Vec::new();
         let mut dropped = false;
-        let mut fire_startup = false;
         for outcome in outcomes {
             if outcome.from_load {
                 let pending = &mut self.runtime.lua_events.loads_pending;
                 *pending = pending.saturating_sub(1);
-                fire_startup = *pending == 0;
+                self.runtime.lua_events.startup_due = *pending == 0;
             }
             if let Some(err) = outcome.error {
-                if !user_aborted {
+                // The user who stopped it knows: that was said as they did.
+                if !outcome.stopped {
                     self.land_in(origin, |app| app.state.flash_error(err));
                 }
                 continue;
@@ -347,13 +344,12 @@ impl App {
         }
         // Fire `startup` once, AFTER the last load's `on` handlers are installed. Not
         // suppressed by the re-entrancy guard — it's the intended first fire,
-        // not a request-application side effect (it also doesn't submit through
-        // the busy worker, since we're mid-drain — see `fire_lua_event`).
-        if fire_startup {
-            self.fire_lua_event(
-                EV_STARTUP,
-                serde_json::Value::Object(serde_json::Map::new()),
-            );
+        // not a request-application side effect. A script that began since the
+        // load ended goes first, and its own outcome comes here (#2689).
+        let events = &mut self.runtime.lua_events;
+        if events.loads_pending == 0 && std::mem::take(&mut events.startup_due) {
+            let payload = serde_json::Value::Object(serde_json::Map::new());
+            self.runtime.lua_events.startup_due = !self.fire_lua_event(EV_STARTUP, payload);
         }
         (true, effects)
     }
@@ -680,20 +676,22 @@ impl App {
             // or a `D` pager has the keyboard, or the editor has it back once a
             // modal pager over it closes: they hand an open prompt the keys, so
             // the next key the user typed there would answer it, and any key
-            // but `y` aborts the script. Re-armed below so it re-fires once the
-            // user is back.
-            let typing_over = match self.state.active_project().focus {
-                super::state::Focus::Overlay
-                | super::state::Focus::Pager(crate::ui::pager::Mount::TopPane) => true,
-                // What a modal pager covers has the keys back once it closes:
-                // the editor, or `b`'s own `D` pager.
-                super::state::Focus::Pager(crate::ui::pager::Mount::Overlay) => {
-                    self.focused_col_has_overlay()
-                        || (self.focused_side() == super::state::Side::Right
-                            && self.view.project().pager_right.is_some())
-                }
-                _ => false,
-            };
+            // but `y` aborts the script. So too while a `!` command runs in
+            // front: a question takes its keys (#2780), a password's too.
+            // Re-armed below so it re-fires once the user is back.
+            let typing_over = self.runtime.pending_capture.is_some()
+                || match self.state.active_project().focus {
+                    super::state::Focus::Overlay
+                    | super::state::Focus::Pager(crate::ui::pager::Mount::TopPane) => true,
+                    // What a modal pager covers has the keys back once it closes:
+                    // the editor, or `b`'s own `D` pager.
+                    super::state::Focus::Pager(crate::ui::pager::Mount::Overlay) => {
+                        self.focused_col_has_overlay()
+                            || (self.focused_side() == super::state::Side::Right
+                                && self.view.project().pager_right.is_some())
+                    }
+                    _ => false,
+                };
             if matches!(self.state.mode, Mode::Normal) && !typing_over {
                 let secs = elapsed.as_secs().max(1);
                 let name = inflight.name.clone();
@@ -1141,31 +1139,6 @@ mod tests {
                 .as_ref()
                 .expect("y keeps waiting → inflight survives");
             assert!(!inflight.prompted, "the window is re-armed for a re-prompt");
-        });
-    }
-
-    /// When the job finishes after the user already aborted (inflight already
-    /// cleared), the abort error the outcome carries is suppressed — it's not
-    /// news. (`handle_lua_done` no-ops with no worker; this asserts the
-    /// inflight-clearing contract via the watchdog instead.)
-    #[test]
-    fn abort_clears_inflight_so_done_suppresses_error() {
-        let tmp = tempfile::tempdir().unwrap();
-        crate::state::with_state_root(tmp.path(), || {
-            let mut app = App::test_app(tmp.path().to_path_buf());
-            app.runtime.lua_inflight = Some(LuaInflight {
-                name: "loop".to_string(),
-                started_at: Instant::now(),
-                prompted: true,
-            });
-            app.state.mode = Mode::Prompting(Prompt::simple(
-                PromptKind::LuaRunaway,
-                "lua 'loop' running 1s — keep waiting? [y/N] ",
-            ));
-            let _ = app.handle_lua_runaway_confirm_key(key(KeyCode::Char('n')));
-            // The abort cleared the slot; a later `handle_lua_done` would see
-            // `lua_inflight == None` and treat the outcome as a user-abort.
-            assert!(app.runtime.lua_inflight.is_none());
         });
     }
 }

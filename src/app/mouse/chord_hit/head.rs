@@ -77,6 +77,13 @@ pub enum HeadLine {
         more: Option<(usize, usize)>,
     },
     Rule,
+    /// A row below the rule that drops an agent's claims once asked (#2818).
+    /// On a short screen it gives way once the paths have, before any agent
+    /// is counted.
+    Drop {
+        entry: usize,
+        label: String,
+    },
 }
 
 impl HeadLine {
@@ -85,9 +92,10 @@ impl HeadLine {
         match self {
             Self::Heading(_) | Self::Rule => None,
             Self::Short { entry, more, .. } => Some(more.map_or(*entry, |(more, _)| more)),
-            Self::Agent { entry, .. } | Self::Paths { entry, .. } | Self::More { entry, .. } => {
-                Some(*entry)
-            }
+            Self::Agent { entry, .. }
+            | Self::Paths { entry, .. }
+            | Self::More { entry, .. }
+            | Self::Drop { entry, .. } => Some(*entry),
         }
     }
 }
@@ -161,8 +169,9 @@ fn groups(head: &[HeadLine]) -> Vec<Group<'_>> {
 }
 
 /// The lines `head` may be drawn as, the tallest first: whole, without the
-/// paths, with the agents after the first counted, with a line for a heading,
-/// that without the rule, and last the first heading's line alone.
+/// paths, without the rows that drop a claim where it has them, with the agents
+/// after the first counted, with a line for a heading, that without the rule,
+/// and last the first heading's line alone.
 pub fn forms(head: &[HeadLine]) -> Vec<Vec<HeadLine>> {
     if head.is_empty() {
         return Vec::new();
@@ -170,7 +179,15 @@ pub fn forms(head: &[HeadLine]) -> Vec<Vec<HeadLine>> {
     let is_more = |line: &&HeadLine| !matches!(line, HeadLine::More { more: 0, .. });
     let whole: Vec<HeadLine> = head.iter().filter(is_more).cloned().collect();
     let is_kept = |line: &&HeadLine| !matches!(line, HeadLine::Paths { .. });
-    let brief = whole.iter().filter(is_kept).cloned().collect();
+    let brief: Vec<HeadLine> = whole.iter().filter(is_kept).cloned().collect();
+    let is_drop = |line: &HeadLine| matches!(line, HeadLine::Drop { .. });
+    let bare: Vec<HeadLine> = brief.iter().filter(|l| !is_drop(l)).cloned().collect();
+    let mut tallest = vec![whole];
+    if bare.len() < brief.len() {
+        tallest.extend([brief, bare]);
+    } else {
+        tallest.push(brief);
+    }
     let (mut counted, mut short) = (Vec::new(), Vec::new());
     for Group {
         heading,
@@ -198,7 +215,8 @@ pub fn forms(head: &[HeadLine]) -> Vec<Vec<HeadLine>> {
         counted.push(HeadLine::Rule);
         ruled.push(HeadLine::Rule);
     }
-    vec![whole, brief, counted, ruled, short, first]
+    tallest.extend([counted, ruled, short, first]);
+    tallest
 }
 
 /// How many of a menu's first entries `head` has.
@@ -246,6 +264,7 @@ pub fn wanted(head: &[HeadLine], keys: &[&str]) -> usize {
             lead + display_width(&some_paths(paths, PATHS_NAMED)).min(PATHS_MOST) + 1
         }
         HeadLine::More { more, .. } => lead + display_width(&and_more(*more)) + 1,
+        HeadLine::Drop { label, .. } => lead + display_width(label) + 1,
         HeadLine::Short {
             heading,
             entry,
@@ -389,6 +408,9 @@ pub fn lay_out(head: &[HeadLine], keys: &[&str], width: usize) -> Vec<HeadRow> {
             HeadLine::More { more, .. } => {
                 let words = and_more(*more);
                 vec![(Part::Plain, format!("{}{words}", " ".repeat(lead)))]
+            }
+            HeadLine::Drop { label, .. } => {
+                vec![(Part::Plain, format!("{}{label}", " ".repeat(lead)))]
             }
             HeadLine::Rule => {
                 vec![(

@@ -23,6 +23,9 @@ use crate::ui::pager;
 use super::App;
 use super::state::folder::{Seek, Want};
 
+mod far;
+use far::FarFind;
+
 /// The picker state [`decide_find_picker_key`] reads. `Copy` so tests construct
 /// one inline.
 #[derive(Debug, Clone, Copy)]
@@ -33,6 +36,8 @@ struct FindPickerSnapshot {
     filtered_len: usize,
     /// Whether the query buffer has anything left to delete.
     query_is_empty: bool,
+    /// Another host may still say more names.
+    awaits_host: bool,
 }
 
 /// What a key does to the open `F` picker. Each variant is a complete
@@ -42,7 +47,8 @@ struct FindPickerSnapshot {
 enum FindPickerAction {
     /// Swallow it; the picker owns every key while open.
     Ignore,
-    /// `Esc`, or `Enter` with nothing to accept — close without navigating.
+    /// `Esc`, or `Enter` with nothing to accept and no host still looking — close
+    /// without navigating.
     Close,
     /// `Enter` on a result — close, then land on the selected path.
     Accept,
@@ -64,6 +70,8 @@ const fn decide_find_picker_key(snap: FindPickerSnapshot, key: KeyEvent) -> Find
         // `Enter` navigates only when the cursor is over a real result; against
         // an empty result set it merely dismisses, exactly like `Esc`.
         KeyCode::Enter if snap.selected < snap.filtered_len => FindPickerAction::Accept,
+        // A host's first names take a while, and a name is typed sooner.
+        KeyCode::Enter if snap.awaits_host => FindPickerAction::Ignore,
         KeyCode::Esc | KeyCode::Enter => FindPickerAction::Close,
         KeyCode::Up if snap.selected > 0 => FindPickerAction::MoveUp,
         KeyCode::Down if snap.selected + 1 < snap.filtered_len => FindPickerAction::MoveDown,
@@ -105,12 +113,30 @@ pub struct FindPicker {
     pub walk_complete: bool,
     /// The folders that aren't on this Mac, and so weren't gone into.
     pub passed: crate::fs::Tally,
+    /// The host the names come from, for a list on one.
+    pub there: Option<FarFind>,
     /// The ranking `filtered` is made from, kept so that a batch costs its own
     /// candidates and not every one before it.
     pub top: crate::fs::finder::TopK,
 }
 
 impl FindPicker {
+    fn new(root: PathBuf, passed: crate::fs::Tally, there: Option<FarFind>) -> Self {
+        Self {
+            candidates: Vec::new(),
+            root,
+            query: String::new(),
+            filtered: Vec::new(),
+            selected: 0,
+            limit: 200,
+            walk_rx: None,
+            walk_complete: false,
+            passed,
+            there,
+            top: crate::fs::finder::TopK::default(),
+        }
+    }
+
     /// Re-rank `candidates` against the current `query` and store in
     /// `filtered`, keeping the cursor on the same path if it survives the
     /// re-rank. The walker streams candidates in batches and re-ranks on
@@ -140,16 +166,22 @@ impl FindPicker {
         } else {
             " — scanning…"
         };
-        let passed = self.passed.so_far().words();
-        let passed = passed.map_or_default(|words| format!(" — {words}"));
+        let far = self.there.as_ref();
+        let whose = far.map_or_default(FarFind::whose);
+        let missing = self.passed.so_far().words();
+        let missing = missing.or_else(|| far?.words());
+        let missing = missing.map_or_default(|words| format!(" — {words}"));
         format!(
-            "find — \"{}\" — {pos}/{shown} of {total}{scan_suffix}{passed}",
+            "find{whose} — \"{}\" — {pos}/{shown} of {total}{scan_suffix}{missing}",
             self.query
         )
     }
 
     fn rows(&self) -> Vec<String> {
         let rows = self.filtered.iter();
+        if self.there.is_some() {
+            return rows.map(|p| far::row(p)).collect();
+        }
         rows.map(|p| p.to_string_lossy().into_owned()).collect()
     }
 
@@ -182,6 +214,9 @@ impl FindPicker {
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     self.walk_rx = None;
                     self.walk_complete = true;
+                    if let Some(far) = &mut self.there {
+                        far.settle();
+                    }
                     got_any = true;
                     break;
                 }
@@ -196,25 +231,41 @@ impl App {
     /// the picker is interactive immediately (typing filters the
     /// already-arrived candidates while the walker keeps streaming
     /// in the background). Closing the picker drops the receiver,
-    /// which makes the walker exit on its next `tx.send`.
+    /// which makes the walker exit on its next `tx.send`. In a list on another
+    /// host the names are that host's.
     pub fn open_find_picker(&mut self) {
+        if let Some((host, folder)) = self.state.far_folder() {
+            self.open_far_finder(host, folder);
+            return;
+        }
         let root = self.state.tool_root(self.state.focused_side());
-        let (tx, rx) = std::sync::mpsc::channel();
         let walk_root = root.clone();
+        let passed = crate::fs::Tally::default();
+        let passed_by = passed.clone();
+        self.start_finder(FindPicker::new(root, passed, None), move |tx| {
+            let git = crate::fs::GitFolders::Searched;
+            crate::fs::finder::walk_streaming(&walk_root, tx, git, &passed_by);
+        });
+    }
+
+    /// Show `picker` and run `look`, which finds its names, on a worker.
+    fn start_finder(
+        &mut self,
+        mut picker: FindPicker,
+        look: impl FnOnce(crate::fs::WakingSender<Vec<PathBuf>>) + Send + 'static,
+    ) {
+        let (tx, rx) = std::sync::mpsc::channel();
         // Wake the loop on each candidate batch (via WakingSender) and once
         // more after the walk returns — that final wake drives the last
         // drain_walk, which sees the rx disconnect and flips `walk_complete`
         // (title → final count).
         let wake = self.make_find_wake();
         let final_wake = std::sync::Arc::clone(&wake);
-        let passed = crate::fs::Tally::default();
-        let passed_by = passed.clone();
         let tx = crate::fs::WakingSender::new(tx, wake);
         let cooking = self.start_cooking();
         let thread = crate::threads::refusable(std::thread::Builder::new());
         let started = thread.spawn(move || {
-            let git = crate::fs::GitFolders::Searched;
-            crate::fs::finder::walk_streaming(&walk_root, tx, git, &passed_by);
+            look(tx);
             drop(cooking);
             final_wake();
         });
@@ -223,18 +274,7 @@ impl App {
             self.state.flash_error(format!("find: {why}"));
             return;
         }
-        let mut picker = FindPicker {
-            candidates: Vec::new(),
-            root,
-            query: String::new(),
-            filtered: Vec::new(),
-            selected: 0,
-            limit: 200,
-            walk_rx: Some(rx),
-            walk_complete: false,
-            passed,
-            top: crate::fs::finder::TopK::default(),
-        };
+        picker.walk_rx = Some(rx);
         picker.refilter();
         self.runtime.find_picker = Some(picker);
         self.render_find_picker();
@@ -250,9 +290,28 @@ impl App {
         if !picker.drain_walk() {
             return false;
         }
+        // With no name to choose there is only the reason to show.
+        let failed = picker.there.as_ref().and_then(FarFind::failed);
+        if let Some(why) = failed.filter(|_| picker.candidates.is_empty()) {
+            let why = format!("find: {why}");
+            if self.finder_is_in_front() {
+                self.close_find_picker();
+            } else {
+                self.runtime.find_picker = None;
+            }
+            self.state.flash_error(why);
+            return true;
+        }
         let new_rows = picker.refilter();
         self.update_find_picker(new_rows);
         true
+    }
+
+    /// Whether the shared slot holds the picker's own pager, and none that landed
+    /// over it.
+    fn finder_is_in_front(&self) -> bool {
+        let pager = self.view.project().pager.as_ref();
+        pager.is_some_and(|view| view.picker == Some(pager::PickerKind::Finder))
     }
 
     /// Show the picker's cursor and count, and its rows if they are new, on the
@@ -310,20 +369,23 @@ impl App {
             selected: picker.selected,
             filtered_len: picker.filtered.len(),
             query_is_empty: picker.query.is_empty(),
+            awaits_host: picker.there.is_some() && !picker.walk_complete,
         };
 
         match decide_find_picker_key(snap, key) {
             FindPickerAction::Ignore => {}
             FindPickerAction::Close => self.close_find_picker(),
             FindPickerAction::Accept => {
-                let target = self
-                    .runtime
-                    .find_picker
-                    .as_ref()
-                    .and_then(|p| p.filtered.get(p.selected).map(|rel| p.root.join(rel)));
+                let found = |p: &FindPicker| {
+                    let abs = p.root.join(p.filtered.get(p.selected)?);
+                    Some((abs, p.there.is_some()))
+                };
+                let target = self.runtime.find_picker.as_ref().and_then(found);
                 self.close_find_picker();
-                if let Some(abs) = target {
-                    self.land_on_found_path(abs);
+                match target {
+                    Some((abs, true)) => self.land_on_found_there(&abs),
+                    Some((abs, false)) => self.land_on_found_path(abs),
+                    None => {}
                 }
             }
             FindPickerAction::MoveUp => {
@@ -392,6 +454,7 @@ mod tests {
             walk_rx: None,
             walk_complete: false,
             passed: crate::fs::Tally::default(),
+            there: None,
             top: crate::fs::finder::TopK::default(),
         }
     }
@@ -530,6 +593,7 @@ mod picker_key_tests {
             selected,
             filtered_len,
             query_is_empty: true,
+            awaits_host: false,
         }
     }
 
@@ -539,6 +603,7 @@ mod picker_key_tests {
             selected,
             filtered_len,
             query_is_empty: false,
+            awaits_host: false,
         }
     }
 
@@ -568,6 +633,24 @@ mod picker_key_tests {
         assert_eq!(decide(snap(0, 0), KeyCode::Enter), FindPickerAction::Close);
         // Defensive: a cursor somehow past the results is not a valid accept.
         assert_eq!(decide(snap(9, 5), KeyCode::Enter), FindPickerAction::Close);
+    }
+
+    #[test]
+    fn enter_on_no_results_waits_for_a_host_that_still_looks() {
+        let far = |s| FindPickerSnapshot {
+            awaits_host: true,
+            ..s
+        };
+        let ignored = FindPickerAction::Ignore;
+        assert_eq!(decide(far(typed(0, 0)), KeyCode::Enter), ignored);
+        assert_eq!(
+            decide(far(typed(0, 1)), KeyCode::Enter),
+            FindPickerAction::Accept
+        );
+        assert_eq!(
+            decide(far(typed(0, 0)), KeyCode::Esc),
+            FindPickerAction::Close
+        );
     }
 
     #[test]

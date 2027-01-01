@@ -88,7 +88,7 @@ fn told_to_end(tab: &mut SavedTab) -> bool {
 fn left_running(start: &PaneStart) -> Option<Began> {
     let (_, left) = start.left.as_ref()?;
     jar::held(Some(&left.socket), left.process)?;
-    let program = left.program.filter(|p| jar::runs(*p))?;
+    let program = left.program.filter(|p| jar::program_runs(*p))?;
     Some(Began {
         socket: Some(left.socket.clone()),
         process: left.process,
@@ -474,13 +474,7 @@ impl App {
             Some(place) => place.tokens.clone(),
             None => jar::place::tokens_dir().ok()?,
         };
-        Some(jar::LeftJar {
-            socket,
-            process,
-            program,
-            tokens,
-            asks: jar::Asks::ANY,
-        })
+        Some(jar::LeftJar::new(socket, process, program, tokens))
     }
 
     /// End what a start no tab waits for has: the pane it launched, and the

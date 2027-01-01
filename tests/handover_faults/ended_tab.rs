@@ -281,7 +281,7 @@ fn a_ctrl_d_starts_no_ended_tab_again() {
         || a.tail(),
     );
     let before = every_run(&world);
-    a.type_keys(b"\x04");
+    a.type_keys(b"\x04\x04");
     assert!(a.exit().success(), "the ^d failed: {}", a.tail());
     let (socket, own) = the_session(&world, &a);
     came_back(&world, own, tabs.len());
@@ -329,7 +329,7 @@ fn an_upgrade_in_place_starts_no_ended_tab_again() {
     let mut a = Spyc::start(&world, &installed, (&home, &alpha), &[], None);
     a.wait_drawn("alpha-files.txt");
     started_and_ended(&world, a.pid(), &["zero", "three", "live"], 0);
-    a.type_keys(b"\x04");
+    a.type_keys(b"\x04\x04");
     assert!(a.exit().success(), "the ^d failed: {}", a.tail());
     let (socket, own) = the_session(&world, &a);
     came_back(&world, own, 3);
@@ -376,7 +376,7 @@ fn a_tab_that_ends_after_a_ctrl_ds_save_is_not_started_again() {
     a.wait_drawn("alpha-files.txt");
     started_and_ended(&world, a.pid(), &["three", "live"], 0);
     to_files(&a.seen, |keys| a.type_keys(keys));
-    a.type_keys(b"\x04");
+    a.type_keys(b"\x04\x04");
     let gate = detach_window::hold(&fifo, "the ^d stands with its session saved");
     let _open = go(&world);
     eventually(
@@ -413,7 +413,7 @@ fn a_tab_that_ends_between_the_two_spycs_shows_its_end() {
     a.wait_drawn("alpha-files.txt");
     started_and_ended(&world, a.pid(), &["three", "termed", "live"], 0);
     to_files(&a.seen, |keys| a.type_keys(keys));
-    a.type_keys(b"\x04");
+    a.type_keys(b"\x04\x04");
     let gate = detach_window::hold(&fifo, "the session's spyc stands at app.new");
     assert!(a.exit().success(), "the ^d failed: {}", a.tail());
     let jars = world.jars();
@@ -485,7 +485,7 @@ fn a_ctrl_d_starts_no_ended_tab_out_of_view() {
     let mut a = two_projects(&world);
     let before = every_run(&world);
     to_files(&a.seen, |keys| a.type_keys(keys));
-    a.type_keys(b"\x04");
+    a.type_keys(b"\x04\x04");
     assert!(a.exit().success(), "the ^d failed: {}", a.tail());
     let (_, own) = the_session(&world, &a);
     came_back(&world, own, 6);
@@ -587,7 +587,7 @@ fn a_restore_after_a_handover_died_starts_no_ended_tab() {
     a.wait_drawn("alpha-files.txt");
     started_and_ended(&world, a.pid(), &["zero", "live"], 1);
     to_files(&a.seen, |keys| a.type_keys(keys));
-    a.type_keys(b"\x04");
+    a.type_keys(b"\x04\x04");
     let gate = detach_window::hold(&fifo, "the session's spyc stands at app.new");
     assert!(a.exit().success(), "the ^d failed: {}", a.tail());
     let (_, own) = the_session(&world, &a);

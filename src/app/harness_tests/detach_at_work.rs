@@ -515,7 +515,8 @@ fn what_cant_wait_is_told_why_there_can_be_no_handover_now() {
     });
 }
 
-/// After 60 s the message says what helps: closing the tab, then `^d`.
+/// After 60 s the message says what helps: closing the tab, then `:detach`, which asks
+/// for no second press.
 #[test]
 fn the_waits_end_says_what_helps() {
     with_a_starting_tab(|app, dir| {
@@ -524,7 +525,10 @@ fn the_waits_end_says_what_helps() {
         let said = flash(app);
         lands(app, dir);
         end_all(app);
-        assert!(said.ends_with("spyc stays: close it, then ^d"), "{said:?}");
+        assert!(
+            said.ends_with("spyc stays: close it, then :detach"),
+            "{said:?}"
+        );
     });
 }
 

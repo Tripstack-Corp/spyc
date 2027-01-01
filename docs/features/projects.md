@@ -95,6 +95,7 @@ newest first. Each shows the tabs it saved and when it closed, such as `closed 5
 | `1` to `9` | Does the same for that number |
 | `K` and `J` | Move the highlighted open project up or down |
 | `/` | Searches |
+| `H` or `F1` | Explains the list and its keys |
 | `q` | Closes the list |
 
 A closed project comes back beside the others with its columns, tabs and split as they
@@ -169,13 +170,17 @@ in four groups:
 | `s` | Marks a finished turn as seen |
 | `<` | Puts the agent off for later, or brings it back |
 | `/` | Searches |
+| `H` or `F1` | Explains the board, its marks and its keys |
 | `q` | Closes the board |
+
+The row under the keys names the columns: `agent`, `tab`, `for` (how long it has been so) and
+`state`. With the highlight on a [thread](#read-a-whole-result) it names a thread's.
 
 Each row has the agent's mark, its tab's name and where it is. Rows under **Nothing
 new**, and rows that say `tab closed` or `ended`, have no mark. `web:2` is tab 2 of the
 project `web`, and with one project open you see `tab 2`. Then come how long it has been
 so, why, and the git branch it works on. An agent in a worktree other than the project's
-has that too: `feat/login in web-login`. `PROD` before a name says that the tab is on a
+has that too: `feat/login in web-login`. A `▲` before a name says that the tab is on a
 [production host](pane.md#production-hosts). In a narrow window the names are cut, then the
 worktree goes, then the branch. Last comes [what the agent says](#what-an-agent-says), if
 it has posted anything. It takes the room of the branch in a narrow window.
@@ -462,7 +467,7 @@ spyc makes up a name from two of about 30 spices, such as `CUMIN_SAFFRON` or
 `HARISSA_SUMAC`, that no running or saved session has. The `spyc -r` list shows it
 first, so you can choose by name rather than by time.
 
-**`:name <NEW>`** renames the session. A click on the name on the status bar, or `:name`
+**`:name <NEW>`** renames the session. A double-click on the name on the status bar, or `:name`
 in its menu, starts that command for you with the current name to edit. The name becomes
 capital letters, digits and `_`. spyc refuses a name that:
 
@@ -861,18 +866,28 @@ Some limits:
 
 ## Detaching and attaching
 
-**`^d`** leaves spyc running and frees your terminal, as detaching does in `screen` or
-`tmux`. Your agents work on, spyc still answers them, and you still get notifications.
+**`^d`**, pressed twice, leaves spyc running and frees your terminal, as detaching does in
+`screen` or `tmux`. Your agents work on, spyc still answers them, and you still get notifications.
 **`spyc attach`** brings the same spyc back, in this terminal or another, over SSH or at
 another size.
 
-`Space d` and `:detach` do the same as `^d`. In the pane `^d` goes to the program, so
+One `^d` is easy to press by mistake, so the first only says what detaching does, and how
+many of your tabs keep running. A second `^d` within two seconds detaches. After that the
+message goes, and nothing has changed. Any other key, a paste or a click does what it
+always does, and the next `^d` asks again. A single key that you
+[bound to `detach`](../config/keymap.md) asks in the same way.
+
+`Space d` and `:detach` need no second press. In the pane `^d` goes to the program, so
 press `^a Space d` there. In a pager `^d` scrolls, so close the pager first. Most
 terminals send `^D` as `^d`, so that detaches too.
 
+One `^d` is enough when spyc asks a [question](#when-d-asks-first) first: your `y` then
+detaches. It is also enough while a detach already waits, and when spyc stayed after one
+and says `^d to go now`.
+
 | To do this | Use |
 |---|---|
-| Free your terminal and leave spyc running | `^d` |
+| Free your terminal and leave spyc running | `^d`, twice |
 | Come back to it | `spyc attach` |
 | Come back from another computer | [`ssh -t host spyc attach`](#attaching-over-ssh) |
 | Take it from another terminal | `spyc attach -d` |
@@ -886,11 +901,11 @@ On some Linux systems and on WSL, logging out can end the session
 
 ## Detach
 
-Until your first `^d`, spyc runs in your terminal. That `^d` moves it into a jar of its
+Until you first detach, spyc runs in your terminal. That detach moves it into a jar of its
 own and prints the name that `spyc attach` takes. From then on spyc is in its own jar,
 and detaching and attaching change nothing in it.
 
-What comes along on the first `^d`:
+What comes along on the first detach:
 
 - your tabs, with their programs untouched. An agent that was waiting for you still
   shows it.
@@ -906,12 +921,13 @@ What doesn't:
 
 ### When `^d` asks first
 
-The first `^d` asks (`[y/N]`) when it would lose something. Once spyc is in its own jar,
-it loses none of this and doesn't ask.
+The first detach asks (`[y/N]`) when it would lose something, on the first press of
+`^d`. Once spyc is in its own jar, it loses none of this and doesn't ask.
 
 - **An archive has pending changes.** Answer no, and `:archive write` keeps them.
 - **A copy, a move or other work on files is still running, or a Lua script is.** It would
-  be cut short. Answer no, and detach once it is done.
+  be cut short. Answer no, and detach once it is done. The question changes once it has
+  ended while you wait, and says so when nothing is left to lose.
 - **A program hasn't read all of a long paste.** spyc names the tab. After a yes, the
   program has up to 40 seconds to read the rest. spyc leaves one that reads nothing
   after 2 seconds, and may leave a slow one, such as a shell that runs the commands you
@@ -942,7 +958,7 @@ only once spyc has left the screen, and you can't stop it there.
 
 ### When `^d` waits for a tab
 
-If a tab is still starting, the first `^d` waits for it. So does `:upgrade`. A message
+If a tab is still starting, the first detach waits for it. So does `:upgrade`. A message
 says which tab, and spyc goes on by itself once the tab has started.
 
 - `Esc` or `^c`, in the file list or the pane, stops the wait. Nothing has changed then.
@@ -955,7 +971,7 @@ says which tab, and spyc goes on by itself once the tab has started.
   mostly at once.
 - If a question is on the screen, answer it first. `:q` quits.
 - After 60 seconds spyc stops waiting, stays as it was and names the tab. Close the tab,
-  then press `^d`.
+  then detach again.
 
 In its own jar, `^d` waits for nothing. `:upgrade` then waits only for a tab or a
 background task that spyc is still taking back from another spyc that runs on, and for
@@ -1153,12 +1169,15 @@ counts as newer.
 
 - **In a session's own jar,** spyc restarts in place. Your terminal stays attached and a
   line says so until the new spyc draws. Your tabs come back with their programs
-  untouched. What `spyc -r` doesn't keep starts afresh.
+  untouched. What `spyc -r` doesn't keep starts afresh. If your terminal has stopped
+  reading, as in a frozen window, spyc stays as it is and says so. Try again once the
+  terminal shows output.
 - **In any other spyc,** `:upgrade` is a `^d` whose jar runs the new spyc.
 
 Either way it asks first when it would lose something: pending changes in an archive,
 input that a program hasn't read, or a copy or other work on files that is still
-running. Input includes what you typed into a tab that spyc is still taking back.
+running. Input includes what you typed into a tab that spyc is still taking back. The
+question changes once such work has ended, as that of `^d` does.
 
 ### If the installed spyc is older
 
@@ -1233,7 +1252,7 @@ here again.
 
 spyc refuses when:
 
-- it is the only project open. `^d` detaches all of spyc.
+- it is the only project open. `^d` twice detaches all of spyc.
 - a tab is still starting
 - a Claude isn't back in its conversation yet. Try again a moment later.
 - an editor is open. spyc names its file.
@@ -1250,7 +1269,7 @@ on files that the project started goes on here.
 terminal is attached. **`:attach project NAME`** brings that session's projects in
 beside yours. Their tabs run on, and their claims and waiting agents come too. The other
 session then ends. Both see only sessions that run in a jar of their own. For a spyc
-that was never detached, press `^d` there first.
+that was never detached, press `^d` twice there first.
 
 A session that no terminal has comes at once. If another terminal has it, or spyc can't
 tell, spyc asks first and says how many projects and tabs there are. `y` brings the
@@ -1304,10 +1323,10 @@ background tasks and a running `!` command.
 
 - **`Q`** and **`ZZ`** quit when you press them a second time within two seconds.
 - **`:q`** quits at once when nothing would be lost. Otherwise it asks: `y` quits, and
-  any other key stays.
+  any other key stays. The question changes as what it names ends.
 
-While something would end, they warn you, and say that `^d` detaches and keeps
-everything running when it would. They also warn you while a copy, a move, other work on
+While something would end, they warn you, and say that `^d` twice detaches and keeps
+all running when it would. They also warn you while a copy, a move, other work on
 files or a Lua script is running, since it would be cut short, and while an editor is
 open. If an archive has pending changes, the warning names those instead of the open
 editor and the running programs.

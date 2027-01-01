@@ -141,7 +141,13 @@ impl App {
     fn apply_remote_outcome(&mut self, RemoteLanded { name, outcome }: RemoteLanded) {
         self.runtime.project_mut().remote_connecting.remove(&name);
         match outcome {
-            Ok(ready) => self.state.flash_info(ready_line(&name, &ready)),
+            Ok(ready) => {
+                let mut line = ready_line(&name, &ready);
+                if crate::remote::ssh::hosts().spyc_follows(&name) {
+                    line.push_str("; spyc's own program follows");
+                }
+                self.state.flash_info(line);
+            }
             Err(failure) => self.state.flash_error(format!("remote {name}: {failure}")),
         }
     }

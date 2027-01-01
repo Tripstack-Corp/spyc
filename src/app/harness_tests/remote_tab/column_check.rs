@@ -44,6 +44,7 @@ fn same_names_here(on: &Column) {
 
 /// Put the user back in the host's `srv`, on `a.rs`, with one column.
 fn back_there(on: &mut Column) {
+    on.frame();
     on.keys("\u{1b}\u{1b}");
     on.app.clear_pager();
     if on.app.state.active_project().right.is_some() {
@@ -58,17 +59,20 @@ fn back_there(on: &mut Column) {
     on.on("a.rs");
 }
 
-/// Whether `effect` reaches files or programs of this machine by the list.
+/// Whether `effect` reaches files or programs of this machine by the list, or
+/// copies a path that would.
 fn acts_here(effect: &Effect) -> bool {
-    matches!(
-        effect,
-        Effect::Graveyard(_)
-            | Effect::Inventory(_)
-            | Effect::ForegroundExec { .. }
-            | Effect::Worktree(_)
-            | Effect::Archive(_)
-            | Effect::CopyToClipboard { .. }
-    )
+    match effect {
+        Effect::CopyToClipboard { text, .. } => !text.starts_with("fk-"),
+        _ => matches!(
+            effect,
+            Effect::Graveyard(_)
+                | Effect::Inventory(_)
+                | Effect::ForegroundExec { .. }
+                | Effect::Worktree(_)
+                | Effect::Archive(_)
+        ),
+    }
 }
 
 #[test]
@@ -77,6 +81,8 @@ fn no_key_of_the_list_changes_a_file_there_or_here() {
         same_names_here(on);
         let was = (tree(&on.srv), tree(&on.here));
         on.far();
+        // Not on the clipboard of who runs the tests.
+        on.app.state.active_project_mut().config.clipboard.command = Some("cat".into());
         for action in Action::iter() {
             if matches!(action, Action::Quit | Action::Detach) {
                 continue;

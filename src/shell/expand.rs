@@ -67,7 +67,8 @@ pub struct PanePath {
 /// resolve. Anything else stays absolute and is never `~`-collapsed, because
 /// agents don't reliably expand `~`. An unknown `cwd` sends every path
 /// absolute: verbose, but never resolving to the wrong file. A directory ends
-/// in `/`, inside the quoting so it stays one word. The payload ends in a
+/// in `/`, inside the quoting so it stays one word, and a relative name that
+/// starts with `-` has `./` before it ([`command_path`]). The payload ends in a
 /// space so the user can keep typing.
 pub fn pane_path_payload(paths: &[PanePath], cwd: Option<&Path>) -> String {
     let mut out = String::new();
@@ -78,14 +79,15 @@ pub fn pane_path_payload(paths: &[PanePath], cwd: Option<&Path>) -> String {
     out
 }
 
+/// Whether `path` can be typed at a program as the name it is: text, with no control
+/// character, which a program takes for a key whatever quotes are around it.
+pub fn typeable(path: &Path) -> bool {
+    (path.to_str()).is_some_and(|text| !text.contains(char::is_control))
+}
+
 /// One path of a [`pane_path_payload`], anchored and quoted the same way.
 pub fn pane_path(p: &PanePath, cwd: Option<&Path>) -> String {
-    let shown = match cwd.and_then(|c| p.path.strip_prefix(c).ok()) {
-        Some(rel) if rel.is_empty() => Path::new("."),
-        Some(rel) => rel,
-        None => &p.path,
-    };
-    let mut shown = shown.to_string_lossy().into_owned();
+    let mut shown = command_path(&p.path, cwd).to_string_lossy().into_owned();
     if p.is_dir && !shown.ends_with('/') {
         shown.push('/');
     }
@@ -229,6 +231,13 @@ mod tests {
         let out = payload(&[under_home.as_str()], Some("/w/app"));
         assert!(!out.starts_with('~'), "{out}");
         assert_eq!(out, format!("{} ", shell_quote(&under_home)));
+    }
+
+    /// A command takes no name for an option, as with `%`.
+    #[test]
+    fn a_name_that_starts_with_a_dash_goes_out_with_a_dot_before_it() {
+        let sent = payload(&["/w/-n", "/w/-d/x", "/w/a-n", "/x/-n"], Some("/w"));
+        assert_eq!(sent, "./-n ./-d/x a-n /x/-n ");
     }
 
     fn p(s: &str) -> PathBuf {

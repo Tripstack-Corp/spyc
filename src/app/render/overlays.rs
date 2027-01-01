@@ -143,7 +143,7 @@ impl App {
         let said = if self.leave_question_waits() {
             TOO_SMALL_ASKS
         } else {
-            TOO_SMALL
+            self.detach_ask_notice().unwrap_or(TOO_SMALL)
         };
         frame.render_widget(Paragraph::new(Span::styled(said, style)), row);
     }

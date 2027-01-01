@@ -399,6 +399,7 @@ Used sparingly — every glyph below has a specific meaning.
 | `[SCROLL]` | pane is in scrollback mode |
 | `✕` | in a tab's dot's place: its program ended; grey (`status_suffix`, dim in mono) for code 0, red (bold in mono) for an error or a signal |
 | `?` | in a tab's dot's place, amber: how its program ended isn't known, or it may still run |
+| `▲` | lavender, reversed in mono: what it stands before (a tab, an agent, a file) is on a production host |
 | `[N+]` | bg task #N running with new output (teal, divider) |
 | `[N●]` | bg task #N running, quiescent (blue, divider) |
 | `[N✓]` | bg task #N exited cleanly (green, divider) |

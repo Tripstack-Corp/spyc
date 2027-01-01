@@ -789,6 +789,10 @@ mod kitty_answer_tests {
             0,
             "premise: the flags off before the replay"
         );
+        assert!(
+            !pane.gets_esc_for_ctrl_bracket(),
+            "a key waits for the jar's answer, and may then go by the kitty protocol"
+        );
         let (back_tx, back) = std::sync::mpsc::channel();
         let hold: Box<dyn FnOnce()> = Box::new(move || {
             let mut jar = jar;

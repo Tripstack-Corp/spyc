@@ -846,7 +846,7 @@ fn a_call_as_ctrl_d_lets_the_jars_go_is_answered_by_the_session_jars_spyc() {
     let first_pid = i64::from(held.first.pid());
     let mut proxy = initialized(&held);
     let before = context(&mut proxy, 2);
-    held.first.type_keys(b"\x04");
+    held.first.type_keys(b"\x04\x04");
     let leaving = held_at(&held.first, fifo);
     let (_, socket) = session_jar(&held.dirs).expect("the session's jar runs");
     if let Some(jar) = described(&socket, "pid").and_then(|p| p.parse().ok()) {

@@ -91,7 +91,7 @@ impl App {
                     self.run_project_file_effect(effect);
                 }
                 Effect::NameSession { name } => self.name_session(name),
-                Effect::OpenDiskTree { root } => self.open_disk_tree(root),
+                e @ (Effect::OpenDiskTree { .. } | Effect::OpenFarTree { .. }) => self.open_tree(e),
                 Effect::AskOrphanJarsAgain => self.ask_orphans_again(),
                 Effect::DiscardOrphanJars { sockets } => self.discard_orphans(sockets),
                 // A-class: the only side effect of a terminal-title update;
@@ -391,11 +391,13 @@ impl App {
         }
     }
 
-    fn send_to_capture(&mut self, bytes: &[u8]) {
-        if let Some(capture) = self.runtime.pending_capture.as_mut()
-            && let Err(e) = capture.host.write_all(bytes)
-        {
-            self.state.flash_error(format!("capture input: {e:#}"));
+    pub(in crate::app) fn send_to_capture(&mut self, bytes: &[u8]) {
+        let Some(capture) = self.runtime.pending_capture.as_mut() else {
+            return;
+        };
+        match capture.host.write_all(bytes) {
+            Ok(()) => self.typed_into_capture(bytes),
+            Err(e) => (self.state).flash_error(format!("capture input: {e:#}")),
         }
     }
 

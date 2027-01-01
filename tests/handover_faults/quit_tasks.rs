@@ -316,7 +316,7 @@ fn shutdown_ends_the_capture(prints: Prints) {
     let world = World::new();
     CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
     let (mut a, tabs) = plain_beside(&world, prints);
-    a.type_keys(b"\x04");
+    a.type_keys(b"\x04\x04");
     assert!(a.exit().success(), "the ^d failed: {}", a.tail());
     eventually(
         "the session's jar runs its spyc",

@@ -37,7 +37,7 @@ fn a_shutdown_right_after_a_detach_ends_every_tabs_program() {
     let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
     let (mut a, jars) = plain(&world, spyc, ("ha", "alpha"), Runs::Tabs, None);
     let before = running(&world, &[(a.pid(), jars)]);
-    a.type_keys(b"\x04");
+    a.type_keys(b"\x04\x04");
     // Asked from the `^d` on, until the session's spyc can be reached: the
     // spyc that detached may still be on its way out.
     let mut said = String::new();
@@ -159,7 +159,7 @@ fn shut_down_past(
         ));
     }
     let before = running(&world, &[(a.pid(), jars)]);
-    a.type_keys(b"\x04");
+    a.type_keys(b"\x04\x04");
     let gate = detach_window::hold(&go, "a spyc stands at the point");
     eventually(
         "the session's jar runs",

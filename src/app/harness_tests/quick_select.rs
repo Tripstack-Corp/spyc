@@ -169,7 +169,18 @@ fn under_an_editor_the_labels_are_drawn() {
 
 /// An app whose pane, 100 columns wide and 40 rows high, shows `screen` as a
 /// tab of `label`'s, once `last` is on it: the last thing `screen` prints.
-fn over_a_screen(label: &str, screen: &str, last: &str, check: impl FnOnce(&mut App)) {
+pub(super) fn over_a_screen(label: &str, screen: &str, last: &str, check: impl FnOnce(&mut App)) {
+    over_a_program("exec cat -v", (40, 100), (label, screen, last), check);
+}
+
+/// The same in a pane of so many rows and columns, and with `then`, a shell's
+/// words, to go on once `screen` is printed.
+pub(super) fn over_a_program(
+    then: &str,
+    (rows, cols): (u16, u16),
+    (label, screen, last): (&str, &str, &str),
+    check: impl FnOnce(&mut App),
+) {
     let tmp = tempfile::tempdir().unwrap();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let mut app = App::test_app(tmp.path().to_path_buf());
@@ -177,9 +188,9 @@ fn over_a_screen(label: &str, screen: &str, last: &str, check: impl FnOnce(&mut 
         std::fs::write(tmp.path().join("screen.txt"), screen).unwrap();
         let wake = app.make_pane_wake();
         let pane = crate::pane::Pane::spawn(
-            "/bin/sh -c 'stty raw -echo; cat screen.txt; exec cat -v'",
-            40,
-            100,
+            &format!("/bin/sh -c 'stty raw -echo; cat screen.txt; {then}'"),
+            rows,
+            cols,
             tmp.path(),
             &app.view.project().context_path,
             wake,
@@ -196,7 +207,7 @@ fn over_a_screen(label: &str, screen: &str, last: &str, check: impl FnOnce(&mut 
 }
 
 /// Wait until the pane shows `text`.
-fn shows(app: &mut App, text: &str) {
+pub(super) fn shows(app: &mut App, text: &str) {
     let mut patience = crate::patience::Patience::new("the text to reach the pane");
     loop {
         let tabs = app.runtime.project_mut().pane_tabs.as_mut().unwrap();
@@ -375,8 +386,18 @@ fn ctrl(app: &mut App, letter: char) {
     );
 }
 
-fn press(app: &mut App, key: KeyEvent) {
-    for effect in app.handle_key(key).unwrap() {
+pub(super) fn press(app: &mut App, key: KeyEvent) {
+    let effects = app.handle_key(key).unwrap();
+    send(app, effects);
+}
+
+/// Give the pane what `effects` hold for it, as the executor does.
+pub(super) fn send(app: &mut App, effects: Vec<Effect>) {
+    for effect in effects {
+        // How often a chord was used.
+        if matches!(effect, Effect::SaveLearned(_)) {
+            continue;
+        }
         let Effect::SendToPane {
             target,
             input,
@@ -492,16 +513,22 @@ fn typed_over(agent: &str, screen: &str, last: &str, set: impl FnOnce(&mut App))
 }
 
 /// Claude's screen as it waits for a message, `row` typed in its box.
-fn claude_waiting(row: &str) -> String {
+pub(super) fn claude_waiting(row: &str) -> String {
     let rule = "─".repeat(100);
     format!("\x1b[2J\x1b[H\x1b[?2004h⏺ See {URL}\r\n\r\n{rule}\r\n{row}\r\n{rule}\r\n  the end")
 }
 
 /// What Claude asks stands in its box's place, or between two rules like it.
-const CLAUDE_ASKS: [&str; 2] = [
+pub(super) const CLAUDE_ASKS: [&str; 2] = [
     " Bash command\r\n\r\n   ls\r\n\r\n Do you want to proceed?\r\n ❯ 1. Yes\r\n   2. No",
     " ☐ Colour\r\n\r\nWhich one?\r\n\r\n❯ 1. Red\r\n  2. Blue",
 ];
+
+/// Claude's screen as it asks `asks`.
+pub(super) fn claude_asking(asks: &str) -> String {
+    let rule = "─".repeat(100);
+    format!("\x1b[2J\x1b[H\x1b[?2004h⏺ See {URL}\r\n\r\n{rule}\r\n{asks}\r\n{rule}\r\n  the end")
+}
 
 /// What an agent asks is not answered by a match, whether a hook told of the
 /// question or only its screen shows it; and one that waits for a message gets it.
@@ -510,27 +537,16 @@ fn a_match_never_answers_what_an_agent_asks() {
     let (typed, said) = typed_over("claude", &claude_waiting("❯\u{a0}"), "the end", |_| {});
     assert!(typed, "to Claude's own box: {said}");
 
-    let (typed, said) = typed_over("claude", &claude_waiting("❯\u{a0}"), "the end", |app| {
-        let now = app.view.started_at;
-        let tabs = app.runtime.project_mut().pane_tabs.as_mut().unwrap();
-        tabs.active_info_mut().reported = Some(crate::pane::ReportedStatus::new(
-            crate::pane::AgentActivity::Blocked,
-            now,
-            now,
-        ));
+    let ready = format!("\x1b[2J\x1b[H\x1b[?2004h{URL}\r\nready");
+    let (typed, said) = typed_over("codex", &ready, "ready", |app| {
+        super::send_at_a_question::reports_blocked(app, Some("Bash"));
     });
     assert!(!typed, "the question a hook told of was answered");
     assert!(said.contains("asks something"), "{said}");
 
-    let rule = "─".repeat(100);
     let mut shown: Vec<(&str, String, &str)> = CLAUDE_ASKS
         .iter()
-        .map(|asks| {
-            let screen = format!(
-                "\x1b[2J\x1b[H\x1b[?2004h⏺ See {URL}\r\n\r\n{rule}\r\n{asks}\r\n{rule}\r\n  the end"
-            );
-            ("claude", screen, "the end")
-        })
+        .map(|asks| ("claude", claude_asking(asks), "the end"))
         .collect();
     let codex = include_str!("../../../tests/fixtures/codex-approval-exec.txt");
     let codex = codex.trim_end().replace('\n', "\r\n");
@@ -556,7 +572,7 @@ fn an_agent_that_takes_no_paste_gets_no_match() {
 }
 
 /// `fixture`, a screen of an agent's, under an address and short enough for the pane.
-fn under_an_address(fixture: &str) -> (String, String) {
+pub(super) fn under_an_address(fixture: &str) -> (String, String) {
     let rows: Vec<&str> = fixture.trim_end().lines().map(str::trim_end).collect();
     let rows = &rows[rows.len().saturating_sub(36)..];
     let last = rows.last().unwrap().trim().to_owned();
@@ -570,52 +586,56 @@ macro_rules! screens {
     };
 }
 
-/// Each question of codex's and agy's that the repository has a screen of is
-/// refused, and each of their composers is typed into.
+/// Each question of codex's and agy's that the repository has a screen of.
+pub(super) const QUESTIONS: &[(&str, &str)] = &screens![
+    "codex-approval-edit.txt",
+    "codex-approval-exec.txt",
+    "codex-approval-mcp.txt",
+    "codex-approval-mcp-session.txt",
+    "codex-approval-network.txt",
+    "codex-questions/collapsed.txt",
+    "codex-questions/expanded-freeform.txt",
+    "codex-questions/expanded-options.txt",
+    "codex-questions/expanded-wrapped.txt",
+    "agy-output/approval-command.txt",
+    "agy-output/approval-command-editor.txt",
+    "agy-output/approval-edit.txt",
+    "agy-output/approval-file.txt",
+    "agy-output/approval-file-access.txt",
+    "agy-output/approval-mcp.txt",
+    "agy-output/approval-question.txt",
+];
+
+/// Each screen of theirs with a composer that waits for a message.
+pub(super) const COMPOSERS: &[(&str, &str)] = &screens![
+    "codex-output/draft.txt",
+    "codex-output/shortcuts.txt",
+    "codex-output/vim.txt",
+    "agy-output/composer-draft.txt",
+    "agy-output/composer-empty.txt",
+    "agy-output/working.txt",
+];
+
+/// Whose screen the fixture at `path` is.
+pub(super) fn agent_of(path: &str) -> &'static str {
+    if path.starts_with("agy") {
+        "agy"
+    } else {
+        "codex"
+    }
+}
+
+/// Each question of theirs is refused, and each of their composers is typed into.
 #[test]
 fn no_question_on_a_captured_screen_is_answered() {
-    for (path, fixture) in screens![
-        "codex-approval-edit.txt",
-        "codex-approval-exec.txt",
-        "codex-approval-mcp.txt",
-        "codex-approval-mcp-session.txt",
-        "codex-approval-network.txt",
-        "codex-questions/collapsed.txt",
-        "codex-questions/expanded-freeform.txt",
-        "codex-questions/expanded-options.txt",
-        "codex-questions/expanded-wrapped.txt",
-        "agy-output/approval-command.txt",
-        "agy-output/approval-command-editor.txt",
-        "agy-output/approval-edit.txt",
-        "agy-output/approval-file.txt",
-        "agy-output/approval-file-access.txt",
-        "agy-output/approval-mcp.txt",
-        "agy-output/approval-question.txt",
-    ] {
-        let agent = if path.starts_with("agy") {
-            "agy"
-        } else {
-            "codex"
-        };
+    for (path, fixture) in QUESTIONS {
         let (screen, last) = under_an_address(fixture);
-        let (typed, _) = typed_over(agent, &screen, &last, |_| {});
+        let (typed, _) = typed_over(agent_of(path), &screen, &last, |_| {});
         assert!(!typed, "{path} was answered");
     }
-    for (path, fixture) in screens![
-        "codex-output/draft.txt",
-        "codex-output/shortcuts.txt",
-        "codex-output/vim.txt",
-        "agy-output/composer-draft.txt",
-        "agy-output/composer-empty.txt",
-        "agy-output/working.txt",
-    ] {
-        let agent = if path.starts_with("agy") {
-            "agy"
-        } else {
-            "codex"
-        };
+    for (path, fixture) in COMPOSERS {
         let (screen, last) = under_an_address(fixture);
-        let (typed, said) = typed_over(agent, &screen, &last, |_| {});
+        let (typed, said) = typed_over(agent_of(path), &screen, &last, |_| {});
         assert!(typed, "{path}: {said}");
     }
 }
@@ -687,6 +707,75 @@ fn the_labels_go_with_their_tab() {
         tabs.push(crate::pane::tabs::TabEntry::new(other, info));
         drawn(app);
         assert!(app.view.quick_select.is_none(), "labels over another tab");
+    });
+}
+
+/// #2778: an uppercase label goes to the file whose name ends in the mark that
+/// is printed after the path, and with no such file to the one without it. The
+/// label is on the path without it, which is what a lowercase one copies.
+#[test]
+fn a_mark_after_a_path_may_be_the_names_own() {
+    for (marked, goes_to) in [(true, "why.md?"), (false, "why.md")] {
+        over_a_screen("sh", "shall I open src/why.md?\r\nready", "ready", |app| {
+            let tab = app.runtime.project().pane_tabs.as_ref().unwrap();
+            let src = tab.active_info().cwd.canonicalize().unwrap().join("src");
+            std::fs::create_dir(&src).unwrap();
+            std::fs::write(src.join("why.md"), "").unwrap();
+            if marked {
+                std::fs::write(src.join("why.md?"), "").unwrap();
+            }
+            quick_select(app);
+            assert_eq!(texts(app), ["src/why.md"]);
+            app.handle_key(KeyEvent::new(KeyCode::Char('A'), KeyModifiers::SHIFT))
+                .unwrap();
+            app.land_open_folders();
+            let col = app.state.cur();
+            let row = col.rows.get(col.cursor.index).map(|row| row.path.clone());
+            assert_eq!(row, Some(src.join(goes_to)), "{:?}", app.flash_text());
+        });
+    }
+}
+
+/// The full stop of a sentence that ends in a path isn't the name's, unless
+/// there is such a file.
+#[test]
+fn a_full_stop_after_a_path_is_the_sentences() {
+    for (printed, name) in [
+        ("src/a.md.", "a.md"),
+        ("src/a.md...", "a.md"),
+        ("src/a.md.?", "a.md"),
+        ("src/etc.", "etc."),
+    ] {
+        let shown = format!("I wrote {printed}\r\nready");
+        over_a_screen("sh", &shown, "ready", |app| {
+            let tab = app.runtime.project().pane_tabs.as_ref().unwrap();
+            let src = tab.active_info().cwd.canonicalize().unwrap().join("src");
+            std::fs::create_dir(&src).unwrap();
+            std::fs::write(src.join(name), "").unwrap();
+            quick_select(app);
+            app.handle_key(KeyEvent::new(KeyCode::Char('A'), KeyModifiers::SHIFT))
+                .unwrap();
+            app.land_open_folders();
+            let col = app.state.cur();
+            let row = col.rows.get(col.cursor.index).map(|row| row.path.clone());
+            let said = app.flash_text();
+            assert_eq!(row, Some(src.join(name)), "{printed}: {said:?}");
+        });
+    }
+}
+
+/// #2687: from the list, the labels are drawn and take the next key.
+#[test]
+fn from_the_list_ctrl_a_u_draws_its_labels() {
+    over_a_url(|app| {
+        app.state.active_project_mut().focus = state::Focus::FileList;
+        quick_select(app);
+        assert!(label_drawn(app), "{:?}", app.flash_text());
+        assert!(!app.state.pane_focused(), "premise: still in the list");
+        app.handle_key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE))
+            .unwrap();
+        assert!(app.view.quick_select.is_none(), "`q` went to the list");
+        assert!(!label_drawn(app), "the label stays");
     });
 }
 

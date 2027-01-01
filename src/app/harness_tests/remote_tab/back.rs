@@ -8,7 +8,7 @@ use super::stall::{far_socket, keeping_in_the_loop, lines_in, taken_by_a_termina
 use super::*;
 
 /// Go round the loop until the active tab's screen says `words`.
-fn says_on_screen(app: &mut App, words: &str) {
+pub(super) fn says_on_screen(app: &mut App, words: &str) {
     let mut patience = crate::patience::Patience::new(format!("the tab to say {words:?}"));
     loop {
         turn(app);
@@ -202,7 +202,13 @@ fn waits_for_the_user(name: &'static str, asks: Asks) {
         let was = std::fs::read_to_string(&file).expect("the host's file");
         std::fs::write(&file, "").expect("the host's file, emptied");
         scene.ssh.drop_link();
-        says_on_screen(&mut app, "ssh would ask");
+        says_on_screen(
+            &mut app,
+            match asks {
+                Asks::Password => "ssh would ask",
+                Asks::HostKey => "ssh doesn't know its host key",
+            },
+        );
         assert!(shown(&mut app).contains("^a R"), "{}", shown(&mut app));
         type_into(&mut app, b"meanwhile\r");
         let made = tries(&noted);
@@ -246,7 +252,7 @@ fn a_program_that_ended_while_its_host_was_away_isnt_started_again() {
         let first = scene.tab(&mut app);
         scene.unreachable();
         is_away(&mut app);
-        says_on_screen(&mut app, "can't be reached");
+        says_on_screen(&mut app, "can't reach it");
         let pid = rustix::process::Pid::from_raw(first).expect("a pid");
         rustix::process::kill_process(pid, rustix::process::Signal::KILL).expect("end it");
         eventually("the program to end", || !alive(first));
@@ -333,7 +339,7 @@ fn typed_while_away(scene: &Scene, app: &mut App) -> (i32, PathBuf) {
     });
     scene.unreachable();
     is_away(app);
-    says_on_screen(app, "can't be reached");
+    says_on_screen(app, "can't reach it");
     type_into(app, b"never sent\r");
     program
 }

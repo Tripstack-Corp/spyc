@@ -68,7 +68,7 @@ fn a_session_attached_again_leaves_a_shared_names_log() {
     let dirs = Dirs::new();
     let _sessions = EndSessions(&dirs);
     let (stays, mut goes) = two_of_one_name(&dirs, "");
-    goes.type_keys(b"\x04");
+    goes.type_keys(b"\x04\x04");
     assert!(goes.exit().success(), "{:?}", goes.text());
     let back = Attached::start(&dirs, &["attach", SHARED]);
     back.wait_drawn(&dirs.mark());
@@ -111,7 +111,7 @@ fn a_session_alone_in_its_name_takes_its_log_along_after_a_detach() {
         let mut first = Attached::start(&dirs, &[]);
         first.wait_drawn(&dirs.mark());
         takes(&dirs, &first, SHARED, 1);
-        first.type_keys(b"\x04");
+        first.type_keys(b"\x04\x04");
         assert!(first.exit().success(), "{:?}", first.text());
         let back = Attached::start(&dirs, &["attach", SHARED]);
         back.wait_drawn(&dirs.mark());

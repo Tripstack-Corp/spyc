@@ -122,8 +122,8 @@ impl App {
 
     /// Activity monitor: roll over the 1-second window — snapshot the per-second
     /// counters, reset accumulators, refresh proc stats. Returns
-    /// `activity_only_draw`: true when a counter changed and the frame wasn't
-    /// already dirty, so the overlay refresh draws without being counted in the
+    /// `activity_only_draw`: true when a counter or the uptime shown changed and
+    /// the frame wasn't already dirty, so the overlay refresh draws without being counted in the
     /// stats (which would oscillate). The caller folds it into `needs_draw`.
     pub(crate) fn roll_activity_window(&mut self, now_post: Instant, needs_draw: bool) -> bool {
         if !self.view.show_activity
@@ -135,13 +135,38 @@ impl App {
         // reports whether any *counter* changed; if so and the frame wasn't
         // already dirty, draw once to refresh the overlay — but don't count
         // that draw in the stats (it would oscillate).
+        let last = self.view.activity.last_tick;
         let changed = self.view.activity.roll(now_post);
-        let activity_only_draw = changed && !needs_draw;
+        // `up:` reads otherwise each second for an hour, then each minute.
+        let started = self.view.started_at;
+        let up = |at: Instant| super::util::format_uptime(at.duration_since(started).as_secs());
+        let activity_only_draw = (changed || up(last) != up(now_post)) && !needs_draw;
         // Refresh process stats (RSS / thread count) on the same 1 s cadence.
         // Hidden inside the A-monitor tick so callers without it open pay zero
         // cost.
         self.refresh_process_stats();
         activity_only_draw
+    }
+
+    /// Have the tab in view show the folder its program is in, as last looked up,
+    /// and look again when a frame owes that (`pane::tabs`). Whether the folder
+    /// shown changed.
+    pub(super) fn settle_tab_folder(&mut self, now: Instant, ctx: &mut RunCtx) -> bool {
+        let found = self.loop_waker(super::Wake::TabFolder);
+        let Some(tabs) = self.runtime.project_mut().pane_tabs.as_mut() else {
+            ctx.scheduler.disarm(Deadline::TabFolder);
+            return false;
+        };
+        let tab = tabs.active_tab_mut();
+        let moved = tab.land_live_cwd();
+        if tab.live_cwd_due().is_some_and(|at| at <= now) {
+            tab.look_for_cwd(now, found);
+        }
+        match tab.live_cwd_due() {
+            Some(at) => ctx.scheduler.arm(Deadline::TabFolder, at),
+            None => ctx.scheduler.disarm(Deadline::TabFolder),
+        }
+        moved
     }
 
     /// Re-arm the post-recv advisory deadlines. ActivityRollover (when the
@@ -221,6 +246,11 @@ impl App {
     /// change mid-keystroke). Also arms/disarms the advisory `ContextWrite`
     /// deadline at the predicate edge. No redraw (the write is invisible).
     pub(crate) fn maybe_write_context(&mut self, now_post: Instant, ctx: &mut RunCtx) {
+        let picks = self.state.cur().picks.fingerprint();
+        let view = self.view.project_mut();
+        if std::mem::replace(&mut view.picks_seen, picks) != picks {
+            view.context_dirty = true;
+        }
         let typing_burst = ctx
             .last_input_at
             .is_some_and(|t| now_post.duration_since(t) < Duration::from_millis(300));
@@ -313,6 +343,26 @@ mod tests {
                 app.view.activity.live.draws, 0,
                 "rollover resets even when already dirty"
             );
+        });
+    }
+
+    /// The time spyc has run is on the list too: it is drawn as it comes to read
+    /// otherwise, whatever the counters say, and left alone when it doesn't
+    /// (#2795).
+    #[test]
+    fn the_time_spyc_has_run_is_drawn_as_it_changes() {
+        let now = RunCtx::for_test().last_refresh;
+        let ago = |secs| now.checked_sub(Duration::from_secs(secs));
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            app.view.show_activity = true;
+            // `1m 30s`, then `2h 00m`.
+            for (ran, drawn) in [(90, true), (2 * 3600 + 30, false)] {
+                app.view.started_at = ago(ran).unwrap();
+                app.view.activity.last_tick = ago(2).unwrap();
+                assert_eq!(app.roll_activity_window(now, false), drawn);
+            }
         });
     }
 

@@ -37,13 +37,22 @@
 use std::path::Path;
 
 // By their paths, as a test crate that includes this file by one looks beside it.
+#[path = "test_programs/cleans_up.rs"]
+mod cleans_up;
 #[path = "test_programs/jar_stand_ins.rs"]
 mod jar_stand_ins;
+#[path = "test_programs/leaves_jobs.rs"]
+mod leaves_jobs;
 #[path = "test_programs/over_ssh.rs"]
 mod over_ssh;
+pub use cleans_up::cleans_up_when_asked;
 pub use jar_stand_ins::{
     gated_jar, jar_held_by, jar_numbering_its_starts, jar_outliving_its_end, jar_starting_on_go,
     jar_stopping_its_spyc_once_saved,
+};
+pub use leaves_jobs::{
+    leaves_a_job_deaf_to_asks, leaves_a_job_in_its_group, leaves_a_job_on_its_terminal,
+    leaves_a_job_when_told_to_end, writes_a_variable_leaving_a_job,
 };
 pub use over_ssh::{
     far_side_held, ssh_answering_on_go, ssh_holding_a_start, ssh_holding_its_logins,
@@ -426,6 +435,17 @@ pub fn leaves_a_job_printing(dir: &Path) -> String {
     )))
 }
 
+/// Prints until a write fails, `SIGPIPE` ignored as a Rust program has it, then
+/// makes `dir/unread`; `dir/began` is there once it printed. It ends as `dir` goes
+/// too.
+pub fn prints_until_unread(dir: &Path) -> String {
+    let d = dir.display();
+    capped(&format!(
+        "trap \"\" PIPE; (while [ -d {d} ]; do echo said || exit 1; : > {d}/began; sleep 0.05; done); \
+         : > {d}/unread"
+    ))
+}
+
 /// Ignores the hangup, prints `hangups-ignored`, and runs on past its
 /// terminal's end, until `dir` goes.
 pub fn outlives_its_terminal(dir: &Path) -> String {
@@ -535,77 +555,6 @@ fn each_look_until_gone(dir: &Path, then: &str) -> String {
         dir = dir.display(),
         looks = looks(10)
     )
-}
-
-/// Starts a job in a process group of its own, which holds the terminal
-/// until its end or the cap, prints the job's pid as `bg=PID`, then ends
-/// with 3.
-pub fn leaves_a_job_on_its_terminal() -> String {
-    format!(
-        "set -m; sh -c 'n=0; while [ $n -lt {looks} ] && [ -t 0 ]; do n=$((n+1)); sleep 1; done' & echo \"bg=$!\" || exit 1; exit 3",
-        looks = looks(1)
-    )
-}
-
-/// Starts a job as [`leaves_a_job_on_its_terminal`] does and prints its pid so,
-/// then ends with 3 when it is hung up on, as a shell does, or told to end, the
-/// job left running.
-pub fn leaves_a_job_when_told_to_end() -> String {
-    format!(
-        "set -m; trap 'exit 3' HUP TERM; sh -c 'n=0; while [ $n -lt {looks} ] && [ -t 0 ]; do n=$((n+1)); sleep 1; done' & echo \"bg=$!\" || exit 1; n=0; while [ $n -lt {short} ] && [ -t 0 ]; do n=$((n+1)); sleep 0.1; done",
-        looks = looks(1),
-        short = looks(10)
-    )
-}
-
-/// Starts a job as [`leaves_a_job_on_its_terminal`] does and prints its pid so, both
-/// ignoring what asks them to end, then ends with 3 once `dir` goes, the job left
-/// running.
-pub fn leaves_a_job_deaf_to_asks(dir: &Path) -> String {
-    format!(
-        "trap '' HUP TERM; set -m; sh -c 'n=0; while [ $n -lt {looks} ] && [ -t 0 ]; do n=$((n+1)); sleep 1; done' & echo \"bg=$!\" || exit 1; {gone}; exit 3",
-        looks = looks(1),
-        gone = until_gone(dir)
-    )
-}
-
-/// Starts a job in its own process group and ends with 0 once `dir/go`
-/// exists, the job left running until `dir` goes. The job has no terminal
-/// and notes its pid in `dir/job`; it adds `ready` to `dir/said` once it
-/// listens, then `hup` for each hangup it takes and `usr1` for each
-/// `SIGUSR1`, the hangups that came before it first. The program itself
-/// ignores the hangup.
-///
-/// Its traps only count, and its loop notes. A trap's action can't check a
-/// write: when a second signal comes during it, busybox's `sh` and dash give
-/// its command the status of the one the first signal interrupted, here a
-/// `sleep` the hangup killed.
-pub fn leaves_a_job_in_its_group(dir: &Path) -> String {
-    let d = dir.display();
-    let note = format!(
-        "t=$u; while [ $i -lt $h ]; do i=$((i+1)); echo hup >> {d}/said || exit 1; done; \
-         while [ $j -lt $t ]; do j=$((j+1)); echo usr1 >> {d}/said || exit 1; done; "
-    );
-    format!(
-        "(h=0; u=0; i=0; j=0; trap 'h=$((h+1))' HUP; trap 'u=$((u+1))' USR1; echo ready >> {d}/said || exit 1; {gone}) </dev/null >/dev/null 2>&1 & echo $! > {d}/job || exit 1; trap '' HUP; {wait}",
-        gone = each_look_until_gone(dir, &note),
-        wait = held_until(&dir.join("go")),
-    )
-}
-
-/// A pane's command that starts a job in a process group of its own, in its
-/// session, which ignores the hangup and runs while `hold` exists, up to the
-/// cap; writes what it sees as `$name` to `out`, renamed into place; and
-/// waits for the job before it ends. A kill of the program's group leaves the
-/// job running. With `hold` in its test's directory, it ends once that goes.
-pub fn writes_a_variable_leaving_a_job(name: &str, out: &Path, hold: &Path) -> String {
-    sh_c(&format!(
-        "set -m; (trap \"\" HUP; n=0; while [ -e {hold} ] && [ $n -lt {looks} ]; do n=$((n+1)); sleep 0.05; done) & \
-         printf %s \"${{{name}-unset}}\" > {out}.tmp || exit 1; mv {out}.tmp {out}; wait",
-        hold = hold.display(),
-        out = out.display(),
-        looks = looks(20)
-    ))
 }
 
 /// Prints `ready-mark`, waits for `go` to exist, prints
@@ -906,12 +855,15 @@ fn asked_to_end(dir: &Path) -> Vec<Program> {
     let ignores = ignores_terminate_until(&dir.join("go"));
     let much = prints_much_when_asked_to_end(&dir.join("file"));
     let bye = prints_much_then_bye_on_hangup(3_000_000, &dir.join("go"));
+    let cleans = cleans_up_when_asked("TERM", "sleep 0.1", ": > file", dir);
     vec![
+        outlasts("cleans_up_when_asked", cleans),
         term("prints_much_then_bye_on_hangup", bye),
         term("ignores_terminate_until", ignores),
         term("prints_much_when_asked_to_end", much),
         term("notes_its_starts_and_lines", notes_its_starts_and_lines()),
         term("leaves_a_job_printing", leaves_a_job_printing(dir)),
+        term("prints_until_unread", prints_until_unread(dir)),
     ]
 }
 
@@ -955,7 +907,7 @@ fn jars(dir: &Path) -> Vec<Program> {
         outlasts("jar_held_by", jar_held_by(&file, jar)),
         outlasts(
             "far_side_held",
-            far_side_held(&file, &go, "head -c 16 >/dev/null || exit 1"),
+            far_side_held(&file, &go, "head -c 16 >/dev/null || exit 1", "exit 1"),
         ),
         outlasts("jar_outliving_its_end", jar_outliving_its_end(&go, jar)),
         outlasts(

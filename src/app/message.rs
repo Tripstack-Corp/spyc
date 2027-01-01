@@ -239,10 +239,15 @@ pub enum Wake {
     /// `JumpDefault`; `settle_visits` drains it in the pre-recv scan.
     Visits,
     /// A `-r` picker session's jars answered (`App::judge_sessions`), and
-    /// what they said landed on `runtime.sessions_judged`. Payloadless, same
-    /// shape as `JumpDefault`; `apply_sessions_judged` drains it in the
-    /// pre-recv scan.
+    /// what they said landed on `runtime.sessions_judged`, or a folder of the
+    /// session being restored did, on `runtime.disks.restores`. Payloadless, same
+    /// shape as `JumpDefault`; `apply_sessions_judged` and
+    /// `apply_places_looked` drain them in the pre-recv scan.
     SessionsJudged,
+    /// The config of a start on a disk that didn't answer landed on
+    /// `runtime.disks.launch`. Payloadless, same shape as `JumpDefault`;
+    /// `apply_launch_read` drains it in the pre-recv scan.
+    Launch,
     /// The switcher's closed rows (`spawn_closed_rows`) were read and landed
     /// on `runtime.closed.rows`. Payloadless, same shape as
     /// `JumpDefault`; `apply_closed_rows` drains it in the pre-recv scan.
@@ -270,7 +275,7 @@ pub enum Wake {
     /// the loop's top.
     Terminal,
     /// `W l`'s worktrees were read and dated (`worktree_list`) and landed on
-    /// `runtime.worktree_rows.results`. Payloadless, same shape as
+    /// `runtime.pickers.worktree_rows.results`. Payloadless, same shape as
     /// `ClosedRows`; `apply_worktree_rows` drains it in the pre-recv scan.
     WorktreeRows,
     /// A make menu's Makefile was read (`Effect::ReadMakefile`) and landed on
@@ -314,4 +319,7 @@ pub enum Wake {
     /// rides the landing, drained by `apply_codex_session_pins` in the pre-recv
     /// scan. Collapses to a Timeout like the other re-scan wakes.
     CodexSession,
+    /// Where a tab's program is was looked up, and rides the tab's own channel.
+    /// Payloadless; `settle_tab_folder` takes it before every wait.
+    TabFolder,
 }

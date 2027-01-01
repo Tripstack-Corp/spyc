@@ -71,7 +71,7 @@ const WRITES: &[(&str, &str, &str, usize, &str)] = &[
         "send_file_bytes(",
         "src/mcp/protocol.rs",
         "handle_tools_call/get_file_content",
-        2,
+        1,
         "`get_file_content`'s text, from a file or a mounted archive's member: a file's bytes",
     ),
     (

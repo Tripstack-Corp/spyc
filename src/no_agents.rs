@@ -106,7 +106,7 @@ thread_local! {
 /// The test this thread is one of, by the thread's name, which libtest gives
 /// it: `None` on a thread that names none. In a test binary run as a helper it
 /// is the test that ran it.
-fn name() -> Option<String> {
+pub fn name() -> Option<String> {
     std::env::var(NAME)
         .ok()
         .or_else(|| WORKS_FOR.with_borrow(Clone::clone))

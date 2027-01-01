@@ -5,7 +5,7 @@ expression: out
 60 by 24
 ┌  projects  ────────────────────────────────────────┐
 │ Enter go or reopen   1-9 by number   K/J reorder   │
-│ j/k move   / search   q close                      │
+│ j/k move   / search   H help   q close             │
 ├────────────────────────────────────────────────────┤
 │  [1]   web   0 tabs   ← current   /src/web         │
 │  [2]   api   0 tabs               /src/api         │
@@ -28,7 +28,8 @@ expression: out
 
 100 by 24
 ┌  projects  ────────────────────────────────────────────────────────────────────────────┐
-│ Enter go or reopen   1-9 by number   K/J reorder   j/k move   / search   q close       │
+│ Enter go or reopen   1-9 by number   K/J reorder   j/k move   / search   H help        │
+│ q close                                                                                │
 ├────────────────────────────────────────────────────────────────────────────────────────┤
 │  [1]   web   0 tabs   ← current   /src/web                                             │
 │  [2]   api   0 tabs               /src/api                                             │
@@ -47,12 +48,11 @@ expression: out
 │~                                                                                       │
 │~                                                                                       │
 │~                                                                                       │
-│~                                                                                       │
 └─────────────────────────────────────────────────────────────────────────────────  All  ┘
 
 160 by 24
 ┌  projects  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
-│ Enter go or reopen   1-9 by number   K/J reorder   j/k move   / search   q close                                                             │
+│ Enter go or reopen   1-9 by number   K/J reorder   j/k move   / search   H help   q close                                                    │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
 │  [1]   web   0 tabs   ← current   /src/web                                                                                                   │
 │  [2]   api   0 tabs               /src/api                                                                                                   │

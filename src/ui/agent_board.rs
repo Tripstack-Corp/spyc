@@ -12,8 +12,9 @@ use std::sync::Arc;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
+use crate::ui::pager::column_names::ColumnNames;
 use crate::ui::project_chips::{BLOCKED_RED, ProjectAttention, cut, glyph};
-use crate::ui::theme::{PROD, Theme};
+use crate::ui::theme::{PROD, PROD_WIDTH, Theme};
 use crate::ui::{display_pad_right, display_truncate, display_width};
 
 pub mod threads;
@@ -196,6 +197,18 @@ pub enum At<'a> {
     Thread(&'a ThreadRow),
 }
 
+/// The names of an agent's columns after its glyph. The state ends the columns:
+/// what follows it lines up only where it can.
+pub const NAMES: [&str; 4] = ["agent", "tab", "for", "state"];
+
+/// The cells of the columns before an agent's state, in `room` less the marks.
+struct Laid {
+    marks: bool,
+    room: usize,
+    agent: usize,
+    place: usize,
+}
+
 /// One line of the board.
 #[derive(Clone, Copy)]
 enum Entry<'a> {
@@ -363,6 +376,44 @@ impl Board {
         agents
     }
 
+    fn laid_out(&self, room: usize) -> Laid {
+        let marks = self.rows.iter().any(|row| row.production);
+        let room = room.saturating_sub(if marks { 1 + PROD_WIDTH } else { 0 });
+        // The name and the place share what the others leave, an odd one the name's.
+        let left = room.saturating_sub(FIXED_COLS + WHY_COLS);
+        let widest = |text: fn(&Row) -> &str, name: &str, cap: usize| {
+            let widths = self.rows.iter().map(|row| display_width(text(row)));
+            widths.max().unwrap_or(0).max(name.len()).min(cap)
+        };
+        Laid {
+            marks,
+            room,
+            agent: widest(
+                |row| &row.agent,
+                NAMES[0],
+                left.div_ceil(2).clamp(NAME_MIN, NAME_MAX),
+            ),
+            place: widest(
+                |row| &row.place,
+                NAMES[1],
+                (left / 2).clamp(PLACE_MIN, NAME_MAX),
+            ),
+        }
+    }
+
+    /// The names of the columns that the row on `line` has, for `room`: a thread
+    /// has others than an agent.
+    pub fn column_names(&self, line: usize, room: usize) -> Option<ColumnNames> {
+        if let At::Thread(_) = self.at(line)? {
+            return self.threads.as_deref().map(|t| t.column_names().clone());
+        }
+        let laid = self.laid_out(room);
+        let mark = if laid.marks { 1 + PROD_WIDTH } else { 0 };
+        let widths = [laid.agent + 2, laid.place + 2, 3 + 2, 1];
+        // After the glyph and the blank each side of it.
+        Some(ColumnNames::of(3 + mark, NAMES.into_iter().zip(widths)))
+    }
+
     /// The agents drawn for `room` columns: each group's heading, and a row for
     /// each agent with its glyph, name, place and age, then why, its checkout and
     /// what it posted. The name and the place are cut in a narrow terminal, and
@@ -370,15 +421,12 @@ impl Board {
     /// needs shows. With an agent on a production host, a column before the names has
     /// its mark, never cut.
     pub fn agent_lines(&self, room: usize, theme: &Theme) -> Vec<Line<'static>> {
-        let marks = self.rows.iter().any(|row| row.production);
-        let room = room.saturating_sub(if marks { 1 + PROD.len() } else { 0 });
-        let cap = (room.saturating_sub(FIXED_COLS + WHY_COLS) / 2).clamp(NAME_MIN, NAME_MAX);
-        let widest = |text: fn(&Row) -> &str| {
-            let widths = self.rows.iter().map(|row| display_width(text(row)));
-            widths.max().unwrap_or(0).min(cap)
-        };
-        let agent_w = widest(|row| &row.agent);
-        let place_w = widest(|row| &row.place);
+        let Laid {
+            marks,
+            room,
+            agent: agent_w,
+            place: place_w,
+        } = self.laid_out(room);
         let whys = self.rows.iter().map(|row| display_width(&row.why));
         let why_w = whys.filter(|w| *w <= WHY_ALIGNED).max().unwrap_or(0);
         let heading = Style::default()
@@ -417,7 +465,7 @@ impl Board {
                     let mark = if row.production {
                         Span::styled(PROD, theme.production())
                     } else {
-                        Span::raw(" ".repeat(PROD.len()))
+                        Span::raw(" ".repeat(PROD_WIDTH))
                     };
                     // After the glyph and the blank before it.
                     line.spans.insert(2, mark);
@@ -485,8 +533,8 @@ fn beside(checkout: &Checkout, left: usize, pad: usize) -> String {
 /// each side, the age, and two blanks after each of the three.
 const FIXED_COLS: usize = 12;
 
-/// The columns kept for why: `permission`.
-const WHY_COLS: usize = 10;
+/// The columns kept for why: `permission`, and the `…` for the rest of it.
+const WHY_COLS: usize = 11;
 
 /// The most columns of a post kept before a checkout has any.
 const SAID_COLS: usize = 32;
@@ -503,9 +551,11 @@ const BRANCH_MIN: usize = 8;
 /// The fewest a branch and a worktree share: with less the branch is alone.
 const BOTH_MIN: usize = 20;
 
-/// The fewest and the most columns a name and a place each get.
+/// The fewest columns a name gets, and the most it and a place each get.
 const NAME_MIN: usize = 6;
 const NAME_MAX: usize = 24;
+/// The fewest a place gets: `tab 2`.
+const PLACE_MIN: usize = 5;
 
 /// How long an agent has been as it is, in three columns: `<1m`, `12m`,
 /// `3h`, `2d`.

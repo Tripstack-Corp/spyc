@@ -27,7 +27,7 @@ fn upgraded_to(
         .fork_output();
     let (mut a, jars) = plain(world, &installed, ("ha", "alpha"), Runs::Tabs, None);
     let before = running(world, &[(a.pid(), jars)]);
-    a.type_keys(b"\x04");
+    a.type_keys(b"\x04\x04");
     assert!(a.exit().success(), "the ^d failed: {}", a.tail());
     eventually(
         "the session's jar runs",
@@ -235,7 +235,7 @@ pub fn moved_into_its_jar(world: &World) -> (PathBuf, PathBuf, Vec<PathBuf>) {
 fn moved_from(world: &World, installed: &Path) -> (PathBuf, Vec<PathBuf>) {
     let (mut a, jars) = plain(world, installed, ("ha", "alpha"), Runs::Tabs, None);
     let before = running(world, &[(a.pid(), jars)]);
-    a.type_keys(b"\x04");
+    a.type_keys(b"\x04\x04");
     assert!(a.exit().success(), "the ^d failed: {}", a.tail());
     eventually(
         "the session's jar runs",
@@ -297,7 +297,7 @@ fn an_install_as_the_sessions_spyc_starts_is_found_once() {
     let (mut a, jars) = plain(&world, &installed, ("ha", "alpha"), Runs::Tabs, None);
     let before = running(&world, &[(a.pid(), jars)]);
     make_fifo(&starting);
-    a.type_keys(b"\x04");
+    a.type_keys(b"\x04\x04");
     let held = detach_window::hold(&starting, "the session's spyc starts");
     let new = bin.join("spyc.new");
     copy_program(env!("CARGO_BIN_EXE_spyc"), &new).unwrap();

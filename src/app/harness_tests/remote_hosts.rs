@@ -323,7 +323,7 @@ fn what_cant_be_taken_is_listed_and_left() {
         t.app.runtime.pickers.hosts.programs.hear("gpu", Ok(answer));
         picker(t);
         // Opening the picker asks each host anew: what it says lands after.
-        assert!(!lines(&t.app).unwrap().join("\n").contains("more running"));
+        assert_eq!(others(t), "");
         press(t, KeyCode::Char('j'));
         assert!(highlighted(t).contains("gpu"));
         press(t, KeyCode::Enter);
@@ -356,8 +356,16 @@ fn what_cant_be_taken_is_listed_and_left() {
         }
         press(t, KeyCode::Char('q'));
         assert!(highlighted(t).contains("gpu"), "not back on its host");
-        assert!(highlighted(t).contains("3 more running"));
+        assert_eq!(others(t), "3");
     });
+}
+
+/// What the highlighted host's row says of the programs there with no tab here.
+fn others(t: &Many) -> String {
+    let row = highlighted(t);
+    let view = t.app.view.project().pager.as_ref().expect("the picker");
+    let names = view.column_names.as_ref().expect("its columns' names");
+    names.cell(&row, "other programs")
 }
 
 /// A host that couldn't say leaves its own row without an answer, and says why
@@ -371,8 +379,11 @@ fn a_host_that_cant_say_holds_up_no_other() {
         heard.hear("gpu", Ok(vec![found("a", None, true)]));
         t.app.redraw_hosts();
         let shown = lines(&t.app).unwrap();
-        assert!(shown[1].contains("can't tell what runs"), "{shown:?}");
-        assert!(shown[2].contains("1 more running"), "{shown:?}");
+        assert!(shown[1].ends_with("can't tell"), "{shown:?}");
+        assert_eq!(others(t), "can't tell");
+        press(t, KeyCode::Char('j'));
+        assert_eq!(others(t), "1");
+        press(t, KeyCode::Char('k'));
         press(t, KeyCode::Enter);
         let said = lines(&t.app).unwrap().concat();
         assert!(said.contains("no answer within 15 s"), "{said}");
@@ -476,7 +487,7 @@ fn the_picker_and_what_it_asks_are_seen() {
                 .hear("gpu", Ok(vec![found("a", None, true)]));
             let seen = frame(t, width);
             println!("{seen}");
-            for words in [OTHERS, "gpu", "1 more running"] {
+            for words in [OTHERS, "gpu", "other programs"] {
                 assert!(seen.contains(words), "no {words:?} at {width}:\n{seen}");
             }
 
@@ -555,9 +566,12 @@ fn a_row_has_its_address_its_mark_and_the_sign_of_a_cut() {
                 picker(t);
             }
             let view = t.app.view.project().pager.as_ref().expect("the list");
-            let lines = board.lines(t.app.hosts_room(view), &t.app.view.theme);
+            let room = t.app.hosts_room(view);
+            let lines = board.lines(room, &t.app.view.theme);
             let view = t.app.view.project_mut().pager.as_mut().expect("the list");
             view.lines = lines.into();
+            view.column_names = board.column_names(room);
+            let named = view.column_names.is_some();
             view.remote_hosts = Some(board.clone());
             let buf = super::projects_attention::draw(&mut t.app, width);
             let drawn: Vec<String> = (0..30)
@@ -574,9 +588,14 @@ fn a_row_has_its_address_its_mark_and_the_sign_of_a_cut() {
                 assert!(row.contains(last) || row.contains('…'), "{width}: {row:?}");
             };
             let shop = ["192.0.2.14", "production", "connected"];
-            says("shop", &shop, "1 more running");
+            let others = if named { "   1 " } else { "without a tab" };
+            says("shop", &shop, others);
             says("old", &["198.51.100.7", "production", "failed"], REFUSED);
-            says("staging", &["2001:db8::1:7", "lost"], "1 tab in web");
+            says(
+                "staging",
+                &["2001:db8::1:7", "lost"],
+                if named { " 1 in web" } else { "1 tab in web" },
+            );
             says("gpu", &["2001:db", ":7334", "not connected"], "");
         }
     });

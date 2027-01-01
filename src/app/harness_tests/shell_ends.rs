@@ -7,6 +7,7 @@
 use super::jar_start::{built_jar, eventually, jar_app, land, short_dir, tabs, type_into};
 use super::never_twice::{fifo, pausing_jar, reached};
 use super::*;
+use crate::test_programs::{cleans_up_when_asked, sh_c};
 use std::path::Path;
 use std::time::Duration;
 
@@ -334,13 +335,8 @@ fn a_kill_that_crosses_the_shells_exit_ends_no_disowned_job() {
     use crate::pane::jar::{Asks, LeftJar, Place, end_held};
     let once: fn(&Place, &Path) = |_, _| ();
     let as_a_close = |place: &Place, socket: &Path| {
-        let left = LeftJar {
-            socket: socket.to_path_buf(),
-            process: None,
-            program: None,
-            tokens: place.tokens.clone(),
-            asks: Asks::of(BASH),
-        };
+        let mut left = LeftJar::new(socket.to_path_buf(), None, None, place.tokens.clone());
+        left.asks = Asks::of(BASH);
         let ended = left.end_its_program(Duration::from_secs(1), || None);
         assert!(ended.unwrap(), "another spyc has it");
     };
@@ -498,13 +494,10 @@ fn a_script_is_asked_with_a_term_never_a_hangup() {
         crate::state::with_state_root(dir.path(), || {
             let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
             let (up, asked) = (dir.path().join("up"), dir.path().join("asked"));
-            let command = format!(
-                "sh -c 'trap \"echo term >> {asked}; exit\" TERM; \
-                 trap \"echo hup >> {asked}; exit\" HUP; \
-                 tail -f /dev/null & echo $$ > {up}; wait'",
-                asked = asked.display(),
-                up = up.display()
-            );
+            let (says, up_at) = (asked.display(), up.display());
+            let term = format!("echo term >> {says}");
+            let start = format!("trap \"echo hup >> {says}; exit\" HUP; echo $$ > {up_at}");
+            let command = sh_c(&cleans_up_when_asked("TERM", &term, &start, dir.path()));
             opens(&mut app, dir.path(), runs, &command);
             eventually("the script to run", || noted(&up).is_some());
             closes_the_tab(&mut app);
@@ -600,15 +593,10 @@ fn a_stopped_job_hears_the_hangup_and_ends() {
             let mut app = app_with_shell(dir.path(), Runs::InAJar, &shell);
             let (up, saved) = (dir.path().join("up"), dir.path().join("saved"));
             let _job = Noted(&up);
-            let editor = super::jar_start::script(
-                dir.path(),
-                "editor",
-                &format!(
-                    "trap '' TERM\ntrap 'echo yes > {}; exit' HUP\necho $$ > {}\ntail -f /dev/null &\nwait\n",
-                    saved.display(),
-                    up.display()
-                ),
-            );
+            let keeps = format!("echo yes > {}", saved.display());
+            let start = format!("trap '' TERM; echo $$ > {}", up.display());
+            let editor = cleans_up_when_asked("HUP", &keeps, &start, dir.path());
+            let editor = super::jar_start::script(dir.path(), "editor", &editor);
             let pid = types(&mut app, &editor.display().to_string(), &up);
             type_into(&mut app, b"\x1a");
             eventually("the job to stop", || crate::proc_group::has_stopped(pid));

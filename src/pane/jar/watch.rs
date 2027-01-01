@@ -4,7 +4,9 @@
 //! for the tab's screen.
 
 use std::path::PathBuf;
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
+
+use super::steps::Steps;
 
 /// What a starting tab's stand-in and the worker starting it share.
 #[derive(Debug, Default)]
@@ -29,6 +31,9 @@ pub(super) struct Starting {
     pastes_marked: std::sync::OnceLock<bool>,
     /// The size a program taken back keeps, when it has it.
     may_keep: std::sync::OnceLock<(u16, u16)>,
+    /// What the start is doing. The worker holds these alone, so that a step
+    /// under way keeps no closed tab's start going.
+    steps: Arc<Steps>,
 }
 
 impl Drop for Starting {
@@ -239,10 +244,17 @@ impl Watch {
                 .is_some_and(|tab| tab.told_before.load(std::sync::atomic::Ordering::Acquire))
     }
 
+    /// What the start is doing, for its tab to show; once the tab has closed,
+    /// steps that nobody reads.
+    pub fn steps(&self) -> Arc<Steps> {
+        (self.tab.upgrade()).map_or_else(Arc::default, |tab| Arc::clone(&tab.steps))
+    }
+
     /// Add `line` to the stand-in's screen.
     pub fn say(&self, line: &str) {
-        let _ = self
-            .notes
-            .send(super::as_screen(&format!("\n{line}")).into_bytes());
+        let line_there = super::as_screen(&format!("\n{line}")).into_bytes();
+        if self.notes.send(line_there).is_ok() {
+            self.steps().say(line);
+        }
     }
 }

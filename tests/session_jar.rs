@@ -975,7 +975,7 @@ fn a_detach_in_spyc_ends_spyc_attach() {
     let _jar = session(&dirs, NAME);
     let mut term = Attached::start(&dirs, &["attach", NAME]);
     term.wait_drawn(NAME);
-    term.type_keys(b"\x04");
+    term.type_keys(b"\x04\x04");
     let status = term.exit();
     assert!(status.success(), "{:?}", term.text());
     assert!(
@@ -1021,7 +1021,7 @@ fn the_first_detach_in_a_plain_spyc_frees_the_terminal() {
     let _sessions = EndSessions(&dirs);
     let mut plain = Attached::start(&dirs, &[]);
     plain.wait_drawn(&dirs.mark());
-    plain.type_keys(b"\x04");
+    plain.type_keys(b"\x04\x04");
     let status = plain.exit();
     assert!(status.success(), "{:?}", plain.text());
     let sessions: Vec<PathBuf> = std::fs::read_dir(dirs.runtime.join("spyc/sessions"))
@@ -1092,9 +1092,9 @@ fn a_detach_whose_name_another_session_bound_detaches_under_another_name() {
         spyc.type_keys(b":name SAME_NAME\r");
         spyc.wait_for("the session to take the name", "session name: SAME_NAME");
     }
-    first.type_keys(b"\x04");
+    first.type_keys(b"\x04\x04");
     assert!(first.exit().success(), "{:?}", first.text());
-    second.type_keys(b"\x04");
+    second.type_keys(b"\x04\x04");
     let exited = exited_or_said(&mut second, "can't detach");
     assert!(exited, "the second spyc stayed: {:?}", second.text());
     assert!(second.exit().success(), "{:?}", second.text());
@@ -1144,9 +1144,9 @@ fn a_detach_that_takes_another_name_leaves_the_names_log_to_its_session() {
         "the first session to take the name",
         "session name: SAME_NAME",
     );
-    first.type_keys(b"\x04");
+    first.type_keys(b"\x04\x04");
     assert!(first.exit().success(), "{:?}", first.text());
-    second.type_keys(b"\x04");
+    second.type_keys(b"\x04\x04");
     assert!(second.exit().success(), "{:?}", second.text());
     let other = session_sockets(&dirs)
         .iter()
@@ -1299,7 +1299,7 @@ fn a_detach_that_cant_bind_its_session_leaves_spyc_running_with_its_tabs() {
     eventually("the tab's jar to run", || tab_jars() == 1);
     let sessions = dirs.runtime.join("spyc/sessions");
     std::fs::set_permissions(&sessions, std::fs::Permissions::from_mode(0o500)).unwrap();
-    plain.type_keys(b"\x04");
+    plain.type_keys(b"\x04\x04");
     let exited = exited_or_said(&mut plain, "can't detach");
     std::fs::set_permissions(&sessions, std::fs::Permissions::from_mode(0o700)).unwrap();
     assert!(
@@ -1772,7 +1772,7 @@ fn the_event_log_says_why_a_terminal_left() {
     let detached = Terminal::attach(&jar, (30, 100), PLAIN);
     let _pings = detached.pinging();
     detached.wait_for("the session drawn a third time", NAME);
-    detached.type_keys(b"\x04");
+    detached.type_keys(b"\x04\x04");
     assert_eq!(next_detach(2), ": spyc runs on");
     eventually("the jar says spyc detached it", || {
         jar.described("owner_left").as_deref() == Some("detached")
@@ -2562,7 +2562,7 @@ fn detached_and_held_at(
         .fork_status()
         .unwrap();
     assert!(made.success(), "mkfifo");
-    plain.type_keys(b"\x04");
+    plain.type_keys(b"\x04\x04");
     let status = plain.exit();
     assert!(status.success(), "{:?}", plain.text());
     let held = held_at(fifo);
@@ -2895,6 +2895,8 @@ mod came_back;
 mod copied_in;
 #[path = "session_jar/copy_cut_short.rs"]
 mod copy_cut_short;
+#[path = "session_jar/detach_asks.rs"]
+mod detach_asks;
 #[path = "session_jar/frames_shown.rs"]
 mod frames_shown;
 #[path = "session_jar/given_back.rs"]
@@ -2927,6 +2929,8 @@ mod read_back_saves;
 mod read_back_unread;
 #[path = "session_jar/rebuilt.rs"]
 mod rebuilt;
+#[path = "session_jar/removed_as_another_starts.rs"]
+mod removed_as_another_starts;
 #[path = "session_jar/session_over.rs"]
 mod session_over;
 #[path = "session_jar/shells_own.rs"]

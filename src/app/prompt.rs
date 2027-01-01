@@ -92,10 +92,12 @@ impl Prompt {
     }
 
     /// The renderer's view of this prompt. One constructor for the draw and
-    /// for the layout's height reservation, so the two can't wrap differently.
+    /// for the layout's height reservation, so the two can't wrap differently: both go
+    /// through [`super::App::prompt_line`], which knows the `outcome`.
     pub fn line<'a>(
         &'a self,
         theme: &'a crate::ui::theme::Theme,
+        outcome: Option<String>,
     ) -> crate::ui::prompt::PromptLine<'a> {
         crate::ui::prompt::PromptLine {
             prefix: &self.prefix,
@@ -104,6 +106,7 @@ impl Prompt {
             cursor_pos: self.editor.as_ref().map(|e| e.cursor),
             vi_mode: self.editor.as_ref().map(|e| e.mode),
             suggestion: self.suggestion.as_deref(),
+            outcome,
         }
     }
 }
@@ -134,6 +137,9 @@ pub enum PromptKind {
     BoardClearConfirm(crate::agent::board_posts::Whose),
     /// Confirm taking this thread off the board in view, `x` there.
     BoardTakeOffConfirm(crate::state::boards::TakeOff),
+    /// Confirm dropping an agent's claims on a file, by their ids: the row of
+    /// a claimed file's menu (#2818).
+    DropClaims(Vec<u64>),
     SetEnv,
     /// `!` — capture command output with ANSI colours, show in in-app pager.
     ShellCmdCaptured,

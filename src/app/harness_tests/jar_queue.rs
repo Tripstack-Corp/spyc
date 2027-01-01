@@ -206,6 +206,46 @@ fn a_detach_lets_a_tasks_jar_go_with_what_spyc_queued_for_it() {
     });
 }
 
+/// #1928: a detach sends the second jar it lets go what spyc queued for it,
+/// as it does the first: a task's, then the capture's.
+#[test]
+fn a_detach_lets_its_second_jar_go_with_what_spyc_queued_for_it() {
+    let tmp = short_dir();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = tmp.path().join("w");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut app = App::test_app_in_jars(dir, &tmp);
+        let done = Arc::new(AtomicBool::new(false));
+        let mut task = capture_in_fake_jar(&mut app);
+        let (signals, reading) = queue_behind_a_held_jar(&app, &mut task);
+        let task_reader = read_once_closing(signals, reading, Arc::clone(&done));
+        app.background_capture();
+        let mut capture = capture_in_fake_jar(&mut app);
+        let (signals, reading) = queue_behind_a_held_jar(&app, &mut capture);
+        let capture_reader = read_once_closing(signals, reading, Arc::clone(&done));
+        let saved = app
+            .save_released(crate::handover_fault::Point::DetachSaved)
+            .expect("the session saved as released");
+        app.release_jars(saved, crate::handover_fault::Point::DetachReleased);
+        done.store(true, Ordering::Release);
+        task_reader.join().unwrap();
+        capture_reader.join().unwrap();
+        for (which, jar) in [
+            ("first, the task's,", task),
+            ("second, the capture's,", capture),
+        ] {
+            let got = jar.rest();
+            let missing = missing(&got);
+            assert!(
+                missing.is_empty(),
+                "the {which} jar went without what spyc had queued for it: {missing:?} never \
+                 came; the jar got {:?}",
+                kinds(&got)
+            );
+        }
+    });
+}
+
 /// `spyc/release` (`:attach project` in another spyc) answers before any
 /// jar is waited on or let go, though a jar reads nothing: the asker waits
 /// only so long for the answer. The quit that follows sends the jar what

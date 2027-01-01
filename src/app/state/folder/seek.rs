@@ -29,8 +29,9 @@ pub(in crate::app) enum Seek {
     Saved,
     /// It has gone, and this is PROJECT_HOME.
     Home(Option<PathBuf>),
-    /// The pane printed this path: a quick select.
-    Named(PathBuf, Bases),
+    /// The pane printed this path: a quick select. The names it may have, the
+    /// first to try first.
+    Named(Vec<PathBuf>, Bases),
     /// It is the newest one in these lines that exists: `gf`.
     Printed(Vec<String>, Bases),
     /// It is on another host: a tab there printed it, or it was typed as one.
@@ -123,17 +124,18 @@ impl Bases {
         )
     }
 
-    /// `path` as the pane printed it, under the first base that holds it; with
-    /// none, under the listing dir, so that the miss names a path.
-    fn resolve(&self, path: &Path) -> PathBuf {
-        if path.is_absolute() {
-            return path.to_path_buf();
-        }
-        self.list()
-            .into_iter()
-            .map(|base| base.join(path))
-            .find(|p| p.exists())
-            .unwrap_or_else(|| self.column_dir.join(path))
+    /// The first of `names`, of one path, that is there, under the first base
+    /// that holds it.
+    fn holding(&self, names: &[PathBuf]) -> Option<PathBuf> {
+        // A whole path needs no base.
+        let whole = names.iter().all(|name| name.is_absolute());
+        let bases = if whole {
+            vec![PathBuf::new()]
+        } else {
+            self.list()
+        };
+        let mut there = (names.iter()).flat_map(|name| bases.iter().map(move |b| b.join(name)));
+        there.find(|path| path.exists())
     }
 }
 
@@ -166,17 +168,18 @@ impl Seek {
                 Some((archive, _)) => Place::listing(&archive),
                 None => bail!("{} is not a folder", path.display()),
             },
-            Self::Named(printed, bases) => {
-                let path = bases.resolve(&printed);
-                if !path.exists() {
-                    bail!("path not found: {}", path.display());
-                }
-                Place::listing(&path)
+            Self::Named(names, bases) => {
+                let Some(found) = bases.holding(&names) else {
+                    let name = names.last().map_or(path, PathBuf::as_path);
+                    bail!("path not found: {}", bases.column_dir.join(name).display());
+                };
+                Place::listing(&found)
             }
             Self::Printed(lines, bases) => bases.newest_in(&lines),
             Self::Far(seek) => match seek.follow()? {
                 FarPlace::Here { at, bases, passed } => bases.showing(at, passed),
                 FarPlace::There(file) => Ok(Place::Far(file)),
+                FarPlace::Into(open) => Self::FarFolder(open).follow(path),
             },
             Self::File(seek) => match seek.read(path) {
                 Ok(found) => Ok(Place::File(Box::new(found))),

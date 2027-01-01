@@ -79,6 +79,24 @@ pub fn scan() -> Vec<Entry> {
     dir().map_or_default(|d| scan_dir(&d))
 }
 
+/// The file in `dir` that names `anchor` as it is written, with no look at the
+/// folder of any project: a disk that doesn't answer holds up a [`scan`]. One
+/// that reaches it by a link isn't found.
+pub fn find_as_written(dir: &Path, anchor: &Path) -> Option<ProjectFile> {
+    let mut paths = paths_in(dir).ok()?;
+    paths.retain(|p| p.extension().is_some_and(|x| x == "toml") && !is_beside_another(p));
+    paths.sort();
+    let names_it = |path: &PathBuf| {
+        let text = std::fs::read_to_string(path).ok()?;
+        let named =
+            toml::from_str::<HomeOnly>(&text).map_or_else(|_| home_in_broken(&text), |h| h.home);
+        (expanded(&named?).ok()? == anchor).then_some(())
+    };
+    let path = paths.into_iter().find(|path| names_it(path).is_some())?;
+    let label = path.file_stem()?.to_string_lossy().into_owned();
+    Some(ProjectFile { path, label })
+}
+
 /// [`scan`] of `dir`.
 pub fn scan_dir(dir: &Path) -> Vec<Entry> {
     let mut paths = match paths_in(dir) {
@@ -161,12 +179,12 @@ fn named_in(path: &Path) -> Named {
             let home = home_in_broken(&text).and_then(|home| expanded(&home).ok());
             return Named::Broken {
                 why: format!("parsing it: line {line}: {message}"),
-                home: home.map(|at| std::fs::canonicalize(&at).unwrap_or(at)),
+                home: home.map(|at| crate::fs::real_path(&at).unwrap_or(at)),
             };
         }
     };
     match expanded(&home) {
-        Ok(at) => std::fs::canonicalize(at).map_or(Named::Gone, Named::Home),
+        Ok(at) => crate::fs::real_path(&at).map_or(Named::Gone, Named::Home),
         Err(why) => Named::Bad(why),
     }
 }
@@ -287,7 +305,7 @@ pub fn look(entries: &[Entry], anchor: &Path) -> Found {
     // The name the project goes by without a file: its anchor's own, not a
     // symlink target's.
     let own_name = anchor.file_name().map(|s| s.to_string_lossy().into_owned());
-    let anchor = std::fs::canonicalize(anchor).unwrap_or_else(|_| anchor.to_path_buf());
+    let anchor = crate::fs::real_path(anchor).unwrap_or_else(|_| anchor.to_path_buf());
     let mut warnings = Vec::new();
     let naming: Vec<&Entry> = entries
         .iter()
@@ -381,7 +399,7 @@ pub fn may_name_agent_hud(entries: &[Entry], home: &Path, label: &str) -> bool {
 pub fn create(dir: &Path, anchor: &Path, label: &str) -> anyhow::Result<PathBuf> {
     use anyhow::Context as _;
     use std::io::Write as _;
-    let canonical = std::fs::canonicalize(anchor)
+    let canonical = crate::fs::real_path(anchor)
         .with_context(|| format!("the project's home {} has gone", anchor.display()))?;
     let stem = if is_plain_name(label) {
         label
@@ -453,7 +471,7 @@ pub fn rename(dir: &Path, anchor: &Path, name: &str) -> anyhow::Result<PathBuf> 
         is_plain_name(name),
         "{name:?} can't name a file: no `/`, and no `.` first"
     );
-    let canonical = std::fs::canonicalize(anchor)
+    let canonical = crate::fs::real_path(anchor)
         .with_context(|| format!("the project's home {} has gone", anchor.display()))?;
     let entries = scan_dir(dir);
     let naming: Vec<&Entry> = entries
@@ -543,6 +561,28 @@ mod tests {
 
     fn write(dir: &Path, name: &str, text: &str) {
         std::fs::write(dir.join(name), text).unwrap();
+    }
+
+    /// While a project's disk doesn't answer its own file is still found, and no
+    /// project's folder is looked at.
+    #[test]
+    fn a_projects_file_is_found_with_no_look_at_its_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(tmp.path()).unwrap();
+        let (dead, dir) = (base.join("dead"), base.join("projects"));
+        std::fs::create_dir(&dead).unwrap();
+        std::fs::create_dir(&dir).unwrap();
+        let say = |name: &str, home: &std::path::Path| {
+            let text = format!("home = \"{}\"\n", home.display());
+            std::fs::write(dir.join(name), text).unwrap();
+        };
+        say("a.toml", &base);
+        say("b.toml", &dead);
+        say("c.toml", &dead);
+        let _slow = crate::fs::read_watch::ReadWatch::holding_looks(&dead);
+        let found = super::find_as_written(&dir, &dead).expect("its file");
+        assert_eq!(found.label, "b");
+        assert_eq!(super::find_as_written(&dir, &base.join("else")), None);
     }
 
     /// The first file by name that names a home is that project's, and the

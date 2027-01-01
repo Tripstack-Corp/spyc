@@ -171,7 +171,7 @@ fn diff_tree_to_worktree(
         plan = fold_committed(plan, committed, old_tree)?;
     }
     plan.retain(|w| {
-        path_selected(w.key(), paths) && !is_in_conflict(&conflicts, w.key()) && !w.kept_back(repo)
+        w.selected(paths) && !is_in_conflict(&conflicts, w.key()) && !w.kept_back(repo)
     });
     plan.sort_by(|a, b| a.key().cmp(b.key()));
 
@@ -269,7 +269,7 @@ pub fn head_to_index(repo: &Opened, paths: &[String]) -> anyhow::Result<DiffMode
             break;
         }
         // One in conflict reads here as a submodule removed.
-        if !path_selected(oc.path(), paths)
+        if !oc.selected(paths)
             || is_in_conflict(&conflicts, oc.path())
             || repo.keeps_back(oc.path())
         {
@@ -948,6 +948,70 @@ mod tests {
             }
             other => panic!("expected Renamed, got {other:?}"),
         }
+    }
+
+    /// A staged rename is found by either of its names, as an agent may ask for
+    /// a file by the name it had (#2790).
+    #[test]
+    fn a_staged_rename_is_found_by_its_old_name_too() {
+        let (_t, root) = empty_repo();
+        let body = "alpha\nbeta\ngamma\ndelta\nepsilon\nzeta\n";
+        std::fs::create_dir(root.join("old")).unwrap();
+        std::fs::write(root.join("old/orig.txt"), body).unwrap();
+        run_git(&root, &["add", "."]);
+        run_git(&root, &["commit", "-q", "-m", "add orig"]);
+        run_git(&root, &["mv", "old/orig.txt", "renamed.txt"]);
+
+        let mut wrong = Vec::new();
+        for path in ["old/orig.txt", "old", "renamed.txt"] {
+            let only = [path.to_string()];
+            let scopes = [
+                ("cached", diff_cached(&root, &only)),
+                ("head", diff_head_to_worktree(&root, &only)),
+            ];
+            for (scope, model) in scopes {
+                let files = model.expect("a diff").files;
+                let names: Vec<_> = (files.iter())
+                    .map(|f| (f.old_path.as_deref(), f.new_path.as_deref()))
+                    .collect();
+                if names != [(Some("old/orig.txt"), Some("renamed.txt"))] {
+                    wrong.push(format!("{path} in {scope}: {names:?}"));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// A file written at a staged rename's old name, as when `foo.rs` becomes
+    /// `foo/mod.rs` and a new `foo.rs` takes its place, is a change of its own:
+    /// `HEAD`'s file there is modified, and the new name is an addition (#2790).
+    #[test]
+    fn a_new_file_at_a_staged_renames_old_name_is_shown() {
+        let (_t, root) = empty_repo();
+        let body = "alpha\nbeta\ngamma\ndelta\nepsilon\nzeta\n";
+        std::fs::write(root.join("orig.txt"), body).unwrap();
+        run_git(&root, &["add", "."]);
+        run_git(&root, &["commit", "-q", "-m", "add orig"]);
+        run_git(&root, &["mv", "orig.txt", "renamed.txt"]);
+        std::fs::write(root.join("orig.txt"), "a new file\n").unwrap();
+
+        let modified = (Some("orig.txt"), Some("orig.txt"));
+        let added = (None, Some("renamed.txt"));
+        let mut wrong = Vec::new();
+        for (paths, want) in [
+            (vec![], vec![modified, added]),
+            (vec!["orig.txt".to_string()], vec![modified]),
+            (vec!["renamed.txt".to_string()], vec![added]),
+        ] {
+            let files = diff_head_to_worktree(&root, &paths).expect("a diff").files;
+            let names: Vec<_> = (files.iter())
+                .map(|f| (f.old_path.as_deref(), f.new_path.as_deref()))
+                .collect();
+            if names != want {
+                wrong.push(format!("{paths:?}: {names:?}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     #[test]

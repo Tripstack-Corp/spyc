@@ -101,7 +101,7 @@ fn a_quit_warning_with_every_tab_in_a_jar_names_ctrl_d() {
         app.request_quit();
         let flash = app.flash_text().unwrap_or_default().to_string();
         assert!(
-            flash.contains("1 running process") && flash.contains("^d detaches"),
+            flash.contains("1 running process") && flash.contains("^d twice detaches"),
             "{flash}"
         );
         app.quit_command();
@@ -110,7 +110,7 @@ fn a_quit_warning_with_every_tab_in_a_jar_names_ctrl_d() {
             Mode::Normal => String::new(),
         };
         assert!(
-            prompt.contains("quit anyway") && prompt.contains("^d detaches"),
+            prompt.contains("quit anyway") && prompt.contains("^d twice detaches"),
             "{prompt}"
         );
     });

@@ -352,7 +352,7 @@ fn stays_kept_across_spycs_and_a_handover(
     offered.push(("a spyc started while K ran", offering(&world)));
     drop(c);
     match by {
-        By::CtrlD => k.type_keys(b"\x04"),
+        By::CtrlD => k.type_keys(b"\x04\x04"),
         By::Upgrade => {
             newer_installed(&exe);
             k.type_keys(b":upgrade\r");

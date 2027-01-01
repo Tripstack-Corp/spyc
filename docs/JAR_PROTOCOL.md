@@ -50,7 +50,7 @@ own layout, such as a tab's place or a split's size.
 **Why the session's jar comes only with `^d`.** A program's work can't be made
 again, so it needs a jar from its first moment. spyc can be rebuilt from what it
 saves, and a jar of its own would put one more step between your keys and the
-screen for people who never detach. So the first `^d` starts the session's jar
+screen for people who never detach. So the first detach starts the session's jar
 with a new spyc in it. That spyc takes over your tabs while their programs run,
 and the old one ends. The jar then stays for as long as the session does:
 `spyc attach` only connects your terminal to it.

@@ -53,6 +53,17 @@ pub fn shown(path: &Path) -> Option<String> {
     Some(spyc_jar::clean::seen(&named))
 }
 
+/// `path` as it is copied: `host:/path` for one there, and one here as it is.
+///
+/// Unlike [`shown`]'s, its characters are its own, so that it leads back. Bytes
+/// that aren't UTF-8 are lost, as in a path here: the clipboard holds text.
+pub fn copied(path: &Path) -> String {
+    split(path).map_or_else(
+        || path.display().to_string(),
+        |(host, there)| format!("{host}:{}", there.display()),
+    )
+}
+
 /// Whether `dir` is the top of its host, which nothing is above.
 pub fn is_top(dir: &Path) -> bool {
     split(dir).is_some_and(|(_, there)| there == Path::new("/"))
@@ -95,6 +106,15 @@ mod tests {
         }
         assert_eq!(held("box", Path::new("x")), None);
         assert_eq!(held("box", Path::new("")), None);
+    }
+
+    #[test]
+    fn a_copied_path_says_its_host_and_keeps_its_characters() {
+        for there in ["/", "/a b/$x", "/a\u{200d}\nb"] {
+            let path = held("box", Path::new(there)).unwrap();
+            assert_eq!(copied(&path), format!("box:{there}"));
+            assert_eq!(copied(Path::new(there)), there);
+        }
     }
 
     #[test]

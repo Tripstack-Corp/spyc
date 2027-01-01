@@ -13,25 +13,29 @@ use super::{
     App, Effect, RESTORE_BANNER_SETTLE, RESTORE_RESUME_ENTER_DELAY, RESTORE_RESUME_VERIFY_DELAY,
     RESTORE_RESUME_VERIFY_RETRIES, RESTORE_RESUME_VERIFY_TAIL,
 };
-use crate::config::ConfigPlaces;
 use crate::pane::jar::start_mark::AskedMarks;
 use crate::pane::tabs::StartEnv;
 use crate::state::sessions::{Held, Manifest, SavedProject, SavedTab};
 
 mod flash;
+pub(super) mod places;
 pub(super) mod plans;
 pub(super) mod resumes;
 pub(super) mod shell_tab;
 pub(super) mod start_held;
 mod take;
+mod unanswered;
 pub(super) mod unlearned;
 pub(super) mod unsent;
+pub(super) mod waiting;
 
+use places::{At, ColumnRead};
 use plans::{TabPlans, restore_plans};
 use shell_tab::{
     CopyOf, copy_of, may_run_on, unstarted_agent, unstarted_in_a_copy, unstarted_unclaimed,
 };
 use unsent::{BackFrom, ComesBack};
+use waiting::Asked;
 
 impl App {
     /// Restore's spawn: [`Self::spawn_tab_for`], as the saved tab's
@@ -274,7 +278,9 @@ impl App {
     /// [`Self::restore_session`], with what `manifest`'s jars said, and the
     /// jars a picker found there before its pick asked again, `asked_first`
     /// ([`flash::ended_since_asked`]), and the marks made before they were
-    /// asked, which go as this returns but for the jars it took or kept.
+    /// asked, which go once it is made but for the jars it took or kept. Made
+    /// here unless a disk one of its folders is on doesn't answer
+    /// ([`waiting`]).
     pub(super) fn restore_session_judged(
         &mut self,
         manifest: &Manifest,
@@ -282,13 +288,32 @@ impl App {
         asked_first: &HashSet<std::path::PathBuf>,
         marks: AskedMarks,
     ) -> Vec<Effect> {
+        self.restore_once_looked(Asked {
+            manifest: manifest.clone(),
+            judged: judged.clone(),
+            found: asked_first.clone(),
+            marks,
+            named: None,
+        })
+    }
+
+    /// The restore `asked` for, what its disks said in `runtime.disks.restores`.
+    fn restore_looked(&mut self, asked: Asked) -> Vec<Effect> {
+        let Asked {
+            manifest,
+            judged,
+            found,
+            marks,
+            named: _,
+        } = asked;
+        let (manifest, judged) = (&manifest, &judged);
         // A test holds a restore here, its session read, while another spyc
         // restores the same session (#1882).
         crate::pause::at("restore.read");
         // What the picker found there counts whatever the claim finds since
         // (#2380): what running spycs have by then replaces the verdict's
         // `held`, and a record saved last names the older one's jars too.
-        let found = asked_first | &judged.asked(manifest);
+        let found = &found | &judged.asked(manifest);
         let claimed = match take::claimed(manifest, judged) {
             Ok(claimed) => claimed,
             Err(saved_last) => {
@@ -324,7 +349,7 @@ impl App {
         // its merge) stays shut, and the rest still open.
         let Some(project) = std::iter::once(active)
             .chain(&manifest.projects)
-            .find(|p| has_a_place(p))
+            .find(|p| self.runtime.disks.restores.places.has_a_place(p))
         else {
             self.state
                 .flash_error(format!("session dir gone: {}", active.anchor().display()));
@@ -338,7 +363,7 @@ impl App {
             tabs: saved_tabs,
             plans,
             held: held_here,
-        } = restore_plans(project, from, &held, self.own_claude_home().as_deref());
+        } = self.plans_of(project, from, &held);
         // A wholly refused tab set leaves the current session intact. Mixed
         // sessions proceed, without ever spawning a refused command.
         if let Some(reason) = self.all_unopened(&saved_tabs, &plans, from) {
@@ -380,6 +405,9 @@ impl App {
         // and a restore leaves those of each tab it starts fresh because
         // another spyc's agent is in its conversation.
         if !running {
+            let ids = manifest.scope_claims.iter().map(|claim| claim.id);
+            let given = &mut self.state.claim_ids_given;
+            *given = ids.fold(*given, u64::max);
             self.state.scope_registry = manifest
                 .scope_claims
                 .iter()
@@ -481,12 +509,20 @@ impl App {
         from: BackFrom<'_>,
         held: &Held,
     ) -> Option<OutOfView> {
-        let at = std::fs::canonicalize(opens_at(saved)?).ok()?;
         if self.project_at_saved(saved).is_some() {
             return None;
         }
-        let new = NewProject::read(&at, saved.anchor(), &ConfigPlaces::here());
+        let reader = self.state.reader();
+        let places = &mut self.runtime.disks.restores.places;
+        let new = places.take_project(saved, &reader)?;
         Some(self.restore_read_as(new, saved, from, held))
+    }
+
+    /// [`restore_plans`] for `project`, by what its disk said.
+    fn plans_of(&self, project: &SavedProject, from: BackFrom<'_>, held: &Held) -> TabPlans {
+        let home = self.own_claude_home();
+        let places = &self.runtime.disks.restores.places;
+        restore_plans(project, from, held, home.as_deref(), places)
     }
 
     /// [`Self::restore_out_of_view`], for a project another spyc handed over.
@@ -495,7 +531,12 @@ impl App {
         saved: &SavedProject,
         held: &Held,
     ) -> Option<OutOfView> {
-        self.restore_out_of_view(saved, BackFrom::Handover, held)
+        let opened = self.restore_out_of_view(saved, BackFrom::Handover, held)?;
+        self.note_real_dirs(|dir| {
+            let theirs = dir == saved.anchor() || dir == saved.start_dir;
+            theirs.then(|| crate::fs::real_path(dir).ok()).flatten()
+        });
+        Some(opened)
     }
 
     /// [`Self::restore_out_of_view`], for a project that isn't open and that a
@@ -517,7 +558,7 @@ impl App {
         held: &Held,
     ) -> OutOfView {
         let (id, config_problem) = self.add_project(new);
-        let tabs = restore_plans(saved, from, held, self.own_claude_home().as_deref());
+        let tabs = self.plans_of(saved, from, held);
         let column_problem = self.in_project(id, |app| {
             let landed = app.restore_column_a(saved, false).is_some();
             app.reconcile_harpoon();
@@ -550,7 +591,7 @@ impl App {
         held: &Held,
     ) -> (Vec<String>, Vec<String>) {
         let from = BackFrom::Handover;
-        let plans = restore_plans(saved, from, held, self.own_claude_home().as_deref());
+        let plans = self.plans_of(saved, from, held);
         let first = self
             .runtime
             .project()
@@ -579,7 +620,8 @@ impl App {
     /// project's anchor, which is all a version 1 file saved, else its start
     /// directory ([`landings`]). The first that is a directory, or a place
     /// inside an archive, wins, and the start directory (the `` ` `` target)
-    /// comes back with it. `None`, flashed, when none is left.
+    /// comes back with it. `None`, flashed, when none is left. On a disk that
+    /// hasn't answered it is left unread ([`Self::restore_unread`]).
     ///
     /// Inside an archive, the project in view gets back the effect that mounts
     /// it. `Effect::ChangeDir` acts on the project in view, so one restored out
@@ -587,51 +629,61 @@ impl App {
     /// from where it was.
     fn restore_column_a(&mut self, project: &SavedProject, in_view: bool) -> Option<Vec<Effect>> {
         let anchor = project.anchor();
-        let start_dir = if project.start_dir.is_dir() {
+        let reader = self.state.reader();
+        let places = &mut self.runtime.disks.restores.places;
+        let start_dir = if places.at(&project.start_dir).may_be_a_folder() {
             project.start_dir.clone()
         } else {
             anchor.to_path_buf()
         };
-        let mut failure = None;
-        for dir in landings(project) {
-            if dir.is_dir() {
-                match self.state.chdir_side(Side::Left, dir) {
-                    Ok(()) => {
-                        self.state.set_start_dir(&start_dir);
-                        let at = &self.state.col(Side::Left).listing.dir;
-                        if let Some(saved) = project
-                            .left_column
-                            .as_ref()
-                            .filter(|_| saved_here(project.left_cwd.as_deref(), at))
-                        {
-                            self.state.restore_column(Side::Left, saved);
-                        }
-                        return Some(Vec::new());
+        let user = !self.state.in_background;
+        let failure = match places.take_column(project, &reader) {
+            ColumnRead::Folder(read) => match self.state.land_read(Side::Left, read, user) {
+                Ok(()) => {
+                    self.state.set_start_dir(&start_dir);
+                    let left = project.left_cwd.as_deref();
+                    let left = left.map(|dir| self.runtime.disks.restores.places.canonical(dir));
+                    let at = &self.state.col(Side::Left).listing.dir;
+                    let saved = project.left_column.as_ref();
+                    if let Some(saved) = saved.filter(|_| left.as_ref() == Some(at)) {
+                        self.state.restore_column(Side::Left, saved);
                     }
-                    Err(e) => failure = Some(format!("session chdir: {e:#}")),
+                    return Some(Vec::new());
                 }
-            } else if let Some((archive, _)) = super::archive::archive_ancestor_of(dir) {
-                // The user quit while browsing an archive. It isn't a directory
-                // and never was — the effect screen mounts it and lands the
-                // column back where they left off. The rest of the restore
-                // carries on meanwhile.
+                Err(e) => Some(format!("session chdir: {e:#}")),
+            },
+            // The user quit while browsing an archive. It isn't a directory
+            // and never was — the effect screen mounts it and lands the
+            // column back where they left off. The rest of the restore
+            // carries on meanwhile.
+            ColumnRead::InArchive {
+                at,
+                archive,
+                beside,
+            } => {
                 self.state.set_start_dir(&start_dir);
                 if in_view {
                     return Some(vec![Effect::ChangeDir {
-                        path: dir.to_path_buf(),
+                        path: at,
                         focus: None,
                         on_ok: None,
                         err_prefix: "session chdir failed",
                     }]);
                 }
-                if let Some(parent) = archive.parent()
-                    && self.state.chdir_side(Side::Left, parent).is_ok()
+                if let Some(beside) = beside
+                    && self.state.land_read(Side::Left, beside, user).is_ok()
                 {
                     self.state.focus_on_path(&archive);
                     return Some(Vec::new());
                 }
+                None
             }
-        }
+            ColumnRead::NoAnswer => {
+                self.restore_unread(project, &start_dir);
+                return Some(Vec::new());
+            }
+            ColumnRead::Nowhere(why) => why,
+        };
         self.state.flash_error(
             failure.unwrap_or_else(|| format!("session dir gone: {}", anchor.display())),
         );
@@ -652,7 +704,14 @@ impl App {
         restored: &mut Vec<usize>,
     ) {
         let far = tab.remote.is_some();
-        let back = self.comes_back(tab, &plan, from);
+        let places = &self.runtime.disks.restores.places;
+        let unanswered = places.keeps_back(tab, anchor);
+        let there = unanswered || matches!(places.at(&tab.cwd), At::Folder(_));
+        let back = if unanswered {
+            self.comes_back_unanswered(tab, from)
+        } else {
+            self.comes_back(tab, &plan, from)
+        };
         if let ComesBack::Unopened(reason) = back {
             self.state
                 .active_project_mut()
@@ -664,7 +723,7 @@ impl App {
                 });
             return;
         }
-        let cwd = if tab.cwd.is_dir() { &tab.cwd } else { anchor };
+        let cwd = if there { &tab.cwd } else { anchor };
         let unlearned = matches!(back, ComesBack::ByItsPlan)
             && tab.copy_of.is_none()
             && matches!(plan.resume, crate::agent::ResumeAction::Unlearned);
@@ -786,9 +845,12 @@ impl App {
         self.state.keeps_session = true;
         // What this run has said holds over what the project saved.
         let hud = self.state.agent_hud_said.or(project.agent_hud);
+        let places = &self.runtime.disks.restores.places;
+        let home = project.home.clone();
+        let home = home.filter(|home| places.at(home).may_be_a_folder());
         let restored = self.state.active_project_mut();
         restored.deferred_tabs.clear();
-        restored.home = project.home.clone().filter(|p| p.is_dir());
+        restored.home = home;
         restored.remote_hosts.clone_from(&project.remote_hosts);
         restored.pane.pane_height_pct = project.pane_height_pct;
         // Before its tabs start, so they get them. A copy of a session saved
@@ -899,28 +961,18 @@ pub(super) fn landings(project: &SavedProject) -> impl Iterator<Item = &std::pat
         .chain([project.anchor(), project.start_dir.as_path()])
 }
 
-/// Whether a column that lands in `at` (a listing's directory, already
-/// canonical) is where it was saved at `saved`, a path the session file may
-/// write another way: a link, `.` or `..`.
-fn saved_here(saved: Option<&std::path::Path>, at: &std::path::Path) -> bool {
-    saved
-        .and_then(|path| std::fs::canonicalize(path).ok())
-        .is_some_and(|path| path == at)
-}
-
-/// Whether column `a` has somewhere to land: one of its [`landings`] is a
-/// directory, or a place inside an archive.
-fn has_a_place(project: &SavedProject) -> bool {
-    landings(project).any(|dir| dir.is_dir() || super::archive::archive_ancestor_of(dir).is_some())
-}
-
-/// The directory a project opened out of view opens at: its start directory,
-/// else its anchor, else column `a`'s, the first still a directory.
-pub(super) fn opens_at(project: &SavedProject) -> Option<&std::path::Path> {
+/// Where a project opened out of view may open, in order: its start
+/// directory, its anchor, column `a`'s.
+fn openings(project: &SavedProject) -> impl Iterator<Item = &std::path::Path> {
     [project.start_dir.as_path(), project.anchor()]
         .into_iter()
         .chain(project.left_cwd.as_deref())
-        .find(|dir| dir.is_dir())
+}
+
+/// The first of a project's [`openings`] that is still a directory. Blocks for
+/// as long as the disk takes.
+pub(super) fn opens_at(project: &SavedProject) -> Option<&std::path::Path> {
+    openings(project).find(|dir| crate::fs::folder_is_there(dir))
 }
 
 /// A saved project's name for the user: its label, else its anchor.

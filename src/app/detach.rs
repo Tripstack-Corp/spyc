@@ -33,6 +33,7 @@
 
 mod adopted_name;
 mod argv;
+mod asks_first;
 mod at_work;
 mod read_wait;
 mod start_wait;
@@ -43,14 +44,16 @@ mod unwritten;
 pub(super) use argv::handover_argv;
 pub use argv::taken_argv;
 use argv::{HANDED_OVER_BY, HANDED_OVER_SESSION};
+pub(super) use asks_first::DetachAsk;
 pub(super) use at_work::{AtWork, says_nothing};
 pub(super) use read_wait::ReadWait;
 pub(super) use start_wait::StartWait;
-pub(super) use unjarred::{Unjarred, not_in_its_conversation};
+pub(super) use unjarred::{Unjarred, lands_unended, not_in_its_conversation};
 #[cfg(test)]
 pub(super) use unread::READ_WAIT;
 pub(super) use unread::{never_went, unread_tab};
-pub use unwritten::Leaving;
+pub(super) use unwritten::leave_question;
+pub use unwritten::{AskedOver, Leaving};
 
 use anyhow::Context;
 
@@ -263,10 +266,7 @@ impl App {
         self.runtime.own_jar.is_some()
             || (self.handover_refusal().is_none()
                 && self.unjarred().is_none()
-                && self.dirty_mounts().is_empty()
-                && self.runtime.archive_held.is_empty()
-                && self.work_cut_short().is_none()
-                && self.unread_input().is_none())
+                && !self.a_handover_drops_something())
     }
 
     /// `^d`'s handover in a plain spyc, in the loop: save the session as no
@@ -610,6 +610,10 @@ impl App {
             self.state.flash_error(format!("can't upgrade: {why}"));
             return;
         }
+        if in_place && let Some(why) = Self::terminal_unread() {
+            self.state.flash_error(format!("can't upgrade: {why}"));
+            return;
+        }
         if in_place && let Some(why) = self.not_in_its_conversation() {
             self.state.flash_error(format!("upgrade: {why}"));
             return;
@@ -882,7 +886,7 @@ impl App {
         };
         let effects = self.restore_session(&manifest);
         // Saved before a rename, the session came back under its address.
-        self.state.session_name = Some(name);
+        self.name_once_restored(name);
         effects
     }
 
@@ -1069,11 +1073,11 @@ mod tests {
             ));
             let (flash, prompt) = quit_warnings(&mut app);
             assert!(
-                flash.contains("^d detaches") && flash.contains("press again"),
+                flash.contains("^d twice detaches") && flash.contains("press again"),
                 "{flash}"
             );
             assert!(
-                prompt.contains("^d detaches") && prompt.contains("quit anyway"),
+                prompt.contains("^d twice detaches") && prompt.contains("quit anyway"),
                 "{prompt}"
             );
         });

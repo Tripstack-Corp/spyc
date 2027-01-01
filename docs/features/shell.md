@@ -15,7 +15,7 @@ A few words to know first:
 - A **jar** is a small process that holds one program, so the program runs on if spyc
   crashes or you detach ([Tabs in jars](pane.md#tabs-in-jars)). Each `!` command has one,
   unless jars are turned off.
-- To **detach**, press `^d` in the file list. Your terminal is free, and spyc and its
+- To **detach**, press `^d` twice in the file list. Your terminal is free, and spyc and its
   programs run on. `spyc attach` comes back
   ([Detaching](projects.md#detaching-and-attaching)).
 - **`spyc -r`** brings back a session you quit, or one that crashed. **`:upgrade`** moves a
@@ -148,8 +148,8 @@ host.
   in front can't save its work. End the program first to keep them.
 - On another host that takes more than about a tenth of a second to answer, spyc can't tell
   in time what is in front. It ends the shell as it ends any program, and the history is lost.
-- A shell that isn't done after a quarter of a second is killed, as any program is. So is
-  one you moved to the tasks and paused.
+- A shell that isn't done after a quarter of a second is killed, as any program is. One you
+  moved to the tasks and paused is woken first, so it saves its history too.
 
 spyc knows such a tab by its command: `zsh`, `bash -l` and the like. A shell that you reach
 another way, such as with `sudo -s`, ends as any other program does.
@@ -374,6 +374,10 @@ one there to bring it back.
 - **To bring a task back,** type **`:fg`** in the file list. It is then an ordinary `!`
   command again: it gets your keys, and leaves the list of tasks. If it has ended, `:fg` shows
   its output, with how it ended and its time in the title.
+  If spyc asks you something while a command is in front, the question shows at the bottom of
+  the screen, over the command's. What you typed before it showed goes to the command. The
+  next key, or a click on the question's `y` or `n`, answers it. Then the command gets your
+  keys again. A Lua script's `keep waiting?` is the one that waits until the command ends.
 
 When you close the viewer, a task that still runs stays in the list. One that has ended
 leaves it, and its output goes to the [pager's history](pager.md#pager-buffer-history).
@@ -402,7 +406,7 @@ does as it next starts.
   `:fg` shows its output.
 - **`:pane-to-task`** does the reverse, for the tab in view or tab N. The program runs on as
   the same process. The task starts with no output, since what was on the screen isn't
-  carried over. A tab you suspended with `^Z` becomes a paused task. A tab that has exited
+  carried over. Made a tab again, it shows that screen, with what was printed since. A tab you suspended with `^Z` becomes a paused task. A tab that has exited
   is closed instead. One marked `?`, whose program may still run, is closed after a
   question, as with `^a x`. Made a tab again, it is still the tab its agent knows: the
   agent's reports and posts reach it, and what it claimed is its own. It keeps its
@@ -412,7 +416,9 @@ does as it next starts.
 
   A tab that comes back from the tasks is the same tab to its agent, wherever you make it a
   tab: its reports set the tab's dot again, and the files it claimed are still its own. While
-  it is a task it has no dot to set. The files stay claimed until the program ends.
+  it is a task it has no dot, so you don't see that it asks you something. spyc keeps what it
+  reports, and the dot is red once it is a tab again and still waits. The files stay claimed
+  until the program ends.
 
   If another spyc takes the session over while the agent is a task (`^d`, `:upgrade`,
   `spyc -r`), the agent isn't known as the tab's any more, and its claims are let go. Make

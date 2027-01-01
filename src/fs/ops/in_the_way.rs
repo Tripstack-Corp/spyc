@@ -1,12 +1,16 @@
 //! What a copy or a move is refused for, being where that one was to go. The system's
 //! `Directory not empty` names no path, and reads as a fault of spyc's.
 
+use super::named::failed_at;
 use super::{brief, in_brief};
 use std::error::Error;
 use std::fmt;
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
+
+/// The `verb` of a restore, which says what is there in words of its own.
+const RESTORE: &str = "restore";
 
 /// The error of one that is refused so. As text it has the whole path; who knows the
 /// user's list says it with [`Self::shown_as`].
@@ -53,6 +57,33 @@ impl InTheWay {
         }
     }
 
+    /// What is on the way to `dst`, where `src` was to go, and is no folder.
+    fn on_the_way(src: &Path, dst: &Path, verb: &'static str) -> Option<Self> {
+        let at = no_folder_above(dst)?;
+        let name = in_brief(src.file_name().unwrap_or_default());
+        let kind = ", not a folder";
+        Some(Self {
+            at: as_listed(at, src),
+            verb,
+            said: format!(
+                "cannot {verb} '{name}': '{}' is there already{kind}",
+                brief(at)
+            ),
+            kind,
+        })
+    }
+
+    /// What is at `at`, where a restore or a put was to bring something.
+    pub(super) fn of_a_restore(at: &Path) -> Self {
+        let at = as_listed(at, at.parent().unwrap_or(at));
+        Self {
+            said: format!("{} already exists", at.display()),
+            at,
+            verb: RESTORE,
+            kind: "",
+        }
+    }
+
     /// The one that `e` is, if it is one.
     pub fn in_error(e: &io::Error) -> Option<&Self> {
         e.get_ref()?.downcast_ref()
@@ -61,6 +92,11 @@ impl InTheWay {
     /// The same, the place as `at` and, for one the list leaves out, `hidden`, which is
     /// how to see it. That comes before what a narrow screen cuts.
     pub fn shown_as(&self, at: &str, hidden: Option<&str>) -> String {
+        if self.verb == RESTORE {
+            let hidden = hidden.map_or_else(String::new, |how| format!(", {how}"));
+            let said = self.said.replacen(&*self.at.to_string_lossy(), at, 1);
+            return format!("{said}{hidden}");
+        }
         let did = if self.verb == "move" {
             "moved"
         } else {
@@ -118,5 +154,28 @@ pub(super) fn or_what_is(e: io::Error, src: &Path, dst: &Path, verb: &'static st
         return e;
     }
     let kind = e.kind();
-    InTheWay::of(src, dst, verb).map_or(e, |it| io::Error::new(kind, it))
+    let there = InTheWay::of(src, dst, verb).or_else(|| InTheWay::on_the_way(src, dst, verb));
+    there.map_or(e, |it| io::Error::new(kind, it))
+}
+
+/// `e`, of making the folder `dest` to restore something to, or what is no folder where
+/// that one or one above it was to be.
+pub fn or_what_is_no_folder(e: io::Error, dest: &Path) -> io::Error {
+    let Some(at) = no_folder_above(dest) else {
+        return failed_at(e, dest);
+    };
+    let at = as_listed(at, at.parent().unwrap_or(at));
+    let it = InTheWay {
+        said: format!("'{}' isn't a folder", at.display()),
+        at,
+        verb: RESTORE,
+        kind: "",
+    };
+    io::Error::new(e.kind(), it)
+}
+
+/// The nearest thing there at `at` or above it, when it is no folder.
+fn no_folder_above(at: &Path) -> Option<&Path> {
+    let there = (at.ancestors()).find(|at| fs::symlink_metadata(at).is_ok())?;
+    (!there.is_dir()).then_some(there)
 }

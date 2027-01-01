@@ -19,7 +19,8 @@
 //! the `Esc` that left it, so that `Esc` moves the mode itself, which holds
 //! until a statusline says another or the tab is sent anything else. No clock
 //! ends it: a statusline has no time by which it must have come. And a
-//! `working` report runs out in a long silent tool, though the turn goes on.
+//! `working` report runs out in a long silent tool, though the turn goes on
+//! until a report, an interrupt or Claude's own `idle` or `done` (OSC 7501).
 //!
 //! A handover saves the mode and that the turn runs (`SavedTab::vim`), and the
 //! next spyc goes by them for a Claude that ran on, until its first statusline
@@ -30,7 +31,9 @@
 //!
 //! `Esc` right after an `i` is still held back. Which keys go to INSERT mode
 //! depends on what the prompt was in the middle of (`fi` finds an `i`), and a
-//! wrong guess there would interrupt the turn.
+//! wrong guess there would interrupt the turn. So `Esc`, a motion and `Esc`,
+//! faster than the statusline, still interrupts, and the dot learns of it as
+//! Claude says that it is idle.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 

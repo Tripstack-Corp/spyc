@@ -411,6 +411,9 @@ pub struct AppState {
     /// — every agent pane in one spyc shares this one registry. Advisory only:
     /// nothing here blocks a merge.
     pub scope_registry: Vec<crate::state::scope_registry::ScopeClaim>,
+    /// The highest id a claim here has had (`scope_registry::next_id`). Not
+    /// saved: a restore raises it to the claims it brings.
+    pub claim_ids_given: u64,
     /// Pure question correlation keyed by ephemeral pane id; never persisted.
     pub codex_recovery:
         std::collections::HashMap<String, crate::agent::codex_recovery::CodexRecovery>,
@@ -894,6 +897,7 @@ impl AppState {
             sort_reversed: false,
             view: View::Dir,
             cursor: Cursor::new(),
+            list_place: None,
             rows: Vec::new(),
             grid_dims: GridDims::new(1, 20),
             page: crate::ui::list_view::PageSpan::default(),
@@ -906,6 +910,7 @@ impl AppState {
             restored_cursor: None,
             last_local: None,
             unread: false,
+            to_show: None,
             unwatched: false,
             heard: false,
             installs: 0,
@@ -961,6 +966,7 @@ impl AppState {
             removals_asked: 0,
             graveyard: Vec::new(),
             scope_registry: Vec::new(),
+            claim_ids_given: 0,
             codex_recovery: std::collections::HashMap::new(),
             board_posts: crate::agent::board_posts::Posts::default(),
             user_host: "test@host".to_string(),

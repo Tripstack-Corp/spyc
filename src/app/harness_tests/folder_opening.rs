@@ -78,11 +78,14 @@ impl Loop {
         self.app.settle_folders();
     }
 
-    /// Drain what landed, as each pass begins.
+    /// Drain what landed, as each pass begins. Its frame shows a folder that
+    /// failed to open, but no question: a test says when one is seen.
     fn pass(&mut self) {
         self.app
             .drain_landed_work(&mut self.ctx, &mut self.terminal, &self.fg);
         self.settle();
+        let inputs = self.app.runtime.inputs_handled;
+        self.app.note_failure_drawn(inputs);
     }
 
     /// Wait for one worker's result, then take it. A look that finds a column's
@@ -801,6 +804,7 @@ mod agents;
 mod asked_about;
 mod asks;
 mod beside;
+mod burst;
 mod check10;
 mod dead;
 mod empty;
@@ -815,17 +819,21 @@ mod held_by_removal;
 mod joined;
 mod jumps;
 mod kept;
+mod launched;
+mod left_behind;
 mod links;
 mod looks;
 mod meanwhile;
 mod named;
 mod ninth;
 mod not_here;
+mod others_disk;
 mod projects;
 mod rarely;
 mod refute;
 mod removals;
 mod reopened;
+mod restored;
 mod rows_to_delete;
 mod running;
 mod scripts;

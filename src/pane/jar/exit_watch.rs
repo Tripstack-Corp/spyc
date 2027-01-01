@@ -5,6 +5,9 @@
 //! pidfd on Linux, a kqueue's `NOTE_EXIT` on macOS. Nothing polls while the
 //! jar runs; when it ends, the tab is taken back once more, which finds the
 //! jar gone and says so (`App::retake_lapsed_tabs`).
+//!
+//! What a tab's program left, which keeps a restored tab `detached`, is waited
+//! for in the same way, one process after another until none is left (#2815).
 
 use std::io;
 use std::net::Shutdown;
@@ -24,7 +27,8 @@ use crate::pane::PaneWake;
 /// word is the fact.
 const GONE_LOOKS: usize = 40;
 
-/// A watch on a jar's process, on a thread that ends with it.
+/// A watch on a process, or on all that runs of a program, on a thread that ends
+/// with it.
 pub struct ExitWatch {
     /// Shut down to end the thread, which reaches it whoever holds a copy.
     stop: UnixStream,
@@ -32,21 +36,27 @@ pub struct ExitWatch {
 }
 
 impl ExitWatch {
+    /// A watch with no thread yet, and what tells that thread to end.
+    fn unset() -> io::Result<(Self, UnixStream)> {
+        let (stop, stopped) = UnixStream::pair()?;
+        let ended = Arc::new(AtomicBool::new(false));
+        Ok((Self { stop, ended }, stopped))
+    }
+
     /// Watch `process`, and call `wake` once it has ended; at once if it has
     /// already. An error where the kernel won't watch it (a Linux before 5.3,
     /// or a sandbox that refuses).
     pub fn on(process: JarProcess, wake: PaneWake) -> io::Result<Self> {
-        let (stop, stopped) = UnixStream::pair()?;
-        let ended = Arc::new(AtomicBool::new(false));
+        let (watch, stopped) = Self::unset()?;
         // Taken before the process is looked at: from then on its end is told,
         // and a pid that is another's by now is read as the jar's end.
         let exit = Exit::of(process.pid, &stopped)?.filter(|_| super::runs(process));
         let Some(exit) = exit else {
-            ended.store(true, Ordering::Release);
+            watch.ended.store(true, Ordering::Release);
             wake();
-            return Ok(Self { stop, ended });
+            return Ok(watch);
         };
-        let told = Arc::clone(&ended);
+        let told = Arc::clone(&watch.ended);
         std::thread::Builder::new()
             .name("jar-exit".into())
             .spawn(move || {
@@ -55,10 +65,26 @@ impl ExitWatch {
                     wake();
                 }
             })?;
-        Ok(Self { stop, ended })
+        Ok(watch)
     }
 
-    /// Whether the process has ended.
+    /// Watch what runs of `program` (`proc_group::left_of_exactly`), and call
+    /// `wake` once all of it has ended, what it forks meanwhile too.
+    pub fn on_all_of(program: JarProcess, wake: PaneWake) -> io::Result<Self> {
+        let (watch, stopped) = Self::unset()?;
+        let told = Arc::clone(&watch.ended);
+        std::thread::Builder::new()
+            .name("left-exit".into())
+            .spawn(move || {
+                if all_gone(program, &stopped) {
+                    told.store(true, Ordering::Release);
+                    wake();
+                }
+            })?;
+        Ok(watch)
+    }
+
+    /// Whether what is watched has ended.
     pub fn ended(&self) -> bool {
         self.ended.load(Ordering::Acquire)
     }
@@ -73,23 +99,62 @@ impl Drop for ExitWatch {
 /// Wait for `process`, whose end the kernel told, to read as gone; `false`
 /// once the watch is `stopped`.
 fn gone(process: JarProcess, stopped: &UnixStream) -> bool {
+    for _ in 0..GONE_LOOKS {
+        if !super::runs(process) {
+            break;
+        }
+        if stopped_in_a_poll(stopped) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Wait until a look finds nothing of `program`, from one end the kernel tells
+/// to the next look. `false` once the watch is `stopped`, where the kernel can't
+/// tell an end, or when something is still found that it says has gone.
+fn all_gone(program: JarProcess, stopped: &UnixStream) -> bool {
+    let left =
+        || crate::proc_group::left_of_exactly(program.pid, program.started, program.exact).pids;
+    let mut looks = 0;
+    while looks < GONE_LOOKS {
+        let pids = left();
+        if pids.is_empty() {
+            return true;
+        }
+        looks += 1;
+        for pid in pids {
+            match Exit::of(pid, stopped) {
+                // Its end is told from here on. A pid taken by another before
+                // that is in no look after it.
+                Ok(Some(exit)) if left().contains(&pid) => {
+                    if !exit.wait(stopped) {
+                        return false;
+                    }
+                    looks = 0;
+                }
+                Ok(_) => {}
+                Err(_) => return false,
+            }
+        }
+        if stopped_in_a_poll(stopped) {
+            return false;
+        }
+    }
+    false
+}
+
+/// Whether the watch is `stopped` before one [`ENDING_POLL`] is over.
+fn stopped_in_a_poll(stopped: &UnixStream) -> bool {
     use rustix::event::{PollFd, PollFlags, Timespec, poll};
     let pause = Timespec {
         tv_sec: 0,
         tv_nsec: i64::from(ENDING_POLL.subsec_nanos()),
     };
-    for _ in 0..GONE_LOOKS {
-        if !super::runs(process) {
-            break;
-        }
-        if matches!(
-            poll(&mut [PollFd::new(stopped, PollFlags::IN)], Some(&pause)),
-            Ok(1..)
-        ) {
-            return false;
-        }
-    }
-    true
+    matches!(
+        poll(&mut [PollFd::new(stopped, PollFlags::IN)], Some(&pause)),
+        Ok(1..)
+    )
 }
 
 /// `pid` as the kernel names a process; `None` for one it can't.
@@ -211,10 +276,12 @@ mod tests {
     use super::ExitWatch;
     use crate::fork_lock::Fork;
     use crate::pane::PaneWake;
+    use std::os::unix::process::CommandExt;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    /// A process to watch, ended if the test fails first.
+    /// A process to watch, its group its own as a jar's program's is, ended if the
+    /// test fails first.
     struct Sleeper(std::process::Child);
 
     impl Sleeper {
@@ -222,6 +289,7 @@ mod tests {
             Self(
                 std::process::Command::new("sleep")
                     .arg("600")
+                    .process_group(0)
                     .fork_spawn()
                     .expect("a process starts"),
             )
@@ -271,6 +339,25 @@ mod tests {
         until("the wake", || calls.load(Ordering::SeqCst) == 1);
     }
 
+    /// #2815: the same of what runs of a program; one with nothing left has ended.
+    #[test]
+    fn what_a_program_left_wakes_the_loop_when_it_has_ended_and_not_before() {
+        let mut sleeper = Sleeper::new();
+        let (calls, wake) = counting();
+        let watch = ExitWatch::on_all_of(sleeper.process(), wake).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert!(!watch.ended(), "it runs");
+        let process = sleeper.process();
+        sleeper.0.kill().unwrap();
+        until("the watch to say it ended", || watch.ended());
+        until("the wake", || calls.load(Ordering::SeqCst) == 1);
+        sleeper.0.wait().unwrap();
+        let (calls, wake) = counting();
+        let watch = ExitWatch::on_all_of(process, wake).unwrap();
+        until("the watch to find nothing", || watch.ended());
+        until("the wake", || calls.load(Ordering::SeqCst) == 1);
+    }
+
     /// A process already gone, or whose pid a later one has, reads as ended
     /// at once.
     #[test]
@@ -300,6 +387,9 @@ mod tests {
         let (calls, wake) = counting();
         let watch = ExitWatch::on(sleeper.process(), Arc::clone(&wake)).unwrap();
         assert_eq!(Arc::strong_count(&wake), 2, "premise: its thread holds one");
+        drop(watch);
+        until("its thread to end", || Arc::strong_count(&wake) == 1);
+        let watch = ExitWatch::on_all_of(sleeper.process(), Arc::clone(&wake)).unwrap();
         drop(watch);
         until("its thread to end", || Arc::strong_count(&wake) == 1);
         assert_eq!(calls.load(Ordering::SeqCst), 0);

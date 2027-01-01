@@ -272,6 +272,7 @@ impl App {
         view.lines = board.lines(room, &self.view.theme).into();
         view.picker_cursor = board.step(0, false);
         view.list_keys = Some(keys(&board, view.picker_cursor));
+        view.column_names = board.column_names(view.picker_cursor.unwrap_or(0), room);
         view.agent_board = Some(board);
         self.set_pager(view);
     }
@@ -289,7 +290,9 @@ impl App {
     /// activity walk, whose states it shows. Returns whether the frame changed.
     pub(super) fn settle_agent_board(&mut self, now: Instant, ctx: &mut RunCtx) -> bool {
         let shown = self.picker_in_view(PickerKind::Agents);
-        self.settle_board_places(shown, now);
+        // Under its help, or an agent's posts, it keeps the branches it has.
+        let open = self.is_open_under(|view| view.picker == Some(PickerKind::Agents));
+        self.settle_board_places(open, now);
         if !shown {
             ctx.scheduler.disarm(Deadline::AgentBoard);
             return self.picker_in_view(PickerKind::Thread) && self.settle_thread_page();
@@ -328,12 +331,14 @@ impl App {
         };
         let line = line.or_else(|| board.step(0, false));
         let keys = Some(keys(&board, line));
+        let names = board.column_names(line.unwrap_or(0), room);
         // The threads' lines are equal where the boards are: there may be
         // thousands, and this runs at each pass.
         let agents = board.agent_lines(room, &self.view.theme);
         if old == Some(&board)
             && view.picker_cursor == line
             && view.list_keys == keys
+            && view.column_names == names
             && agents.iter().eq(view.lines.iter().take(agents.len()))
         {
             // Kept all the same: it knows until when its rows are right.
@@ -345,6 +350,7 @@ impl App {
         let lines = board.with_threads(agents);
         if let Some(view) = self.view.project_mut().pager.as_mut() {
             view.list_keys = keys;
+            view.column_names = names;
             view.lines = lines.into();
             view.agent_board = Some(board);
             view.picker_cursor = line;

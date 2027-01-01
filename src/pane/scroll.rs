@@ -8,6 +8,18 @@ impl super::Pane {
         self.scrolling
     }
 
+    /// The live screen's lines, as [`Self::visible_lines`] has them, wherever the
+    /// pane is scrolled to: what its program shows now.
+    pub fn live_lines(&self) -> Vec<String> {
+        self.with_screen_mut(|s| {
+            let at = s.scrollback();
+            s.set_scrollback(0);
+            let live = s.contents();
+            s.set_scrollback(at);
+            live.lines().map(String::from).collect()
+        })
+    }
+
     /// Enter scroll mode without shifting the view. The mode flag
     /// drives the divider re-colour and tab uppercase that signal
     /// "you've left live view" — shifting the viewport would just

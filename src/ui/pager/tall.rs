@@ -63,6 +63,24 @@ fn clusters_back<'a>(line: &'a Line<'_>, to: usize) -> impl Iterator<Item = (usi
     })
 }
 
+/// Where what is drawn at byte `at` of `line` starts. `at` can be of a text the
+/// line had before: inside a cluster of this one, or past its end. A mark in
+/// another span than its letter is drawn with the letter.
+fn drawn_from(line: &Line<'_>, at: usize) -> usize {
+    let len = text_len(line);
+    let past = (at + 1..len).find(|to| is_boundary(line, *to));
+    clusters_back(line, past.unwrap_or(len))
+        .find(|(_, cluster)| !cell_widths(cluster, || 1).is_empty())
+        .map_or(0, |(from, _)| from)
+}
+
+/// Where the place at byte `at` in `line` is, a text that may have changed since: where
+/// what is drawn there starts. `None` past its end, and at its start.
+fn place_now(line: &Line<'_>, at: usize) -> Option<usize> {
+    let there = (at < text_len(line)).then(|| drawn_from(line, at));
+    there.filter(|at| *at > 0)
+}
+
 /// The widths of the cells `cluster` is drawn in, which a row can end between.
 /// `tab` is how many a tab is there.
 fn cell_widths(cluster: &str, tab: impl FnOnce() -> usize) -> Cow<'static, [usize]> {
@@ -174,14 +192,13 @@ impl PagerView {
 
     /// Where the top row starts in its line, in bytes and in columns.
     pub(super) fn inside_top(&self) -> (usize, usize) {
-        let inside = self.inside.filter(|inside| {
-            inside.line == self.scroll
-                && self.wrap_width().is_some()
-                && self.lines.get(self.scroll).is_some_and(|line| {
-                    inside.byte < text_len(line) && is_boundary(line, inside.byte)
-                })
-        });
-        inside.map_or((0, 0), |inside| (inside.byte, inside.columns))
+        let inside = self
+            .inside
+            .filter(|inside| inside.line == self.scroll && self.wrap_width().is_some());
+        let place = inside.zip(self.lines.get(self.scroll));
+        place
+            .and_then(|(inside, line)| Some((place_now(line, inside.byte)?, inside.columns)))
+            .unwrap_or((0, 0))
     }
 
     /// Where what is drawn of line `line` starts in it, in bytes and in
@@ -231,9 +248,10 @@ impl PagerView {
         let rule = self.tab_rule();
         let line = self.inside.and_then(|inside| self.lines.get(inside.line));
         self.inside = self.inside.zip(line).and_then(|(inside, line)| {
-            let holds = inside.byte < text_len(line) && is_boundary(line, inside.byte);
-            holds.then(|| Inside {
-                columns: columns_between(line, 0, inside.byte, || rule.of(line)),
+            let byte = place_now(line, inside.byte)?;
+            Some(Inside {
+                columns: columns_between(line, 0, byte, || rule.of(line)),
+                byte,
                 ..inside
             })
         });
@@ -251,6 +269,13 @@ impl PagerView {
         }
         bytes * tabs.widest().max(WIDEST_BYTE) > room
             && visual_rows_capped(line, width, tabs, rows + 1) > rows
+    }
+
+    /// Whether the top line is a tall one, as [`Self::is_tall`] has it.
+    pub(super) fn top_line_is_tall(&self, viewport_height: u16) -> bool {
+        let line = self.lines.get(self.scroll);
+        line.zip(self.wrap_width())
+            .is_some_and(|(line, width)| self.is_tall(line, width, viewport_height.into()))
     }
 
     /// Move by `delta`: a line at a time, and a row at a time in a line taller
@@ -403,9 +428,7 @@ impl PagerView {
         if !self.is_tall(text, width, usize::from(viewport_height)) {
             return None;
         }
-        // A search hit's can be a byte of an earlier text of this line.
-        let mut upto = (0..=byte.min(text_len(text))).rev();
-        let byte = upto.find(|at| is_boundary(text, *at)).unwrap_or(0);
+        let byte = drawn_from(text, byte);
         let row = if is_plain_to(text, byte) {
             byte - byte % width
         } else {

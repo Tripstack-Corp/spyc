@@ -299,6 +299,54 @@ mod checks {
         far.ends(pane);
     }
 
+    /// A jar that doesn't answer in time what its log keeps, as over a slow
+    /// link, is asked again over the tab's own connection, so the tab learns it
+    /// all the same (#2860, by the mend of #2711).
+    #[test]
+    fn a_far_jar_slow_to_say_what_its_log_keeps_is_asked_again() {
+        use crate::fork_lock::Fork as _;
+        use std::os::unix::fs::PermissionsExt;
+        let hold = short_dir();
+        let point = hold.path().join("lookup-asked");
+        let jar = hold.path().join("pausing-jar");
+        let text = format!(
+            "#!/bin/sh\nSPYC_JAR_PAUSE=lookup-asked SPYC_JAR_PAUSE_DIR='{}' exec '{}' \"$@\"\n",
+            hold.path().display(),
+            built_jar().display()
+        );
+        crate::fork_lock::write_file(&jar, text).unwrap();
+        std::fs::set_permissions(&jar, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let first = lines(0, 500);
+        let far = Far::new(&jar, &far_flags(), &[&first]);
+        let (pane, _) = far.taken(None);
+        far.prints(0, first.len());
+        far.copied_at(first.len());
+        drops(pane);
+        far.owned_by_none();
+        // Not before: the look at who owns it waits for its answer.
+        let made = point.clone();
+        take::ONCE_OWNED.at(&far.socket, move || {
+            let fifo = std::process::Command::new(crate::fork_lock::tool("mkfifo"))
+                .arg(&made)
+                .fork_status();
+            assert!(fifo.unwrap().success(), "mkfifo");
+        });
+        let (pane, _) = far.taken(FAR);
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(spyc_jar::pause::Gate::open(&point));
+        });
+        let mut asked = None;
+        waited_for("the jar to be asked", || {
+            asked = asked.take().or_else(|| rx.try_recv().ok());
+            asked.is_some()
+        });
+        let sink = pane.host.snapshot_sink().unwrap();
+        waited_for("the jar to say what its log keeps", || !sink.wants(0));
+        drop((sink, asked));
+        far.ends(pane);
+    }
+
     /// A jar on another host that an older spyc started, or one a released
     /// `spyc-jar` runs (`SPYC_JAR_OLD_BIN`), keeps no more than it did: a tab
     /// taken back from it has a snapshot stored however little is printed.

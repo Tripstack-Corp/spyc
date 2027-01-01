@@ -487,11 +487,22 @@ fn a_post_that_waits_as_its_tab_is_restarted_stays_its_own() {
             pane_id(t, 0, tab)
         };
         let silent = restart(t);
+        t.app.land_starting_tabs();
+        // The next start is held before it ends the program there: once that has
+        // ended, a restart is left to the start in flight, and the id stays.
+        let tabs = t.app.runtime.project().pane_tabs.as_ref();
+        let jar = tabs.and_then(|tabs| tabs.tabs()[tab].pane.jar_socket());
+        let jar = jar.expect("the tab's jar").display().to_string();
+        let (go, held) = std::sync::mpsc::channel::<()>();
+        let holds = Box::new(move || _ = held.recv());
+        (crate::app::pane_starts::BEFORE_LAUNCH.lock().unwrap()).push((jar, holds));
         let lock = std::fs::File::open(boards().join("changing.lock")).unwrap();
         flock(&lock, FlockOperation::LockExclusive).unwrap();
         let (reply, answer) = std::sync::mpsc::channel();
         t.app.route_mcp_request(asks(&silent, "held up", reply));
-        let (second, third) = (restart(t), restart(t));
+        let second = restart(t);
+        let third = restart(t);
+        drop(go);
         flock(&lock, FlockOperation::Unlock).unwrap();
         assert!(matches!(answer.recv(), Ok(McpResponse::Ok { .. })));
         t.app.flush_boards();

@@ -152,8 +152,8 @@ leaves without waiting for it, and the question names it: `what it started may r
 spyc keeps working while a script runs. After about a second it asks
 `keep waiting? [y/N]`. Press `y` to let the script go on. Any other key stops
 the script, and spyc does nothing it asked for. The question waits while an
-editor or the `D` pager has the keyboard. spyc stops every script after 30
-seconds.
+editor, the `D` pager or a running `!` command has the keyboard. spyc stops
+every script after 30 seconds.
 
 Scripts run only from `~/.config/spyc/`. A project's `.spycrc.toml` can't run
 Lua.

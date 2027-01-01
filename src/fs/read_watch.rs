@@ -121,6 +121,15 @@ impl Drop for ReadWatch {
     }
 }
 
+/// Whether the calling thread's watches hold `reads` reads now: all that is
+/// under way, so nothing more ends before the test lets one go.
+pub fn holds(reads: usize) -> bool {
+    let this = std::thread::current().id();
+    let watches = lock(&WATCHES).clone();
+    let own = watches.iter().filter(|watch| watch.owner == this);
+    own.map(|watch| lock(&watch.state).held).sum::<usize>() >= reads
+}
+
 /// A read of `dir` is about to begin on this thread.
 ///
 /// Panics when the read is to be held on the thread that made the watch,
@@ -130,7 +139,7 @@ pub fn on_read(dir: &Path) {
 }
 
 /// A look for `dir` is about to begin on this thread.
-pub(super) fn on_look(dir: &Path) {
+pub fn on_look(dir: &Path) {
     pass(dir, |watch| watch.looks);
 }
 

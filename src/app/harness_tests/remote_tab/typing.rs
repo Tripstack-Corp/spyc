@@ -67,12 +67,28 @@ impl Back {
     }
 }
 
-/// A relay to the host's `sshd`: each byte crosses `one_way` after it was
-/// sent, and what comes back waits as [`Back`] says. Its threads end with
-/// their connections, its listener with the test process.
+/// How slow a relay's link is, each way: how long after it went a byte comes, and
+/// how long the line is taken by each.
+#[derive(Default)]
+struct Slow(Mutex<(Duration, Duration)>);
+
+impl Slow {
+    fn set(&self, one_way: Duration, a_byte: Duration) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = (one_way, a_byte);
+    }
+
+    fn get(&self) -> (Duration, Duration) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// A relay to the host's `sshd`: what is said crosses as [`Slow`] has it, and what
+/// comes back waits as [`Back`] says. Its threads end with their connections, its
+/// listener with the test process.
 struct Relay {
     port: u16,
     back: Arc<Back>,
+    slow: Arc<Slow>,
 }
 
 impl Relay {
@@ -81,6 +97,9 @@ impl Relay {
         let own = listener.local_addr().expect("the relay's address").port();
         let back = Arc::new(Back::default());
         let holding = Arc::clone(&back);
+        let slow = Arc::new(Slow::default());
+        slow.set(one_way, Duration::ZERO);
+        let slowly = Arc::clone(&slow);
         std::thread::spawn(move || {
             for near in listener.incoming().map_while(Result::ok) {
                 let Ok(far) = TcpStream::connect(("127.0.0.1", port)) else {
@@ -91,11 +110,15 @@ impl Relay {
                 let (Ok(near_too), Ok(far_too)) = ends else {
                     return;
                 };
-                carry(near, far, one_way, Arc::default());
-                carry(far_too, near_too, one_way, Arc::clone(&holding));
+                carry(near, far, Arc::clone(&slowly), Arc::default());
+                carry(far_too, near_too, Arc::clone(&slowly), Arc::clone(&holding));
             }
         });
-        Self { port: own, back }
+        Self {
+            port: own,
+            back,
+            slow,
+        }
     }
 
     /// The options that send `ssh` through it.
@@ -104,14 +127,20 @@ impl Relay {
     }
 }
 
-/// Carry what `from` says to `to`, each piece `one_way` later. A piece sleeps on
-/// a thread of its own, so none waits for the one before it.
-fn carry(mut from: TcpStream, mut to: TcpStream, one_way: Duration, back: Arc<Back>) {
+/// Carry what `from` says to `to`, each piece as late as `slow` has it. A piece sleeps
+/// on a thread of its own, so none waits for the one before it but for the line.
+fn carry(mut from: TcpStream, mut to: TcpStream, slow: Arc<Slow>, back: Arc<Back>) {
     let (tx, rx) = mpsc::channel::<(usize, mpsc::Receiver<Vec<u8>>)>();
     let reads = Arc::clone(&back);
     std::thread::spawn(move || {
         let mut buf = vec![0; 64 * 1024];
-        while let Ok(n) = from.read(&mut buf) {
+        loop {
+            let (one_way, a_byte) = slow.get();
+            let most = if a_byte.is_zero() { buf.len() } else { 4096 };
+            let Ok(n) = from.read(&mut buf[..most]) else {
+                return;
+            };
+            std::thread::sleep(a_byte * n as u32);
             let (over, crossed) = mpsc::channel();
             if n == 0 || tx.send((reads.says(), crossed)).is_err() {
                 return;
@@ -218,6 +247,75 @@ fn how_long_typing_takes_over_a_far_link() {
             eprintln!("{rtt} ms: {KEYS} more typed, one each {TYPED_EVERY:?}");
             shows(&mut app, &"j".repeat(KEYS));
             eprintln!("{rtt} ms: they are back");
+            scene.close(&mut app);
+        });
+    }
+}
+
+/// What else the link carries meanwhile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Beside {
+    Nothing,
+    /// `spyc` on its way there, as it follows its jar.
+    TheCopy,
+    /// The same bytes sent with no pace.
+    AsFastAsItGoes,
+}
+
+/// How long a key waits for its echo over a link of 100 ms and 1 MB a second, with
+/// `spyc` on its way there and without (#2874): it says as each key goes and as it is
+/// back, for a reader that stamps its lines, and judges nothing.
+#[test]
+#[ignore = "a measurement: run it alone, with --nocapture, its lines stamped"]
+fn how_long_an_echo_takes_beside_the_copy() {
+    for (name, beside) in [
+        ("rt-echo-alone", Beside::Nothing),
+        ("rt-echo-copy", Beside::TheCopy),
+        ("rt-echo-fast", Beside::AsFastAsItGoes),
+    ] {
+        let Some(scene) = Scene::new(name) else {
+            return;
+        };
+        scene.run(|scene| {
+            let relay = Relay::to(scene.ssh.port(), Duration::ZERO);
+            relay.note(scene);
+            let mut app = scene.app_as_noted();
+            scene.tab(&mut app);
+            let hosts = crate::remote::ssh::hosts();
+            if beside != Beside::TheCopy {
+                hosts.wait_for_spyc(name).expect("spyc there");
+            }
+            relay
+                .slow
+                .set(Duration::from_millis(50), Duration::from_micros(1));
+            let (link, ready) = hosts.connected(name).expect("connected");
+            let part = Path::new(&ready.entry).join(".spyc.part");
+            let sent = || part.metadata().map_or(0, |m| m.len());
+            let mut fast = (beside == Beside::AsFastAsItGoes).then(|| {
+                let spyc = std::fs::File::open(built_jar().with_file_name("spyc")).unwrap();
+                let mut command = link.far_command();
+                command.arg("cat > /dev/null").stdin(spyc);
+                command.fork_spawn().expect("send it")
+            });
+            // The pace settles: the link is another one now.
+            std::thread::sleep(Duration::from_secs(25));
+            let keys = |app: &mut App| shown(app).matches('~').count();
+            let before = keys(&mut app);
+            for nth in 1..=60 {
+                eprintln!("{beside:?} typed, {} bytes there", sent());
+                type_into(&mut app, b"~");
+                crate::patience::until("the echo", Duration::from_millis(1), || {
+                    keys(&mut app) == before + nth
+                });
+                eprintln!("{beside:?} back");
+                std::thread::sleep(TYPED_EVERY);
+            }
+            assert_eq!(hosts.spyc_follows_for_sure(name), beside == Beside::TheCopy);
+            relay.slow.set(Duration::ZERO, Duration::ZERO);
+            if let Some(fast) = &mut fast {
+                let _ = fast.kill();
+                let _ = fast.wait();
+            }
             scene.close(&mut app);
         });
     }

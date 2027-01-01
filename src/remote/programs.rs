@@ -9,7 +9,7 @@
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
-use super::bootstrap::in_its_entry;
+use super::behind::entry_of_spyc;
 use super::ssh::{answer, last_line};
 use super::{Link, Ready};
 use crate::pane::jar::listed::{self, Listed};
@@ -25,8 +25,7 @@ const POLL: Duration = Duration::from_millis(20);
 
 /// The jars on the host `at`, reached by `link`; why it can't be told.
 pub fn on_host(link: &Link, at: &Ready) -> Result<Vec<Listed>, String> {
-    let entry =
-        in_its_entry(&format!("{}/spyc", at.entry), &at.spyc_sha256).map_err(|e| e.to_string())?;
+    let entry = entry_of_spyc(link, at, || true).map_err(|e| e.to_string())?;
     let said = ask(link, &format!("{entry} \"./$j\" --jars-json"), WAIT, MOST)?;
     match said.strip_prefix("failed ") {
         Some(why) => Err(last_line(why)),

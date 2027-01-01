@@ -354,10 +354,29 @@ save saying that the tab ended.
 A save written before the tab was opened can land after that mark, and leaves
 it: only a start that went to its jar is over once its token has gone. A mark
 already there is an earlier start's, and stays until `mark_start` replaces it,
-unless it says nothing of a start, as that of a jar asked or taken back, or is
+unless it says nothing of a start, as that of a jar asked or taken back, is
+that of a start of the same spyc that only waits too, or is
 that of a start that got no further in a spyc that has gone. Left there as
 `spyc -r` makes that start again, it would have a second `spyc -r`, of what the
 first left of the session, start the tab too.
+
+<!-- SPYC-TRAP: start-keeps-to-its-mark -->
+A tab closed and opened again as it starts has two starts at once, whose marks go
+to one path and name one spyc. The first, giving up, took the mark there away,
+though the next one had written it since. The next one's jar was then asked with
+no mark on disk: a crash there left a program running that nothing named, and the
+tab was read by its last save, whose program had ended, so `spyc -r` could start
+it a second time. Where spyc ran on, the next start found no mark that said its jar
+was never asked, took it that a program might run and left the tab refused. So
+spyc keeps, in memory, which of its starts wrote each mark last
+(`start_mark/ours.rs`), and a start, or a take-back, adds to and takes away that one
+only, its look and its write in one step under one lock. A take-back that comes
+later still, once the next start keeps its own token, writes no mark. A save says
+nothing of a start under way in its spyc, nor of one whose program it doesn't
+name while it names another, so it leaves both marks. Two spycs that start one tab
+have no such memory in common: a waiting start looks whether the mark names its
+own spyc before it takes it away, in two steps. Guarded by the tests in
+`start_mark/two_starts_tests.rs`.
 
 <!-- SPYC-TRAP: jar-asked-on-disk-first -->
 A crash between a restart's jar starting and its answer left that jar with no
@@ -377,7 +396,13 @@ mark isn't believed alone (`Start::ran_nothing`): the jar must also have gone
 as one does that ends itself, its socket and its record gone. One killed with
 its program running leaves its socket, one that failed its record, and the tab
 stays refused. Nothing is synced: a power cut that could undo the write ends
-the program too.
+the program too. An owner asks only the jar whose token it has. The end of a tab's
+last jar read the token at each try, so where that jar had just gone it asked the
+tab's next one, whose program then ran for a start that might give it up; and where
+the record named no process of the last jar, it took the next for it and ended that
+program. So that end goes by the token kept as its record was made
+(`LeftJar::new`), a take-back looks again whether its tab is open once it has read
+one, and `asking` refuses where a mark goes with another start's token.
 
 A quit saves the session, then ends what it saved. A start still under way then
 is waited for, and what it had begun by its end is saved after it
@@ -630,6 +655,8 @@ starting a jar saves it and stops.
   spyc's already, so `spyc -r` restores it once this spyc has quit. The
   restore's message names only what was found: a running pid, a session jar
   running its spyc, or a jar another process owns.
+  It never names as ended a jar that a running spyc has by then, though that
+  jar's socket has gone: that spyc may be starting its program there again.
 
 <!-- SPYC-TRAP: partial-restore-keeps-saved-tabs -->
 ## Partial restore must keep unopened tabs in the next save
@@ -723,6 +750,19 @@ running spyc's session names a task of the one picked, as its picker's answers
 may be older than that spyc's take. A tab that a
 spyc before 3.1 runs without a jar goes by that restore's rules too: its program
 starts again beside the first.
+
+<!-- SPYC-TRAP: claim-goes-last -->
+Each `spyc -r` leaves its claim in `sessions/claims/`, and a spyc removes those
+of its own restores as the last step of its quit (`claim::Kept::let_go`,
+#2477). A claim removed too soon would let a spyc that read the record before it
+take the session again, and start every program twice. By then it can't: this
+spyc's programs have ended, and the record has been saved since, so a take that
+wins reads the record again and finds another save than the one it read. It
+would pass the claim a moment later anyway, its spyc gone. Where one of those
+doesn't hold the claim stays: the record is still the one claimed, or is gone;
+it was saved on another table, or doesn't say where; another spyc has claimed
+past it; or its spyc crashed, or let the session go by `^d` or `:upgrade`, and
+its programs may run on. Those files are small, and nothing removes them.
 
 <!-- SPYC-TRAP: part-restored-tabs-leave-the-record -->
 A jar tells a later restore of the record whose a tab is only while the tab

@@ -40,11 +40,12 @@ fn a_path_never_answers_what_the_agent_asks() {
     };
     scene.run(|scene| {
         let mut app = scene.app();
-        let got = agent(scene, &mut app, 1);
+        let got = agent_drawing(scene, &mut app, 1, ("codex", "\\033[?2004hready"));
         there_unseen(scene, &mut app);
         let now = app.view.started_at;
-        tabs(&mut app).active_info_mut().reported =
-            Some(ReportedStatus::new(AgentActivity::Blocked, now, now));
+        let mut report = ReportedStatus::new(AgentActivity::Blocked, now, now);
+        report.blocked_on = Some("Bash".into());
+        tabs(&mut app).active_info_mut().reported = Some(report);
         says(&mut app, "asks something");
         none_stays(scene, &mut app);
 
@@ -94,6 +95,26 @@ fn a_path_never_answers_a_question_on_the_screen() {
     });
 }
 
+/// Claude's own question takes its box's place, and no rule tells of it.
+#[test]
+fn a_path_never_answers_where_claudes_box_isnt_shown() {
+    let Some(scene) = Scene::new("ri-box") else {
+        return;
+    };
+    scene.run(|scene| {
+        let mut app = scene.app();
+        let drawn = "\\033[?2004hready\\r\\nProceed?\\r\\n ❯ 1. Yes\\r\\n   2. No";
+        let got = agent_drawing(scene, &mut app, 1, ("claude", drawn));
+        shows(&mut app, "2. No");
+        with_image(Some(small()), || {
+            ctrl_v(&mut app);
+            says(&mut app, "box isn't on the screen");
+        });
+        had_nothing(&mut app, &got);
+        scene.close(&mut app);
+    });
+}
+
 /// To a program that takes no marked paste a path is so many keys: `p` allows a
 /// command for good in Codex.
 #[test]
@@ -103,7 +124,7 @@ fn a_path_is_never_typed_as_keys() {
     };
     scene.run(|scene| {
         let mut app = scene.app();
-        let got = agent_drawing(scene, &mut app, 1, ("claude", "ready"));
+        let got = agent_drawing(scene, &mut app, 1, ("claude", &claude_box()));
         with_image(Some(small()), || {
             ctrl_v(&mut app);
             says(&mut app, "takes no paste");

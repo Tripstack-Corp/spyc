@@ -100,8 +100,14 @@ impl<'a> Column<'a> {
         self.app.run_effects(effects, &mut self.terminal, &self.fg);
     }
 
-    /// Type `keys`, then land the folder they open.
+    /// A frame shows what there is, a folder's failure to open too.
+    pub fn frame(&mut self) {
+        self.app.note_failure_drawn(self.app.runtime.inputs_handled);
+    }
+
+    /// Type `keys` at what a frame shows, then land the folder they open.
     pub fn go(&mut self, keys: &str) {
+        self.frame();
         self.app.state.flash = None;
         self.keys(keys);
         let then = self.app.land_open_folders();
@@ -245,8 +251,8 @@ fn a_local_folder_named_like_a_host_wins() {
     });
 }
 
-/// Each key that would write, run a program, pick or name a path to one is
-/// refused in one sentence naming the host, though the path is one here too.
+/// Each key that would write, run a program or pick is refused in one sentence
+/// naming the host, though the path is one here too.
 #[test]
 fn a_key_that_would_act_on_the_file_is_refused() {
     with_column("fc-refuse", |on| {
@@ -264,8 +270,6 @@ fn a_key_that_would_act_on_the_file_is_refused() {
             "p",
             "z",
             "i",
-            "yf",
-            "yd",
             "t",
             "T",
             "+",
@@ -274,8 +278,6 @@ fn a_key_that_would_act_on_the_file_is_refused() {
             "$",
             "V",
             "D",
-            "L",
-            "F",
             " m",
             "Ha",
             "Hx",
@@ -290,7 +292,6 @@ fn a_key_that_would_act_on_the_file_is_refused() {
             ":exec\n",
             ":grep one\n",
             ":make\n",
-            ":longlist\n",
             ":chmod 600\n",
             ":project .\n",
             ":startdir .\n",
@@ -497,7 +498,7 @@ fn the_screen_says_where_the_column_is() {
         on.app.land_open_folders();
         let remote = &mut on.app.state.active_project_mut().config.remote;
         remote.production.insert("box".into());
-        shows(on, "a production host", &["PRODUCTION host, read only"]);
+        shows(on, "a production host", &["\u{25b2} read only"]);
     });
 }
 
@@ -511,7 +512,6 @@ fn a_binding_and_an_agent_are_refused_there() {
         for bound in [
             BoundAction::UnixCmd("touch ran".into()),
             BoundAction::PatternPick("*".into()),
-            BoundAction::Prompt("review".into()),
             BoundAction::Command("!touch ran".into()),
         ] {
             on.app.state.flash = None;

@@ -69,11 +69,17 @@ impl App {
                     ..Want::new(dir, Seek::Home(home), "directory not found")
                 },
             );
-        } else if let Some(listing) = listing
+        } else if let Some((listing, repo)) = listing
             && self.state.col(side).unread
         {
+            let to_show = self.state.col_mut(side).to_show.take();
             self.state.col_mut(side).git_cache.pending_worktree_rewalk = true;
             self.state.install_relisted(side, listing);
+            if let Some(saved) = to_show {
+                self.state.restore_column(side, &saved);
+            }
+            self.state.enter_read_repo(side, repo);
+            self.reconcile_harpoon();
             self.view.project_mut().context_dirty = true;
         }
     }

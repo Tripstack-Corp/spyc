@@ -316,12 +316,12 @@ impl App {
     /// Put each editor's copy whose size or time changed since spyc last
     /// looked back in its staged copy, through the held state root, when
     /// its bytes differ from the staged ones, and record the member as
-    /// changed; whether any was. The copy is read through its
-    /// held folder (`state::private::HeldFolder::read`): a link, a FIFO, a
-    /// file of another user's or one past its limit there is refused and
-    /// said, never read. A copy whose mount is gone is dropped with its
-    /// folder, unless the archive is only being read again after a write:
-    /// what the editor saves meanwhile waits for the new mount.
+    /// changed; whether any was, or something is said of one. The copy is
+    /// read through its held folder (`state::private::HeldFolder::read`): a
+    /// link, a FIFO, a file of another user's or one past its limit there is
+    /// refused and said, never read. A copy whose mount is gone is dropped
+    /// with its folder, unless the archive is only being read again after a
+    /// write: what the editor saves meanwhile waits for the new mount.
     pub(in crate::app) fn put_back_edits(&mut self) -> bool {
         if self.runtime.editor_copies.is_empty() {
             return false;
@@ -389,13 +389,14 @@ impl App {
             c.only_here = false;
             c.noted = false;
         }
+        let told = !said.is_empty() || !failed.is_empty();
         for what in said {
             self.state.flash_info(what);
         }
         for why in failed {
             self.state.flash_error(why);
         }
-        self.record_replacements(put)
+        self.record_replacements(put) || told
     }
 
     /// Drop each copy an editor has of a member of an archive just closed to make

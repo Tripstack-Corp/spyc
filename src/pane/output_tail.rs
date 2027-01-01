@@ -31,10 +31,15 @@ impl OutputTail {
         self.total += bytes.len() as u64;
     }
 
+    /// The oldest bytes, which [`Self::trim`] drops.
+    pub fn past_cap(&self) -> &[u8] {
+        &self.bytes[..self.bytes.len().saturating_sub(TASK_BUFFER_CAP)]
+    }
+
     /// Drop the oldest bytes past [`TASK_BUFFER_CAP`]. It moves the rest, so
     /// it is for once a drain and not each piece.
     pub fn trim(&mut self) {
-        let past = self.bytes.len().saturating_sub(TASK_BUFFER_CAP);
+        let past = self.past_cap().len();
         self.bytes.drain(..past);
     }
 

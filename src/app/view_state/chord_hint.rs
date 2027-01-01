@@ -109,6 +109,8 @@ pub enum CommandRow {
     Edit(String),
     /// Go to the tab with this pane id: the agent that claimed a file.
     Agent(String),
+    /// Ask whether to drop the claims `ids` of the agent `name` on a file.
+    DropClaims { name: String, ids: Vec<u64> },
 }
 
 /// What an object's menu holds beside a chord popup's rows.

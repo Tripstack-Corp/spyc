@@ -912,3 +912,43 @@ fn an_unmount_answered_no_drops_the_changes_it_named() {
         },
     );
 }
+
+/// What an editor left that can't be put back is said on a frame of its own,
+/// not with the next key's, and once (#2795).
+#[test]
+fn an_edit_that_cant_be_put_back_asks_for_a_frame() {
+    with_extracted(|app, copy, _| {
+        let handed = app.editor_file(copy).expect("a file for the editor");
+        std::fs::remove_file(&handed).unwrap();
+        std::os::unix::fs::symlink(copy, &handed).unwrap();
+        let drawn = app.settle_archive_edits();
+        let said = app.flash_text().unwrap_or_default().to_string();
+        assert!(said.contains("isn't put back"), "premise: {said:?}");
+        assert!(drawn, "said, and no frame asked for");
+        assert!(!app.settle_archive_edits(), "said again");
+    });
+}
+
+/// A question asked again as the work it names ends (#2811) still agrees only to
+/// the changes there were as it was asked: its words count archives, so they say
+/// nothing of one saved since.
+#[test]
+fn a_change_saved_before_the_question_is_asked_again_is_kept() {
+    with_extracted(|app, copy, archives| {
+        std::fs::write(copy, CHANGED).unwrap();
+        let work = app.start_file_work("the copy to dest".into());
+        app.quit_command();
+        std::fs::write(copy, LATER).unwrap();
+        drop(work);
+        assert!(app.settle_leave_question(), "premise: asked again");
+        let asked = match &app.state.mode {
+            Mode::Prompting(up) => up.prefix.clone(),
+            Mode::Normal => String::new(),
+        };
+        assert!(asked.starts_with("1 archive(s) have"), "{asked}");
+        assert!(!asked.contains("the copy"), "{asked}");
+        yes(app);
+        app.run_teardown();
+        assert_eq!(copies_of(archives, LATER), 1, "dropped unasked");
+    });
+}

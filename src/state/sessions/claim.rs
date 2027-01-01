@@ -25,7 +25,7 @@
 //! A taker that stops between its claim and that save leaves the claim. When
 //! this process table says its spyc is gone, by its pid and exact start as a
 //! record's own is judged, the claim is stale, and the next take claims past
-//! it. A stale claim is never removed: no take removes a claim another made.
+//! it. No take removes a claim another made.
 //! A holder whose spyc this table can't judge, another table's, is never
 //! stale: a take passes it only when the person asked was shown that very
 //! claim ([`Shown`]), and with no person asked it is refused.
@@ -33,6 +33,21 @@
 //! A slot below the highest is free only when a take that failed gave its
 //! claim up ([`Claim::give_up`]) after another table's spyc had claimed past
 //! it; a give-up of the highest makes the claim below it the holder again.
+//!
+//! A claim goes once nothing can be told by it any more (#2477). It speaks to
+//! a spyc that read the record as it was, and only while its own spyc runs:
+//! after that a take passes it. So a spyc removes the claims of its own
+//! restores as the last step of its quit, its programs ended ([`Kept`]), and
+//! with each the ones below it whose spycs are gone. A take that comes after
+//! wins, reads the record again, finds it saved since and starts nothing of
+//! what it had read. Where that can't be shown the claim stays:
+//! - the record is still the one claimed, or there is none: a take that wins
+//!   takes the session;
+//! - the record was saved on another table, or doesn't say where: spycs that
+//!   can't judge the claimant read it too;
+//! - another spyc has claimed past it, or its place holds another's claim;
+//! - its spyc didn't quit: it crashed, or let the session go to another
+//!   (`^d`, `:upgrade`), whose programs run on.
 
 use std::path::{Path, PathBuf};
 
@@ -74,6 +89,12 @@ impl Claimant {
             table: crate::proc_group::table::here(),
             at: Some(crate::sysinfo::epoch_secs()),
         }
+    }
+
+    /// Whether it is this spyc: its pid and start.
+    pub fn is_this_spyc(&self) -> bool {
+        let me = Self::this_spyc();
+        self.pid == me.pid && self.process_started == me.process_started
     }
 
     /// Whether this process table says the spyc is gone: one of an earlier
@@ -175,6 +196,62 @@ impl Claim {
     /// the record: the session may be taken again.
     pub fn give_up(self) {
         give_up_in(&self.path);
+    }
+}
+
+/// A claim kept by the restore it was for, to go with this spyc's quit by the
+/// rule above.
+#[derive(Debug)]
+pub struct Kept {
+    claim: Claim,
+    /// The session's id, and the generation claimed.
+    record: u64,
+    generation: String,
+}
+
+impl Claim {
+    /// Keep this claim, on `record`. `None` when it is to stay for good: the
+    /// record wasn't saved on this table, or doesn't say.
+    pub fn keep(self, record: &Manifest) -> Option<Kept> {
+        let here = matches!(
+            record.whereabouts(),
+            Some(Whereabouts::Here | Whereabouts::EarlierBoot)
+        );
+        here.then(|| Kept {
+            claim: self,
+            record: record.id,
+            generation: generation(record),
+        })
+    }
+}
+
+impl Kept {
+    /// This spyc has quit, its programs ended and its session saved: remove the
+    /// claim and those of gone spycs below it, if nothing can be told by them.
+    // SPYC-TRAP(claim-goes-last): removed while the record is still the one
+    // claimed, or gone, it would let a spyc that read that record take the
+    // session a second time.
+    pub fn let_go(self) {
+        let now = super::saved(self.record);
+        if now.is_none_or(|now| generation(&now) == self.generation) {
+            return;
+        }
+        let Some(dir) = self.claim.path.parent() else {
+            return;
+        };
+        let Some((slot, path, text)) = holder(dir, &self.generation) else {
+            return;
+        };
+        if path != self.claim.path || !claimant(&text).is_this_spyc() {
+            return;
+        }
+        give_up_in(&path);
+        for below in (0..slot).map(|slot| slot_path(dir, &self.generation, slot)) {
+            let text = crate::state::private::read_linked(&below);
+            if text.is_ok_and(|text| claimant(&text).gone()) {
+                give_up_in(&below);
+            }
+        }
     }
 }
 

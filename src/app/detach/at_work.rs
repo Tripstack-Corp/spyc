@@ -43,6 +43,8 @@ pub(in crate::app) struct AtWork {
     runs: Option<JarRuns>,
     /// Why spyc stayed, said once what was typed has been taken.
     says: Option<String>,
+    /// That names `^d` as what detaches now.
+    names_ctrl_d: bool,
     /// The key that stopped a wait last, until it is let go or another is
     /// pressed: held down, it repeats.
     stopped_by: Option<KeyCode>,
@@ -189,11 +191,13 @@ impl App {
         self.stays_saying(format!(
             "{verb}: you're at work, so spyc stays ({key} to go now): {what}"
         ));
+        self.runtime.handover_state.at_work.names_ctrl_d = leaving == Leaving::Detach;
     }
 
     /// Say `said` once what was typed has been taken.
     pub(super) fn stays_saying(&mut self, said: String) {
-        self.runtime.handover_state.at_work.says = Some(said);
+        let at_work = &mut self.runtime.handover_state.at_work;
+        (at_work.says, at_work.names_ctrl_d) = (Some(said), false);
     }
 
     /// A handover asked for since: that spyc stayed before is said no more.
@@ -212,7 +216,11 @@ impl App {
         }
         let said = self.runtime.handover_state.at_work.says.take();
         said.is_some_and(|said| {
-            self.state.flash_info(said);
+            if self.runtime.handover_state.at_work.names_ctrl_d {
+                self.offer_one_ctrl_d(said);
+            } else {
+                self.state.flash_info(said);
+            }
             true
         })
     }

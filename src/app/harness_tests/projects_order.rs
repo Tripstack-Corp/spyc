@@ -336,6 +336,30 @@ fn k_and_j_in_the_switcher_move_the_highlighted_project() {
     });
 }
 
+/// The mark of a search goes with the project it is on.
+#[test]
+fn a_project_moved_in_the_switcher_takes_its_search_mark_along() {
+    with_three(|t| {
+        let app = &mut t.app;
+        leader(app, 'j');
+        for c in "/yproj".chars() {
+            app.handle_key(key(c)).unwrap();
+        }
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+            .unwrap();
+        let marked = |app: &App| {
+            let pager = app.view.project().pager.as_ref();
+            pager.and_then(crate::ui::pager::PagerView::current_match_line)
+        };
+        assert_eq!(marked(app), Some(1), "premise: {:#?}", switcher_rows(app));
+        app.handle_key(shifted('K')).unwrap();
+        assert!(switcher_rows(app)[0].contains("yproj"), "premise");
+        assert_eq!(marked(app), Some(0), "the mark is on another project");
+        app.handle_key(shifted('J')).unwrap();
+        assert_eq!(marked(app), Some(1), "the mark is on another project");
+    });
+}
+
 /// `K` on the first project and `J` on the last move nothing.
 #[test]
 fn k_on_the_first_and_j_on_the_last_move_nothing() {

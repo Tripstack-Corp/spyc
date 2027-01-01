@@ -116,6 +116,7 @@ fn the_detach_command_asks_too() {
 fn ctrl_d_with_nothing_unwritten_asks_nothing() {
     with_mount(false, |app, _| {
         ctrl_d(app);
+        ctrl_d(app);
         assert_eq!(question(app), None);
         assert!(app.runtime.handover_state.asked);
     });
@@ -126,6 +127,7 @@ fn ctrl_d_with_nothing_unwritten_asks_nothing() {
 fn ctrl_d_in_spycs_own_jar_keeps_the_changes_and_asks_nothing() {
     with_mount(true, |app, archive| {
         own_jar(app, archive);
+        ctrl_d(app);
         ctrl_d(app);
         assert_eq!(question(app), None);
         assert!(app.runtime.detach_pending);

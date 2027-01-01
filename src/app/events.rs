@@ -227,7 +227,7 @@ impl App {
         };
         let at_bottom = view.scroll >= view.scroll_max(height);
         let fresh = events_view(log, &session);
-        view.lines = fresh.lines;
+        view.replace_lines(fresh.lines);
         view.title = fresh.title;
         view.events_log = fresh.events_log;
         view.clamp_state_to_lines();
@@ -441,6 +441,43 @@ mod tests {
         app.apply_earlier_events();
         let texts: Vec<_> = app.state.events.iter().map(|e| e.text.clone()).collect();
         assert_eq!(texts, ["the last spyc's", "this spyc's"]);
+    }
+
+    /// A search of the open log stays on its event as older ones come in front of
+    /// it and as the oldest drop off.
+    #[test]
+    fn a_search_of_the_open_log_stays_on_its_event() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = App::test_app(tmp.path().to_path_buf());
+        for text in ["a needle", "hay", "another needle", "more hay"] {
+            app.state.flash_info(text);
+        }
+        app.settle_events();
+        app.dispatch_command("events");
+        let view = app.view.project_mut().pager.as_mut().expect("a pager");
+        view.scroll_to_top();
+        view.begin_search();
+        "needle".chars().for_each(|c| view.search_push_char(c));
+        assert!(view.commit_search(20), "premise: a hit");
+        let on = |app: &App| {
+            let view = app.view.project().pager.as_ref().expect("a pager");
+            let line = view.current_match_line();
+            line.map_or_else(|| "nothing".into(), |line| view.lines[line].to_string())
+        };
+        assert!(on(&app).contains("a needle"), "premise: {}", on(&app));
+        let line = |n: usize| format!("2026-11-18 09:00:00  I  older {n}");
+        app.runtime.events_earlier.land(Earlier {
+            lines: (0..crate::app::state::events::KEPT).map(line).collect(),
+            others: false,
+        });
+        app.apply_earlier_events();
+        assert!(on(&app).contains("a needle"), "{}", on(&app));
+        app.state.flash_info("the newest");
+        app.settle_events();
+        assert!(on(&app).contains("a needle"), "{}", on(&app));
+        let view = app.view.project_mut().pager.as_mut().expect("a pager");
+        view.search_repeat(20);
+        assert!(on(&app).contains("another needle"), "{}", on(&app));
     }
 
     /// A line another session wrote, as its spyc writes it.

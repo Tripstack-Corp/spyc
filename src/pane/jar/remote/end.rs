@@ -3,6 +3,7 @@
 //! Its project may be open again meanwhile (#2764), the tab then asking the
 //! same host for the same jar: from there on only that tab decides.
 
+use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
 use super::{Doubt, FarStart, FarTab, Next, Pace, Reached, Unsettled, Why, ssh};
@@ -40,6 +41,22 @@ impl FarTab {
         let mut jar = self.lock();
         jar.reopened = !jar.gone;
         jar.gone
+    }
+
+    /// This tab, put back as the project `closed` was closed with is open again.
+    #[must_use]
+    pub fn closed_as(mut self, closed: &Self) -> Self {
+        self.closing = Some(Arc::clone(&closed.jar));
+        self
+    }
+
+    /// Whether the close of its project saw the jar at `socket` go, and so let
+    /// its token go, which its host may not say yet (#2769).
+    pub(super) fn close_saw_it_go(&self, socket: &str) -> bool {
+        self.closing.as_ref().is_some_and(|closing| {
+            let closing = closing.lock().unwrap_or_else(PoisonError::into_inner);
+            closing.gone && closing.socket == socket
+        })
     }
 }
 
@@ -92,6 +109,7 @@ fn end_unless_reopened(tab: &FarTab) -> Result<(), NotEnded> {
                 return Err(NotEnded::refused(why));
             }
             Err(Unsettled::Unknown(e)) => last = NotEnded::refused(e),
+            Err(Unsettled::Held) => last = NotEnded::refused(super::not_taken::STILL_HELD.into()),
             Err(Unsettled::Unheard(e)) => last = NotEnded::unavailable(e),
             Err(Unsettled::Fails(e)) => return Err(refused(e)),
         }

@@ -47,6 +47,20 @@ impl App {
             .any(|(row, _)| row.intersects(rect))
     }
 
+    /// `on`, the note that the monitor is on, and how wide the screen has to be
+    /// where it is too narrow for the monitor (#2793).
+    pub(in crate::app) fn activity_on_note(&self, on: &str) -> String {
+        let (width, height) = self.view.term_size;
+        let rows = self.activity_hud_base_rows(Rect::new(0, 0, width, height));
+        let block = rows.iter().map(|(s, _)| crate::ui::display_width(s)).max();
+        // The block and a margin of one column, as `activity_hud_lines` draws it.
+        let needs = block.unwrap_or(0) + 2;
+        if usize::from(width) >= needs {
+            return on.to_owned();
+        }
+        format!("{on}, too narrow: needs {needs} columns, has {width}")
+    }
+
     /// The overlay's rows as drawn in `frame_area`, each in its rect: none
     /// unless the monitor is toggled on and its whole block fits.
     fn activity_hud_lines(&self, frame_area: Rect) -> Vec<(Rect, HudLine<'static>)> {

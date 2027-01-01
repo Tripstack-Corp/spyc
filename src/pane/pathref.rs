@@ -13,6 +13,7 @@
 //!     (Reading, Editing, Created, →, etc.)
 //!   - A path wrapped onto the next row(s), by the terminal or by the
 //!     agent's own line wrapping
+//!   - `is it notes.md?`: a file named `notes.md?`, or else `notes.md`
 
 use std::path::{Path, PathBuf};
 
@@ -43,14 +44,23 @@ pub fn extract_path_ref(lines: &[String], resolve_base: &Path) -> Option<PathRef
 pub fn extract_path_ref_under<P: AsRef<Path>>(lines: &[String], bases: &[P]) -> Option<PathRef> {
     // Scan bottom-to-top: most recent output is most relevant.
     (0..lines.len()).rev().find_map(|i| {
-        bases
-            .iter()
-            .find_map(|base| wrapped_ref(&lines[..=i], base.as_ref()))
-            .or_else(|| {
-                bases
-                    .iter()
-                    .find_map(|base| extract_from_line(&lines[i], base.as_ref()))
-            })
+        first_there(&wrapped_texts(&lines[..=i]), bases)
+            .or_else(|| first_there(&candidates(&lines[i]), bases))
+    })
+}
+
+/// The first of `texts` that is under the first of `bases` to hold one. Of the
+/// readings of one text the earlier wins, whichever base holds it.
+fn first_there<P: AsRef<Path>>(texts: &[Vec<Reading>], bases: &[P]) -> Option<PathRef> {
+    bases.iter().enumerate().find_map(|(at, base)| {
+        texts.iter().find_map(|readings| {
+            let mut tried = readings.iter().enumerate();
+            let (nth, found) = tried.find_map(|(nth, r)| Some((nth, r.under(base)?)))?;
+            let later = &bases[at + 1..];
+            let mut before = readings[..nth].iter();
+            let better = before.find_map(|r| later.iter().find_map(|base| r.under(base)));
+            Some(better.unwrap_or(found))
+        })
     })
 }
 
@@ -58,7 +68,8 @@ pub fn extract_path_ref_under<P: AsRef<Path>>(lines: &[String], bases: &[P]) -> 
 /// [`extract_path_ref_under`] tries them: for a reader that can't look at each
 /// as it goes, another host's. `resolve` makes a printed path a whole one, or
 /// refuses it. It is told whether the path is only a guess: the end of a row
-/// and the start of the next, put together in case it was wrapped there.
+/// and the start of the next, put together in case it was wrapped there, or a
+/// name with the mark after it, in case that is its own.
 pub fn every_path_ref(
     lines: &[String],
     most: usize,
@@ -67,22 +78,24 @@ pub fn every_path_ref(
     let mut found: Vec<PathRef> = Vec::new();
     for i in (0..lines.len()).rev() {
         let mut texts = wrapped_texts(&lines[..=i]);
-        let guesses = texts.len();
+        let wrapped = texts.len();
         texts.extend(candidates(&lines[i]));
-        for (nth, text) in texts.iter().enumerate() {
-            let (raw, line) = split_path_line(text);
-            if raw.is_empty() || !looks_like_path(raw) {
-                continue;
-            }
-            let Some(path) = resolve(raw, nth < guesses) else {
-                continue;
-            };
-            if found.iter().any(|known| known.path == path) {
-                continue;
-            }
-            found.push(PathRef { path, line });
-            if found.len() == most {
-                return found;
+        for (nth, readings) in texts.iter().enumerate() {
+            for (at, Reading { raw, line }) in readings.iter().enumerate() {
+                if !looks_like_path(raw) {
+                    continue;
+                }
+                let guess = nth < wrapped || at + 1 < readings.len();
+                let Some(path) = resolve(raw, guess) else {
+                    continue;
+                };
+                if found.iter().any(|known| known.path == path) {
+                    continue;
+                }
+                found.push(PathRef { path, line: *line });
+                if found.len() == most {
+                    return found;
+                }
             }
         }
     }
@@ -105,23 +118,82 @@ pub fn named_refs(text: &str, resolve: impl Fn(&str) -> Option<PathBuf>) -> Vec<
     found
 }
 
+/// The marks that end a sentence, and may end a file's own name.
+pub const MARKS: [char; 2] = ['?', '!'];
+
+/// What `name`, a path with the marks printed after it, may name, the first to
+/// try first: all of it, it without its last mark, and it without any.
+fn with_its_marks(name: &str) -> Vec<&str> {
+    let mut names = vec![name];
+    let one_less = name.strip_suffix(MARKS).unwrap_or(name);
+    for shorter in [one_less, name.trim_end_matches(MARKS)] {
+        if names.last() != Some(&shorter) {
+            names.push(shorter);
+        }
+    }
+    names
+}
+
+/// What a path picked from the screen may name, the first to try first:
+/// [`with_its_marks`], then it without the full stops that end a sentence. In
+/// `../..` they are a name of their own.
+pub fn picked_names(raw: &str) -> Vec<&str> {
+    let mut names = with_its_marks(raw);
+    let bare = raw.trim_end_matches(|c| c == '.' || MARKS.contains(&c));
+    if !bare.is_empty() && !bare.ends_with('/') && !names.contains(&bare) {
+        names.push(bare);
+    }
+    names
+}
+
+/// One path that a printed text may be, and the line given with it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Reading {
+    raw: String,
+    line: Option<usize>,
+}
+
+impl Reading {
+    /// It as a reference, if it looks like a path and one exists under `base`.
+    fn under(&self, base: impl AsRef<Path>) -> Option<PathRef> {
+        if !looks_like_path(&self.raw) {
+            return None;
+        }
+        let path = resolve_path(&self.raw, base.as_ref());
+        path.exists().then_some(PathRef {
+            path,
+            line: self.line,
+        })
+    }
+}
+
+/// The paths that `token` may be, the first to try first ([`with_its_marks`]).
+fn readings(token: &str) -> Vec<Reading> {
+    let printed = strip_decorations(token);
+    let bare = printed.trim_end_matches(MARKS);
+    // A mark after a closing quote or a full stop is the sentence's alone.
+    let inner = strip_decorations(bare);
+    if inner != bare {
+        return readings(inner);
+    }
+    // And so is one after a `:line`.
+    let ends_in_a_line = split_path_line(bare).0 != bare;
+    let (path, line) = split_path_line(if ends_in_a_line { bare } else { printed });
+    let named = with_its_marks(path).into_iter().map(String::from);
+    named.map(|raw| Reading { raw, line }).collect()
+}
+
 /// Rows one wrapped path may span: a 130-column task-output path in a
 /// 45-column pane.
 const MAX_WRAPPED_ROWS: usize = 4;
 
-/// A path wrapped onto more than one row, found at the row it ends on — the
-/// last of `rows` — because that's the one a bottom-up scan reaches first,
-/// and its tail alone can resolve to some other file (`src/main.rs` under
-/// the pane's cwd). The tail is this row's first token, prefixed by the last
-/// token of each row above for as long as that row held nothing else.
-fn wrapped_ref(rows: &[String], resolve_base: &Path) -> Option<PathRef> {
-    wrapped_texts(rows)
-        .iter()
-        .find_map(|text| resolve_candidate(text, resolve_base))
-}
-
-/// What [`wrapped_ref`] tries, the shortest first.
-fn wrapped_texts(rows: &[String]) -> Vec<String> {
+/// What a path wrapped onto more than one row may be, the shortest first. It is
+/// looked for at the row it ends on — the last of `rows` — because that's the
+/// one a bottom-up scan reaches first, and its tail alone can resolve to some
+/// other file (`src/main.rs` under the pane's cwd). The tail is this row's first
+/// token, prefixed by the last token of each row above for as long as that row
+/// held nothing else.
+fn wrapped_texts(rows: &[String]) -> Vec<Vec<Reading>> {
     let mut texts = Vec::new();
     let Some((last, above)) = rows.split_last() else {
         return texts;
@@ -138,7 +210,7 @@ fn wrapped_texts(rows: &[String]) -> Vec<String> {
             break;
         };
         joined.insert_str(0, head);
-        texts.push(strip_decorations(&joined).to_string());
+        texts.push(readings(&joined));
         if tokens.next().is_some() {
             break;
         }
@@ -146,27 +218,10 @@ fn wrapped_texts(rows: &[String]) -> Vec<String> {
     texts
 }
 
-/// Extract a path reference from a single line of text.
-///
-/// Tries each candidate token on the line and returns the first one
-/// that resolves to an existing file or directory.
-pub fn extract_from_line(line: &str, resolve_base: &Path) -> Option<PathRef> {
-    candidates(line)
-        .iter()
-        .find_map(|candidate| resolve_candidate(candidate, resolve_base))
-}
-
-/// `candidate` as a reference, if it looks like a path and one exists there.
-fn resolve_candidate(candidate: &str, resolve_base: &Path) -> Option<PathRef> {
-    let (raw_path, line_num) = split_path_line(candidate);
-    if raw_path.is_empty() || !looks_like_path(raw_path) {
-        return None;
-    }
-    let resolved = resolve_path(raw_path, resolve_base);
-    resolved.exists().then_some(PathRef {
-        path: resolved,
-        line: line_num,
-    })
+/// The first path that a single line of text names under `base`.
+#[cfg(test)]
+fn extract_from_line(line: &str, base: &Path) -> Option<PathRef> {
+    first_there(&candidates(line), &[base])
 }
 
 /// Split `path:line` or `path:line:col` into (path, Option<line>).
@@ -212,18 +267,15 @@ fn split_path_line(s: &str) -> (&str, Option<usize>) {
 /// Generate candidate path tokens from a line of text.
 ///
 /// Strips common decorations (backticks, quotes, ANSI prefixes,
-/// leading/trailing punctuation) and yields each plausible token.
-fn candidates(line: &str) -> Vec<String> {
+/// leading/trailing punctuation) and yields what each plausible token may be.
+fn candidates(line: &str) -> Vec<Vec<Reading>> {
     let mut result = Vec::new();
     let stripped = strip_ansi(line);
     let cleaned = strip_prefixes(&stripped);
 
     // Strategy: split on whitespace, then for each token strip decorations.
     for token in cleaned.split_whitespace() {
-        let clean = strip_decorations(token);
-        if !clean.is_empty() {
-            result.push(clean.to_string());
-        }
+        result.push(readings(token));
         // Also try extracting a path from inside parentheses/brackets
         // anywhere in the token — handles `Update(path/to/file)`,
         // `[path/to/file]`, etc.
@@ -231,10 +283,9 @@ fn candidates(line: &str) -> Vec<String> {
             if let Some(start) = token.find(open)
                 && let Some(end) = token[start..].find(close)
             {
-                let inner = &token[start + 1..start + end];
-                let inner = strip_decorations(inner);
-                if !inner.is_empty() && !result.contains(&inner.to_string()) {
-                    result.push(inner.to_string());
+                let inner = readings(&token[start + 1..start + end]);
+                if !result.contains(&inner) {
+                    result.push(inner);
                 }
             }
         }
@@ -300,7 +351,8 @@ fn strip_prefixes(s: &str) -> &str {
     s
 }
 
-/// Strip backticks, quotes, parentheses, trailing punctuation from a token.
+/// Strip backticks, quotes, parentheses, trailing punctuation from a token, but
+/// not [`MARKS`], which may be the name's.
 ///
 /// One kind can hide the other (`\`src/foo.rs\`,`), so it goes on until
 /// neither is left.
@@ -322,7 +374,7 @@ fn strip_decorations_once(s: &str) -> &str {
         }
     }
     // Strip trailing punctuation that's not part of a path.
-    s = s.trim_end_matches([',', ';', '.', '?', '!', ')', ']', '}', '>', '\'']);
+    s = s.trim_end_matches([',', ';', '.', ')', ']', '}', '>', '\'']);
     // Strip leading punctuation.
     s = s.trim_start_matches(['(', '[', '{', '<', '\'']);
     s
@@ -609,6 +661,67 @@ mod tests {
             let found = extract_from_line(line, tmp.path()).map(|r| r.path);
             assert_eq!(found, Some(tmp.path().join("src/main.rs")), "{line}");
         }
+    }
+
+    /// `names`, each a file in a new folder.
+    fn holding(names: &[&str]) -> tempfile::TempDir {
+        let tmp = tempdir().unwrap();
+        fs::create_dir(tmp.path().join("src")).unwrap();
+        for name in names {
+            fs::write(tmp.path().join(name), "").unwrap();
+        }
+        tmp
+    }
+
+    /// #2778: a name that ends in `?` or `!` is found as it is printed, and
+    /// with no such file the mark is the sentence's.
+    #[test]
+    fn a_mark_at_the_end_is_the_names_own_where_such_a_file_is() {
+        let marked = holding(&["src/a.md", "src/a.md?", "wow.txt!", "why.md??"]);
+        let plain = holding(&["src/a.md", "wow.txt", "why.md"]);
+        let found = |line: &str, tmp: &tempfile::TempDir| {
+            let found = extract_path_ref(&rows(&[line]), tmp.path())?;
+            let name = found.path.strip_prefix(tmp.path()).unwrap();
+            Some((name.display().to_string(), found.line))
+        };
+        for (line, as_marked, as_plain, at) in [
+            ("shall I open src/a.md?", "src/a.md?", "src/a.md", None),
+            ("open `src/a.md?`, then", "src/a.md?", "src/a.md", None),
+            ("Update(src/a.md?)", "src/a.md?", "src/a.md", None),
+            ("src/a.md?:12: error", "src/a.md?", "src/a.md", Some(12)),
+            ("src/a.md?:12:5", "src/a.md?", "src/a.md", Some(12)),
+            ("open src/a.md??", "src/a.md?", "src/a.md", None),
+            ("open src/a.md?!", "src/a.md?", "src/a.md", None),
+            ("see wow.txt!", "wow.txt!", "wow.txt", None),
+            ("see why.md??", "why.md??", "why.md", None),
+            ("is it `src/a.md`?", "src/a.md", "src/a.md", None),
+            ("is it src/a.md:12?", "src/a.md", "src/a.md", Some(12)),
+        ] {
+            let is = |name: &str| Some((name.to_string(), at));
+            assert_eq!(found(line, &marked), is(as_marked), "{line}");
+            assert_eq!(found(line, &plain), is(as_plain), "{line}");
+        }
+    }
+
+    /// The name as printed comes first under every base, and in a path that was
+    /// wrapped.
+    #[test]
+    fn a_marked_name_under_a_later_base_beats_the_bare_one_under_an_earlier() {
+        let (near, far) = (holding(&["src/a.md"]), holding(&["src/a.md?"]));
+        let bases = [near.path(), far.path()];
+        for lines in [&["open src/a.md?"][..], &["open src/", "a.md?"]] {
+            let found = extract_path_ref_under(&rows(lines), &bases);
+            let found = found.map(|r| r.path);
+            assert_eq!(found, Some(far.path().join("src/a.md?")), "{lines:?}");
+        }
+    }
+
+    /// Another host is asked for both, the name as printed first.
+    #[test]
+    fn a_marked_name_is_listed_before_the_bare_one() {
+        let refs = every_path_ref(&rows(&["open a.md?"]), 9, |raw, _| Some(raw.into()));
+        let refs: Vec<_> = refs.iter().map(|r| r.path.to_str().unwrap()).collect();
+        assert_eq!(refs, ["a.md?", "a.md"]);
     }
 
     #[test]

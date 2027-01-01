@@ -20,7 +20,9 @@ use std::path::Path;
 /// The module the programs live in, and this guard, which names the shapes.
 const EXEMPT: &[&str] = &[
     "src/test_programs.rs",
+    "src/test_programs/cleans_up.rs",
     "src/test_programs/jar_stand_ins.rs",
+    "src/test_programs/leaves_jobs.rs",
     "src/test_programs/over_ssh.rs",
     "src/test_program_guard.rs",
 ];

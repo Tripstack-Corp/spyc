@@ -213,8 +213,10 @@ is drawn at, and is told none as figures arrive.
 `ui::agent_hud` budgets grapheme widths and escapes control characters in labels.
 Drawing reads cached facts and timestamps. Metric landings compare the same
 visible projection the renderer uses, so hidden fields cause no repaint. One
-finite freshness edge can mark stale data; no recurring elapsed-time timer is
-added. Hook trust and child input retain their existing paths.
+deadline is armed for when something shown next reads otherwise (a sample goes
+stale, a countdown ticks over, the agent has run another whole minute), so a strip
+in view wakes the loop at most once a minute and one out of view never. Hook trust
+and child input retain their existing paths.
 
 ## Process & TTY ownership
 

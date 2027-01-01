@@ -57,14 +57,14 @@ menu, the status bar shows `. menu` at its end until you first open one.
 | `Esc` | While a directory is slow to open, give up and stay where you are |
 | `~` / `Home` | Go to your home directory. In a list on a host, your home there |
 | `gw` | Go to the root of the column's worktree or repo |
-| `J` | Go to a path you type, on the host if the list is on one. Type nothing, and `Enter` takes the newest path the pane printed. `<host>:<path>` shows a file [on another host](features/pane.md#files-on-a-host) |
+| `J` | Go to a path you type, on the host if the list is on one. Type nothing, and `Enter` takes the newest path the pane printed. `<host>:<path>` shows a file [on another host](features/pane.md#files-on-a-host), or goes to a folder there |
 | `/` | Search the names here as you type. Takes a glob, and `^` and `$` for the start and end |
 | `n` / `N` | Next / previous match |
-| `F` | Find a file by part of its name, anywhere in the repo, but for hidden files and what `.gitignore` names. `↑` / `↓` choose, and `Enter` goes to it |
+| `F` | Find a file by part of its name, anywhere in the repo, but for hidden files and what `.gitignore` names. `↑` / `↓` choose, and `Enter` goes to it. In a list on another host, [below the folder shown there](features/pane.md#find-a-file-on-a-host) |
 | `:grep <pat>` | Search the text of the same files. Outside a repo, this and `F` search the project home |
 | `.` | Menu for the entry under the cursor, each row with its key. The arrows move, `Enter` chooses and `Esc` closes. Any other key closes the menu and does its own work. It starts with the agents that claimed the entry, or something in it |
 
-Half a page (`^d`, `^u`) is for the pager only. In the file list, `^d` [detaches](#detach).
+Half a page (`^d`, `^u`) is for the pager only. In the file list, `^d` twice [detaches](#detach).
 
 ## File operations
 
@@ -113,8 +113,8 @@ These copy text to the clipboard:
 
 | Key | Action |
 |-----|--------|
-| `yf` | The full path of the entry under the cursor, or of the picks |
-| `yd` | The full path of the column's directory (in an archive, the path in it) |
+| `yf` | The full path of the entry under the cursor, or of the picks. On another host, `<host>:<path>` |
+| `yd` | The full path of the column's directory (in an archive, the path in it; on another host, `<host>:<path>`) |
 | `yp` | What the pane shows |
 | `yP` | The last prompt you typed |
 | `ya` | The pane's scrollback, up to 10,000 lines |
@@ -236,8 +236,8 @@ of the pane's height.
 
 | Key | Action |
 |-----|--------|
-| `^a s` | The selection's paths, relative to the program's directory if they are in it. A directory ends in `/`. For a tab on another host, the paths there, by its `map` |
-| `^a P` | The text in the selected files |
+| `^a s` | The selection's paths, relative to the program's directory if they are in it. A directory ends in `/`. For a tab on another host, the paths there, by its `map`. [A file on a host](features/pane.md#send-the-path-of-a-file-on-a-host) goes as `host:/path`. [Nothing is sent](features/pane.md#when-an-agent-asks-you-something) while an agent asks you something |
+| `^a P` | The text in the selected files, but not in those of a list on a host |
 | `^a i` | The text in the inventory's tagged files, or in all of them |
 | `^a >` | Send the lines spyc holds. It holds what you paste into a shell that [would run each line at once](features/pane.md#paste-lines-into-a-shell). Later pastes then go straight in |
 | `^a Del` | Throw those lines away, with what you typed after them (Delete or Backspace) |
@@ -262,7 +262,9 @@ of the pane's height.
 
 ## Pager
 
-The pager shows files, and the output of commands and git. `H` or `F1` lists its keys.
+The pager shows files, and the output of commands and git. `H` or `F1` lists its keys. In a
+list, such as `Space h` or `W l`, it explains the list's columns and keys first, and `H` again
+lists the pager's.
 
 | Key | Action |
 | --- | --- |
@@ -302,8 +304,8 @@ While a picture fills the screen:
 | `c` | Light or dark (Mermaid diagrams only) |
 | `q` / `Esc` / `i` | Close |
 
-For a picture [on another host](features/pane.md#files-on-a-host), `s` saves a copy here, and `Y`
-and `o` are refused.
+For a picture [on another host](features/pane.md#files-on-a-host), `s` saves a copy here, `Y`
+copies `<host>:<path>` and `o` is refused.
 
 The pager can also open in part of the screen:
 
@@ -503,13 +505,13 @@ lists its keys.
 |-----|--------|
 | `Space n` | Open a directory as a project, and go to it |
 | `Space x` | Close this project, but not the last one. Asks first while a tab or an editor in it runs, or may run (a tab marked `?`) |
-| `Space j` | List the open projects and the last few you closed (`j`/`k` and `Enter`, or `1`-`9`; `K`/`J` change the order, `/` searches, `q` closes) |
+| `Space j` | List the open projects and the last few you closed (`j`/`k` and `Enter`, or `1`-`9`; `K`/`J` change the order, `/` searches, `H` explains the list, `q` closes) |
 | `Space Space` | Go to the project you were in last |
 | `Space 1`..`Space 9` | Go to project N |
 | `Space ]` / `Space [` | Next / previous project; goes round at the end |
 | `Space !` / `^a !` | Go to the agent that needs you, in any project: first the one that waits longest, then one that failed, then one that finished and you haven't seen. Again, for the next |
-| `Space b` | The agent board: every agent, and what it needs from you (`j`/`k` and `Enter` go to one, `u` shows all it has posted, on a [thread](features/projects.md#read-a-whole-result) `Enter` opens it and `x` takes it off the project's board and `+` lets more answers come once it stopped at six, `s` marks its finished turn seen, `<` puts it off until its state changes, `/` searches, `q` closes) |
-| `Space h` | The remote hosts with their addresses, this project's first (`j`/`k` move, `Enter` lists what runs there and opens it, `t` opens a shell tab there, `c` connects, `D` disconnects, `a` adds a host, `P` marks a production host, `x` takes one off the list, `/` searches, `q` closes) |
+| `Space b` | The agent board: every agent, and what it needs from you (`j`/`k` and `Enter` go to one, `u` shows all it has posted, on a [thread](features/projects.md#read-a-whole-result) `Enter` opens it and `x` takes it off the project's board and `+` lets more answers come once it stopped at six, `s` marks its finished turn seen, `<` puts it off until its state changes, `/` searches, `H` explains the board, `q` closes) |
+| `Space h` | The remote hosts with their addresses, this project's first (`j`/`k` move, `Enter` lists what runs there and opens it, `t` opens a shell tab there, `c` connects, `D` disconnects, `a` adds a host, `P` marks a production host, `x` takes one off the list, `/` searches, `H` explains the list, `q` closes) |
 | `:order [N]` | Move this project to place N. Alone, show the order |
 
 ### Project home
@@ -547,7 +549,7 @@ The `W` keys work in the file list only.
 | Key | Action |
 |-----|--------|
 | `Q` / `ZZ` / `:q` / `:quit` | [Quit](#quit) |
-| `^d` / `Space d` / `:detach` | [Detach](#detach): spyc runs on, and `spyc attach` comes back |
+| `^d` twice / `Space d` / `:detach` | [Detach](#detach): spyc runs on, and `spyc attach` comes back |
 | `Space s` / `I` | About this session: its process, memory and number of files |
 | `:name <NEW>` | Rename the session. Refused if another one, running or saved, has the name |
 | `:whoami` | Show `user@host` |
@@ -580,13 +582,17 @@ If `^d` would keep them running, the question says so.
 
 ### Detach
 
+The first `^d` in the file list says what detaching does, and a second one within two seconds
+detaches. `Space d` and `:detach` need no second press. A single key that you bound to
+`detach` asks as `^d` does.
+
 In the pane, `^d` goes to the program, so press `^a Space d`. From another terminal,
 `spyc attach -d` takes the session from this one.
 
-- **The first `^d`** after `spyc` or `spyc -r` asks before it loses anything: archive changes
-  that aren't written, input a program hasn't read, lines held for a shell (`^a >`) or a copy that
-  isn't finished. While an editor is open, it refuses. After you attach again, a later `^d` loses
-  none of this and doesn't ask.
+- **The first detach** after `spyc` or `spyc -r` asks before it loses anything, on one `^d`: archive
+  changes that aren't written, input a program hasn't read, lines held for a shell (`^a >`) or a
+  copy that isn't finished. While an editor is open, it refuses. After you attach again, a later
+  `^d` loses none of this and doesn't ask.
 - **If a tab is still starting,** `^d` waits for it, then detaches if you did nothing meanwhile.
   `Esc` or `^c` stops the wait.
 - **If a program is still reading a long paste** after you answer yes, `^d` waits for it, up to 40
@@ -636,7 +642,6 @@ For more, see [Mouse](features/mouse.md).
 | Left click on a project's name (status bar) | Go to that project, as `Space N` does. On the count (`2/4`), list the projects, as `Space j` does |
 | Left click on a folder in the status bar's path | Go up to it, as `u` does |
 | Left click on the status bar's agent | Give the pane the keyboard |
-| Left click on the status bar's session | Rename it: the `:` line opens with `name` and the session's name |
 | Left click on the background tasks' tags (divider), or `bg:` (status bar) | Open the task viewer, as `gB` does |
 | Left click on a question's `y` or `n` (`[y/N]`, or `[y]` and `[n]`) | Answer it, as the key does |
 | Left click beside a centred pager | Close it, as `q` does |
@@ -644,7 +649,8 @@ For more, see [Mouse](features/mouse.md).
 | Left click on a menu row | Do what its key does. A row for several keys (`1-9`) names them |
 | Any click outside an open menu | Close the menu, and nothing else |
 | Double click on a file row | Open it, as `Enter` does |
-| Double click on the status bar, the divider or the prompt row | Copy the whole line, such as an error. On a tab, a name or a tag, each click does its own action instead |
+| Double click on the session's name (status bar) | Rename the session: the `:` line opens with `name` and that name. One click does nothing |
+| Double click on the status bar, the divider or the prompt row | Copy the whole line, such as an error. On a tab, a project's name or a tag, each click does its own action instead |
 | Double click on the agent strip | Show where its figures come from |
 | Middle click | Paste the clipboard |
 

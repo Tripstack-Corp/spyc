@@ -12,7 +12,7 @@ use crate::app::state::folder::{After, Seek, Want};
 use crate::app::worktree_picker::SORT_KEY;
 use crate::app::{App, Effect};
 use crate::ui::line_edit::{EditResult, Mode as LineMode};
-use crate::ui::pager::PickerKind;
+use crate::ui::pager::{PagerView, PickerKind};
 
 /// What a key does in the history editor before the line editor sees it.
 /// Ctrl+D deletes in either mode; the rest of the vi motions only apply in
@@ -29,6 +29,8 @@ enum HistoryKey {
     SearchNext,
     SearchPrev,
     JumpPrompt,
+    /// The list's help, which is the pager's to open.
+    Help,
     /// The line editor's key.
     Edit,
 }
@@ -36,6 +38,9 @@ enum HistoryKey {
 const fn history_key(key: KeyEvent, normal: bool, g_armed: bool) -> HistoryKey {
     if matches!(key.code, KeyCode::Char('d')) && key.modifiers.contains(KeyModifiers::CONTROL) {
         return HistoryKey::Delete;
+    }
+    if matches!(key.code, KeyCode::F(1)) {
+        return HistoryKey::Help;
     }
     if !normal {
         return HistoryKey::Edit;
@@ -50,6 +55,7 @@ const fn history_key(key: KeyEvent, normal: bool, g_armed: bool) -> HistoryKey {
         KeyCode::Char('n') => HistoryKey::SearchNext,
         KeyCode::Char('N') => HistoryKey::SearchPrev,
         KeyCode::Char(':') => HistoryKey::JumpPrompt,
+        KeyCode::Char('H') => HistoryKey::Help,
         _ => HistoryKey::Edit,
     }
 }
@@ -138,10 +144,8 @@ impl App {
                                 ratatui::text::Line::from(format!("  {:>3}  {}", i + 1, p))
                             })
                             .collect();
-                        view.lines = lines.into();
-                        if cursor >= view.lines.len() {
-                            view.picker_cursor = Some(view.lines.len() - 1);
-                        }
+                        view.picker_cursor = Some(cursor.min(lines.len() - 1));
+                        view.replace_lines(lines.into());
                         return Some(Vec::new());
                     }
                 }
@@ -195,8 +199,8 @@ impl App {
             if let Some((_, lines)) = self.move_switcher_row(row, c == 'K')
                 && let Some(view) = active_pager_mut!(self)
             {
-                view.lines = lines.into();
                 view.picker_move(if c == 'K' { -1 } else { 1 }, viewport);
+                view.replace_lines(lines.into());
             }
             return Some(Vec::new());
         }
@@ -209,6 +213,12 @@ impl App {
     pub(crate) fn picker_in_view(&self, kind: PickerKind) -> bool {
         self.active_pager_ref()
             .is_some_and(|view| view.picker == Some(kind))
+    }
+
+    /// Whether a view that `is_it` is open: the pager in view, or one that a help or
+    /// another page is over, which comes back as that closes.
+    pub(crate) fn is_open_under(&self, is_it: impl Fn(&PagerView) -> bool) -> bool {
+        std::iter::successors(self.active_pager_ref(), |view| view.covered.as_deref()).any(is_it)
     }
 
     /// Forget every picker's rows, as closing the pager does, and every
@@ -316,6 +326,7 @@ impl App {
             _ => false,
         };
         match action {
+            HistoryKey::Help => return None,
             HistoryKey::Delete => self.delete_selected_history(),
             HistoryKey::Edit => return Some(self.feed_history_editor(key, viewport)),
             _ => self.navigate_history(action, viewport),
@@ -366,7 +377,7 @@ impl App {
                 view.jump_buf = Some(String::new());
                 false
             }
-            HistoryKey::ArmG | HistoryKey::Delete | HistoryKey::Edit => false,
+            HistoryKey::ArmG | HistoryKey::Delete | HistoryKey::Help | HistoryKey::Edit => false,
         };
         if moved {
             let history = self.view.history_pick_kind.history(&self.state);

@@ -27,7 +27,7 @@ fn until_marked(app: &mut App, mark: &str) {
 
 /// A tab named `vite` whose program let go of its terminal and runs on: its
 /// pid, once the tab reads `may still run`.
-fn unseen_tab(app: &mut App, dir: &std::path::Path) -> u32 {
+pub(super) fn unseen_tab(app: &mut App, dir: &std::path::Path) -> u32 {
     crate::shell::with_test_shell(crate::test_programs::LETS_GO_SHELL, || {
         app.open_tab_outside_a_jar(&crate::test_programs::drops_its_terminal(dir, false), dir);
     });
@@ -228,7 +228,7 @@ fn the_first_press_of_a_quit_names_a_program_that_may_still_run() {
             "{said}"
         );
         assert!(
-            !said.contains("keeps everything running"),
+            !said.contains("keeps all running"),
             "`^d` keeps no program outside a jar: {said}"
         );
 
@@ -241,7 +241,7 @@ fn the_first_press_of_a_quit_names_a_program_that_may_still_run() {
         let said = app.flash_text().unwrap_or_default();
         assert!(
             said.contains("'vite' may still run")
-                && said.contains("^d detaches and keeps everything running"),
+                && said.contains("^d twice detaches and keeps all running"),
             "{said}"
         );
     });

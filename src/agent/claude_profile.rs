@@ -144,7 +144,7 @@ impl AgentProfile for ClaudeProfile {
         chrome::claude_output_len(lines)
     }
     /// No rule knows its questions, but each takes the place of its box.
-    fn takes_text(&self, lines: &[String]) -> bool {
+    fn box_shown(&self, lines: &[String]) -> bool {
         chrome::claude_box_shown(lines)
     }
 }

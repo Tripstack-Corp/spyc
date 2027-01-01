@@ -1560,6 +1560,9 @@ fn plan_resets_wake_the_strip_only_when_its_cells_change() {
         let id = tab.info.id.clone();
         app.runtime.project_mut().pane_tabs = Some(PaneTabs::new(tab));
         app.cmd_agent_hud("compact");
+        // Its first minute is a day off, so that only the plan can wake the strip.
+        let tabs = app.runtime.project_mut().pane_tabs.as_mut().unwrap();
+        tabs.active_info_mut().spawn_epoch_secs = crate::sysinfo::epoch_secs() + 86_400;
         let now = Timestamp::now().as_second();
         let five = now + 3 * 3600 + 125;
         let window = |used_percent, at| RateWindow {
@@ -2388,5 +2391,33 @@ fn agy_orchestrator_transcript_step_and_dump_surface_active_model() {
             dump.contains("active step model (planner response): gemini-4-hydrogen-high"),
             "{dump}"
         );
+    });
+}
+
+/// The minutes the agent has run move on with nothing else happening: a frame
+/// is asked for as the next one is up, and once (#2795).
+#[test]
+fn the_minutes_an_agent_has_run_move_on_by_themselves() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let mut app = fixture(tmp.path(), tmp.path());
+        app.state.active_project_mut().config.pane.agent_hud = Some(AgentHudMode::Compact);
+        let started = crate::sysinfo::epoch_secs() - 90;
+        let tabs = app.runtime.project_mut().pane_tabs.as_mut().unwrap();
+        tabs.active_info_mut().spawn_epoch_secs = started;
+        follow_the_tab(&mut app);
+
+        let mut ctx = RunCtx::for_test();
+        let now = ctx.last_refresh;
+        app.settle_agent_hud(now, &mut ctx);
+        let due = ctx.scheduler.at(Deadline::AgentHudExpiry);
+        let left = due.expect("a wake for the next minute").duration_since(now);
+        assert!(left <= Duration::from_secs(30), "{left:?}");
+
+        // As the last look left it, 40 seconds ago, in the minute before.
+        let before = Timestamp::from_second(Timestamp::now().as_second() - 40).unwrap();
+        app.state.active_project_mut().pane.agent_hud.as_of = Some(before);
+        assert!(settle_repaints(&mut app));
+        assert!(!settle_repaints(&mut app));
     });
 }

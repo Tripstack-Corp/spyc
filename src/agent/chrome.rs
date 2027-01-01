@@ -9,7 +9,7 @@
 //! scrollback don't pass as a box.
 
 mod codex;
-pub use codex::codex_output_len;
+pub use codex::{codex_composer_shown, codex_output_len};
 
 /// Non-blank rows a footer can fill below the input box: a multi-line status
 /// line, the mode line, and an open completion menu. A bottom rule farther up
@@ -40,26 +40,57 @@ pub fn claude_output_len(lines: &[String]) -> usize {
 
 /// Whether claude's input box is on `lines`, its sign in the first column. What
 /// claude asks stands between rules too, its rows indented or with no sign, and
-/// a session's name can stand in the box's top rule.
+/// a session's name can stand in the box's top rule. A draft can be scrolled in
+/// the box, which then shows a later row first and says so in the rule over it.
 pub fn claude_box_shown(lines: &[String]) -> bool {
-    let Some(bottom) = bottom_rule(lines) else {
+    let Some(bottom) = (lines.iter()).rposition(|row| is_box_rule(row) || says_more(row, "─── ↓ "))
+    else {
         return false;
     };
     let mut above = (0..bottom).rev().take(INPUT_MAX_ROWS);
     let Some(top) = above.find(|row| lines[*row].starts_with("──")) else {
         return false;
     };
-    // A question may have the one rule over it: then its choices are below.
-    let chooses = |row: &String| row.trim_start().starts_with('❯');
     // A draft's later rows are indented; what stands under a message that was
     // sent isn't.
     let indented = |row: &String| row.is_empty() || row.starts_with(' ');
-    lines[top + 1..bottom]
-        .split_first()
-        .is_some_and(|(first, rest)| {
-            first.starts_with(['❯', '>', '!', '#']) && rest.iter().all(indented)
-        })
-        && !lines[bottom + 1..].iter().any(chooses)
+    let Some((first, rest)) = lines[top + 1..bottom].split_first() else {
+        return false;
+    };
+    let begins = first.starts_with(['❯', '>', '!', '#'])
+        || (says_more(&lines[top], "─── ↑ ") && indented(first));
+    begins && rest.iter().all(indented) && is_under_a_box(&lines[bottom + 1..], first)
+}
+
+/// Whether `rows` can stand under claude's input box, whose first row is `first`.
+/// A question may have the one rule over it: then its choices are there. But a
+/// `❯` is also on a row of the menu of commands while the draft is the start of
+/// one, and on one of the list of subagents. What is typed then goes into the
+/// draft all the same.
+fn is_under_a_box(rows: &[String], first: &str) -> bool {
+    let command = first
+        .strip_prefix('❯')
+        .is_some_and(|draft| draft.trim_start().starts_with('/'));
+    let chosen = |row: &String| row.trim_start().strip_prefix('❯').map(str::to_owned);
+    let listed = |row: &str| {
+        let row = row.trim_start();
+        // A narrow pane cuts a command's start.
+        row.starts_with(['⏺', '◯']) || (command && row.starts_with(['/', '…']))
+    };
+    // Only the menu fills as many rows as the pane has.
+    let filled = rows.iter().filter(|row| !row.trim().is_empty()).count();
+    (command || filled < FOOTER_MAX_ROWS) && rows.iter().filter_map(chosen).all(|row| listed(&row))
+}
+
+/// Whether `row` is a rule of claude's input box that starts with `sign` and how
+/// many rows of the draft are beyond it, `─── ↑ 8 more ───`.
+fn says_more(row: &str, sign: &str) -> bool {
+    let count = row
+        .strip_prefix(sign)
+        .and_then(|rest| rest.split_once(" more "));
+    count.is_some_and(|(count, _)| count.parse::<u32>().is_ok())
+        && row.trim_end().ends_with('─')
+        && row.trim_end().chars().count() >= MIN_RULE_CHARS
 }
 
 /// Whether the last sign of a cursor or a prompt on `lines` is on one of a list
@@ -87,8 +118,8 @@ pub fn choices_shown(lines: &[String]) -> bool {
     let below = &lines[at + 1..lines.len().min(at + 1 + FOOTER_MAX_ROWS)];
     (near(above, chosen.checked_sub(1)) || near(below, chosen.checked_add(1)))
         && !claude_box_shown(lines)
-        && agy_composer_start(lines).is_none()
-        && !codex::composer_shown(lines)
+        && !agy_composer_shown(lines)
+        && !codex_composer_shown(lines)
 }
 
 /// The lowest rule on `lines` that can be the bottom of an input box.
@@ -108,6 +139,11 @@ pub fn agy_output_len(lines: &[String]) -> usize {
     agy_composer_start(lines)
         .or_else(|| super::agy_approval::dialog_top(lines))
         .unwrap_or(lines.len())
+}
+
+/// Whether agy's composer is on `lines`, over its footer.
+pub fn agy_composer_shown(lines: &[String]) -> bool {
+    agy_composer_start(lines).is_some()
 }
 
 fn agy_composer_start(lines: &[String]) -> Option<usize> {
@@ -269,6 +305,22 @@ mod tests {
         asks.extend(lines(&[" Do you want to proceed?", " ❯ 1. Yes"]));
         assert!(!claude_box_shown(&asks));
         assert!(!claude_box_shown(&lines(&["❯ typed", "out"])));
+        // A menu of commands has no numbers, and only a command brings it up.
+        for (draft, row, menu) in [
+            ("❯ /", "  ❯ /clear", true),
+            ("❯ /clear", " ❯ 1. Yes", false),
+            ("❯ /clear", " ❯ No, exit", false),
+            ("❯ see", "  ❯ /clear", false),
+        ] {
+            let mut under = between(&rule(), &[draft]);
+            under.push(row.into());
+            assert_eq!(claude_box_shown(&under), menu, "{draft} over {row}");
+        }
+        // Only the box's own rule says that rows are beyond it.
+        let scrolled = format!("─── ↑ 8 more {}", rule());
+        assert!(claude_box_shown(&between(&scrolled, &["  two"])));
+        assert!(!claude_box_shown(&between(&rule(), &["  two"])));
+        assert!(!claude_box_shown(&between("─── ↑ 8 more", &["  two"])));
         // The top of the box is above the screen.
         assert!(!claude_box_shown(&lines(&["❯ typed", &rule()])));
     }

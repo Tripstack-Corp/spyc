@@ -160,12 +160,12 @@ fn a_ctrl_c_ends_a_line_that_sh_runs() {
 /// A program at `dir/a` that a `SIGTERM` has clean up, which takes a moment: it notes
 /// that in `dir/a.asked` and ends well, so `a && b` would come to `b`.
 fn cleans_up(dir: &Path) -> String {
-    let body = format!(
-        "trap 'sleep 0.2; echo yes >\"{}\"; exit 0' TERM\n\
-         echo \"$$ ${{PWD##*/}}\" >'{}'\ntail -f /dev/null &\nwait\n",
-        dir.join("a.asked").display(),
+    let clean = format!("sleep 0.2; echo yes >'{}'", dir.join("a.asked").display());
+    let start = format!(
+        "echo \"$$ ${{PWD##*/}}\" >'{}'",
         dir.join("a.ran").display()
     );
+    let body = crate::test_programs::cleans_up_when_asked("TERM", &clean, &start, dir);
     script(dir, "a", &body).display().to_string()
 }
 
@@ -297,6 +297,109 @@ fn a_quit_asks_what_a_tabs_line_runs_to_end() {
         });
         assert!(dir.join("a.asked").exists(), "`a` was only killed");
         assert!(!dir.join("b.ran").exists(), "the shell went on to `b`");
+    });
+}
+
+/// One that `^z` stopped ends so too: `a` alone is woken, by the jar. The shell stays
+/// stopped, or it would go on to `b`.
+#[test]
+fn a_stopped_line_never_goes_on_as_spyc_quits() {
+    use crate::proc_group::has_stopped;
+    by_each_shell(|dir| {
+        let (mut app, a, shell) = at_work(dir);
+        tabs(&mut app).active_mut().host.end_grace = Some(std::time::Duration::from_secs(5));
+        let z = KeyEvent::new(KeyCode::Char('z'), KeyModifiers::CONTROL);
+        let fx = app.handle_key(z).unwrap();
+        super::jar_signals::run(&mut app, fx);
+        eventually("both to stop", || has_stopped(shell) && has_stopped(a));
+        app.run_teardown();
+        eventually("both to end", || {
+            !crate::sysinfo::pid_alive(a) && !crate::sysinfo::pid_alive(shell)
+        });
+        assert!(dir.join("a.asked").exists(), "`a` was only killed");
+        assert!(!dir.join("b.ran").exists(), "the shell went on to `b`");
+    });
+}
+
+/// So does a `!` command's line that `:pause` stopped, which spyc knows only as a
+/// program.
+#[test]
+fn a_paused_tasks_line_never_goes_on_as_spyc_quits() {
+    use crate::proc_group::has_stopped;
+    by_shells(&["/bin/bash", "/bin/zsh"], |dir| {
+        let (a, b) = (cleans_up(dir), waits(dir, "b", 7));
+        let mut app = App::test_app(dir.join("work"));
+        super::jar_start::jars_in(&mut app, dir, built_jar(), crate::pane::jar::place::HOLD);
+        app.start_capture(&format!("{a}; {b}"), "x", "x");
+        super::jar_captures::land(&mut app);
+        app.background_capture();
+        let ran = dir.join("a.ran");
+        let mut a = None;
+        eventually("`a` to run", || {
+            app.drain_background_tasks();
+            let said = std::fs::read_to_string(&ran).unwrap_or_default();
+            a = said.split_once(' ').and_then(|(pid, _)| pid.parse().ok());
+            a.is_some()
+        });
+        let a: u32 = a.expect("just read");
+        let shell = app.runtime.background_tasks.tasks[0].host.process_id();
+        let shell = shell.expect("its pid");
+        assert_ne!(a, shell, "premise: the shell waits for what it runs");
+        let fx = app.pause_task(None);
+        super::jar_signals::run(&mut app, fx);
+        eventually("both to stop", || has_stopped(shell) && has_stopped(a));
+        app.runtime.background_tasks.tasks[0].host.end_grace =
+            Some(std::time::Duration::from_secs(5));
+        app.run_teardown();
+        eventually("both to end", || {
+            !crate::sysinfo::pid_alive(a) && !crate::sysinfo::pid_alive(shell)
+        });
+        assert!(dir.join("a.asked").exists(), "`a` was only killed");
+        assert!(!dir.join("b.ran").exists(), "the shell went on to `b`");
+    });
+}
+
+/// Nor does a line that the tab's own program is a shell for, as in `zsh -ic 'a; b'`,
+/// which gives what it runs a group of its own. `^z` stops it where another program
+/// starts it, and `:pause` once the tab is a task.
+#[test]
+fn a_stopped_shells_own_line_never_goes_on_as_spyc_quits() {
+    use crate::proc_group::has_stopped;
+    by_shells(&["/bin/bash", "/bin/zsh"], |dir| {
+        let inner = ["/bin/bash", "/bin/zsh"]
+            .into_iter()
+            .find(|shell| dir.join("shell").join(&shell[5..]).exists())
+            .expect("premise: one of the two");
+        for (before, as_task) in [("env ", false), ("", true)] {
+            for noted in ["a.ran", "a.asked", "b.ran"] {
+                let _ = std::fs::remove_file(dir.join(noted));
+            }
+            let (a, b) = (cleans_up(dir), waits(dir, "b", 7));
+            let mut app = tab_of(dir, &format!("{before}{inner} -ic '{a}; {b}'"));
+            let (a, _) = ran(&mut app, dir, "a");
+            let shell = tabs(&mut app).active().process_id().expect("its pid");
+            assert_ne!(a, shell, "premise: the shell waits for what it runs");
+            let grace = Some(std::time::Duration::from_secs(5));
+            tabs(&mut app).active_mut().host.end_grace = grace;
+            let fx = if as_task {
+                app.demote_pane_to_task();
+                app.pause_task(None)
+            } else {
+                let z = KeyEvent::new(KeyCode::Char('z'), KeyModifiers::CONTROL);
+                app.handle_key(z).unwrap()
+            };
+            super::jar_signals::run(&mut app, fx);
+            eventually("both to stop", || has_stopped(shell) && has_stopped(a));
+            app.run_teardown();
+            eventually("both to end", || {
+                !crate::sysinfo::pid_alive(a) && !crate::sysinfo::pid_alive(shell)
+            });
+            assert!(
+                dir.join("a.asked").exists(),
+                "`a` was only killed: {before}"
+            );
+            assert!(!dir.join("b.ran").exists(), "it went on to `b`: {before}");
+        }
     });
 }
 

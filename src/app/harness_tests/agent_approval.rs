@@ -1258,6 +1258,127 @@ fn agy_quick_select_leaves_out_the_permission_editor() {
     });
 }
 
+/// A tab of `agent` that shows its approval `form`, red for it.
+fn asked_on_its_screen(jars: &crate::pane::jar::test_dir::TestDir, agent: &str, form: &str) -> App {
+    let mut app = App::test_app_in_jars(jars.path().to_path_buf(), jars);
+    app.view.term_size = (132, 80);
+    draw_fixture(&mut app, jars.path(), agent, form);
+    settle_scrape_behind_working(&mut app);
+    assert_eq!(dot(&app), AgentActivity::Blocked, "premise: {agent} asks");
+    app
+}
+
+fn dot(app: &App) -> AgentActivity {
+    let tabs = app.runtime.project().pane_tabs.as_ref();
+    tabs.unwrap().active_info().activity
+}
+
+/// The tab is made a task, its program prints `meanwhile`, and it is a tab
+/// again: its dot, once its screen has been looked at.
+fn through_a_task(app: &mut App, meanwhile: &str) -> AgentActivity {
+    app.demote_pane_to_task();
+    let task = &mut app.runtime.background_tasks.tasks[0];
+    let had = task.buffer.len();
+    task.host.write_all(meanwhile.as_bytes()).unwrap();
+    super::jar_start::eventually("the task has printed it", || {
+        app.drain_background_tasks();
+        app.runtime.background_tasks.tasks[0].buffer.len() >= had + meanwhile.len()
+    });
+    app.promote_task_to_pane(None);
+    dot_once_looked_at(app)
+}
+
+/// The dot, once the tab's screen has been looked at.
+fn dot_once_looked_at(app: &mut App) -> AgentActivity {
+    let mut ctx = RunCtx::for_test();
+    for after in [0, 300] {
+        let now = app.view.started_at + Duration::from_millis(after);
+        app.settle_scrape_quiet(now, &mut ctx);
+        app.settle_agent_activity(now, &mut ctx);
+    }
+    dot(app)
+}
+
+const FORMS: [(&str, &str); 2] = [
+    (
+        "codex",
+        include_str!("../../../tests/fixtures/codex-approval-exec.txt"),
+    ),
+    (
+        "agy",
+        include_str!("../../../tests/fixtures/agy-output/approval-command.txt"),
+    ),
+];
+
+/// No hook tells of such a question, and its program doesn't draw it again
+/// for a tab of the same size.
+#[test]
+fn an_approval_on_the_screen_waits_through_a_tabs_time_as_a_task() {
+    let tmp = short_dir();
+    crate::state::with_state_root(tmp.path(), || {
+        for (agent, form) in FORMS {
+            let mut app = asked_on_its_screen(&tmp, agent, form);
+            for time in ["first", "second"] {
+                let red = through_a_task(&mut app, "");
+                assert_eq!(red, AgentActivity::Blocked, "{agent}, the {time} time");
+            }
+            // The title's spinner, say, which leaves the form where it is.
+            let red = through_a_task(&mut app, "\x1b]2;working\x07");
+            assert_eq!(red, AgentActivity::Blocked, "{agent} printed more");
+        }
+    });
+}
+
+#[test]
+fn an_approval_that_comes_on_the_screen_of_a_task_is_red_once_that_is_a_tab() {
+    let tmp = short_dir();
+    crate::state::with_state_root(tmp.path(), || {
+        for (agent, form) in FORMS {
+            let mut app = App::test_app_in_jars(tmp.path().to_path_buf(), &tmp);
+            app.view.term_size = (132, 80);
+            draw_fixture(&mut app, tmp.path(), agent, "at work");
+            settle_scrape_behind_working(&mut app);
+            assert_eq!(dot(&app), AgentActivity::Working, "premise: {agent}");
+            let asks = format!("\x1b[2J\x1b[H{}", form.replace('\n', "\r\n"));
+            let red = through_a_task(&mut app, &asks);
+            assert_eq!(red, AgentActivity::Blocked, "{agent}");
+        }
+    });
+}
+
+#[test]
+fn an_approval_that_left_the_screen_of_a_task_is_not_red_after() {
+    let tmp = short_dir();
+    crate::state::with_state_root(tmp.path(), || {
+        for (agent, form) in FORMS {
+            let mut app = asked_on_its_screen(&tmp, agent, form);
+            let dot = through_a_task(&mut app, "\x1b[2J\x1b[Hon with it");
+            assert_eq!(dot, AgentActivity::Working, "{agent}");
+        }
+    });
+}
+
+/// A task taken back after `^d` or `:upgrade` doesn't know the tab it was: its
+/// output, which its jar replays, is all there is of the question.
+#[test]
+fn an_approval_in_a_restored_tasks_output_is_red_once_that_is_a_tab() {
+    let tmp = short_dir();
+    crate::state::with_state_root(tmp.path(), || {
+        for (agent, form) in FORMS {
+            let mut app = asked_on_its_screen(&tmp, agent, form);
+            app.demote_pane_to_task();
+            let tasks = &mut app.runtime.background_tasks;
+            tasks.was_tabs.clear();
+            tasks.resumes.clear();
+            let output = format!("\x1b[2J\x1b[H{}", form.replace('\n', "\r\n"));
+            tasks.tasks[0].buffer = output.into_bytes().into();
+            app.promote_task_to_pane(None);
+            let red = dot_once_looked_at(&mut app);
+            assert_eq!(red, AgentActivity::Blocked, "{agent}");
+        }
+    });
+}
+
 /// The editor keeps agy's dot red behind its `working` report.
 #[test]
 fn agy_permission_editor_turns_the_dot_blocked() {

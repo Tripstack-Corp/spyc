@@ -213,7 +213,7 @@ impl App {
                     label: super::session_restore::saved_label(&closed.project),
                     home: closed.project.anchor().to_path_buf(),
                     tabs: closed.project.tabs.len(),
-                    marker: super::recently_closed::closed_ago(closed.closed_secs, now),
+                    marker: self.closed_marker(closed, now),
                     glyph: several.then(|| Span::raw(" ")),
                     dim: true,
                 },
@@ -426,6 +426,7 @@ impl App {
             closed,
             new,
             saved,
+            places,
         } = found;
         // It may have closed since, or another opened there.
         let (anchor, start) = saved.as_deref().map_or_else(
@@ -437,7 +438,9 @@ impl App {
             .filter(|id| self.state.has_project(*id))
             .or_else(|| self.state.open_projects().find(is_there).map(|p| p.id));
         match saved {
-            Some(saved) => self.reopen_project(&saved, open, new),
+            Some(saved) => {
+                self.by_places(places, |app| app.reopen_project(&saved, open, new));
+            }
             None => self.open_project(open, &closed, new),
         }
     }
@@ -470,21 +473,24 @@ impl App {
     }
 
     /// The open project `saved` can't open beside: the one anchored where it
-    /// is, or started where it started, compared canonical ([`opened_in`]).
+    /// is, or started where it started, compared canonical ([`opened_in`]), by
+    /// what the restore under way knows of the disks.
     pub(super) fn project_at_saved(&self, saved: &SavedProject) -> Option<ProjectId> {
-        let (anchor, start) = saved_dirs(saved);
-        self.state
-            .open_projects()
-            .find(|p| names_dir(p.anchor(), &anchor) || names_dir(&p.start_dir, &start))
-            .map(|p| p.id)
+        let places = &self.runtime.disks.restores.places;
+        let anchor = places.canonical(saved.anchor());
+        let start = places.canonical(&saved.start_dir);
+        let is_there = |p: &&state::Project| {
+            self.state.real_dir(p.anchor()) == anchor || self.state.real_dir(&p.start_dir) == start
+        };
+        self.state.open_projects().find(is_there).map(|p| p.id)
     }
 
-    /// Every open project's anchor and start dir, for [`opened_in`] off the
+    /// Every open project's anchor and start dir, canonical, for [`opened_in`] off the
     /// loop thread.
     pub(super) fn open_dirs(&self) -> Vec<(PathBuf, PathBuf)> {
         self.state
             .open_projects()
-            .map(|p| (p.anchor().to_path_buf(), p.start_dir.clone()))
+            .map(|p| self.state.real_dirs(p))
             .collect()
     }
 
@@ -716,16 +722,16 @@ impl App {
     }
 }
 
-/// Whether `path`, an open project's home or start dir, names `dir`, a
-/// canonical directory: either can name it through a symlink.
-fn names_dir(path: &Path, dir: &Path) -> bool {
-    path == dir || std::fs::canonicalize(path).is_ok_and(|path| path == dir)
-}
-
 /// `saved`'s anchor and start dir, each canonical where it still resolves.
 pub(super) fn saved_dirs(saved: &SavedProject) -> (PathBuf, PathBuf) {
-    let canonical = |dir: &Path| std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
-    (canonical(saved.anchor()), canonical(&saved.start_dir))
+    let canonical = |dir: PathBuf| crate::fs::real_path(&dir).unwrap_or(dir);
+    let (anchor, start) = named_dirs(saved);
+    (canonical(anchor), canonical(start))
+}
+
+/// `saved`'s anchor and start dir as it names them.
+pub(super) fn named_dirs(saved: &SavedProject) -> (PathBuf, PathBuf) {
+    (saved.anchor().to_path_buf(), saved.start_dir.clone())
 }
 
 /// `:order N` moves the project in view to slot `N` of the open projects,
@@ -764,15 +770,13 @@ pub(super) fn cmd_order(app: &mut App, args: &str) -> Vec<super::Effect> {
 }
 
 /// Whether one of `open`, the open projects' anchors and start dirs
-/// ([`App::open_dirs`]), has `saved` open: one anchored where it is, or
+/// ([`App::open_dirs`]), has the project with these, canonical, open: one anchored where it is, or
 /// started where it started. A home is one project's, and a start dir is one
-/// project's (`AppState::home_taken`, `move_start_dir`); `saved` anchored at
+/// project's (`AppState::home_taken`, `move_start_dir`); one anchored at
 /// another's start dir, which `:project` allows, still opens.
-pub(super) fn opened_in(open: &[(PathBuf, PathBuf)], saved: &SavedProject) -> bool {
-    let (anchor, start) = saved_dirs(saved);
-    open.iter().any(|(open_anchor, open_start)| {
-        names_dir(open_anchor, &anchor) || names_dir(open_start, &start)
-    })
+pub(super) fn opened_in(open: &[(PathBuf, PathBuf)], (anchor, start): &(PathBuf, PathBuf)) -> bool {
+    open.iter()
+        .any(|(open_anchor, open_start)| open_anchor == anchor || open_start == start)
 }
 
 /// What one switcher row shows besides its number.

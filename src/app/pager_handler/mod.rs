@@ -143,6 +143,10 @@ impl App {
             return Vec::new();
         }
 
+        // Before `^C`'s own meaning in a pager: here it goes on.
+        if let Some(r) = self.handle_waiting_restore(key) {
+            return r;
+        }
         if let Some(r) = self.handle_pager_ctrl_c(key) {
             return r;
         }
@@ -251,9 +255,12 @@ impl App {
         let Some(pager::OnHost { host, .. }) = &view.far else {
             return false;
         };
-        view.flash = Some(format!(
-            "this file is on {host}, where spyc only reads it: `s` saves this text here"
-        ));
+        let mut why = format!("this is on {host}, where spyc only reads");
+        // It saves beside the list, so not while that is on a host.
+        if view.saveable && self.state.far_folder().is_none() {
+            why.push_str(": `s` saves this text here");
+        }
+        view.flash = Some(why);
         true
     }
 

@@ -1,0 +1,23 @@
+ 38. Dig bed number 38
+ 39. Dig bed number 39
+ 40. Dig bed number 40
+ 41. Dig bed number 41
+ 42. Dig bed number 42
+ 43. Dig bed number 43
+ 44. Dig bed number 44
+ 45. Dig bed number 45
+ 46. Dig bed number 46
+ 47. Dig bed number 47
+ 48. Dig bed number 48
+ 49. Dig bed number 49
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+────────────────────────────────────────────────────────────
+ Would you like to proceed?
+
+ ❯ 1. Yes, and use auto mode
+   2. Yes, manually approve edits
+   3. Tell Claude what to change
+      shift+tab to approve with this feedback
+ ↑ 44 more lines
+ ctrl+g to edit in Vim · …ow-tidy-quiche.md · esc to cancel

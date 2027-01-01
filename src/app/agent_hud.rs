@@ -227,17 +227,18 @@ impl App {
         let wall = Timestamp::now();
         let rect = self.agent_hud_rect();
         // What can change the strip on its own since the last settle: a plan
-        // window reset or a countdown ticked over, a sample gone stale, the
-        // system's zone. Its lines are laid out, to compare, only then.
+        // window reset or a countdown ticked over, another minute of the
+        // agent's, a sample gone stale, the system's zone. Its lines are laid
+        // out, to compare, only then.
         let hud = &self.state.active_project().pane.agent_hud;
-        let reset_passed = rect
+        let edge_passed = rect
             .and(hud.as_of)
-            .and_then(|since| self.agent_hud_reset_edge(since))
+            .and_then(|since| self.agent_hud_edge(since))
             .is_some_and(|edge| edge <= wall.as_second());
         let aged = hud.ages_by(wall);
         let tz = rect.and_then(|_| self.moved_local_tz());
         let before = rect
-            .filter(|_| reset_passed || aged || tz.is_some())
+            .filter(|_| edge_passed || aged || tz.is_some())
             .map(|rect| (rect, self.agent_hud_lines(rect)));
         if let Some(tz) = tz {
             self.view.local_tz = tz;
@@ -248,7 +249,7 @@ impl App {
         }
         let next = [
             self.state.active_project().pane.agent_hud.next_expiry(wall),
-            rect.and_then(|_| self.agent_hud_reset_edge(wall)),
+            rect.and_then(|_| self.agent_hud_edge(wall)),
         ]
         .into_iter()
         .flatten()
@@ -290,6 +291,21 @@ impl App {
                 .cloned()
                 .map_or(ConsumerChange::Stop, ConsumerChange::Start)
         })
+    }
+
+    /// When the strip next changes on its own but for a sample going stale: its
+    /// plan cells, or the minutes its agent has run.
+    fn agent_hud_edge(&self, now: Timestamp) -> Option<i64> {
+        let edges = [self.agent_hud_reset_edge(now), self.agent_hud_minute(now)];
+        edges.into_iter().flatten().min()
+    }
+
+    /// When the agent in view has run another whole minute.
+    fn agent_hud_minute(&self, now: Timestamp) -> Option<i64> {
+        let tabs = self.runtime.project().pane_tabs.as_ref()?;
+        let started = i64::try_from(tabs.active_info().agent_epoch_secs()).ok()?;
+        let minutes = now.as_second().saturating_sub(started).max(0) / 60;
+        started.checked_add((minutes + 1) * 60)
     }
 
     /// When the strip's plan cells next change on their own: a window

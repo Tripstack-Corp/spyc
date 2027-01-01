@@ -23,7 +23,7 @@ pub struct Commander {
     pub listing: Listing,
     /// Multi-select set (keyed by path) scoped to this browser's listing.
     pub picks: Picks,
-    /// File-ignore toggles (`.`/`~`), applied during `rebuild_rows`.
+    /// File-ignore toggles (`a` and `o`), applied during `rebuild_rows`.
     pub masks: IgnoreMasks,
     /// The `:limit` / `=` filter pattern narrowing this browser's rows.
     pub temp_filter: Option<String>,
@@ -37,6 +37,8 @@ pub struct Commander {
     pub view: View,
     /// Cursor index + viewport scroll (`view_top`) within this browser.
     pub cursor: Cursor,
+    /// Where the directory's list was as another view took its place.
+    pub list_place: Option<ListPlace>,
     /// The rendered display rows (derived from `listing` + filter + sort).
     pub rows: Vec<RowData>,
     /// The geometry slice of this browser's last rendered grid (cols ×
@@ -85,6 +87,8 @@ pub struct Commander {
     pub last_local: Option<PathBuf>,
     /// Its folder hasn't been read yet: `listing` only names it.
     pub unread: bool,
+    /// What a session saved of it there, to show once it is read.
+    pub to_show: Option<crate::state::sessions::SavedColumn>,
     /// Its folder was read before the watcher listened there, and hasn't been
     /// looked at since (`App::settle_unwatched`).
     pub unwatched: bool,
@@ -106,7 +110,42 @@ pub struct RestoredCursor {
     pub at: usize,
 }
 
+/// The cursor in the list of `dir`, and the row it was `on`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListPlace {
+    pub dir: PathBuf,
+    pub cursor: Cursor,
+    pub on: Option<PathBuf>,
+}
+
 impl Commander {
+    /// The list's place, kept for when another view goes.
+    pub fn keep_list_place(&mut self) {
+        self.list_place = Some(ListPlace {
+            dir: self.listing.dir.clone(),
+            cursor: self.cursor,
+            on: (self.rows.get(self.cursor.index)).map(|row| row.path.clone()),
+        });
+    }
+
+    /// Put the cursor back where the list had it: on its file wherever that is
+    /// now, else on its row. Another directory's place is dropped.
+    pub fn take_list_place(&mut self) {
+        let place = self.list_place.take();
+        let Some(place) = place.filter(|place| place.dir == self.listing.dir) else {
+            return;
+        };
+        self.cursor = place.cursor;
+        if let Some(at) = self
+            .rows
+            .iter()
+            .position(|row| Some(&row.path) == place.on.as_ref())
+        {
+            self.cursor.index = at;
+        }
+        self.cursor.clamp(self.rows.len());
+    }
+
     /// Whether the column is on its way to another folder. A file that opens
     /// leaves it in this one.
     pub(in crate::app) fn is_leaving(&self) -> bool {
@@ -147,6 +186,7 @@ impl Commander {
             sort_reversed: false,
             view: View::Dir,
             cursor: Cursor::new(),
+            list_place: None,
             rows: Vec::new(),
             grid_dims: GridDims::new(1, 1),
             page: PageSpan::default(),
@@ -161,6 +201,7 @@ impl Commander {
             restored_cursor: None,
             last_local: None,
             unread: false,
+            to_show: None,
             unwatched: false,
             heard: false,
             installs: 0,

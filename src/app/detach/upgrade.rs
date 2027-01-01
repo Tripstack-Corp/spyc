@@ -119,6 +119,7 @@ impl App {
         }
         if self.runtime.own_jar.is_some() {
             return (self.would_end_in_place())
+                .or_else(Self::terminal_unread)
                 .or_else(|| self.upgrade_too_soon())
                 .or_else(|| self.closed_start_goes());
         }
@@ -142,6 +143,17 @@ impl App {
     pub(super) fn would_end_in_place(&mut self) -> Option<String> {
         self.open_in_front()
             .or_else(|| Some(self.ends_in_place()?.said(" and would end", "")))
+    }
+
+    /// Why an upgrade in place waits for the terminal: one that hasn't taken what
+    /// spyc wrote within the probe's wait, as after a `^s` or with a frozen window,
+    /// would hold the next image too, before it answers any agent (#2860).
+    pub(super) fn terminal_unread() -> Option<String> {
+        (!crate::term_out::drained_within(crate::terminal::READS_WITHIN)).then(|| {
+            "the terminal isn't reading what spyc writes, and would hold up the new spyc; \
+             try again once it does"
+                .into()
+        })
     }
 
     /// Why a session isn't let go while a closed tab's start goes on.

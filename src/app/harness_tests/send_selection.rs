@@ -189,3 +189,84 @@ fn a_selection_sent_to_a_tab_whose_program_ended_says_so() {
         );
     });
 }
+
+/// A selection with a name that holds a control character, or that isn't text, isn't typed,
+/// nor are the others picked with it, and the message shows the name escaped. A name whose
+/// characters are odd but none of them a key goes as it is.
+#[cfg(unix)]
+#[test]
+fn a_name_with_a_control_character_is_not_typed_nor_what_is_picked_with_it() {
+    let tmp = short_dir();
+    crate::state::with_state_root(tmp.path(), || {
+        let root = std::fs::canonicalize(tmp.path()).unwrap();
+        let wt = root.join("wt");
+        std::fs::create_dir_all(&wt).unwrap();
+        let odd = [
+            "Icon\r",
+            "a\u{3}touch ran\r",
+            "a\nb",
+            "a\tb",
+            "a\u{1b}b",
+            "a\u{7f}b",
+            "a\u{85}b",
+        ]
+        .map(|name| wt.join(name))
+        .to_vec();
+        for path in &odd {
+            std::fs::write(path, "x").unwrap();
+        }
+        #[cfg(target_os = "linux")]
+        let odd = {
+            use std::os::unix::ffi::OsStrExt as _;
+            let name = std::ffi::OsStr::from_bytes(b"caf\xe9");
+            [odd, vec![wt.join(name)]].concat()
+        };
+        let plain = ["f.txt", "at 3\u{202f}PM.png", "\u{1f469}\u{200d}\u{1f4bb}"];
+        let mut app = App::test_app_in_jars(wt.clone(), &tmp);
+        let prompts = &mut app.state.active_project_mut().config.prompts;
+        prompts.insert("look".into(), "see %".into());
+        assert!(app.open_landed_tab_in("sh", &wt), "a shell");
+        for path in odd {
+            for with_another in [false, true] {
+                let picks = &mut app.state.active_project_mut().left.picks;
+                picks.clear();
+                picks.insert(&path);
+                if with_another {
+                    picks.insert(&wt.join("f.txt"));
+                }
+                for by_prompt in [false, true] {
+                    app.state.flash = None;
+                    let effects = if by_prompt {
+                        app.send_prompt("look")
+                    } else {
+                        app.send_selection_to_pane()
+                    };
+                    let typed = !effects.is_empty();
+                    deliver(&mut app, effects);
+                    let said = app.flash_text().unwrap_or_default().to_string();
+                    assert!(!typed, "{path:?} was typed: {said}");
+                    assert!(!said.is_empty() && !said.contains(char::is_control));
+                    let name = path.file_name().unwrap().to_string_lossy();
+                    let shown = spyc_jar::clean::seen(&name);
+                    assert!(said.contains(&shown), "{said} doesn't name {shown}");
+                }
+            }
+        }
+        let picks = &mut app.state.active_project_mut().left.picks;
+        picks.clear();
+        for name in plain {
+            picks.insert(&wt.join(name));
+        }
+        let got = root.join("got.txt");
+        let to = crate::shell::shell_quote(&got.to_string_lossy());
+        let tabs = app.runtime.project_mut().pane_tabs.as_mut().unwrap();
+        tabs.active_mut()
+            .send_bytes(format!("echo > {to} ").as_bytes())
+            .unwrap();
+        let effects = app.send_selection_to_pane();
+        deliver(&mut app, effects);
+        let line = received(&mut app, &got);
+        assert!(plain.iter().all(|name| line.contains(name)), "{line:?}");
+        assert!(!wt.join("ran").exists());
+    });
+}

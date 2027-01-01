@@ -5,16 +5,13 @@
 use super::super::super::pane_tabs::TabSlot;
 use super::*;
 use crate::pane::jar::LeftJar;
+use crate::test_programs::cleans_up_when_asked;
 
 /// The jar `saved` names, as a start of its tab leaves it.
 fn left(app: &App, saved: &crate::state::sessions::SavedTab) -> LeftJar {
-    LeftJar {
-        socket: saved.jar_socket.clone().unwrap(),
-        process: saved.jar_process,
-        program: None,
-        tokens: app.runtime.jar_place.as_ref().unwrap().tokens.clone(),
-        asks: crate::pane::jar::Asks::ANY,
-    }
+    let socket = saved.jar_socket.clone().unwrap();
+    let tokens = &app.runtime.jar_place.as_ref().unwrap().tokens;
+    LeftJar::new(socket, saved.jar_process, None, tokens.clone())
 }
 
 /// `left`'s end is asked for, and says whether its program `ended`.
@@ -93,10 +90,8 @@ fn a_jar_that_is_another_process_than_the_record_names_is_left_alone() {
             ..jar
         };
         for (process, ended) in [(runs, false), (gone, true)] {
-            let left = LeftJar {
-                process: Some(process),
-                ..left(&app, &saved)
-            };
+            let mut left = left(&app, &saved);
+            left.process = Some(process);
             ends(&left, ended);
             assert!(alive(program), "another tab's program was ended");
         }
@@ -325,9 +320,8 @@ fn what_a_line_runs_as_its_tab_closes_while_taken_back_is_asked_to_end() {
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
         let [asked, ready, pid, next] =
             ["asked", "ready", "pid", "next"].map(|f| dir.path().join(f).display().to_string());
-        let server = format!(
-            "trap \"echo yes >{asked}; exit 0\" TERM; echo $$ >{ready}; tail -f /dev/null & wait"
-        );
+        let (clean, start) = (format!("echo yes >{asked}"), format!("echo $$ >{ready}"));
+        let server = cleans_up_when_asked("TERM", &clean, &start, dir.path());
         // As an interactive shell: a group for each command, and no end at a `TERM`.
         let line = format!("echo $$ >>{pid}; set -m; trap : TERM; sh -c '{server}'; echo >{next}");
         let (shell, left) = left_by_a_closed_tab(&mut app, dir.path(), &line);
@@ -338,5 +332,69 @@ fn what_a_line_runs_as_its_tab_closes_while_taken_back_is_asked_to_end() {
         assert!(!alive(shell), "the shell runs on");
         assert!(dir.path().join("asked").exists(), "it was only killed");
         assert!(!dir.path().join("next").exists(), "the shell went on");
+    });
+}
+
+/// A program that notes its pid in `dir/pid`, and in `dir/asked` that it cleaned up.
+fn cleans_up(dir: &Path) -> String {
+    let [asked, pid] = ["asked", "pid"].map(|f| dir.join(f).display().to_string());
+    let clean = format!("echo yes >{asked}");
+    let start = format!("echo $$ >>{pid}; echo >{}", dir.join("ready").display());
+    let body = cleans_up_when_asked("TERM", &clean, &start, dir);
+    let path = super::super::jar_start::script(dir, "server", &body);
+    path.display().to_string()
+}
+
+/// Stop `app`'s program, `pid`, as `^z` does.
+fn suspend(app: &mut App, pid: i32) {
+    tabs(app).active().host.suspend(false).unwrap();
+    let pid = rustix::process::Pid::from_raw(pid).unwrap();
+    eventually("the program to stop", || stopped(pid));
+}
+
+/// #2865: one that `^z` stopped, its spyc gone since, is woken to clean up. Only its
+/// jar knows that it is stopped.
+#[test]
+fn a_left_jars_stopped_program_cleans_up() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let run = cleans_up(dir.path());
+        let (program, socket) = tab_noting_its_pid(&mut app, dir.path(), &run);
+        let mut saved = saved_tab(&mut app, dir.path(), &socket);
+        saved.jar_process =
+            crate::pane::jar::process_of(jar_says(&socket, "pid").unwrap().parse().unwrap());
+        suspend(&mut app, program);
+        crash_away(&mut app, &socket);
+        assert!(
+            left(&app, &saved)
+                .end_its_program(WHILE_LOADED, || None)
+                .unwrap()
+        );
+        assert!(!alive(program), "its program runs on");
+        assert!(dir.path().join("asked").exists(), "it was only killed");
+    });
+}
+
+/// So is one just taken back, its tab closed before its jar's word that it is stopped
+/// was looked at.
+#[test]
+fn a_stopped_program_just_taken_back_cleans_up_as_its_tab_closes() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let run = cleans_up(dir.path());
+        let (program, socket) = tab_noting_its_pid(&mut app, dir.path(), &run);
+        let saved = saved_tab(&mut app, dir.path(), &socket);
+        suspend(&mut app, program);
+        crash_away(&mut app, &socket);
+        restore(&mut app, dir.path(), &saved);
+        super::super::jar_start::land(&mut app);
+        assert!(tabs(&mut app).active().adopted(), "premise: taken back");
+        tabs(&mut app).active_mut().host.end_grace = Some(WHILE_LOADED);
+        app.close_active_tab_now();
+        assert!(app.closes().wait().is_empty(), "its end wasn't seen");
+        assert!(!alive(program), "its program runs on");
+        assert!(dir.path().join("asked").exists(), "it was only killed");
     });
 }

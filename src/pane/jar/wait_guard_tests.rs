@@ -14,12 +14,13 @@ mod checks {
 
     /// Where the waits on a jar are: directories are read whole, test files
     /// and the test jar (`fake.rs`, `test_dir.rs`) left out.
-    const SOURCES: [&str; 17] = [
+    const SOURCES: [&str; 18] = [
         "src/pane/jar",
         "src/app/pane_starts.rs",
         "src/app/pane_starts/far.rs",
         "src/app/pane_starts/in_flight.rs",
         "src/app/pane_starts/left.rs",
+        "src/app/pane_starts/left_ended.rs",
         "src/app/capture_starts.rs",
         "src/app/capture_starts/at_quit.rs",
         "src/app/capture_starts/left.rs",
@@ -47,7 +48,7 @@ mod checks {
     ];
 
     /// The rest, by file and name, with what running out costs.
-    const SHORTER: [(&str, &str, &str); 75] = [
+    const SHORTER: [(&str, &str, &str); 79] = [
         (
             "src/pane/jar/end_held.rs",
             "HUNG_UP_WAIT",
@@ -97,6 +98,16 @@ mod checks {
             "src/pane/jar/remote/pace.rs",
             "MOST",
             "the longest pause between tries at another host, not a wait on its jar",
+        ),
+        (
+            "src/pane/jar/remote/pace.rs",
+            "HELD",
+            "the longest pause between tries at a jar there that an earlier connection holds, not a wait on it",
+        ),
+        (
+            "src/pane/jar/remote/pace.rs",
+            "HELD_FOR",
+            "how long such a jar is asked at those short pauses: running out, it is asked less often",
         ),
         (
             "src/pane/jar/remote/folder.rs",
@@ -293,6 +304,16 @@ mod checks {
             "src/pane/jar/snapshots.rs",
             "WHILE_FLOWING",
             "when a snapshot is taken, not a wait",
+        ),
+        (
+            "src/pane/jar/snapshots/carried.rs",
+            "AGAIN_AFTER",
+            "when a link that gave a snapshot up is sent one again, not a wait on its jar: on one still too slow it can cost its host's tabs their leases once",
+        ),
+        (
+            "src/pane/jar/snapshots/carried.rs",
+            "AGAIN_AT_MOST",
+            "the longest `AGAIN_AFTER` grows to",
         ),
         (
             "src/pane/jar/snapshots/carried.rs",

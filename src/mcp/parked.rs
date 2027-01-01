@@ -220,7 +220,7 @@ impl Waiting {
     fn await_answer(self) {
         let answer = self.answer.recv_timeout(self.budget).ok();
         let mut frame = Vec::new();
-        let written = send_answer(&mut frame, &self.id, answer, self.budget).and_then(|()| {
+        let written = send_answer(&mut frame, &self.id, answer, self.budget, None).and_then(|()| {
             let line = self.line.upgrade();
             line.map_or(Ok(()), |line| line.answer_wait(self.call, &frame))
         });
@@ -231,18 +231,23 @@ impl Waiting {
 }
 
 /// Answer the call `id` with the loop's `answer`, or that none came within
-/// `budget`.
+/// `budget`, and what may still come `later`.
 pub(super) fn send_answer(
     w: &mut impl Write,
     id: &Value,
     answer: Option<McpResponse>,
     budget: Duration,
+    later: Option<&str>,
 ) -> io::Result<()> {
     match answer {
         Some(McpResponse::Ok { message }) => send_tool_result(w, id, &message),
         Some(McpResponse::Error { message }) => send_tool_error(w, id, &message),
         None => {
-            let why = format!("spyc did not respond within {}s", budget.as_secs());
+            let mut why = format!("spyc did not respond within {}s", budget.as_secs());
+            if let Some(later) = later {
+                why.push_str(": ");
+                why.push_str(later);
+            }
             send_tool_error(w, id, &why)
         }
     }

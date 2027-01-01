@@ -11,6 +11,7 @@ use super::App;
 use crate::pane::tabs::AsGiven;
 
 mod picks;
+mod scopes;
 
 /// A report's backstop expiry: what it asked for, within its status's cap,
 /// which is also the default. Non-blocked reports fall back to output timing
@@ -245,66 +246,14 @@ impl App {
                 intent,
                 pr,
                 note,
-            } => {
-                use crate::state::scope_registry::{ScopeClaim, ScopeIntent, conflicts};
-                let Some(parsed_intent) = ScopeIntent::parse(&intent) else {
-                    return McpResponse::Error {
-                        message: format!("intent must be 'editing' or 'merging', got '{intent}'"),
-                    };
-                };
-                if paths.is_empty() {
-                    return McpResponse::Error {
-                        message: "register_scope needs at least one path".into(),
-                    };
-                }
-                // Resolve the claiming tab → its stable owner key + label (same
-                // targeting as `report_status`: pane_id → pane → focused).
-                let Some(tabs) = self.runtime.project().pane_tabs.as_ref() else {
-                    return McpResponse::Error {
-                        message: "no pane open".into(),
-                    };
-                };
-                let ids: Vec<&str> = tabs.tabs().iter().map(|t| t.info.id.as_str()).collect();
-                let idx = match resolve_report_target(
-                    pane_id.as_deref(),
-                    pane,
-                    &ids,
-                    tabs.active_index(),
-                ) {
-                    Ok(i) => i,
-                    Err(message) => return McpResponse::Error { message },
-                };
-                let info = &tabs.tabs()[idx].info;
-                let owner = info.claim_owner.clone();
-                let owner_label = info.label.as_given(AsGiven::ScopeClaimOwner).to_owned();
-                let claim_id = next_claim_id(&self.state.scope_registry);
-                let claim = ScopeClaim {
-                    id: claim_id,
-                    owner: owner.clone(),
-                    owner_label,
-                    paths,
-                    intent: parsed_intent,
-                    pr,
-                    note,
-                    claimed_at_secs: crate::sysinfo::epoch_secs(),
-                };
-                // Surface any blocking overlap now, so the agent can decide to
-                // `wait_for_scope_clear` without a separate `list_scopes` round-trip.
-                let blocking: Vec<_> = conflicts(&self.state.scope_registry, &owner, &claim.paths)
-                    .iter()
-                    .map(|c| {
-                        serde_json::json!({ "owner": c.owner_label, "pr": c.pr, "paths": c.paths })
-                    })
-                    .collect();
-                self.state.scope_registry.push(claim);
-                McpResponse::Ok {
-                    message: serde_json::json!({
-                        "claim_id": claim_id,
-                        "conflicting_merges": blocking,
-                    })
-                    .to_string(),
-                }
-            }
+            } => self.mcp_register_scope(scopes::Asked {
+                pane_id,
+                pane,
+                paths,
+                intent,
+                pr,
+                note,
+            }),
             McpCommand::ListScopes => self.mcp_list_scopes(),
             McpCommand::ReleaseScope { id } => self.mcp_release_scope(id),
             McpCommand::Far { pane_id, host, ask } => self.answer_far(&pane_id, &host, ask),
@@ -597,12 +546,6 @@ fn noted() -> crate::mcp_cmd::McpResponse {
     }
 }
 
-/// An id for a new scope claim: one past the highest. Reuse after a full
-/// release is harmless, since waiters key on paths and not on the id.
-fn next_claim_id(claims: &[crate::state::scope_registry::ScopeClaim]) -> u64 {
-    claims.iter().map(|c| c.id).max().unwrap_or(0) + 1
-}
-
 /// Resolve a `report_status` target tab index from its optional pane id (uuid)
 /// / 1-based `pane` index / focused fallback — the testable core of the
 /// `ReportStatus` arm. Priority: `pane_id` (the stable `SPYC_PANE_ID` the hook
@@ -637,28 +580,20 @@ impl App {
         &mut self,
         pane_id: Option<&str>,
         pane: Option<usize>,
-        report: StatusReport,
+        mut report: StatusReport,
     ) -> crate::mcp_cmd::McpResponse {
-        use crate::agent::waiting;
         use crate::mcp_cmd::McpResponse;
-        use crate::pane::ReportedStatus;
-        let StatusReport {
-            status,
-            ttl_ms,
-            note,
-            session_id,
-            claude_home,
-            claude_credential,
-            mut hook_event,
-        } = report;
-        let keep_detail = self.state.active_project().config.notify.blocked_detail;
-        let detail = waiting::take_detail(hook_event.as_mut(), keep_detail);
-        let status = known_status(status);
-        let Some(activity) = report_activity(&status) else {
+        report.status = known_status(report.status);
+        let Some(activity) = report_activity(&report.status) else {
             return McpResponse::Error {
-                message: format!("unknown status: {status}"),
+                message: format!("unknown status: {}", report.status),
             };
         };
+        // Its tab may be a task by now, and shows this once it is a tab again.
+        if let Some((task, info)) = pane_id.and_then(|id| self.runtime.task_of_pane(id)) {
+            let place = format!("task #{task}");
+            return land_status_report(&mut self.state, info, &place, activity, report);
+        }
         let Some(tabs) = self.runtime.project_mut().pane_tabs.as_mut() else {
             return McpResponse::Error {
                 message: "no pane open".into(),
@@ -669,77 +604,102 @@ impl App {
             Ok(i) => i,
             Err(message) => return McpResponse::Error { message },
         };
-        let now = std::time::Instant::now();
         let entry = &mut tabs.tabs_mut()[idx];
         if entry.pane.is_closed() {
             return McpResponse::Error {
                 message: "pane has exited; activity report rejected".into(),
             };
         }
-        let kind = entry.info.agent().kind();
-        let decision = if kind == crate::state::sessions::AgentKind::Codex {
-            self.state
-                .codex_recovery
-                .entry(entry.info.id.clone())
-                .or_default()
-                .report(
-                    &status,
-                    activity,
-                    session_id.as_deref(),
-                    hook_event.as_ref(),
-                )
-        } else {
-            report_decision(&entry.info, &status, activity)
-        };
-        // A direct agent call carries neither; spyc's status hook always sends
-        // at least one.
-        let origin = if hook_event.is_some() || session_id.is_some() {
-            waiting::Origin::Hook(hook_event.as_ref())
-        } else {
-            waiting::Origin::Agent
-        };
-        let hud = &self.state.active_project().pane.agent_hud;
-        let read = super::agent_status::session_file::facts_of(hud, &entry.info.id);
-        let held = waiting::held_for_turn_end(activity, origin, entry.info.turn_open);
-        if decision.is_ok() && !held && activity != crate::pane::AgentActivity::Blocked {
-            (entry.info).main_agent_went_on(hook_event.as_ref(), read.is_some());
+        let place = format!("pane {}", idx + 1);
+        let done = (report.status == "done").then(|| entry.info.claim_owner.clone());
+        let answer = land_status_report(&mut self.state, &mut entry.info, &place, activity, report);
+        // An agent that says it is done hears in a line what it still holds.
+        match (answer, done.and_then(|owner| self.held_after_done(&owner))) {
+            (McpResponse::Ok { message }, Some(held)) => McpResponse::Ok {
+                message: format!("{message}\n{held}"),
+            },
+            (answer, _) => answer,
         }
-        let (promoted, outside) = follow_turn(&mut entry.info, activity, origin);
-        if decision.is_ok() && held {
-            return hold_waiting(&mut entry.info, idx, ttl_ms, note, now);
-        }
-        let ignored = meets(&mut entry.info, activity, origin, now)
-            .ignored_because()
-            .or(outside.then_some(waiting::OUTSIDE_A_TURN));
-        let decision = decision.and_then(|a| ignored.map_or(Ok(a), Err));
-        let live = entry.info.met_by(activity);
-        let mut received = ReportedStatus::new(activity, now, now + report_ttl(activity, ttl_ms));
-        waiting::take_note(&mut received, live, note, hook_event.as_ref(), now);
-        received.blocked_on = waiting::blocked_on(live, activity, hook_event.as_ref());
-        received.blocked_detail =
-            waiting::blocked_detail(live, activity, hook_event.as_ref(), detail);
-        entry.info.last_reported = Some(received.clone());
-        entry.info.last_report_ignored = decision.err();
-        if decision.is_ok() {
-            entry.info.land_report(received, hook_event.as_ref(), read);
-        }
-        if let Some(event) = hook_event {
-            record_hook_event(&mut entry.info, event, activity, now);
-        }
-        // Apply immediately so this frame reflects it; `settle_agent_activity`
-        // maintains it (and falls back to timing once it expires).
-        if decision.is_ok() {
-            entry.info.activity = (entry.info.reported.as_ref()).map_or(activity, |r| r.status);
-            let claude = (claude_home, claude_credential);
-            pin_live_session(&mut entry.info, kind, session_id, claude);
-        } else if promoted && let Some(live) = &entry.info.reported {
-            entry.info.activity = live.status;
-        }
-        let pane_id = entry.info.id.clone();
-        let label = label_in_answer(&entry.info);
-        self.state.agent_hud_status_reported(&pane_id);
-        report_answer(&status, idx + 1, &label, decision.err())
     }
+}
+
+/// Apply `report`, which names `activity`, to `info`, the tab at `place` or
+/// what a task keeps of the tab it was.
+fn land_status_report(
+    state: &mut super::state::AppState,
+    info: &mut crate::pane::tabs::TabInfo,
+    place: &str,
+    activity: crate::pane::AgentActivity,
+    report: StatusReport,
+) -> crate::mcp_cmd::McpResponse {
+    use crate::agent::waiting;
+    use crate::pane::ReportedStatus;
+    let StatusReport {
+        status,
+        ttl_ms,
+        note,
+        session_id,
+        claude_home,
+        claude_credential,
+        mut hook_event,
+    } = report;
+    let keep_detail = state.active_project().config.notify.blocked_detail;
+    let detail = waiting::take_detail(hook_event.as_mut(), keep_detail);
+    let now = std::time::Instant::now();
+    let kind = info.agent().kind();
+    let decision = if kind == crate::state::sessions::AgentKind::Codex {
+        let recovery = state.codex_recovery.entry(info.id.clone()).or_default();
+        let (session, event) = (session_id.as_deref(), hook_event.as_ref());
+        recovery.report(&status, activity, session, event)
+    } else {
+        report_decision(info, &status, activity)
+    };
+    // A direct agent call carries neither; spyc's status hook always sends
+    // at least one.
+    let origin = if hook_event.is_some() || session_id.is_some() {
+        waiting::Origin::Hook(hook_event.as_ref())
+    } else {
+        waiting::Origin::Agent
+    };
+    let hud = &state.active_project().pane.agent_hud;
+    let read = super::agent_status::session_file::facts_of(hud, &info.id);
+    let held = waiting::held_for_turn_end(activity, origin, info.turn_open);
+    if decision.is_ok() && !held && activity != crate::pane::AgentActivity::Blocked {
+        info.main_agent_went_on(hook_event.as_ref(), read.is_some());
+    }
+    let (promoted, outside) = follow_turn(info, activity, origin);
+    if decision.is_ok() && held {
+        return hold_waiting(info, place, ttl_ms, note, now);
+    }
+    let ignored = meets(info, activity, origin, now)
+        .ignored_because()
+        .or(outside.then_some(waiting::OUTSIDE_A_TURN));
+    let decision = decision.and_then(|a| ignored.map_or(Ok(a), Err));
+    let live = info.met_by(activity);
+    let mut received = ReportedStatus::new(activity, now, now + report_ttl(activity, ttl_ms));
+    waiting::take_note(&mut received, live, note, hook_event.as_ref(), now);
+    received.blocked_on = waiting::blocked_on(live, activity, hook_event.as_ref());
+    received.blocked_detail = waiting::blocked_detail(live, activity, hook_event.as_ref(), detail);
+    info.last_reported = Some(received.clone());
+    info.last_report_ignored = decision.err();
+    if decision.is_ok() {
+        info.land_report(received, hook_event.as_ref(), read);
+    }
+    if let Some(event) = hook_event {
+        record_hook_event(info, event, activity, now);
+    }
+    // Apply immediately so this frame reflects it; `settle_agent_activity`
+    // maintains it (and falls back to timing once it expires).
+    if decision.is_ok() {
+        info.activity = (info.reported.as_ref()).map_or(activity, |r| r.status);
+        let claude = (claude_home, claude_credential);
+        pin_live_session(info, kind, session_id, claude);
+    } else if promoted && let Some(live) = &info.reported {
+        info.activity = live.status;
+    }
+    let label = label_in_answer(info);
+    state.agent_hud_status_reported(&info.id);
+    report_answer(&status, place, &label, decision.err())
 }
 
 /// How a report of `activity` meets the one before it, which is marked when
@@ -770,14 +730,14 @@ fn label_in_answer(info: &crate::pane::tabs::TabInfo) -> String {
 /// never cut (#1977).
 fn report_answer(
     status: &str,
-    pane: usize,
+    place: &str,
     tab: &str,
     ignored: Option<&str>,
 ) -> crate::mcp_cmd::McpResponse {
     let message = match ignored {
-        None => format!("status '{status}' set for pane {pane} ({tab})"),
+        None => format!("status '{status}' set for {place} ({tab})"),
         Some(reason) => {
-            format!("status '{status}' recorded for pane {pane} ({tab}); not applied: {reason}")
+            format!("status '{status}' recorded for {place} ({tab}); not applied: {reason}")
         }
     };
     crate::mcp_cmd::McpResponse::Ok { message }
@@ -832,7 +792,7 @@ pub(super) fn follow_turn(
 /// effect when the turn ends; the dot keeps showing the turn until then.
 fn hold_waiting(
     info: &mut crate::pane::tabs::TabInfo,
-    idx: usize,
+    place: &str,
     ttl_ms: Option<u64>,
     note: Option<String>,
     now: std::time::Instant,
@@ -846,8 +806,7 @@ fn hold_waiting(
     info.held_waiting = Some(held);
     crate::mcp_cmd::McpResponse::Ok {
         message: format!(
-            "status 'waiting' recorded for pane {} ({}); not applied: {HELD_FOR_TURN_END}",
-            idx + 1,
+            "status 'waiting' recorded for {place} ({}); not applied: {HELD_FOR_TURN_END}",
             info.label.as_given(AsGiven::HeldStatusAnswer)
         ),
     }

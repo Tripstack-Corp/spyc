@@ -90,10 +90,12 @@ directory holding `${` is refused before any `ssh` runs (#2305).
 The alias goes to `ssh` as written, and spyc connects by nothing it reads in ssh's
 configuration. It reads that for two things. One is the names `Tab` offers as a host is
 added (`remote::ssh_names`): on a worker, plain files only, up to a limit of size,
-depth and number, and nothing leaves it but the names. The other is the address `Space h`
-shows for a host that isn't connected (`remote::address`): `ssh -G`, on a worker with a
+depth and number, and nothing leaves it but the names. The other is what `Space h`
+shows of where a host is (`remote::address`): the name `ssh` goes by for a short alias, and the
+IP address of a host that isn't connected. That is `ssh -G`, on a worker with a
 limit of time, while that list is open. It connects to nothing, but runs a `Match exec` of
-the user's as any `ssh` does. A connected host's address is what the master says it
+the user's as any `ssh` does. A name in `user@host` is shown as given. A connected host's IP
+address is what the master says it
 connected to (`LogLevel=VERBOSE`, `remote::said`), never what the host says of itself.
 What the user's
 configuration may not decide, spyc's own options do:
@@ -194,6 +196,37 @@ shell killed outright, or a far host that loses power, does leave it. A later pu
 into the same entry takes it away once it is an hour old, as a newer one may be
 another push still running.
 
+**The jar goes first and `spyc` behind it** (`remote/behind.rs`, #2874). A tab needs only
+`spyc-jar` there, a thirtieth of the two, so a host is ready once that is in its entry, checked and
+run. A thread of the master's then sends `spyc` through a session of its own. What runs
+`spyc` on the host takes its path from `behind::entry_of_spyc` alone, which waits for the copy,
+says so to the screen through its worker's cooking guard, and fails only when the copy has or the
+user gave up. An agent there needs none of this: its hooks and MCP server are the host's own
+`spyc`, and they reach this one through the socket ssh brings.
+
+- **Room for keys.** One connection carries both, and what is in it already goes before a key.
+  So the copy sends a window of bytes and waits for the script there to say that they came. The
+  window grows while the answers are quick and is cut once one is 25 ms later than the link itself
+  takes (`behind::Room`): the queue a key meets stays at some tens of milliseconds, whatever the
+  link carries. What the link takes is asked every 15 seconds, by one block that goes alone.
+- **Few programs started there.** A program can take 10 ms to start on a busy host. So one `cat`
+  takes all of the copy, and a loop beside it says every 20 ms how large the part is. What came in
+  between is reckoned here (`behind::UnderWay`).
+- **A cut copy is taken up again.** The part stays in the entry as `.spyc.part`, a name nothing
+  runs, and the next copy asks its size and sends the rest. The whole is hashed there before it is
+  renamed to `spyc`; one whose hash is wrong is removed, and sent from its start.
+- **One sender at a time.** A script holds `.spyc.sends` in the entry, with its own number in it.
+  Another, of a second spyc or a second host name for that home, watches the part instead and
+  takes over once it hasn't grown for 10 seconds, or for two minutes while the whole part is hashed
+  and synced. It goes on with a copy of the part, as a write of the first one may still be on its
+  way to the old file. If the first wakes again it finds its number gone and watches in turn.
+- **Nothing waits for it.** The session is a helper of the master's, so it ends with it at a quit,
+  a `^d` or an `:upgrade`, and the part is good for the next. No entry is ever removed, so a
+  jar of an older build keeps the `spyc` beside it.
+- **A host with one session for each connection** (`MaxSessions 1`) would have no session left for
+  a tab. The copy has begun when the next question to the host is refused, and is then sent whole
+  before the host is ready.
+
 The scripts that do this are one line with no quote, backslash, `!` or newline,
 so the far side's login shell, whichever it is, hands them to `/bin/sh` whole.
 That shell's start-up files may print a greeting first (a `.zshenv` or `.bashrc`
@@ -249,6 +282,19 @@ build the connection put there, lists it (`remote::far_list`, `spyc --far-list`)
 there reads a name. The answer ends with its count of names: one cut short is no answer, and never
 a short or an empty folder. It runs ahead of the state directory's own check, which closes that
 directory to other users: a listing changes nothing on the host. `navigate::far_folder` asks on a worker, as any folder that opens.
+
+`F` there is the same program again, `spyc --far-find` (`remote::far_find`). Its names come as they
+are found, so it needs an end of its own: closing the finder ends the `ssh`, and the search on the
+host ends at its next write, never more than 200 ms away. It stops by itself after 25 seconds, also when spyc
+was killed and could end nothing. A disk that has stopped answering holds it in the kernel, where
+neither reaches it until the disk answers.
+
+`L` and `:filetype` there ask the same way (`remote::far_tell`, `spyc --far-tell`). The question
+goes on standard input, after a mark, since the names of a whole folder can be too long for a
+command line. The answer is bounded and refused whole if it breaks its form. All text in it, such
+as a file's type or a link's target, is escaped and cut. The table and the tree are laid out here,
+by the code that lays out this machine's. While it counts a folder's sizes it says how far it is, so once the local `ssh`
+has gone its next write fails and it ends.
 
 <!-- SPYC-TRAP: far-path-root -->
 **A far path is held as one that can't be here.** The column's folder and its rows are paths
@@ -374,7 +420,8 @@ A start whose tab goes gives up the `ssh` it waits for at once (`src/remote/give
 a script's, its own child, is ended, and says no more of the host than a lost answer does.
 A login is shared, so each who may use it is counted (`Wanting`): a tab that waits
 for the host, and the end of a closed tab's program. One who leaves it leaves it to the
-others, who go on with the same login, and the last to leave ends its `ssh`. A try given up
+others, who go on with the same login, and the last to leave ends its `ssh`. Where the
+host's name moves to another address, they are counted with the login they wait for. A try given up
 isn't counted as one that failed. `:q` counts as leaving for a tab whose start still waits
 for a connection: nothing was started there, so its program is left, named with its
 host, and the save has the next spyc ask for it. Past that, a quit waits for the host to

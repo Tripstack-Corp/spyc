@@ -429,6 +429,10 @@ fn stash_restore() {
     }
 }
 
+/// How long a terminal has to take what spyc wrote as spyc lets it go: the
+/// probe's wait.
+pub const READS_WITHIN: std::time::Duration = image_probe::BACKSTOP;
+
 /// `^d` in spyc's own jar: leave the terminal as it was before spyc, the way
 /// quitting does, before the jar ends its client. The next attach sets every
 /// mode again (`reattach`).
@@ -445,7 +449,7 @@ pub fn detach_reset(terminal: &mut Tui) -> Result<()> {
     out.write_all(terminal_restore_seq().as_bytes())?;
     out.flush()?;
     // In the terminal before the jar ends its client.
-    crate::term_out::drained_within(image_probe::BACKSTOP);
+    crate::term_out::drained_within(READS_WITHIN);
     Ok(())
 }
 
@@ -573,14 +577,24 @@ pub fn reattach(terminal: &mut Tui, cli: crate::config::ColorMode) -> Result<Kno
     Ok(known)
 }
 
-pub fn restore_terminal(terminal: &mut Tui) -> Result<()> {
+/// Put the terminal back as spyc ends or hands its session over; whether it
+/// reads, as [`restore_screen`] says it.
+pub fn restore_terminal(terminal: &mut Tui) -> Result<bool> {
     crate::stderr_capture::release();
     restore_screen(terminal)
 }
 
 /// [`restore_terminal`] for a terminal that was lost: standard error stays with
 /// the run's log, since a print to a closed terminal panics (#2268).
-pub fn restore_screen(terminal: &mut Tui) -> Result<()> {
+///
+/// One that doesn't read is waited for as [`detach_reset`] waits, then put back
+/// without it ([`taken::put_back`]) and `false` (#2860): a print there could wait
+/// without end.
+pub fn restore_screen(terminal: &mut Tui) -> Result<bool> {
+    let until = std::time::Instant::now() + READS_WITHIN;
+    let reads = || {
+        crate::term_out::drained_within(until.saturating_duration_since(std::time::Instant::now()))
+    };
     disable_raw_mode()?;
     // Pop the kitty keyboard enhancement flag (best-effort -- if
     // we never pushed it because the terminal didn't support it,
@@ -588,18 +602,24 @@ pub fn restore_screen(terminal: &mut Tui) -> Result<()> {
     // the flag set if we don't pop, which would affect any other
     // TUI started in the same shell session.
     use std::io::Write as _;
+    let deletes = held_images::delete_all();
     let out = terminal.backend_mut();
-    out.write_all(held_images::delete_all().as_bytes())?;
+    out.write_all(deletes.as_bytes())?;
     out.write_all(terminal_restore_seq().as_bytes())?;
     out.flush()?;
     // A terminal that has gone refuses it: known here, not by whichever write
     // comes next.
-    crate::term_out::drain();
+    let mut read = reads();
     record_mouse_capture(false);
     KEY_EVENT_TYPES_ON.store(false, Ordering::Relaxed);
-    terminal.show_cursor()?;
-    crate::term_out::drain();
-    Ok(())
+    if read {
+        terminal.show_cursor()?;
+        read = reads();
+    }
+    if !read {
+        taken::put_back(&deletes);
+    }
+    Ok(read)
 }
 
 /// The input reader thread's name (`app::proc`): the panic hook knows it by

@@ -31,9 +31,40 @@ const MOST: u64 = 1 << 20;
 const LOOK_UPS: usize = 16;
 static UNDER_WAY: AtomicUsize = AtomicUsize::new(0);
 
-/// Where `ssh` as the user runs it would connect to for `alias`: an address, or
-/// the name `ssh` goes by when that is all there is. `None` when `ssh` doesn't say.
-pub fn of_alias(alias: &str) -> Option<String> {
+/// Where `ssh` goes for a host: by its name, where it goes by one, cleaned as a row
+/// shows it, and to the IP address, where that is known.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct At {
+    pub name: Option<String>,
+    pub ip: Option<IpAddr>,
+}
+
+/// As a test writes one: an address, or else a name.
+#[cfg(test)]
+impl From<&str> for At {
+    fn from(text: &str) -> Self {
+        let ip = parsed(text);
+        let name = ip.is_none().then(|| text.to_string());
+        Self { name, ip }
+    }
+}
+
+/// The host an `alias` such as `me@web.example` names itself, whatever `ssh` makes of
+/// it; `None` for a short name of the user's configuration and for a URI.
+pub fn host_in(alias: &str) -> Option<&str> {
+    let (_, host) = alias.rsplit_once('@')?;
+    (!host.is_empty() && !alias.contains("://")).then_some(host)
+}
+
+/// [`host_in`] where that is a name and no IP address, as a row shows it.
+pub fn name_in(alias: &str) -> Option<String> {
+    let name = host_in(alias).filter(|host| parsed(host).is_none());
+    name.map(spyc_jar::clean::shown_name)
+}
+
+/// Where `ssh` as the user runs it would connect to for `alias`; `None` when `ssh`
+/// doesn't say.
+pub fn of_alias(alias: &str) -> Option<At> {
     let ssh = Ssh::system(Ssh::this_users_control_dir());
     asked(&ssh, alias, WAIT, look_up)
 }
@@ -44,16 +75,22 @@ pub fn asked(
     alias: &str,
     wait: Duration,
     look_up: impl FnOnce(&str) -> Vec<IpAddr> + Send + 'static,
-) -> Option<String> {
+) -> Option<At> {
     let goes = Goes::read(&configured(ssh, alias, wait)?)?;
-    let at = parsed(&goes.host).or_else(|| {
-        let found = (!goes.proxied).then(|| looked_up(&goes.host, wait, look_up))?;
-        found.into_iter().find(|at| goes.family.takes(at))
-    });
-    Some(at.map_or_else(
-        || spyc_jar::clean::shown_name(&goes.host),
-        |at| at.to_canonical().to_string(),
-    ))
+    if let Some(ip) = parsed(&goes.host) {
+        return Some(At {
+            name: None,
+            ip: Some(ip),
+        });
+    }
+    let found = (!goes.proxied).then(|| looked_up(&goes.host, wait, look_up));
+    let mut found = found.into_iter().flatten();
+    Some(At {
+        name: Some(spyc_jar::clean::shown_name(&goes.host)),
+        ip: found
+            .find(|ip| goes.family.takes(ip))
+            .map(|ip| ip.to_canonical()),
+    })
 }
 
 /// The addresses of `name`, in the order the system gives them.
@@ -236,15 +273,20 @@ mod tests {
         }
     }
 
-    /// What is shown of a host for which `ssh -G` says `said`, each name at `found`.
+    /// What is said of a host for which `ssh -G` says `said`, each name at `found`.
     fn shown(said: &str, found: &[&str]) -> Option<String> {
         let dir = tempfile::tempdir().unwrap();
         let found: Vec<IpAddr> = found.iter().map(|at| at.parse().unwrap()).collect();
-        asked(&ssh(dir.path(), said), "box", LONG, move |_| found)
+        let at = asked(&ssh(dir.path(), said), "box", LONG, move |_| found)?;
+        let ip = at.ip.map(|ip| ip.to_string());
+        Some(match (at.name, ip) {
+            (Some(name), Some(ip)) => format!("{name} ({ip})"),
+            (name, ip) => name.or(ip).unwrap_or_default(),
+        })
     }
 
     /// An address in the configuration is the answer. A name is looked up, and the
-    /// first address `ssh` may use taken; one not found is said itself.
+    /// first address `ssh` may use taken; one not found is said alone.
     #[test]
     fn a_host_is_at_its_hostname_or_where_that_is_found() {
         let found = ["2001:db8::9", "192.0.2.9", "192.0.2.10"];
@@ -253,10 +295,36 @@ mod tests {
         let long = "hostname 2001:DB8:0:0::7\n";
         assert_eq!(of(long).as_deref(), Some("2001:db8::7"));
         let name = "user me\nhostname box.example\nproxycommand none\naddressfamily ";
-        assert_eq!(of(&format!("{name}any\n")).as_deref(), Some("2001:db8::9"));
-        assert_eq!(of(&format!("{name}inet\n")).as_deref(), Some("192.0.2.9"));
+        let any = of(&format!("{name}any\n"));
+        assert_eq!(any.as_deref(), Some("box.example (2001:db8::9)"));
+        let v4 = of(&format!("{name}inet\n"));
+        assert_eq!(v4.as_deref(), Some("box.example (192.0.2.9)"));
         assert_eq!(shown(name, &[]).as_deref(), Some("box.example"));
         assert_eq!(of("user me\n"), None);
+    }
+
+    /// The host after the user is the name that was given; the last `@` is before it.
+    #[test]
+    fn a_name_is_read_from_an_alias_that_gives_one() {
+        for (alias, host, name) in [
+            ("me@web.example", Some("web.example"), Some("web.example")),
+            (
+                "me@corp@web.example",
+                Some("web.example"),
+                Some("web.example"),
+            ),
+            ("me@192.0.2.7", Some("192.0.2.7"), None),
+            ("me@2001:db8::7", Some("2001:db8::7"), None),
+            ("me@fe80::1%en0", Some("fe80::1%en0"), None),
+            ("web", None, None),
+            ("me@", None, None),
+            ("ssh://me@web.example:2222", None, None),
+        ] {
+            assert_eq!(host_in(alias), host, "{alias}");
+            assert_eq!(name_in(alias).as_deref(), name, "{alias}");
+        }
+        let shown = name_in("me@x\u{202e}y").expect("a name");
+        assert!(!shown.chars().any(spyc_jar::clean::unseen), "{shown:?}");
     }
 
     /// A name behind a proxy isn't looked up here.

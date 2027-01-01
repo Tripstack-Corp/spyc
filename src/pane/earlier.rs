@@ -81,6 +81,7 @@ impl Earlier {
                     Err(Refused {
                         program: Some(program),
                         left: crate::proc_group::commands(left.named()),
+                        anothers: left.named_is_anothers(),
                         untied: !left.tied,
                         told,
                         jarred,
@@ -96,6 +97,7 @@ impl Earlier {
             } => Err(Refused {
                 program: None,
                 left: Vec::new(),
+                anothers: false,
                 untied: false,
                 told,
                 jarred,
@@ -105,6 +107,7 @@ impl Earlier {
             Self::Starting { told } => Err(Refused {
                 program: None,
                 left: Vec::new(),
+                anothers: false,
                 untied: false,
                 told,
                 jarred: true,
@@ -155,12 +158,14 @@ impl Earlier {
 /// program, when it was looked for and something of it found, what it
 /// left that runs, each pid with its command (empty when nothing can tell,
 /// or when what runs can't be tied to the program: `untied`, #2048),
-/// whether a kill went to it, whether it ran in a jar, whether a restored
-/// tab's save named none, and whether a start in its place was in flight.
+/// whether another user runs any of that (`anothers`), whether a kill went to
+/// it, whether it ran in a jar, whether a restored tab's save named none, and
+/// whether a start in its place was in flight.
 #[derive(Debug)]
 pub struct Refused {
     pub program: Option<JarProcess>,
     pub left: Vec<(u32, Option<String>)>,
+    pub anothers: bool,
     pub untied: bool,
     pub told: bool,
     pub jarred: bool,
@@ -458,7 +463,7 @@ impl Forget {
         self.0.1.get().is_some()
             && match self.0.2.goes_by.get() {
                 Some(Earlier::Ended) => true,
-                Some(Earlier::Ran { program, .. }) => !super::jar::runs(*program),
+                Some(Earlier::Ran { program, .. }) => !super::jar::program_runs(*program),
                 Some(Earlier::None) => self.0.2.restarts.get().is_some(),
                 _ => false,
             }
@@ -969,5 +974,30 @@ mod tests {
              beside a jar, what a save says)"
         );
         assert_eq!(ended, Earlier::Ended, "its exit was seen");
+    }
+
+    /// A tab's program that runs as another user, as one behind `sudo` does,
+    /// hasn't ended: nothing starts in its place, and a restore's start doesn't
+    /// follow its end. Once a later process has its pid, both do.
+    #[test]
+    fn a_program_that_runs_as_another_user_hasnt_ended() {
+        use crate::proc_group::other_user_tests::{earlier_program_of_its_pid, others_program};
+        let (Some(runs), Some(gone)) = (others_program(), earlier_program_of_its_pid()) else {
+            return;
+        };
+        let look = |program| {
+            let earlier = Earlier::Ran {
+                program,
+                told: false,
+                jarred: true,
+            };
+            let start = Forget::default();
+            start.goes_by(earlier);
+            start.restores(Some(program));
+            start.asks("/tmp/j.sock".into());
+            (earlier.shown_ended().is_ok(), start.follows_an_end())
+        };
+        assert_eq!(look(runs), (false, false), "it runs");
+        assert_eq!(look(gone), (true, true), "its pid is another's");
     }
 }

@@ -336,8 +336,11 @@ The server answers within `reply_budget`, either with its result or with its
 own timed-out error:
 
 - 5 s for a loop command;
-- 15 s for the read tools that walk the filesystem or git, finding the root to
-  read included, since that opens repositories (`read_at_root`);
+- 15 s for the read tools that walk the filesystem or git, and for
+  `get_file_content`, finding the root to read included, since that opens
+  repositories (`read_at_root`). A read that takes longer keeps its thread, as
+  on a disk that doesn't answer, so with four of one tool's at one root its next
+  call there is refused at once (`late_reads.rs`);
 - 60 s for a worktree mutation;
 - the requested wait plus 2 s for `wait_for_scope_clear`. A wait written as a
   float (`1000.0`) is held to the default, 5 min: a 3.0.0 proxy reads no float
