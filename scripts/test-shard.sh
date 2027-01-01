@@ -1,19 +1,24 @@
 #!/usr/bin/env bash
 # Runs one part of `make test`, so CI's Linux job can run the parts side by side:
 #
-#   scripts/test-shard.sh docs       the library tests that read the repo's documentation,
-#                                    all that a pull request changing only docs runs
-#   scripts/test-shard.sh guards     the library tests that read the source
-#   scripts/test-shard.sh remote     the library tests of tabs on another host, the slowest
-#   scripts/test-shard.sh lib        every other library test
-#   scripts/test-shard.sh programs   the binaries', the examples' and tests/*.rs
-#   scripts/test-shard.sh --check    fail unless the parts hold each test of `make test` once
+#   scripts/test-shard.sh docs         the library tests that read the repo's documentation,
+#                                      all that a pull request changing only docs runs
+#   scripts/test-shard.sh guards       the library tests that read the source
+#   scripts/test-shard.sh remote       the library tests of tabs on another host, the slowest
+#   scripts/test-shard.sh lib-slow     the slowest groups of the harness's library tests
+#   scripts/test-shard.sh lib-harness  the harness's other library tests
+#   scripts/test-shard.sh lib-app      the library tests of the rest of src/app
+#   scripts/test-shard.sh lib-rest     every library test in none of the parts above
+#   scripts/test-shard.sh programs     the binaries', the examples' and tests/*.rs
+#   scripts/test-shard.sh lib          the four lib parts in one run: no part of its own
+#   scripts/test-shard.sh --check      fail unless the parts hold each test of `make test` once
 #
 # `--check` is what lets a part be added or moved: a test in no part, or in two, fails it.
 # And a test outside `docs` that opens a doc fails its part, on Linux (docs_only.py --watch).
 set -euo pipefail
 cd "$(dirname "$0")/.."
-parts=(docs guards remote lib programs)
+lib_parts=(lib-slow lib-harness lib-app lib-rest)
+parts=(docs guards remote lib-slow lib-harness lib-app lib-rest programs)
 
 # A library test whose name holds one of these is a `docs` test, and none of them
 # starts the spyc or spyc-jar binary: that part doesn't build them.
@@ -105,10 +110,26 @@ guards=(
 )
 # A library test whose name holds this, and none of those, is a `remote` test.
 remote=app::harness_tests::remote_tab::
+# A library test whose name holds one of these, and none of those, is a `lib-slow`
+# test. These six groups take as long as all the harness's other tests, and the four
+# lib parts about as long as each other: weigh a group by a CI log's times before it
+# is moved, not by how many tests it has.
+slow=(
+  app::harness_tests::check_view_3::
+  app::harness_tests::large_files::
+  app::harness_tests::list_headers::
+  app::harness_tests::never_twice::
+  app::harness_tests::reopen_preview::
+  app::harness_tests::sessions_elsewhere::
+)
 not_docs=()
 for d in "${docs[@]}"; do not_docs+=(--skip "$d"); done
 not_guards=()
 for g in "${guards[@]}"; do not_guards+=(--skip "$g"); done
+not_slow=()
+for s in "${slow[@]}"; do not_slow+=(--skip "$s"); done
+# What each lib part leaves out.
+not_lib=(--skip "$remote" "${not_guards[@]}" "${not_docs[@]}")
 
 cargo=(cargo)
 
@@ -120,10 +141,14 @@ part() {
     docs) "${cargo[@]}" test --locked --workspace --lib -- "${docs[@]}" "$@" ;;
     guards) "${cargo[@]}" test --locked --workspace --lib -- "${guards[@]}" "${not_docs[@]}" "$@" ;;
     remote) "${cargo[@]}" test --locked --workspace --lib -- "$remote" "${not_guards[@]}" "${not_docs[@]}" "$@" ;;
-    lib) "${cargo[@]}" test --locked --workspace --lib -- --skip "$remote" "${not_guards[@]}" "${not_docs[@]}" "$@" ;;
+    lib) "${cargo[@]}" test --locked --workspace --lib -- "${not_lib[@]}" "$@" ;;
+    lib-slow) "${cargo[@]}" test --locked --workspace --lib -- "${slow[@]}" "${not_lib[@]}" "$@" ;;
+    lib-harness) "${cargo[@]}" test --locked --workspace --lib -- app::harness_tests:: "${not_slow[@]}" "${not_lib[@]}" "$@" ;;
+    lib-app) "${cargo[@]}" test --locked --workspace --lib -- app:: --skip app::harness_tests:: "${not_lib[@]}" "$@" ;;
+    lib-rest) "${cargo[@]}" test --locked --workspace --lib -- --skip app:: "${not_lib[@]}" "$@" ;;
     programs) "${cargo[@]}" test --locked --workspace --bins --examples --test '*' -- "$@" ;;
     *)
-      echo "usage: scripts/test-shard.sh docs|guards|remote|lib|programs|--check" >&2
+      echo "usage: scripts/test-shard.sh docs|guards|remote|lib-slow|lib-harness|lib-app|lib-rest|programs|lib|--check" >&2
       return 2
       ;;
   esac
@@ -139,14 +164,21 @@ if [ "${1:-}" = --check ]; then
   for p in "${parts[@]}"; do part "$p" --list; done | names > "$dir/parts"
   [ -s "$dir/all" ] || { echo "no tests listed" >&2; exit 1; }
   diff -u "$dir/all" "$dir/parts" || { echo "the parts don't hold each test once (- in none, + in two)" >&2; exit 1; }
-  # A pattern of either that names no test is a test renamed, now in another part.
+  part lib --list | names > "$dir/lib"
+  for p in "${lib_parts[@]}"; do part "$p" --list; done | names > "$dir/lib-parts"
+  diff -u "$dir/lib" "$dir/lib-parts" || { echo "lib isn't what the lib parts hold" >&2; exit 1; }
+  # A pattern of these that names no test is a test renamed, now in another part.
   part docs --list | names > "$dir/docs"
   part guards --list | names > "$dir/guards"
+  part lib-slow --list | names > "$dir/slow"
   for d in "${docs[@]}"; do
     grep -qF -- "$d" "$dir/docs" || { echo "no docs test is named $d" >&2; exit 1; }
   done
   for g in "${guards[@]}"; do
     grep -qF -- "$g" "$dir/guards" || { echo "no guards test is named $g" >&2; exit 1; }
+  done
+  for s in "${slow[@]}"; do
+    grep -qF -- "$s" "$dir/slow" || { echo "no lib-slow test is named $s" >&2; exit 1; }
   done
   echo "$(wc -l < "$dir/all" | tr -d ' ') tests, each in one part"
   exit 0

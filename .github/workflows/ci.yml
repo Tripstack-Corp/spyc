@@ -120,8 +120,9 @@ jobs:
         id: decide
         run: python3 scripts/docs_only.py
 
-  # `make test` in parts, side by side: one after another they took over half an
-  # hour, and a PR waits for them before it merges.
+  # `make test` in parts, side by side: a PR waits for the longest before it
+  # merges. scripts/test-shard.sh says what each holds. rust-cache's key has the
+  # job's id and not the part, so all of them share one cache.
   test-part:
     name: Tests, ${{ matrix.part }}
     needs: changes

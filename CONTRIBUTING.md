@@ -460,7 +460,10 @@ nowhere else in CI. Its check, `Tests macOS (make test)`, reports on every
 PR, as skipped on one that changes no Rust, so it can be required. All jobs must pass before merge. CI pins the toolchain via `rust-toolchain.toml`, so it matches your local
 `make check`. The Linux tests run as parallel parts of `make test`
 (`make test-shard`), and `make test-shards-check` fails if a test is in none of
-them or in two.
+them or in two. `SHARD=lib` runs the four library parts, `lib-slow`,
+`lib-harness`, `lib-app` and `lib-rest`, in one go. A new library test needs an
+entry only if it reads the docs or the source: any other falls into one of the
+four by its name.
 
 **A PR that changes only documentation gets a short run.** Every `.md` outside
 `src/`, `tests/` and `fuzz/` counts, and all of `docs/` but its Rust files and
