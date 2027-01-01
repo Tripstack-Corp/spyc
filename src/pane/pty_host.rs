@@ -359,7 +359,10 @@ impl PtyHost {
             // by pid and start.
             host.jar_facts = super::jar::JarFacts::spawned(host.child.process_id());
         }
-        if spec.nudge_winch {
+        // A program taken back has its size, and a repaint across a gap may be
+        // holding it a row off by now: its own size sent here would end that
+        // hold at once, and the program would redraw nothing (#2899).
+        if spec.nudge_winch && !host.adopted {
             // Send SIGWINCH so rc-file shells re-query the pty size
             // and render their first prompt at the right geometry.
             let _ = host.master.resize(PtySize {

@@ -19,6 +19,10 @@
 //! before it handled the signal can reach the jar after the resize, and
 //! ending the hold on them sends the second size before the program read
 //! the first.
+//!
+//! A take-back doesn't send the pane's unchanged size as it finishes, though a
+//! new tab's start does (`PtySpec::nudge_winch`): on a loaded machine it came
+//! after the size a row off and ended the hold at once (#2899).
 
 use std::time::{Duration, Instant};
 
