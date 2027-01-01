@@ -56,6 +56,10 @@ struct Waiting {
     /// What hasn't answered yet.
     paths: BTreeSet<PathBuf>,
     projects: HashSet<Of>,
+    /// When it began, as a test's disks count: a look given up before it may
+    /// still be held.
+    #[cfg(test)]
+    began: u64,
 }
 
 /// What [`App::restore_session_judged`] was asked.
@@ -119,8 +123,10 @@ impl Restores {
             // A test's disk answers when the test says so, however busy the
             // machine is.
             #[cfg(test)]
-            let left = if crate::fs::read_watch::holds(waiting.paths.len() + waiting.projects.len())
-            {
+            let left = if crate::fs::read_watch::holds_since(
+                waiting.began,
+                waiting.paths.len() + waiting.projects.len(),
+            ) {
                 Duration::ZERO
             } else {
                 left.max(Duration::from_millis(5))
@@ -155,6 +161,8 @@ impl App {
     fn begin_look(&mut self, asked: Asked) {
         self.runtime.disks.restores.begun += 1;
         let look = self.runtime.disks.restores.begun;
+        #[cfg(test)]
+        let began = crate::fs::read_watch::mark();
         let mut paths = BTreeSet::new();
         let mut projects: Vec<(Of, SavedProject)> = Vec::new();
         for saved in &asked.manifest.projects {
@@ -184,6 +192,8 @@ impl App {
             places: Places::default(),
             paths,
             projects: waits_for,
+            #[cfg(test)]
+            began,
         });
     }
 
