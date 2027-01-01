@@ -689,7 +689,10 @@ that.
   40, idle, busy or printing. The hold isn't cut short when output arrives:
   bytes written before the program handled the signal reach the jar after
   the resize, and ending the hold on them sent the second size before a
-  shell read the first. An ncurses program (`htop`) started with `LINES` and
+  shell read the first. A take-back doesn't send the pane's unchanged size as
+  it finishes, though a new tab's start does: on a loaded machine it came after
+  the size a row off and undid it, so the program saw one unchanged size and
+  drew nothing (#2899). An ncurses program (`htop`) started with `LINES` and
   `COLUMNS` takes its size from them before its terminal's, so it sees no
   resize and repaints for none. No tab's program is given them
   (`spyc_jar::program_env`, #1849), but one an rc started before that keeps
