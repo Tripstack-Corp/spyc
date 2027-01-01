@@ -443,9 +443,10 @@ are the source of truth — Actions *call them* so local and CI never drift.
   push.
 - **The Linux tests run in parts, side by side:** `test-part` runs
   `make test-shard` with `SHARD` one of `docs`, `guards`, `remote`, `lib-slow`,
-  `lib-harness`, `lib-app`, `lib-rest` and `programs`, and `test-scripts` the
-  scripts' tests, the released jars, and `make test-shards-check`, which fails
-  unless the parts hold each test of `make test` once. The required
+  `lib-harness`, `lib-app`, `lib-rest`, `programs-sessions` and `programs-rest`,
+  and `test-scripts` the scripts' tests, the released jars, and
+  `make test-shards-check`, which fails unless the parts hold each test of
+  `make test` once. The required
   `Tests (cargo test --all-targets)` is a last job that passes only when every
   part did.
 - **A PR that changes only documentation runs less:** the `changes` job reads

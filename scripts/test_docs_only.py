@@ -173,7 +173,7 @@ class WhatCiDoes(unittest.TestCase):
             (
                 {"README.md": "x\n", "src/lib.rs": "// new\n"},
                 'docs_only=false\nparts=["docs", "guards", "remote", "lib-slow", "lib-harness",'
-                ' "lib-app", "lib-rest", "programs"]\n',
+                ' "lib-app", "lib-rest", "programs-sessions", "programs-rest"]\n',
             ),
         ]:
             with self.subTest(said), tempfile.TemporaryDirectory() as tmp:
