@@ -42,11 +42,16 @@ impl Store {
     /// The script run by `shell`, for a program of `size` bytes, the host's own
     /// programs in [`Store::tool`]'s directory before the system's.
     fn begins(&self, shell: &Path, size: usize) -> Child {
+        self.runs(shell, &script(&self.wanted, size as u64))
+    }
+
+    /// `script` run by `shell`, as [`Self::begins`] runs the copy's.
+    fn runs(&self, shell: &Path, script: &str) -> Child {
         use std::os::unix::process::CommandExt as _;
         let path = std::env::var("PATH").expect("a PATH");
         std::process::Command::new(shell)
             .arg0("sh")
-            .args(["-c", &script(&self.wanted, size as u64)])
+            .args(["-c", script])
             .env("PATH", format!("{}:{path}", self.tools().display()))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -108,6 +113,23 @@ fn shells() -> Vec<PathBuf> {
     let shells = ["sh", "dash", "bash", "busybox", "zsh"].map(crate::fork_lock::tool);
     assert!(shells[0].is_file(), "every system has one");
     shells.into_iter().filter(|shell| shell.is_file()).collect()
+}
+
+/// Those of [`shells`] that run a [`Store::tool`]: Ubuntu's busybox runs its own
+/// `cat`, whatever the `PATH` holds.
+fn shells_that_run_tools() -> Vec<PathBuf> {
+    let store = Store::new();
+    store.tool("cat", "echo ours");
+    let all = shells();
+    let run: Vec<PathBuf> = (all.iter())
+        .filter(|shell| {
+            let out = store.runs(shell, "cat").wait_with_output();
+            out.expect("its end").stdout == b"ours\n"
+        })
+        .cloned()
+        .collect();
+    assert_eq!(run.first(), all.first(), "the system's own `sh` does");
+    run
 }
 
 #[test]
@@ -241,7 +263,7 @@ fn a_second_copy_waits_for_the_first_and_takes_over_one_that_stands_still() {
 /// goes by how long that takes and not by its size.
 #[test]
 fn one_program_takes_all_of_a_copy() {
-    for shell in shells() {
+    for shell in shells_that_run_tools() {
         let store = Store::new();
         let noted = store.dir.path().join("noted");
         store.tool(
@@ -307,7 +329,7 @@ fn one_whose_part_was_taken_over_writes_no_more_of_it() {
 /// can't write all of it keeps no part.
 #[test]
 fn a_host_with_other_programs_has_it_or_says_why() {
-    for shell in shells() {
+    for shell in shells_that_run_tools() {
         let store = Store::new();
         store.tool(
             "sleep",
