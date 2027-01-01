@@ -432,6 +432,11 @@ mod tests {
         });
     }
 
+    /// Input given to a program that never reads (`tail` reads its file alone)
+    /// doesn't wait for it: as the call returns the program runs on and every
+    /// byte is still queued. Its jar stands still meanwhile, or it would take
+    /// them all, sooner or later, for the program. A call that did wait would
+    /// never return, so the hang guard ends the two under it.
     #[cfg(unix)]
     #[test]
     fn a_non_reading_real_pty_keeps_input_responsive_and_rejection_keeps_attention() {
@@ -442,60 +447,63 @@ mod tests {
                 "/bin/sh -c 'stty raw -echo; printf NON_READING_READY; exec tail -f /dev/null'",
                 tmp.path()
             ));
-            let deadline = Instant::now() + Duration::from_secs(10);
-            loop {
-                let pane = app
-                    .runtime
-                    .project_mut()
-                    .pane_tabs
-                    .as_mut()
-                    .unwrap()
-                    .active_mut();
-                pane.drain_output();
-                if pane
-                    .visible_lines()
-                    .iter()
-                    .any(|line| line.contains("NON_READING_READY"))
-                {
-                    break;
-                }
-                assert!(
-                    Instant::now() < deadline,
-                    "test child never entered raw mode"
-                );
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            let pid = app
-                .runtime
-                .project()
-                .pane_tabs
-                .as_ref()
-                .unwrap()
-                .active()
-                .process_id()
-                .unwrap();
-            let (cancel, watchdog) = std::sync::mpsc::channel::<()>();
-            let killer = std::thread::spawn(move || {
-                // A synchronous-write regression must fail within a deadline,
-                // not hang CI. This PID belongs only to this disposable child.
-                if watchdog.recv_timeout(Duration::from_secs(3)).is_err() {
-                    let _ = rustix::process::kill_process(
-                        rustix::process::Pid::from_raw(pid as i32).unwrap(),
-                        rustix::process::Signal::KILL,
-                    );
-                }
+            crate::patience::until(
+                "the program to have its terminal raw",
+                Duration::from_millis(10),
+                || {
+                    let tabs = app.runtime.project_mut().pane_tabs.as_mut().unwrap();
+                    tabs.active_mut().drain_output();
+                    let lines = tabs.active_mut().visible_lines();
+                    lines.iter().any(|line| line.contains("NON_READING_READY"))
+                },
+            );
+            let tabs = app.runtime.project().pane_tabs.as_ref().unwrap();
+            let host = &tabs.active().host;
+            let pid = host.process_id().unwrap();
+            let jar = host.jar_facts().process.expect("its jar").pid;
+            let [program, jar] =
+                [pid, jar].map(|p| rustix::process::Pid::from_raw(p.cast_signed()).unwrap());
+            crate::test_jars::signal_program(jar, rustix::process::Signal::STOP);
+            let goes_on = std::mem::DropGuard::new((), |()| {
+                crate::test_jars::signal_program(jar, rustix::process::Signal::CONT);
             });
-            let at = Instant::now();
+            crate::patience::until("its jar to stand still", Duration::from_millis(5), || {
+                crate::proc_group::has_stopped(host.jar_facts().process.unwrap().pid)
+            });
+            let all_returned = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let returned = std::mem::DropGuard::new(std::sync::Arc::clone(&all_returned), |all| {
+                all.store(true, std::sync::atomic::Ordering::Release);
+            });
+            let guard = std::thread::spawn(move || {
+                let _frees_the_call = std::mem::DropGuard::new((), |()| {
+                    if std::thread::panicking() {
+                        let kill = rustix::process::Signal::KILL;
+                        crate::test_jars::signal_program(program, kill);
+                        crate::test_jars::signal_program(jar, kill);
+                    }
+                });
+                crate::patience::until(
+                    "input to a program that reads none to return",
+                    Duration::from_millis(10),
+                    || all_returned.load(std::sync::atomic::Ordering::Acquire),
+                );
+            });
             app.execute_pane_input(
                 PaneTarget::Active,
                 PaneInput::Bytes(vec![b'x'; crate::pane::pty_host::MAX_INPUT_BYTES]),
                 None,
                 None,
             );
-            let elapsed = at.elapsed();
+            let tabs = app.runtime.project().pane_tabs.as_ref().unwrap();
+            let queued = tabs.active().host.input_queued();
             assert!(
-                elapsed < Duration::from_millis(500),
-                "PTY input waited for child: {elapsed:?}"
+                crate::running::runs(pid),
+                "the call returned once the program had ended"
+            );
+            assert_eq!(
+                queued,
+                crate::pane::pty_host::MAX_INPUT_BYTES,
+                "the call returned once its bytes had gone"
             );
             let now = Instant::now();
             {
@@ -579,12 +587,9 @@ mod tests {
             );
             assert_eq!(app.state.active_project().pane.pane_prompt_buf, "accepted");
             assert!(app.state.active_project().pane.last_pane_prompt.is_none());
-            let _ = cancel.send(());
-            killer.join().unwrap();
-            assert!(
-                elapsed < Duration::from_millis(500),
-                "PTY input waited for child: {elapsed:?}"
-            );
+            drop(goes_on);
+            drop(returned);
+            guard.join().expect("no input waited for the program");
         });
     }
 
