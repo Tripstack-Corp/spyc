@@ -56,8 +56,8 @@ fn not_the_last(command: String) -> Result<String, String> {
     }
     let fresh = command_without_codex_resume(&command);
     if has_word(&fresh, "--last") {
-        let why = "its command goes on in codex's last conversation, which may be \
-                   another tab's by now; start codex in a new tab";
+        let why = "its command resumes codex's last conversation, which may now be another tab's; \
+                   start codex in a new tab";
         return Err(why.into());
     }
     Ok(fresh)
@@ -292,8 +292,8 @@ impl App {
             ResumeAction::None => {
                 let fresh = crate::agent::resume::fresh_command(&saved);
                 let resumes = plan.command != fresh;
-                let fresh_because = (!resumes && wraps)
-                    .then_some("it runs through its own command, which spyc adds no resume to");
+                let fresh_because =
+                    (!resumes && wraps).then_some("spyc can't add a resume to its custom command");
                 Restart {
                     command: if resumes { plan.command } else { fresh },
                     claude_resume: None,
@@ -471,7 +471,7 @@ impl App {
         if let Some(home) = home.as_deref() {
             let Some(home) = home.to_str() else {
                 self.state
-                    .flash_error("pane: Codex home cannot be represented in the child environment");
+                    .flash_error("can't start codex: its home folder's path isn't valid UTF-8");
                 return false;
             };
             extra_env.push(("CODEX_HOME", home));

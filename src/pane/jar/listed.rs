@@ -176,7 +176,7 @@ pub fn read(reply: &str) -> Result<Vec<Listed>, String> {
             return if said.trim().parse() == Ok(jars.len()) {
                 Ok(jars)
             } else {
-                Err("its answer isn't whole".into())
+                Err("its answer was incomplete".into())
             };
         }
         if jars.len() == MOST {
@@ -194,7 +194,7 @@ pub fn read(reply: &str) -> Result<Vec<Listed>, String> {
         }
         jars.push(jar);
     }
-    Err("its answer isn't whole".into())
+    Err("its answer was incomplete".into())
 }
 
 #[cfg(test)]

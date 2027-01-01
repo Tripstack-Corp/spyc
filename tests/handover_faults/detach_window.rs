@@ -928,7 +928,7 @@ fn a_detach_lets_nothing_go_until_its_sessions_jar_runs() {
     );
     let term = Terminal::attach(&world, &world.sessions()[0]);
     let waits = "thissessioncamefrom";
-    let elsewhere = "foranotherspyc";
+    let elsewhere = "isrunninginanotherspyc";
     eventually(
         "the moved session's spyc says whose its tabs' jars are",
         || {
@@ -947,7 +947,7 @@ fn a_detach_lets_nothing_go_until_its_sessions_jar_runs() {
     // and nothing is let go yet: the keys are dropped.
     let jars = world.jars().len();
     a.type_keys(b"\x01c\x15cat\r");
-    let dropped = "keysaredropped";
+    let dropped = "keysareignored";
     eventually(
         "the detaching spyc drops the keys, or opens the tab",
         || squeezed(&a.text()).contains(dropped) || world.jars().len() > jars,
@@ -1026,7 +1026,7 @@ fn a_slow_detach_is_stopped_by_ctrl_d_and_its_project_stays() {
     let jar = jar.unwrap();
     eventually(
         "the detaching spyc says the moved session's jar hasn't answered",
-        || shows(&a, "hasn't answered"),
+        || shows(&a, "no answer from"),
         || a.tail(),
     );
     assert!(
@@ -1275,7 +1275,7 @@ fn jars_a_running_session_names_and_no_spyc_owns_are_offered() {
     );
     eventually(
         "premise: the moved session's spyc says its tabs run for another spyc",
-        || squeezed(&term.text()).contains("foranotherspyc"),
+        || squeezed(&term.text()).contains("isrunninginanotherspyc"),
         || term.text(),
     );
     let d_pid = d.pid();
@@ -2329,7 +2329,7 @@ fn a_dead_jars_tab_is_kept(lock_gone: bool) {
         );
         eventually(
             "spyc -r says the tab whose jar didn't answer is kept for a later restore",
-            || squeezed(&d.text()).contains("leftaloneandkeptsavedforalaterrestore"),
+            || squeezed(&d.text()).contains("didn'tanswer,keptsavedforalaterrestore"),
             || d.tail(),
         );
     }

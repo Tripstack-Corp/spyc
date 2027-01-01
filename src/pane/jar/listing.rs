@@ -52,7 +52,7 @@ fn aside_line(record: &Path) -> String {
     match spyc_jar::record::said(&String::from_utf8_lossy(&text)) {
         Said::Failed(_) => format!("an earlier jar failed; its record: {at}"),
         Said::ProgramEnded(end) => format!(
-            "an earlier jar went after its program ended ({}); its record: {at}",
+            "an earlier jar ended after its program ({}); details in {at}",
             spyc_jar::client::shown(end)
         ),
         Said::Unknown(_) => format!("an earlier jar left a record: {at}"),

@@ -59,7 +59,7 @@ fn a_copy_leaves_the_originals_program_on_its_host() {
         let runs = Judged::running(&original);
         app.restore_session_judged(&original, &runs, &HashSet::new(), AskedMarks::default());
         for own_record in [false, true] {
-            assert!(shown(&mut app).contains("it is in a copy"), "{own_record}");
+            assert!(shown(&mut app).contains("this is a copy"), "{own_record}");
             let (copy, tab) = saved(&mut app);
             let there = tab.remote.expect("saved as a tab on its host");
             assert_eq!((&*there.host, &*there.socket), ("rt-copy", ""));

@@ -395,7 +395,7 @@ fn a_slow_a_lost_and_an_odd_folder_each_say_so() {
             ("gone", "isn't there"),
             ("a.rs", "isn't a folder"),
             ("shut", "can't be read by your user there"),
-            ("round", "leads round in a circle"),
+            ("round", "leads back to itself"),
         ] {
             let to = format!(":cd {}:{}\n", on.scene.name, on.srv.join(path).display());
             on.go(&to);

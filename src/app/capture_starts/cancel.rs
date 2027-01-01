@@ -13,7 +13,7 @@ use crate::pane::jar::Lost;
 use crate::pane::pty_host::{ProgramEnd, PtyHost};
 
 /// What the user is told of a signal kept for a program being taken back.
-const KEPT: &str = "its program is being taken back from its jar, and gets the ^C once it is";
+const KEPT: &str = "reconnecting to its program; ^C is sent once it is back";
 
 /// The take-back `host` stands in for, if its `start` is one: a fresh start's
 /// stand-in names no jar.

@@ -698,7 +698,7 @@ fn work_held_back_out_of_view_for_a_read_is_dropped_and_said_so() {
         );
         assert!(
             app.flash_text()
-                .is_some_and(|f| f.starts_with("yproj:") && f.contains("dropped")),
+                .is_some_and(|f| f.starts_with("yproj:") && f.contains("didn't run")),
             "{:?}",
             app.flash_text()
         );
@@ -838,7 +838,7 @@ fn work_held_back_for_a_closed_project_says_it_was_dropped() {
         assert!(effects.is_empty(), "the yank ran in Y: {effects:?}");
         let dropped = |app: &App| {
             app.flash_text()
-                .is_some_and(|f| f.starts_with("xproj:") && f.contains("dropped"))
+                .is_some_and(|f| f.starts_with("xproj:") && f.contains("didn't run"))
         };
         assert!(dropped(app), "{:?}", app.flash_text());
         // The same for an effect held back for a mount.

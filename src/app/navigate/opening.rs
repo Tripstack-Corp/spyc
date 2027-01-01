@@ -49,10 +49,10 @@ const fn changes_files(effect: &Effect) -> bool {
 }
 
 /// What the prompt row says as the keys after such an effect wait for it.
-const WAIT_FOR_FILES: &str = "working on files: what you typed next waits for that (Esc drops it)";
+const WAIT_FOR_FILES: &str = "working on files; your keys wait (Esc drops them)";
 
 /// What it says once the user has gone on from there.
-const LEFT_FILES: &str = "what you typed while spyc worked on files was dropped";
+const LEFT_FILES: &str = "keys typed while spyc worked on files were dropped";
 
 /// The folder an [`Effect::ChangeDir`] asks for; `None` for any other.
 fn folder_wanted(effect: Effect) -> Option<Want> {
@@ -630,7 +630,7 @@ impl App {
         let name = path.file_name().unwrap_or(path.as_os_str());
         let name = name.to_string_lossy();
         self.state
-            .flash_info(format!("not opened, since you had left the list: {name}"));
+            .flash_info(format!("not opened: you left the list ({name})"));
     }
 
     pub(in crate::app) fn say_dropped(&mut self) {
@@ -682,7 +682,7 @@ impl App {
         let what = opening.filter(|o| !o.want.agents).map(Opening::what);
         if let Some(what) = what {
             self.state.flash_error(format!(
-                "{what} is opening: try again once it has, or Esc in the list"
+                "{what} is still opening; Esc in the list cancels it"
             ));
         }
         what.is_some()

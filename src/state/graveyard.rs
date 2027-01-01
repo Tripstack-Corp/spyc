@@ -337,7 +337,7 @@ impl Graveyard {
         let _on_its_way = OnItsWay::begin_as(entry, Way::Back).map_err(|way| {
             NotBack::Taken(match way {
                 Way::Back => "it is being restored already",
-                Way::ToTrash => "it is on its way to the system trash",
+                Way::ToTrash => "it is already being moved to the system trash",
             })
         })?;
         match Self::stored(entry) {
@@ -1415,7 +1415,10 @@ mod tests {
             assert_eq!(back().to_string(), "it is being restored already");
             drop(restore);
             let _purge = OnItsWay::begin(&entry).unwrap();
-            assert_eq!(back().to_string(), "it is on its way to the system trash");
+            assert_eq!(
+                back().to_string(),
+                "it is already being moved to the system trash"
+            );
             assert_eq!(Graveyard::load().entries.len(), 1);
         });
     }

@@ -592,13 +592,13 @@ impl App {
         // A task holds nothing for its program.
         if tabs.active().holds_input() && !tabs.active().is_closed() {
             self.state.flash_error(
-                "this tab holds what you typed until its program takes it; :pane-to-task then",
+                "this tab has typing waiting to be sent; try :pane-to-task once it has gone",
             );
             return;
         }
         // A task is this machine's, in the tab and in a save.
-        if let Some(far) = &tabs.active_info().far {
-            let said = format!("this tab runs on {}, and a task runs here", far.host);
+        if let Some(host) = tabs.active_info().far.as_ref().map(|far| &far.host) {
+            let said = format!("this tab is on {host}, so it can't become a task here");
             self.state.flash_error(said);
             return;
         }

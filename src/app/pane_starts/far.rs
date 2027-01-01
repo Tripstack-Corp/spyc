@@ -58,8 +58,8 @@ pub(super) fn failed(
 /// host.
 fn may_still_run(e: &anyhow::Error, tab: &FarTab, size: (u16, u16)) -> jar::Jarred {
     let said = format!(
-        "{e:#}\nThis tab's program may still run on {}, and nothing was started.\n^a R tries \
-         again; ^a x ends it, if it can, and closes this tab.",
+        "{e:#}\nThis tab's program may still run on {}.\n^a R tries again; ^a x ends it if it \
+         can, and closes this tab.",
         tab.host
     );
     jar::ended(&said, jar::Lost::Held, size)

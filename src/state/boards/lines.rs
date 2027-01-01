@@ -70,7 +70,7 @@ pub(super) fn next_in(line: &str, project: &Path) -> Result<u64, String> {
     match version(line) {
         None => return Err("isn't a board that spyc can read".to_owned()),
         Some(version) if version > FORM => {
-            return Err("was written by a later spyc, and this one can't write in it".to_owned());
+            return Err("was written by a newer spyc, so this one can't change it".to_owned());
         }
         Some(_) => {}
     }

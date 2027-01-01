@@ -566,9 +566,9 @@ decides what a build does by its version (`src/version_guard.rs`).
   took its pid as its group's leader, left a member and ended reads just as
   the program's own leftover would, so a restart refuses beside either and
   names no pid. A screen is written once, so it names no pid at all: a
-  restored `detached` tab says its program outlived its jar, and only
-  while what runs is tied to it; untied, it says what runs can't be tied
-  to the program. `^a R` on it reads the program's start again as it refuses,
+  restored `detached` tab says its program was still running, and only
+  while what runs is tied to it; untied, it says spyc can't tell which
+  process runs. `^a R` on it reads the program's start again as it refuses,
   so it does name that program, by the pid and start its save recorded, with
   its `kill` (#2071). Guarded by
   `a_restored_tab_beside_its_running_program_names_it_at_a_restart_by_its_saved_start`,

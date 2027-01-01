@@ -59,8 +59,7 @@ fn a_command_the_host_ended_is_no_lost_connection() {
     let _held = far.host.hold_far("cat", push);
     let before = far.host.connections();
     let said = far.connect().expect_err("its push was ended").to_string();
-    let whole =
-        "the host ended spyc's command while sending spyc's build, though the connection stands";
+    let whole = "the host ended spyc's command while sending spyc's build";
     assert_eq!(said, whole, "{}", far.host.said());
     assert_eq!(far.host.connections(), before + 1, "it stands");
 }
@@ -74,8 +73,8 @@ fn a_command_that_ended_with_a_word_is_no_lost_connection() {
                 kill -9 $PPID; exit 1";
     let _held = far.host.hold_far("cat", push);
     let said = far.connect().expect_err("its push was ended").to_string();
-    let whole = "spyc's command failed while sending spyc's build, though the connection \
-                 stands: no locale at (address)";
+    let whole = "spyc's command failed while sending spyc's build: \
+                 no locale at (address)";
     assert_eq!(said, whole, "{}", far.host.said());
 }
 

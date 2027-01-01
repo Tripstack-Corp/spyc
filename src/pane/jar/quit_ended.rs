@@ -165,9 +165,9 @@ fn unreached_gone(spec: &Spec, socket: &Path, earlier: Earlier) -> anyhow::Resul
         watch.say(if earlier.shown_ended().is_err() {
             "Its program has ended but left something running; waiting for its jar to go."
         } else if spec.only_back {
-            "Its program has ended; ^a R can start it again once its jar has gone."
+            "Its program has ended. ^a R restarts it once its jar has ended."
         } else {
-            "Its program has ended; starting it again once its jar has gone."
+            "Its program has ended. Restarting…"
         });
     }
     let is_there = || super::unreached(socket, spec.adopt_process).is_some();
@@ -393,10 +393,7 @@ mod tests {
         let mut said = String::new();
         let _ = screen.read_to_string(&mut said);
         assert!(
-            said.contains(
-                "Its program was ended by a signal before this restore; starting it again once \
-                 its jar has gone."
-            ),
+            said.contains("Its program was killed before this restore. Restarting"),
             "the tab said {said:?}"
         );
     }

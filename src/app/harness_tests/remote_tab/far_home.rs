@@ -324,7 +324,7 @@ fn a_disconnected_host_says_so() {
             on.go(typed);
             let said = on.said();
             assert!(
-                said.contains("you disconnected fh-gone: :remote connect fh-gone"),
+                said.contains("fh-gone is disconnected; :remote connect fh-gone"),
                 "{typed:?}: {said}"
             );
             is_there(on, "srv", typed);
@@ -523,7 +523,7 @@ fn a_closed_list_on_a_lost_host_is_kept() {
             assert!(!has_b(on), "it opened: {}", on.title());
             let said = on.said();
             assert!(
-                said.contains("you disconnected fh-lost: :remote connect fh-lost"),
+                said.contains("fh-lost is disconnected; :remote connect fh-lost"),
                 "{said}"
             );
             is_here(on, &on.here, "the first list");

@@ -419,8 +419,7 @@ fn quit_ends_a_starting_task(prints: Prints) {
     // Let go only once spyc waits for it, or has left: sooner, the start
     // could land before the quit, and prove nothing.
     let waits = || {
-        (noted_by(&world, pid).iter())
-            .any(|l| l.contains("quit: waiting for 1 task(s) still starting"))
+        (noted_by(&world, pid).iter()).any(|l| l.contains("quit: ending 1 task(s) still starting"))
     };
     eventually(
         "spyc leaves, or notes that it waits for the task still starting",
@@ -432,7 +431,7 @@ fn quit_ends_a_starting_task(prints: Prints) {
     ended_on(&world, pid, "task #1", 15);
     all_end(&world, &every, || a.tail());
     assert!(
-        squeezed(&a.text()).contains("waitingfor1task(s)stillstarting,toendthem"),
+        squeezed(&a.text()).contains("ending1task(s)stillstarting"),
         "the terminal wasn't told what the quit waited for: {}",
         a.tail()
     );

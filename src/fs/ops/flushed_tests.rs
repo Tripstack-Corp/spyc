@@ -75,7 +75,10 @@ fn a_flush_that_fails_keeps_the_source_and_says_so() {
             }
             failed += 1;
             let why = moved.expect_err("the flush failed").to_string();
-            assert!(why.contains("is kept"), "{name}, {n}: {why}");
+            assert!(
+                why.contains("wasn't removed in the move"),
+                "{name}, {n}: {why}"
+            );
             assert!(why.contains("flushed"), "{name}, {n}: {why}");
             assert_eq!(names(&two.at("from")), ["a", "b", "d"], "{name}, {n}");
             assert_eq!(names(&two.at("from/d")), ["c", "sub"], "{name}, {n}");
@@ -120,7 +123,7 @@ fn one_that_stays_keeps_no_other() {
     let mut copies = both_copied(&two);
     fs::write(two.at("from/a"), "changed since").unwrap();
     let why = copies.finish_moves().unwrap_err().to_string();
-    assert!(why.contains("from/a' is kept"), "{why}");
+    assert!(why.contains("from/a' wasn't removed"), "{why}");
     assert_eq!(names(&two.at("from")), ["a", "b"]);
 }
 
@@ -201,7 +204,7 @@ fn a_disk_that_cant_be_flushed_says_how_many_stay() {
     fail_a_sync_after(Some(all.len() - 1));
     let why = copies.finish_moves().expect_err("it fails").to_string();
     assert_eq!(names(&two.at("from")), ["a", "b", "d"]);
-    assert!(why.contains("from/a' is kept"), "{why}");
+    assert!(why.contains("from/a' wasn't removed"), "{why}");
     assert!(why.contains("1 more"), "{why}");
 }
 

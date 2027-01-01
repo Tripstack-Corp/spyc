@@ -7,7 +7,7 @@ use super::*;
 
 const DETACH_WAITS: &str = "detach(Escstops):waitingforthetab";
 /// What a user who did something during the wait is told at its end.
-const AT_WORK: &str = "you'reatwork,sospycstays";
+const AT_WORK: &str = "becauseyouwereusingspyc";
 
 /// A spyc with a program running in alpha, and kbeta closed and opened again: its
 /// tab waits for its last jar, which stands at the gate. The keys are at a list.

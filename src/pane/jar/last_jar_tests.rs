@@ -176,7 +176,7 @@ mod checks {
         stop_jar(&socket, jar);
         let e = ended.expect_err("a restart whose jar never answered started nothing");
         assert!(
-            format!("{e:#}").contains("can't tell whether its program still runs"),
+            format!("{e:#}").contains("can't tell if its program still runs"),
             "{e:#}"
         );
     }
@@ -352,7 +352,7 @@ mod checks {
             "looked at the jar again once it said its program runs: {e:#}"
         );
         assert!(
-            format!("{e:#}").contains("this tab's jar still runs at"),
+            format!("{e:#}").contains("this tab's jar is still running at"),
             "{e:#}"
         );
     }
@@ -380,6 +380,6 @@ mod checks {
         let Err(e) = started else {
             panic!("started beside a jar that may still run");
         };
-        assert!(format!("{e:#}").contains("can't tell whether"), "{e:#}");
+        assert!(format!("{e:#}").contains("can't tell if"), "{e:#}");
     }
 }

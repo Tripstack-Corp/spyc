@@ -130,7 +130,7 @@ impl Drop for HeldFolder {
 
 fn too_big(at: &Path, len: u64, limit: u64) -> io::Error {
     super::refused(anyhow::anyhow!(
-        "{} is {len} bytes or more, past the {limit} spyc reads back; spyc doesn't read it",
+        "too big to read back: {} is {len} bytes or more, and the limit is {limit}",
         at.display()
     ))
 }

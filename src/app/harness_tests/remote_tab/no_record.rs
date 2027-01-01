@@ -306,7 +306,7 @@ fn a_restarted_hosts_command_is_left_ended() {
         elsewhere(scene, None);
         let mut app = scene.app();
         app.restore_session(&manifest);
-        let says = "so it wasn't run again";
+        let says = "has ended. Its output and exit";
         super::ended_away::lands(&mut app);
         super::ended_away::left_ended(scene, &mut app, "(exit unknown)", says);
         app.restart_tab_now(0);
@@ -550,8 +550,8 @@ fn what_a_killed_jars_program_left_isnt_doubled() {
         lands_jarred(&mut app);
         eventually("the child noted", || !scene.starts().is_empty());
         kill(jar_of(scene));
-        comes_to(&mut app, "still runs there");
-        left_alone(scene, &mut app, "still runs there");
+        comes_to(&mut app, "has gone, but left pid");
+        left_alone(scene, &mut app, "has gone, but left pid");
     });
 }
 
@@ -567,7 +567,7 @@ fn a_killed_jars_program_that_ended_starts_again() {
         let first = scene.tab(&mut app);
         kill(jar_of(scene));
         eventually("the program to end with its jar", || !alive(first));
-        comes_to(&mut app, "ended while");
+        comes_to(&mut app, "ended while disconnected");
         assert_eq!(scene.starts().len(), 1, "started again unasked");
         assert!(!restart(&mut app), "asked about a program that has gone");
         lands_jarred(&mut app);

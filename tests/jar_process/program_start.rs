@@ -299,8 +299,7 @@ fn a_program_whose_start_stalls_has_its_tab_told_and_is_waited_for() {
         }
     }
     assert!(
-        seen.contains("[spyc] This program hasn't started after")
-            && seen.contains("spyc keeps waiting for it."),
+        seen.contains("[spyc] This program hasn't started after"),
         "the owner was told the program hasn't started: {:?}",
         String::from_utf8_lossy(&seen.text)
     );

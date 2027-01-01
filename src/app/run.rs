@@ -678,8 +678,7 @@ impl App {
             "every tab runs on in its jar".to_string()
         } else {
             format!(
-                "every tab that had started runs on in its jar; {starting} still starting or \
-                 being taken back, left as they stood"
+                "every tab that had started is still running in its jar; {starting} still starting or being taken back"
             )
         };
         self.state.note_event(&format!("{crash}: {runs_on}"));

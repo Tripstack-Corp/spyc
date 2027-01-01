@@ -54,7 +54,10 @@ fn a_tab_whose_jar_ended_never_says_its_running_program_went_with_it() {
         let shown = all_shown(&mut app);
         assert!(runs(first), "premise: the program runs on: {shown}");
         assert!(!bare(&shown).contains("programwithit"), "{shown}");
-        assert!(bare(&shown).contains("endwasn'tseen"), "{shown}");
+        assert!(
+            bare(&shown).contains("spycdidn'tseeitsprogramend"),
+            "{shown}"
+        );
     });
 }
 
@@ -82,7 +85,7 @@ fn a_restart_refused_for_another_spycs_jar_never_offers_to_kill_its_program() {
         eventually("the tab to show why", || has_its_text(&mut app));
         let refused = held_text(&mut app);
         assert!(
-            bare(&refused).contains("ownsthistab'sjar"),
+            bare(&refused).contains("isusingthistab'sprogram"),
             "premise: another spyc owns it: {refused}"
         );
         killed(&socket, jar);

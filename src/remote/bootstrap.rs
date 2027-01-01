@@ -182,7 +182,7 @@ fn connect_noted(
         && hosts.goes_elsewhere(name, alias)
     {
         return Err(Failure::Other(format!(
-            "{name} came to stand for another address while it connected"
+            "{name} changed address while connecting"
         )));
     }
     drop(turn);
@@ -394,7 +394,7 @@ impl Far {
             format!("{home}/.local/state/spyc")
         } else {
             return Err(Failure::Other(
-                "the far side has no $HOME and no $XDG_STATE_HOME".into(),
+                "neither $HOME nor $XDG_STATE_HOME is set there".into(),
             ));
         };
         for dir in [&runtime, &state] {
@@ -417,7 +417,7 @@ impl Far {
 }
 
 fn odd(said: &str) -> Failure {
-    Failure::Other(format!("the far side said what spyc didn't ask: {said:?}"))
+    Failure::Other(format!("unexpected answer from the host: {said:?}"))
 }
 
 /// The variables [`PROBE`] reads spyc's directories from.
@@ -433,7 +433,7 @@ fn probe(master: &Master, ssh: &Ssh) -> Result<Far, Failure> {
         Some(0) => Far::parse(&ran.out).inspect(|far| asked.found(&*far.uname)),
         Some(8) => Err(line_break(&ran.out)),
         _ => Err(Failure::Other(format!(
-            "the far side didn't say what it is ({})",
+            "can't tell what system the host runs ({})",
             super::ssh::last_line(&ran.err)
         ))),
     }
@@ -448,7 +448,7 @@ fn line_break(said: &str) -> Failure {
         .and_then(|v| FAR_VARIABLES.into_iter().find(|n| *n == v));
     match var {
         Some(var) => Failure::Other(format!(
-            "the far side's ${var} holds a line break, which spyc won't put in a command"
+            "${var} on the host has a line break, so spyc can't use it in a command"
         )),
         None => odd(said),
     }
@@ -475,7 +475,7 @@ pub fn word(path: &str) -> Result<(), Failure> {
     // `Debug` leaves a Hangul filler as it is; `seen` doesn't.
     let path = spyc_jar::clean::seen(&format!("{path:?}"));
     Err(Failure::Other(format!(
-        "the far side's {path} holds {named} which spyc won't put in a command"
+        "{path} on the host has {named} so spyc can't use it in a command"
     )))
 }
 
@@ -627,12 +627,12 @@ pub(super) fn in_its_entry(jar: &str, sha256: &str) -> Result<String, Failure> {
         .filter(|(dir, name)| !dir.is_empty() && !name.is_empty())
     else {
         return Err(Failure::Other(format!(
-            "the far spyc-jar {jar:?} isn't a file in a directory"
+            "bad path for spyc-jar on the host: {jar:?}"
         )));
     };
     if sha256.is_empty() || !sha256.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err(Failure::Other(format!(
-            "no SHA-256 to check the far spyc-jar {jar} with"
+            "no checksum for spyc-jar on the host ({jar})"
         )));
     }
     Ok(format!(
@@ -709,8 +709,7 @@ fn read_found(ran: &Ran, entry: &str) -> Result<Found, Failure> {
         Some(7) => Err(Failure::Untrusted(super::ssh::last_line(&ran.out))),
         Some(0) => match parse_found(&ran.out) {
             Found::NoHash => Err(Failure::Other(
-                "the far side has no sha256sum, shasum or openssl, so spyc can't check its \
-                 build there"
+                "can't check spyc's programs there: the host has no sha256sum, shasum or openssl"
                     .into(),
             )),
             found => Ok(found),

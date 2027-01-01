@@ -92,7 +92,7 @@ impl App {
             let left = until.saturating_duration_since(Instant::now());
             if !self.runtime.autosaves.wait(left) {
                 self.state
-                    .note_event("the last autosave hadn't reached the disk as spyc ended");
+                    .note_event("the last autosave may not have been written");
                 return;
             }
             self.apply_autosaves();

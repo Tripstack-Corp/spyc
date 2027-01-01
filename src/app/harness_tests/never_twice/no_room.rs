@@ -343,7 +343,7 @@ fn a_refused_restart_never_says_a_program_told_to_end_runs_on() {
         let said = app.flash_text().unwrap_or_default().to_owned();
         mode(&dir.path().join("tokens"), 0o700);
         assert!(!tabs(&mut app).active().starting(), "handed over: {said}");
-        assert!(said.contains("can't be written"), "{said}");
+        assert!(said.contains("can't write"), "{said}");
         assert!(!said.contains("runs on"), "{said}");
         assert_eq!(starts(dir.path()), vec![scene.first], "{said}");
         end_it(scene.first);
@@ -410,7 +410,7 @@ fn a_folder_that_shuts_as_the_restart_begins_ends_nothing() {
         let shown = held_text(&mut app).replace('\n', "");
         assert!(runs(first), "its program ended: {shown}");
         let shown: String = shown.split_whitespace().collect();
-        assert!(shown.contains("can'tbewritten"), "{shown}");
+        assert!(shown.contains("can'twrite"), "{shown}");
         starts_one_copy(&mut app, dir.path(), first);
     });
 }

@@ -128,7 +128,7 @@ fn a_folder_that_shuts_as_a_far_restart_waits_ends_nothing() {
             !tabs(&mut app).active().starting()
         });
         eventually("the tab to say why", || {
-            shown(&mut app).contains("can't be written")
+            shown(&mut app).contains("can't write")
         });
         set_permissions(&tokens, Permissions::from_mode(0o700)).unwrap();
         assert!(alive(first), "it was ended: {}", shown(&mut app));

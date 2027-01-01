@@ -932,7 +932,7 @@ fn a_tar_damaged_part_way_opens_says_so_and_is_not_written() {
         let names: Vec<_> = indexed.index.entries.iter().map(|e| &*e.inner).collect();
         assert_eq!(names, ["a.txt", "b.txt", "c.txt"][..listed_to], "{what}");
         let notes = scan::warnings(&indexed.facts, &indexed.index);
-        let said = "the archive is damaged, and what is past that isn't listed";
+        let said = "the archive is damaged, and entries after the damage aren't listed";
         assert_eq!(notes, [said], "{what}");
         let why = written_with("pkg.tar", &bytes, add_a_file).unwrap_err();
         assert!(why.starts_with(said), "{what}: {why}");

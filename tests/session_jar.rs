@@ -922,8 +922,9 @@ fn spyc_attach_shows_the_session_and_a_second_attach_takes_it_with_the_flag() {
         "the first terminal left on spyc's screen: {shown:?}"
     );
     assert!(
-        left.contains(&format!("{NAME} was detached here by SIGTERM"))
-            && left.contains(&format!("`spyc attach -d {NAME}` takes it back\r\n")),
+        left.contains(&format!(
+            "{NAME} was detached here, probably by another terminal"
+        )) && left.contains(&format!("`spyc attach -d {NAME}` takes it back\r\n")),
         "the first terminal isn't told what took its session (#2191): {left:?}"
     );
 
@@ -1360,7 +1361,7 @@ fn spyc_attach_says_what_runs_when_no_session_matches() {
     let _jar = session(&dirs, NAME);
     let said = attach(&["attach", "SAGE"]);
     assert!(
-        said.contains("no session named SAGE") && said.contains(NAME),
+        said.contains("no background session is named SAGE") && said.contains(NAME),
         "{said}"
     );
 }
@@ -1600,9 +1601,15 @@ fn spyc_attach_from_inside_spyc_is_refused_unless_forced() {
     assert!(said.contains("runs in a spyc jar"), "{said}");
     // Past the check, to a session that doesn't run.
     let said = attach(pane, &["attach", "--force", "SAGE"]);
-    assert!(said.contains("no session named SAGE"), "{said}");
+    assert!(
+        said.contains("no background session is named SAGE"),
+        "{said}"
+    );
     let said = attach(("SPYC_JAR_SOCKET", gone.as_os_str()), &["attach", "SAGE"]);
-    assert!(said.contains("no session named SAGE"), "{said}");
+    assert!(
+        said.contains("no background session is named SAGE"),
+        "{said}"
+    );
 }
 
 #[test]

@@ -37,9 +37,8 @@ impl App {
             }
         };
         let Some(manifest) = self.moved_tab_manifest(&pane_id, &owner, &name) else {
-            self.state.flash_error(format!(
-                "detach tab: {label} has no saved form, so it stays"
-            ));
+            self.state
+                .flash_error(format!("can't detach tab {label}: it can't be saved"));
             return;
         };
         self.finish_visits();
@@ -49,7 +48,7 @@ impl App {
         if let Err(e) = crate::state::sessions::save_session_durably(&manifest) {
             self.let_go_handover();
             self.state.flash_error(format!(
-                "detach tab {label}: it wasn't saved, so it stays: {e:#}"
+                "can't detach tab {label}: it couldn't be saved ({e:#})"
             ));
             return;
         }
@@ -100,7 +99,7 @@ impl App {
         };
         let away = entry.may_run_unseen_on().map(str::to_string);
         let why = if let Some(host) = &away {
-            &format!("it has no link to {host}; :detach, then spyc attach, takes it back")
+            &format!("not connected to {host}; :detach, then `spyc attach`")
         } else if let Some(bytes) = undelivered {
             &never_went("it", bytes)
         } else if entry.waits_for_its_host() {
@@ -112,7 +111,7 @@ impl App {
         } else if !entry.pane.host.jarred() {
             "it runs outside a jar and would end"
         } else if entry.awaits_its_conversation() {
-            "it isn't back in its conversation yet"
+            "it's still resuming its conversation"
         } else if entry.input_waits() {
             "its program hasn't read all its input and may lose it"
         } else {

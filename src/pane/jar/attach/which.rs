@@ -223,7 +223,7 @@ fn ask_which(
         .with_context(|| format!("{answer:?} is none of them"))?;
     anyhow::ensure!(
         named.next().is_none(),
-        "{answer:?} is the name of more than one: answer with its number"
+        "more than one is named {answer:?}; answer with its number"
     );
     Ok(one)
 }

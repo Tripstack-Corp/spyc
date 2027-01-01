@@ -49,7 +49,11 @@ fn many_dead_folders_leave_a_bounded_number_of_reads() {
             on.keys(&format!(":cd {}\n", dir.display()));
             on.pass();
             if on.app.state.cur().opening.is_none() {
-                assert!(on.said().contains("haven't answered"), "{:?}", on.said());
+                assert!(
+                    on.said().contains("waiting on a slow disk"),
+                    "{:?}",
+                    on.said()
+                );
                 refused += 1;
                 continue;
             }

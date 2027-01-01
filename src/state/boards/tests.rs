@@ -380,9 +380,9 @@ fn a_file_that_isnt_this_boards_is_left_alone() {
     let heads = [
         (
             json!({"board": 2, "project": place.home, "next": 9}),
-            "later spyc",
+            "newer spyc",
         ),
-        (json!({"board": 2, "shape": "new"}), "later spyc"),
+        (json!({"board": 2, "shape": "new"}), "newer spyc"),
         (
             json!({"board": 1, "project": "/else/web", "next": 9}),
             "another project's",
@@ -1195,7 +1195,10 @@ fn a_board_out_of_numbers_takes_no_post() {
     place.holds(1, &[line(1 << 50, NOW)]);
     let was = place.text();
     let why = post(&mut place.board(), "lost").unwrap_err();
-    assert!(why.contains("number"), "{why}");
+    assert!(
+        why.contains("the board has run out of post numbers"),
+        "{why}"
+    );
     assert_eq!(place.text(), was);
 }
 
@@ -1635,7 +1638,7 @@ fn a_thread_goes_from_an_older_file_and_not_from_a_later() {
     fs::write(place.path(), format!("{head}\n{}\n", line(2, NOW))).unwrap();
     let was = place.text();
     let why = place.board().take_off(2, 2, NOW).1.unwrap_err();
-    assert!(why.contains("a later spyc"), "{why}");
+    assert!(why.contains("a newer spyc"), "{why}");
     assert_eq!(place.text(), was);
 }
 

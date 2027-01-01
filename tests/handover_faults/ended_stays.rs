@@ -184,7 +184,7 @@ fn stays_ended(how: Goes) {
     println!("{when}:\n{}", drawn(&r));
     let screen = squeezed(&drawn(&r));
     for says in [
-        "had ended when spyc last saved",
+        "this tab's program had ended",
         "^a R runs it again",
         ":start-held",
     ] {

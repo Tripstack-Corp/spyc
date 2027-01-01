@@ -33,8 +33,7 @@ pub(super) fn beside(stored: &File) -> io::Result<PathBuf> {
     for at in [&there, beside] {
         if Disk::of(at)?.may_go_before(stored) {
             return Err(io::Error::other(format!(
-                "the trash, {}, is in memory and may be emptied before the graveyard is: \
-                 kept in the graveyard",
+                "kept in the graveyard: the trash, {}, is in memory and could be lost",
                 trash.display()
             )));
         }

@@ -135,7 +135,7 @@ pub fn point(link: &Path, agent: &Path) -> anyhow::Result<()> {
     static CALLS: AtomicU64 = AtomicU64::new(0);
     anyhow::ensure!(
         fits(link),
-        "an SSH agent link at {} would be {} bytes, longer than a socket's path can be",
+        "{} is too long a path for an SSH agent socket ({} bytes)",
         link.display(),
         link.as_os_str().len()
     );
@@ -363,7 +363,7 @@ mod tests {
         let err = point(&tab_link(&deep, id), &checked(&agent).unwrap())
             .expect_err("a link no socket's path can be is made");
         assert!(
-            format!("{err:#}").contains("longer than a socket's path can be"),
+            format!("{err:#}").contains("too long a path for an SSH agent socket"),
             "{err:#}"
         );
     }

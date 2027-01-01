@@ -329,7 +329,8 @@ fn restore_once_its_jar_has_gone(
             app.apply_pane_starts();
             let shown: String = held(app).split_whitespace().collect();
             starts(dir).len() > 1
-                || shown.contains("asthissessionwasrestored")
+                || shown.contains("whenthesessionwasrestored")
+                || shown.contains("Notstarted:")
                 || shown.contains("nothingwasstarted")
                 || shown.contains("can'trestart:")
         },
@@ -390,8 +391,8 @@ fn a_restored_tabs_screen_offers_no_kill_once_its_program_has_ended() {
     );
     let joined: String = screen.split_whitespace().collect();
     assert!(
-        joined.contains("outliveditsjar"),
-        "the screen doesn't say the program outlived its jar: {screen:?}"
+        joined.contains("wasstillrunningwhenthesession"),
+        "the screen doesn't say the program was still running: {screen:?}"
     );
     assert!(
         joined.contains("^axclosesthetab"),
@@ -438,7 +439,7 @@ fn a_restore_after_the_program_has_gone_never_says_it_ran_on() {
         let screen = held(&mut app);
         let joined: String = screen.split_whitespace().collect();
         assert!(
-            !joined.contains("ranonasthissessionwasrestored"),
+            !joined.contains("stillrunningwhenthesessionwasrestored"),
             "the note says the program ran on, which had gone: {screen:?}"
         );
         assert!(
@@ -446,8 +447,8 @@ fn a_restore_after_the_program_has_gone_never_says_it_ran_on() {
             "the restore didn't leave the tab detached: {screen:?}"
         );
         assert!(
-            joined.contains("asthissessionwasrestored")
-                && joined.contains("can'ttieittotheprogram")
+            joined.contains("Notstarted:")
+                && joined.contains("spyccan'ttellwhichprocess")
                 && joined.contains("^axclosesthetab"),
             "the note doesn't say why nothing was started, or the way out: {screen:?}"
         );
@@ -476,8 +477,8 @@ fn a_restore_after_a_lost_jar_starts_no_second_copy_beside_what_outlived_it() {
         restore_beside_what_outlived(dir.path(), &hangup_proof(dir.path()), false);
     let shown: String = screen.split_whitespace().collect();
     assert!(
-        shown.contains("outliveditsjar") && !names(&screen, first),
-        "the note doesn't say its program outlived its jar, or names pid {first}: {shown:?}"
+        shown.contains("wasstillrunningwhenthesession") && !names(&screen, first),
+        "the note doesn't say its program was still running, or names pid {first}: {shown:?}"
     );
 }
 
@@ -627,9 +628,9 @@ fn a_restore_after_a_jar_ended_by_hand_says_how_its_program_ended() {
                 .replace('\n', "");
             shown.contains("^a R runs it again")
         });
-        assert!(shown.contains("its record is"), "{shown}");
+        assert!(shown.contains("details in"), "{shown}");
         assert!(!shown.contains("failed"), "{shown}");
-        assert!(!shown.contains("how it ended"), "it was kept: {shown}");
+        assert!(!shown.contains("exit status"), "it was kept: {shown}");
         assert_eq!(starts(dir.path()), [first], "it ran again: {shown}");
         assert!(
             shown.contains(&format!("signal {}", Signal::TERM.as_raw())),
@@ -715,15 +716,15 @@ fn a_restored_tab_beside_its_running_program_names_it_at_a_restart_by_its_saved_
         );
         let joined: String = screen.split_whitespace().collect();
         assert!(
-            joined.contains("outliveditsjar") && joined.contains("^axclosesthetab"),
-            "the screen doesn't say its program outlived its jar, or the way out: {screen:?}"
+            joined.contains("wasstillrunningwhenthesession") && joined.contains("^axclosesthetab"),
+            "the screen doesn't say its program was still running, or the way out: {screen:?}"
         );
         assert!(
             flash.contains("^a x"),
             "the restart doesn't say the way out: {flash:?}"
         );
         assert!(
-            joined.contains("^aRstartsthistab") && flash.contains("^a R starts this tab"),
+            joined.contains("^aRworksoncethathasended") && flash.contains("^a R starts this tab"),
             "the tab doesn't say ^a R starts it once its program has ended: {screen:?} | {flash:?}"
         );
     });

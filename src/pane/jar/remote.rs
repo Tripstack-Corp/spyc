@@ -377,10 +377,7 @@ impl FarTab {
     /// unless the tab has closed.
     fn asks(&self) -> anyhow::Result<()> {
         let mut jar = self.lock();
-        anyhow::ensure!(
-            !jar.closed,
-            "its tab closed, so its program wasn't asked for"
-        );
+        anyhow::ensure!(!jar.closed, "the tab was closed");
         jar.asked = true;
         drop(jar);
         Ok(())
@@ -427,14 +424,14 @@ impl FarTab {
         }
         let Ok(under_home) = self.cwd.strip_prefix("~") else {
             anyhow::bail!(
-                "{} isn't a directory on {} spyc can name: give one from / or from ~/",
+                "can't use {} on {}: give a path from / or ~/",
                 self.cwd.display(),
                 self.host
             )
         };
         anyhow::ensure!(
             home.starts_with('/'),
-            "{} gives no home directory, so name one from /",
+            "{} has no home directory set: give a path from /",
             self.host
         );
         Ok(Path::new(home).join(under_home))
@@ -726,8 +723,8 @@ impl Reached<'_> {
                     && *instance != jar.instance
                 {
                     return Ok(Next::Done(Box::new(self.start.left(&format!(
-                        "The jar at {} on {} is another jar, not this tab's, so nothing was \
-                         taken back or started.\n^a x closes this tab.",
+                        "The jar at {} on {} isn't this tab's. Nothing was started.\n^a x closes \
+                         this tab.",
                         jar.socket, self.start.tab.host
                     )))));
                 }
@@ -775,8 +772,8 @@ impl Reached<'_> {
                     };
                     return Ok(Next::Done(Box::new(super::ended(
                         &format!(
-                            "This tab's program on {} ended, or never ran, before the tab reached \
-                             it{trouble}.\n^a R starts it again; ^a x closes this tab.",
+                            "This tab's program on {} has ended or never started{trouble}.\n^a R \
+                             starts it again; ^a x closes this tab.",
                             self.start.tab.host,
                         ),
                         Lost::Gone,
@@ -821,8 +818,8 @@ impl Reached<'_> {
                 return Err(Unsettled::Unknown("its jar there is on its way out".into()));
             }
             return Ok(self.done(&format!(
-                "This spyc keeps no token for this tab's jar on {}, so it can't take its program \
-                 back, and nothing was started.\n^a x closes this tab.",
+                "spyc has lost its token for this tab's jar on {}. Nothing was started, and its \
+                 program may still run there.\n^a x closes this tab.",
                 tab.host
             )));
         };

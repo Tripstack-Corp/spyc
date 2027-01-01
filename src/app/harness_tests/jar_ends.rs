@@ -627,7 +627,7 @@ fn a_restored_task_whose_jar_runs_unreached_never_says_jar_lost() {
             "looking at it lost it"
         );
         assert!(
-            output.contains("can't be found or reached") && !output.contains("has gone"),
+            output.contains("can't find this task's jar") && !output.contains("has gone"),
             "the task's output doesn't say its jar can't be found or reached: {output:?}"
         );
         assert!(
@@ -884,7 +884,7 @@ fn a_restored_task_whose_live_jar_a_sweep_passed_over_never_says_jar_lost() {
         let id = second.runtime.background_tasks.tasks[0].id;
         assert_task_reads(&mut second, dir.path(), id, End::Unreached);
         assert!(
-            output.contains("can't be found or reached") && !output.contains("has gone"),
+            output.contains("can't find this task's jar") && !output.contains("has gone"),
             "the task's output doesn't say its jar can't be found or reached: {output:?}"
         );
         assert!(

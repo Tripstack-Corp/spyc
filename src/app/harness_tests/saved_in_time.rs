@@ -167,7 +167,7 @@ fn a_closed_terminal_gives_up_a_save_that_never_lands() {
         });
         app.settle_events();
         assert!(
-            (app.state.events.iter()).any(|e| e.text.contains("hadn't reached the disk")),
+            (app.state.events.iter()).any(|e| e.text.contains("may not have been written")),
             "spyc waited for the save, or gave it up without a word"
         );
     });

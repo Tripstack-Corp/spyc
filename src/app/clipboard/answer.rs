@@ -183,7 +183,7 @@ fn read(ask: AnswerAsk) -> Read {
             format!("{agent} has given no answer yet: it is still working")
         }
         NoAnswer::NoneYet(Since::CutShort) => {
-            format!("{agent} has given no whole answer: its last was cut short")
+            format!("{agent} has no complete answer: its last was cut short")
         }
         NoAnswer::CutInFile => {
             format!("{agent}'s last answer is cut short in its session file: nothing copied")
@@ -200,10 +200,10 @@ fn copied(agent: &str, answer: &LastAnswer) -> String {
     match answer.since {
         Since::Nothing => format!("copied {agent}'s last answer ({lines})"),
         Since::Works => {
-            format!("copied {agent}'s last whole answer ({lines}): it is still working")
+            format!("copied {agent}'s last complete answer ({lines}): it is still working")
         }
         Since::CutShort => {
-            format!("copied {agent}'s last whole answer ({lines}): a later one was cut short")
+            format!("copied {agent}'s last complete answer ({lines}): a later one was cut short")
         }
     }
 }

@@ -80,7 +80,7 @@ pub(super) fn carry_both(near: UnixStream, far: UnixStream) {
 fn says_dropped(app: &mut App) {
     eventually("the tab to say that its link dropped", || {
         turn(app);
-        shown(app).contains("dropped") && !tabs(app).active().jarred()
+        super::back::says_its_link_went(&shown(app)) && !tabs(app).active().jarred()
     });
 }
 

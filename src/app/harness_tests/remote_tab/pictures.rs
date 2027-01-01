@@ -221,7 +221,7 @@ fn a_picture_that_is_not_whole_is_never_shown() {
             let named = on.named(&format!("srv/{name}"));
             match pressed(on, "\n") {
                 Ok(_) => wrong.push(format!("{name} is shown")),
-                Err(said) if said.starts_with(&named) && said.contains(why) => {}
+                Err(said) if said.contains(&named) && said.contains(why) => {}
                 Err(said) => wrong.push(format!("{name}: {said:?} lacks {why:?}")),
             }
         };
@@ -232,12 +232,12 @@ fn a_picture_that_is_not_whole_is_never_shown() {
             "half.webp",
             "broken.png",
         ] {
-            refuses(on, name, "isn't shown: it is cut short, broken or");
+            refuses(on, name, "the picture is damaged or too large");
         }
         refuses(on, "huge.png", "64 MB");
         let head = on.scene.ssh.far_bin().join("head");
         crate::fork_lock::write_program(&head, "#!/bin/sh\nexec /usr/bin/head -c 1000\n").unwrap();
-        refuses(on, "whole.png", "came only in part");
+        refuses(on, "whole.png", "only part of");
         std::fs::remove_file(head).unwrap();
         assert!(wrong.is_empty(), "{wrong:#?}");
         on.on("whole.png");

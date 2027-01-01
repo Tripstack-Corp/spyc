@@ -286,13 +286,12 @@ impl JarWriter {
         if matches!(stop, Stop::Unsaid) && self.jar_runs_on() {
             let bytes = if len == 1 { "byte" } else { "bytes" };
             self.0.say(format!(
-                "{} of {len} {bytes} of input may not have reached the program: \
-                 {why} as they went, and they aren't sent again",
+                "{} of {len} {bytes} of input may not have reached the program: {why}",
                 len - taken
             ));
         } else if taken > 0 {
             self.0.say(format!(
-                "input cut: {taken} of {len} bytes went, then {why}"
+                "only {taken} of {len} bytes of input were sent: {why}"
             ));
         } else if matches!(stop, Stop::NotTaken) {
             self.0.say(format!("input not sent: {why}"));

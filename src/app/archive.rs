@@ -143,7 +143,7 @@ impl App {
         let outer = self.state.mounts.lister_of(at);
         let Some((outer, _)) = outer.filter(|(outer, _)| outer.member_at(at).is_some()) else {
             self.state.flash_error(format!(
-                "{} didn't open: the archive it is in was closed meanwhile",
+                "{} didn't open: its archive was closed",
                 display_name(at)
             ));
             return Vec::new();
@@ -399,7 +399,7 @@ impl App {
             }
             if held_back {
                 app.state
-                    .flash_error("what was waiting on the archive was dropped; run it again there");
+                    .flash_error("what you asked of the archive didn't run; try it again there");
             }
         });
     }
@@ -589,7 +589,7 @@ impl App {
     /// copy-out a member was extracted for, never ran.
     fn flash_held_back_dropped(&mut self) {
         self.state
-            .flash_error("what was waiting on the archive was dropped; the project closed");
+            .flash_error("what you asked of the archive didn't run: the project closed");
     }
 
     fn flash_written(&mut self, archive: &Path, report: &crate::archive::write::RepackReport) {

@@ -177,7 +177,7 @@ pub(in crate::app) fn not_in_its_conversation<'a>(
 ) -> Option<String> {
     (tabs.into_iter().find(|e| e.awaits_its_conversation())).map(|e| {
         let label = e.info.shown_label();
-        format!("the tab {label} isn't back in its conversation yet")
+        format!("the tab {label} is still resuming its conversation")
     })
 }
 

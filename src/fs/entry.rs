@@ -152,11 +152,11 @@ impl AsSeen {
         (!same).then(|| {
             let (was, is) = (word(self.kind), word(now.kind));
             if self.kind.is_none() {
-                format!("a {is} is there now, and nothing was as you were asked")
+                format!("a {is} has appeared there since you were asked")
             } else if was == is {
-                format!("another {is} is there now than the one you were asked about")
+                format!("the {is} there isn't the one you were asked about")
             } else {
-                format!("a {is} is there now, and you were asked about a {was}")
+                format!("it is a {is} now; you were asked about a {was}")
             }
         })
     }

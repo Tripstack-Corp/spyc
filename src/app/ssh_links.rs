@@ -55,7 +55,8 @@ impl App {
             Ok(()) => Some(link),
             Err(e) => {
                 self.state.flash_error(format!(
-                    "SSH agent: the tab reaches spyc's own, not one that follows the terminal: {e:#}"
+                    "SSH agent: this tab keeps the current one if you attach from another \
+                     terminal: {e:#}"
                 ));
                 None
             }

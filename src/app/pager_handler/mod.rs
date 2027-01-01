@@ -255,12 +255,13 @@ impl App {
         let Some(pager::OnHost { host, .. }) = &view.far else {
             return false;
         };
-        let mut why = format!("this is on {host}, where spyc only reads");
         // It saves beside the list, so not while that is on a host.
-        if view.saveable && self.state.far_folder().is_none() {
-            why.push_str(": `s` saves this text here");
-        }
-        view.flash = Some(why);
+        let saves = view.saveable && self.state.far_folder().is_none();
+        view.flash = Some(if saves {
+            format!("this is on {host}: `s` saves the text here")
+        } else {
+            format!("this is on {host}, where spyc can't edit")
+        });
         true
     }
 

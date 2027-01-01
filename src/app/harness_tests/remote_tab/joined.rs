@@ -103,7 +103,7 @@ fn a_restart_asked_of_a_dropped_tab_is_not_answered_from_another() {
         scene.unreachable();
         eventually("the tab to say its link dropped", || {
             turn(&mut app);
-            shown(&mut app).contains("dropped") && !tabs(&mut app).active().jarred()
+            super::back::says_its_link_went(&shown(&mut app)) && !tabs(&mut app).active().jarred()
         });
         app.dispatch_command(&format!("tab @rt-asked {}", scene.noting()));
         assert_eq!(tabs(&mut app).len(), 2);

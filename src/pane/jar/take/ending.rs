@@ -16,9 +16,9 @@ use crate::pane::earlier::Earlier;
 /// known.
 pub(super) fn says(spec: &Spec, socket: &Path) -> &'static str {
     if program_ended(spec, socket) {
-        "Its program has ended: waiting for its last jar to go…"
+        "Its program has ended. Waiting for its jar to end…"
     } else {
-        "Its jar's socket has gone: waiting for the jar to go or to put it back…"
+        "Its jar's socket is missing. Waiting…"
     }
 }
 
@@ -27,9 +27,7 @@ pub(super) fn silent(spec: &Spec, socket: &Path, why: &str) -> String {
     if program_ended(spec, socket) {
         return says(spec, socket).into();
     }
-    format!(
-        "Its jar hasn't answered ({why}). It still runs, and this tab is taken back once it does."
-    )
+    format!("Its jar isn't answering ({why}). The tab comes back once it does.")
 }
 
 /// Whether the jar at `socket`, which this spyc has no token for, has gone, or
@@ -66,7 +64,7 @@ pub(super) fn comes_back(
     say: &mut dyn FnMut(String),
 ) -> anyhow::Result<bool> {
     if unreached(socket, jar).is_some() {
-        say("Its last jar has let its files go: waiting for its process to end…".into());
+        say("Waiting for its last jar to end…".into());
     }
     let until = Instant::now() + ENDED_LOCK_WAIT;
     while unreached(socket, jar).is_some()

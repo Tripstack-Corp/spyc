@@ -99,7 +99,7 @@ fn a_far_command_whose_jar_has_gone_isnt_run_again() {
     };
     scene.run(|scene| {
         let mut app = ended_with_no_spyc(scene, SavedProgramState::Running, Left::Word);
-        let says = "wasn't run again";
+        let says = "ended. Its output and exit";
         left_ended(scene, &mut app, "(exit unknown)", says);
         let _ = app.dispatch_command("start-held");
         assert!(matches!(app.state.mode, Mode::Prompting(_)), "not offered");

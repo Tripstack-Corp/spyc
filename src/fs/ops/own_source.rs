@@ -429,11 +429,13 @@ fn not_flushed(src: &Path, dst: &Path, e: &io::Error) -> io::Error {
 /// Why `src`, which is whole at `dst`, wasn't removed.
 fn stays(src: &Path, dst: &Path, e: &io::Error) -> io::Error {
     let (src, dst) = (src.display(), dst.display());
-    let why = format!("'{src}' is copied to '{dst}', but it is kept: {e}");
+    let why = format!("copied '{src}' to '{dst}', but couldn't remove the original: {e}");
     io::Error::new(e.kind(), why)
 }
 
 fn kept(src: &Path, dst: &Path, why: &str) -> io::Error {
     let (src, dst) = (src.display(), dst.display());
-    io::Error::other(format!("'{src}' is kept, for what is at '{dst}': {why}"))
+    io::Error::other(format!(
+        "'{src}' wasn't removed in the move to '{dst}': {why}"
+    ))
 }

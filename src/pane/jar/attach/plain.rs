@@ -126,7 +126,7 @@ impl StartNotes for Told {
     }
     fn slow(&mut self, secs: u64) {
         crate::stderr_capture::say(format_args!(
-            "spyc: its jar hasn't answered after {secs} s: waiting on"
+            "spyc: no answer after {secs} s; still waiting"
         ));
     }
 }
@@ -151,8 +151,7 @@ fn in_its_own_jar(session: &Manifest) -> anyhow::Result<Running> {
     let socket = session::start_noting(None, name, program, &cwd, size, Told).map_err(|e| {
         if e.is::<NameTaken>() {
             return anyhow::anyhow!(
-                "another terminal attached to {shown} meanwhile; `spyc attach -d {shown}` takes it \
-                 from there"
+                "another terminal attached to {shown} first; `spyc attach -d {shown}` takes it over"
             );
         }
         e.context(format!("start {shown} in a jar of its own"))
@@ -181,15 +180,13 @@ fn handed_over(session: &Manifest) -> anyhow::Result<Running> {
         "this shell is inside {shown}; attach from another terminal"
     );
     let asked = crate::mcp::ask_detach(pid, session.id, &this_terminal(), || {
-        crate::stderr_capture::say(format_args!(
-            "spyc: {shown} is moving here from the terminal it was open in"
-        ));
+        crate::stderr_capture::say(format_args!("spyc: moving {shown} to this terminal"));
     });
     let sessions = this_users_sessions();
     match asked {
         Ok(Moved::To(name)) => Ok(running_at(&name, &session::socket_in(&sessions, &name)?)),
         Ok(Moved::Unsaid) => moved_to(session, &sessions).with_context(|| {
-            format!("its spyc went without a word: `spyc attach {shown}` again in a moment")
+            format!("its spyc ended unexpectedly; try `spyc attach {shown}` again in a moment")
         }),
         Err(kept) => Err(anyhow::anyhow!("{}", why_kept(&kept, &shown, pid))),
     }
@@ -230,22 +227,21 @@ pub(super) fn why_kept(kept: &Kept, shown: &str, pid: u32) -> String {
     match kept {
         Kept::Said(why) => format!("{shown} wasn't taken from the terminal it is open in: {why}"),
         Kept::Older => format!(
-            "{shown} is open in another terminal, in an older spyc that can't be asked to let it \
-             go: `^d` there leaves it running for `spyc attach`. From here, `kill {pid}` ends \
-             that spyc and what it runs outside a jar, its other tabs running on, and `spyc \
-             attach {shown}` then takes it"
+            "{shown} is open in another terminal, in an older spyc: press `^d` there, or run \
+             `kill {pid}` here, which ends anything of it that isn't in a jar. Then `spyc attach \
+             {shown}`"
         ),
         Kept::Silent => format!(
-            "{shown} stays where it is: its spyc (pid {pid}) doesn't answer, as one that is \
-             suspended. `fg` there, or `kill -CONT {pid}`, then {again}"
+            "{shown} isn't answering (pid {pid}) and may be suspended: run `fg` there or `kill \
+             -CONT {pid}`, then {again}"
         ),
         Kept::Busy => format!(
-            "{shown} stays where it is: its spyc (pid {pid}) didn't answer in time, as when a \
-             program there has its terminal, an editor or a `$` shell. Once that has ended, {again}"
+            "{shown} isn't answering (pid {pid}): an editor or a `$` shell may be open there. \
+             Close it, then {again}"
         ),
         Kept::Unreached => format!(
-            "{shown} stays where it is: its spyc (pid {pid}) can't be reached at its MCP socket, \
-             as when it starts or ends. In a moment, {again}"
+            "{shown} can't be reached (pid {pid}) and may be starting or ending. In a moment, \
+             {again}"
         ),
     }
 }
@@ -281,7 +277,7 @@ mod tests {
         for (kept, way) in [
             (Kept::Older, "`^d` there"),
             (Kept::Silent, "`kill -CONT 7`"),
-            (Kept::Busy, "Once that has ended"),
+            (Kept::Busy, "Close it, then"),
             (Kept::Unreached, "In a moment"),
             (Kept::Said("it is quitting".into()), "it is quitting"),
         ] {

@@ -54,7 +54,7 @@ pub(super) fn epoch() -> Option<u64> {
             static SAID: std::sync::Once = std::sync::Once::new();
             SAID.call_once(|| {
                 crate::stderr_capture::say(format_args!(
-                    "spyc: can't keep this boot's start{why}; jar and session checks hold rather than guess"
+                    "spyc: can't save when this machine started{why}; some restarts may be refused"
                 ));
             });
             None

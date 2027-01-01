@@ -37,7 +37,7 @@ pub fn leave(said: &str, typed: bool) {
     last.push_str(said);
     last.push_str("\r\n");
     if typed {
-        last.push_str("spyc: what was being typed here as it went wasn't kept\r\n");
+        last.push_str("spyc: what you just typed was lost\r\n");
     }
     put(last.as_bytes(), until);
     modes_as_before();

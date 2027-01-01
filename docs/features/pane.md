@@ -1064,7 +1064,7 @@ A tab that `spyc -r` takes back from such a jar is left the same way.
 
 A jar can be killed while its program runs on, if that program ignores the hangup. The
 tab then reads `jar lost`. After a `spyc -r` it reads `detached`, with a note that
-the program outlived its jar.
+the program was still running when the session was restored.
 
 `^a R` starts nothing while the program runs. It gives the `kill` that ends what is
 left, with every pid, then the commands of up to three of them and "and N more". You can
@@ -1275,11 +1275,10 @@ Otherwise it says one of these:
   stopped answering, say, or closed the connection. Try again.
 - **`the host ended spyc's command while …`**. The connection is up, but the host stopped
   what spyc ran there, as one short of memory may. Try again.
-- **`spyc's command failed while …, though the connection stands`** and what was said of
-  it. The connection is up: what follows is from the host or from the ssh that ran the
-  command.
+- **`spyc's command failed while …`** and what was said of it. The
+  connection is up: what follows is from the host or from the ssh that ran the command.
 - **`it runs <system>, and spyc has no build for it`** or
-  **`this spyc carries no build for …`**. spyc has builds for Linux on x86_64 and ARM64
+  **`this spyc has no build for …`**. spyc has builds for Linux on x86_64 and ARM64
   and for macOS on Apple silicon. Homebrew and the release tarballs install all of them,
   and apt has the others in a package of its own, `spyc-targets`. A spyc built by Cargo
   or from source has only this machine's ([Installing spyc](../../INSTALL.md),
@@ -1294,8 +1293,8 @@ Otherwise it says one of these:
   ran. It sends nothing until you restart it.
 - **`can't write spyc's store`** or **`can't run there`**. spyc's state directory on the
   host is read-only, on a full disk or on a disk mounted `noexec`.
-- **`the far side's "…" holds …, which spyc won't put in a command`** or
-  **`… holds a line break`**. The host's `HOME`, `XDG_STATE_HOME`, `XDG_RUNTIME_DIR` or
+- **`… on the host has …, so spyc can't use it in a command`** or
+  **`… on the host has a line break`**. The host's `HOME`, `XDG_STATE_HOME`, `XDG_RUNTIME_DIR` or
   `TMPDIR` has a space, a quote, an invisible character or another one that a shell
   reads in its own way. Letters of any language are fine.
 - **`spyc won't use its store there: … is a link`** or **`… is not yours`**. spyc's
@@ -1408,7 +1407,7 @@ host that doesn't answer in time says so on its own row, and holds up nothing el
 then `:remote add`, or an edit of `[remote.hosts]`, goes to the new address from then on: a new
 tab, a mark, a listing, `^a c`, a file you open and an agent's tools there. The tabs open on the
 old machine run on, and spyc says which machine that is:
-`remote studio is now 10.0.0.2: 1 tab open there still runs on 10.0.0.1, the machine it was`.
+`remote studio is now 10.0.0.2; 1 tab there still runs on 10.0.0.1`.
 They stay with that machine for as long as this spyc runs. If its connection drops, they are
 taken back from there. Closing one ends its program there, an image you paste goes there, and
 `:remote disconnect` ends that connection too. `^a R` ends the program there and starts it on

@@ -431,7 +431,7 @@ fn a_quit_as_a_tab_opened_again_waits_for_its_jar_has_it_started_again() {
             assert!(scene.open(), "premise: it is open again");
             eventually("the tab to wait for its jar", || {
                 scene.pass();
-                held_text(scene.app).contains("once its jar has gone")
+                says_it_waits(&held_text(scene.app))
             });
             // The quit waits for that jar too: it goes once the tab has.
             let start = tabs(scene.app).active().watched_by().cloned().unwrap();

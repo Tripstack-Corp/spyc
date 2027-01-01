@@ -426,11 +426,11 @@ fn detach_project_with_the_jar_held_the_first_call_is_the_new_spycs() {
 
 /// What the spyc a tab moved to shows when it leaves the tab detached as
 /// another spyc's (`pane::jar::take`'s `owned_elsewhere`), squeezed.
-const LEFT_AS_ANOTHERS: &str = "foranotherspyc";
+const LEFT_AS_ANOTHERS: &str = "isrunninginanotherspyc";
 
 /// What it shows while it waits for the spyc the tab came from to let the
 /// jar go (`pane::jar::take`'s `Holder::Predecessor`), squeezed.
-const WAITS_FOR_THE_GIVER: &str = "stillheldbythespycthissessioncamefrom";
+const WAITS_FOR_THE_GIVER: &str = "Waitingforthespycthissessioncamefrom";
 
 /// #2145, #2133: the jar a moved tab left, held as the spyc it left lets it
 /// go, still names that spyc when the spyc the tab moved to asks for it. That

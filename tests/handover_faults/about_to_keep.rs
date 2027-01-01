@@ -23,7 +23,7 @@ fn answers_with_no_owner(jar: &Path) {
 fn asks_to_end(world: &World, c: &Spyc) {
     eventually(
         "C offers the jars as no spyc's",
-        || squeezed(&c.text()).contains("nospycowns"),
+        || squeezed(&c.text()).contains("leftbyanotherspyc"),
         || c.tail(),
     );
     let offered = c.text().len();

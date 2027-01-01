@@ -258,7 +258,7 @@ mod tests {
                 (said, app.state.cur().rows.len())
             };
             let (said, rows) = landed(Ok(Purge::Underway));
-            assert_eq!(said, "a.txt is on its way to the system trash already");
+            assert_eq!(said, "a.txt is already being moved to the system trash");
             assert_eq!(rows, 1);
             Graveyard::delete_entry(&entry);
             let (said, rows) = landed(Ok(Purge::Moved));

@@ -11,10 +11,10 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use super::PagerView;
 
 /// What the view says while it holds keys.
-const HELD: &str = "the keys wait: the file is still being read";
+const HELD: &str = "still loading; your keys wait";
 
 /// What one says that stays when they are dropped.
-const HELD_TILL_ESC: &str = "the keys wait: the rest is still loading, Esc drops them";
+const HELD_TILL_ESC: &str = "still loading; your keys wait (Esc drops them)";
 
 #[derive(Debug, Clone, Default)]
 pub struct HeldKeys {

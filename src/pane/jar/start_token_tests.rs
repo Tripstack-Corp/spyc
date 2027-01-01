@@ -487,7 +487,10 @@ mod checks {
         };
         let line = said.recv().expect("the start waits for the other");
         let line = String::from_utf8_lossy(&line).into_owned();
-        assert!(line.contains("waiting for it"), "premise: it waits: {line}");
+        assert!(
+            line.contains("already starting"),
+            "premise: it waits: {line}"
+        );
         program.left_is_seen();
         drop(other);
         let e = waits.join().unwrap().expect("a refused start");
@@ -572,7 +575,7 @@ mod checks {
         let stopped = Starting::alone_at(&place.socket(NAME), None, || Ok(())).unwrap();
         let e = start(&place, None, Earlier::None).err().expect("refused");
         assert!(
-            format!("{e:#}").contains("this tab's jar still runs"),
+            format!("{e:#}").contains("this tab's jar is still running"),
             "the running program isn't said: {e:#}"
         );
         drop(stopped);

@@ -67,8 +67,8 @@ fn a_picture_that_changes_as_it_comes_is_shown_whole_or_not() {
         let (a, o) = (at.display(), other.display());
         for (change, said) in [
             (format!("cat {o} >> {a}"), None),
-            (format!("mv {o} {a}"), Some("came only in part")),
-            (format!("head -c 3000 {o} > {a}"), Some("came only in part")),
+            (format!("mv {o} {a}"), Some("only part of")),
+            (format!("head -c 3000 {o} > {a}"), Some("only part of")),
             (format!("rm {a}"), Some("couldn't be read")),
             (format!("rm {a}; echo words > {a}"), Some("a pager: ")),
         ] {
@@ -124,14 +124,14 @@ fn an_escape_code_a_host_sends_for_a_picture_stays_out_of_the_screen() {
                 assert!(!shown.contains(coded), "{kind:?}");
             }
             let why = opened(on, "broken.png").unwrap_err();
-            assert!(why.contains("isn't shown"), "{why}");
+            assert!(why.contains("can't show"), "{why}");
         }
         stand_in(on, &["head"], "printf '\\033]0;x\\007no\\n' >&2; exit 3");
         let why = opened(on, "noted.jpg").unwrap_err();
         assert!(why.contains("couldn't be read"), "{why}");
         stand_in(on, &["wc"], "printf '\\033[2J7\\n'");
         let why = opened(on, "noted.jpg").unwrap_err();
-        assert!(why.contains("no answer spyc can use"), "{why}");
+        assert!(why.contains("bad answer from"), "{why}");
     });
 }
 

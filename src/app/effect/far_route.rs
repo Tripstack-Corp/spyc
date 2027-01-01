@@ -162,7 +162,7 @@ impl App {
         // What it was to work on is picked again.
         self.drop_effect(&effect);
         self.state
-            .flash_error("not done: spyc can't change files on another host");
+            .flash_error("not done: spyc only looks at files on another host");
         None
     }
 }

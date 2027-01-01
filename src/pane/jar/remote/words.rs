@@ -30,7 +30,7 @@ pub fn unreached(host: &str, e: &Failure, dropped: bool, may_run: bool, machine:
             lines.extend(if said.contains(HOST_KEY) {
                 Some("ssh doesn't know its host key, or that key has changed.".into())
             } else if e.would_ask() {
-                Some("ssh would ask you something, and spyc never asks.".into())
+                Some("ssh can't log in without you.".into())
             } else {
                 cause(said, machine)
             });
@@ -44,7 +44,7 @@ pub fn unreached(host: &str, e: &Failure, dropped: bool, may_run: bool, machine:
         _ => lines.push(format!("spyc can't use {host}: {e}.")),
     }
     lines.push(if may_run {
-        "Your program there is left alone; it may still be running.".into()
+        "Your program may still be running there.".into()
     } else {
         "Your program starts there once spyc can reach it.".into()
     });
@@ -129,7 +129,7 @@ mod tests {
                 "This Mac can't find its address. Is the VPN or the network down?",
                 "ssh says: Could not resolve hostname shop.example.com: nodename nor servname \
                  provided, or not known",
-                "Your program there is left alone; it may still be running.",
+                "Your program may still be running there.",
             ]
         );
     }
@@ -152,7 +152,7 @@ mod tests {
             ),
             (
                 "me@shop: Permission denied (publickey).",
-                "ssh would ask you something, and spyc never asks.",
+                "ssh can't log in without you.",
             ),
         ] {
             let lines = says(said, true);

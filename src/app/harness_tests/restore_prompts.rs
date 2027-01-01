@@ -661,7 +661,7 @@ fn a_tab_whose_prompt_spyc_cant_leave_out_is_held() {
         app.restore_session(&session_of(&[saved]));
         app.land_starting_tabs();
         assert!(unstarted(&mut app, 0), "the tab was started");
-        super::jar_start::shows(&mut app, "knows its conversation");
+        super::jar_start::shows(&mut app, "its command may send a");
         app.restart_tab_now(0);
         app.land_starting_tabs();
         assert_eq!(agent_argv(&dir, "claude"), ["-p", "hi"]);
@@ -711,15 +711,11 @@ fn a_command_with_options_and_no_prompt_starts_at_every_restore() {
 #[test]
 fn a_held_tab_says_whether_it_has_a_prompt_or_spyc_cant_tell() {
     for (args, says, never) in [
-        (
-            "--unknown word",
-            "whether it gives the agent a prompt",
-            "gives the agent a prompt, or runs",
-        ),
+        ("--unknown word", "can't read its whole", "doesn't know its"),
         (
             "\"fix the tests\"",
-            "gives the agent a prompt, or runs",
-            "whether it gives",
+            "doesn't know its",
+            "can't read its whole",
         ),
     ] {
         let tmp = tempfile::tempdir().unwrap();
@@ -738,9 +734,12 @@ fn a_held_tab_says_whether_it_has_a_prompt_or_spyc_cant_tell() {
                 .active()
                 .with_screen(crate::pane::engine::TerminalScreen::contents);
             assert!(!screen.contains(never), "{args}: {screen}");
+            assert!(screen.contains("prompt again"), "{args}: {screen}");
             let flash = app.flash_text().unwrap_or_default();
             assert!(
-                flash.contains("1 tab(s) not started: ^a R starts one, sending any prompt again"),
+                flash.contains(
+                    "1 tab(s) not started: ^a R starts one and may send its prompt again"
+                ),
                 "{args}: {flash}"
             );
         });

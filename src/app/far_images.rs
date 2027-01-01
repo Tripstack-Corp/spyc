@@ -156,10 +156,7 @@ impl App {
         self.took_key(key.code);
         let Some(paste) = begun else {
             let (shown, kept) = of_host(&host, |host| {
-                format!(
-                    "an image is still on its way to {host}, so this key did nothing. \
-                     Esc gives it up"
-                )
+                format!("not pasted: still sending an image (Esc cancels it) to {host}")
             });
             self.state.flash_info_noting(shown, &kept);
             return Some(Vec::new());
@@ -177,7 +174,7 @@ impl App {
         let size = format_size(far.image_on_its_way()?);
         let host = spyc_jar::clean::shown_name(&far.host);
         Some(format!(
-            "sending (Esc gives up): an image, {size}, to {host}"
+            "sending an image ({size}; Esc cancels it) to {host}"
         ))
     }
 
@@ -191,7 +188,8 @@ impl App {
     fn takes_no_path(&self, tab: &str) -> Option<&'static str> {
         let entry = self.runtime.tab_of_pane(tab)?.1;
         question_in(entry).or_else(|| {
-            (entry.pane.known_paste_mode() == Some(false)).then_some("the agent takes no paste now")
+            (entry.pane.known_paste_mode() == Some(false))
+                .then_some("the agent can't take a paste now")
         })
     }
 
@@ -311,7 +309,7 @@ impl App {
         if image.len() > MOST {
             if far.image_landed(paste.number) {
                 let why = format!(
-                    "it is {}, and spyc sends at most {}",
+                    "it is {}, and the limit is {}",
                     format_size(image.len() as u64),
                     format_size(MOST as u64)
                 );
@@ -347,7 +345,7 @@ impl App {
             let path = went.ok()?;
             return Some(Effect::Remote(Work::Image(ImageWork::Remove(paste, path))));
         }
-        let lost = "the link was lost as it came. Press the key again once the tab is back";
+        let lost = "the connection was lost. Press the key again once the tab is back";
         let text = match went {
             Ok(path) if far.image_is_there(&path) => path,
             Ok(_) => {
@@ -368,7 +366,7 @@ impl App {
             input: PaneInput::Paste { text },
             // The event log has this too, so it names no host.
             on_ok: Some(format!(
-                "the image, {}, is on the tab's host, and its path was pasted",
+                "image copied to the tab's host and its path pasted: {}",
                 format_size(size)
             )),
             err_prefix: Some("the image's path wasn't pasted"),

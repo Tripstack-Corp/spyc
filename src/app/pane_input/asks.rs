@@ -38,15 +38,15 @@ pub(in crate::app) fn question_in(tab: &TabEntry) -> Option<&'static str> {
     let by_hook = (info.reported.as_ref())
         .is_some_and(|report| blocked(Some(report.status)) && report.blocked_on.is_some());
     if by_hook || blocked(info.program.activity()) || blocked(on_screen) {
-        return Some("the agent asks something, and it could answer that");
+        return Some("the agent is asking something, and this could answer it");
     }
     if agent.kind() == AgentKind::Claude {
-        return Some("the agent's input box isn't on the screen, and it could answer a question");
+        return Some("the agent's input box isn't on the screen, and this could answer a question");
     }
     // Of what spyc has no rule for, or doesn't know for an agent, as in a tab
     // of `cd api && claude`.
     chrome::choices_shown(&lines)
-        .then_some("a list of choices is on the screen, and it could pick one")
+        .then_some("a list of choices is on the screen, and this could pick one")
 }
 
 /// How spyc says that `input` isn't typed, when it is text that spyc puts in for

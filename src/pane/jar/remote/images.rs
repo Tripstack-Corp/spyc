@@ -264,7 +264,7 @@ impl FarTab {
                 let how = anyhow!(":remote connect {host} first");
                 return Err(how.context("you disconnected it"));
             }
-            bail!("spyc has no link to it now. Press the key again once the tab is back");
+            bail!("not connected. Press the key again once the tab is back");
         };
         let new = format!("m{}", random()?);
         let kept = hosts

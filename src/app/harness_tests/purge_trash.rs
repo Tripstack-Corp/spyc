@@ -399,7 +399,7 @@ fn a_purge_whose_flush_fails_keeps_the_entry_and_says_so() {
             failures += 1;
             assert_eq!(disks.in_graveyard(), 1, "{keys}, {n:?}: {said}");
             // The trim at the start says only how many.
-            let says_why = keys == "start" || said.contains("flushed");
+            let says_why = keys == "start" || said.contains("may not be on the disk yet");
             assert!(says_why, "{keys}, {n:?}: {said}");
         }
         assert!(failures > 0, "{keys}: nothing was flushed");

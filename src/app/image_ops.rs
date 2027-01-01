@@ -110,7 +110,7 @@ impl ImageOrigin {
         if self.far().is_none() {
             return format!("{label}: {why}");
         }
-        format!("{label} isn't shown: it is cut short, broken or too large a picture ({why})")
+        format!("can't show {label}: the picture is damaged or too large ({why})")
     }
 
     /// What `Y` copies for this origin, with a word for the flash.

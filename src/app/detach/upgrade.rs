@@ -159,9 +159,7 @@ impl App {
     /// Why a session isn't let go while a closed tab's start goes on.
     pub(in crate::app) fn closed_start_goes(&self) -> Option<String> {
         let what = self.closed_start()?;
-        Some(format!(
-            "{what}'s start hasn't ended; try again in a moment"
-        ))
+        Some(format!("{what} is still starting; try again in a moment"))
     }
 
     /// Why an upgrade in place, in spyc's own jar, must wait: the new image
@@ -175,7 +173,7 @@ impl App {
             return self.not_in_its_conversation();
         };
         Some(format!(
-            "{what} is still being taken back from its jar; try again once it is"
+            "{what} is still being restored; try again in a moment"
         ))
     }
 

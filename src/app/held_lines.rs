@@ -208,7 +208,7 @@ impl App {
             (None, _) if on_the_way => format!("{label} isn't back yet: its lines still wait"),
             (None, _) => format!("no lines are held for {label}"),
             (Some(held), HeldChord::Send) => {
-                format!("sent {held} to {label}; its later pastes go straight in")
+                format!("sent {held} to {label}; later pastes go straight in")
             }
             (Some(held), HeldChord::Drop) => {
                 format!("dropped {held}: {label} never got them")

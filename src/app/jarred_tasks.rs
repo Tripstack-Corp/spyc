@@ -147,9 +147,8 @@ impl App {
             view.task_id = Some(id);
             view.no_history = true;
         }
-        self.state.flash_info(format!(
-            "kept as task #{id}: its program may run on without this spyc"
-        ));
+        self.state
+            .flash_info(format!("kept as task #{id}: its program may still run"));
     }
 
     /// Take back the jar of task `id`, which was let go
@@ -192,7 +191,7 @@ impl App {
         };
         if matches!(task.status, TaskStatus::Running) {
             self.state.flash_error(format!(
-                "task #{id} still runs: :fg {id}, then ^\\, ends it"
+                "task #{id} is still running; to end it, :fg {id}, then ^\\"
             ));
             return;
         }
@@ -209,7 +208,7 @@ impl App {
         self.view.needs_full_repaint = true;
         if task.status.let_go() {
             self.state.flash_info(format!(
-                "task #{id} dropped: its program may run on in its jar (spyc --jars)"
+                "task #{id} dropped: its program may still run (see spyc --jars)"
             ));
             // Its connection first, so ending the host ends nothing in the jar.
             task.host.sever_jar();
@@ -229,10 +228,7 @@ pub(super) fn say_let_go(output: &mut Vec<u8>, host: &PtyHost, end: &ProgramEnd)
         if !output.is_empty() && !output.ends_with(b"\n") {
             output.extend_from_slice(b"\r\n");
         }
-        format!(
-            "its jar sent a message this spyc doesn't know (kind {}); a newer spyc may",
-            met.kind
-        )
+        format!("its jar needs a newer spyc (message kind {})", met.kind)
     } else {
         // A stand-in's note is the last thing printed: a tab's, or a failed
         // take-back's (`capture_starts`).
@@ -247,8 +243,8 @@ pub(super) fn say_let_go(output: &mut Vec<u8>, host: &PtyHost, end: &ProgramEnd)
     };
     output.extend_from_slice(
         format!(
-            "spyc: {why}\r\n:resume, or C in its viewer, takes it back once it can be; \
-             :task-drop takes it out of the list and leaves its program running.\r\n"
+            "spyc: {why}\r\n:resume, or C in its viewer, tries again; :task-drop takes it off the \
+             list and leaves its program running.\r\n"
         )
         .as_bytes(),
     );

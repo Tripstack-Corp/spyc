@@ -187,7 +187,7 @@ fn an_upgrade_before_a_reopened_claude_s_start_looks_says_what_to_type() {
     assert!(tab.starts_with("tab /"), "{tab}");
     assert_eq!(
         said,
-        "claude may start outside its conversation: if it does, type /resume \
+        "claude may not resume its conversation: if so, type /resume \
          c1a0de00-0000-4000-8000-000000000000 there"
     );
     assert!(played.broke.is_none(), "{:?}", played.broke);

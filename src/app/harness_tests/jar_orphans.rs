@@ -432,7 +432,7 @@ fn the_question_to_end_them_counts_only_programs_still_running() {
 
         let running = ask_to_end(&mut app, vec![orphan("build", false)]);
         assert!(
-            running.starts_with("End 1 program(s) no spyc owns: build"),
+            running.starts_with("End 1 program(s) left by another spyc: build"),
             "{running}"
         );
         assert!(!running.contains("ended"), "{running}");
@@ -444,7 +444,7 @@ fn the_question_to_end_them_counts_only_programs_still_running() {
 
         let mixed = ask_to_end(&mut app, vec![orphan("build", false), orphan("test", true)]);
         assert!(
-            mixed.starts_with("End 1 program(s) no spyc owns: build"),
+            mixed.starts_with("End 1 program(s) left by another spyc: build"),
             "an ended program is counted among those to end: {mixed}"
         );
         assert!(
@@ -486,7 +486,7 @@ fn the_question_to_end_them_counts_only_programs_still_running() {
             "asked to end a program that has ended: {ended}"
         );
         assert!(
-            ended.starts_with("Discard the jar no spyc owns whose program has ended: test?"),
+            ended.starts_with("Discard the jar of an ended program: test?"),
             "{ended}"
         );
         leave(&mut app);

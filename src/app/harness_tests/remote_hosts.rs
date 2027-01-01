@@ -171,7 +171,7 @@ fn an_address_alone_adds_the_host_it_names() {
         assert_eq!(said, "remote: 192.0.2.7 is on this project's list");
         for taken in ["you@192.0.2.7", "me@build"] {
             let said = says(t, &format!("remote add {taken}"));
-            assert!(said.contains("is a host already"), "{said}");
+            assert!(said.contains("is already a host"), "{said}");
         }
         let connects = format!("{:?}", t.app.dispatch_command("remote connect 192.0.2.7"));
         assert!(connects.contains("me@192.0.2.7"), "{connects}");
@@ -344,7 +344,11 @@ fn what_cant_be_taken_is_listed_and_left() {
         assert!(shown[1].contains("started from elsewhere"), "{shown:?}");
         assert!(shown[2].contains("open on another machine"), "{shown:?}");
         assert!(!shown.concat().contains('\u{1b}'), "{shown:?}");
-        for why in ["leave that one first", "no key to it", "detach it there"] {
+        for why in [
+            "leave that one first",
+            "started elsewhere, so this spyc can't open it",
+            "detach it there",
+        ] {
             press(t, KeyCode::Enter);
             let pager = t.app.view.project().pager.as_ref().expect("the list stays");
             assert!(

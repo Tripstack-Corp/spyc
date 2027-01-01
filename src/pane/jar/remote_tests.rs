@@ -25,7 +25,7 @@ fn place(dir: &Path) -> Place {
 #[test]
 fn a_dropped_links_words_lead_to_the_program_itself() {
     let said = back::dropped("build");
-    assert!(said.contains("by itself once build answers"), "{said}");
+    assert!(said.contains("reconnects by itself"), "{said}");
     assert!(!said.contains("spyc -r"), "{said}");
 }
 

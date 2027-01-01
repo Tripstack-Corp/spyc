@@ -97,7 +97,7 @@ impl AppState {
         }
         if listing.truncated {
             self.flash_info(format!(
-                "this folder has too many names: the first {} are listed",
+                "large folder: showing the first {} names",
                 listing.entries.len()
             ));
         }

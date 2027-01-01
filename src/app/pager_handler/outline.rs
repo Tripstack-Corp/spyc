@@ -21,7 +21,7 @@ use crate::ui::room::Room;
 const STEP: u16 = 4;
 
 /// Why the outline of a diff from the history stays as it is.
-pub(super) const KEPT: &str = "a diff from the history stays as it was laid out: open it again";
+pub(super) const KEPT: &str = "an old diff keeps its layout; open it again to change it";
 
 /// What the user set with a key or the mouse, for every pager until spyc quits.
 #[derive(Debug, Clone, Copy, Default)]
@@ -230,9 +230,9 @@ fn no_outline(view: &PagerView) -> Option<String> {
     if view.outline_shows() {
         None
     } else if view.has_diff() && !view.has_outline() {
-        Some("no outline: this is one file with one hunk at most".into())
+        Some("no outline: there is nothing to jump between in this diff".into())
     } else if !view.has_outline() {
-        Some("no outline: this has no headings (only rendered Markdown and diffs have one)".into())
+        Some("no outline: it needs rendered markdown with headings".into())
     } else if !view.has_room_for_the_outline() {
         Some(no_room(view))
     } else {

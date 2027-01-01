@@ -65,8 +65,7 @@ pub fn index(repo: &Opened) -> anyhow::Result<gix::worktree::IndexPersistedOrInM
     let index = (repo.index_or_load_from_head_or_empty()).context("reading the index")?;
     anyhow::ensure!(
         !index.is_sparse(),
-        "spyc can't compare a sparse index: \
-         `git sparse-checkout reapply --no-sparse-index` makes it whole"
+        "spyc can't read a sparse index: run `git sparse-checkout reapply --no-sparse-index`"
     );
     Ok(index)
 }

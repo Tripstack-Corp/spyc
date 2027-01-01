@@ -37,9 +37,8 @@ pub(super) fn hello_cut_short(e: &anyhow::Error) -> bool {
 /// What a tab says as its link to `host` has dropped.
 pub(super) fn dropped(host: &str) -> String {
     format!(
-        "The link to {host} dropped. Unless this tab's program has ended, it runs on there, and \
-         the tab takes it back by itself once {host} answers. What you type here meanwhile is \
-         kept, and sent once it is back. ^a x ends the program and closes the tab."
+        "Disconnected from {host}. This tab reconnects by itself, and what you type is sent then. \
+         Its program should still be running there. ^a x ends it and closes the tab."
     )
 }
 
@@ -47,13 +46,13 @@ pub(super) fn dropped(host: &str) -> String {
 /// `may_run`.
 fn cut_off(host: &str, may_run: bool) -> String {
     let program = if may_run {
-        "Unless this tab's program has ended, it runs on there, and the tab takes it back once"
+        "Its program should still be running there. The tab comes back once"
     } else {
         "This tab's program starts there once"
     };
     format!(
-        "You disconnected {host}. {program} you connect {host} again: ^a R here does that, as do \
-         :remote connect {host} and c in Space h."
+        "You disconnected {host}. {program} you connect {host} again: ^a R, :remote connect \
+         {host}, or c in Space h."
     )
 }
 
@@ -235,8 +234,8 @@ impl FarStart<'_> {
     /// its program isn't said to have ended.
     pub(super) fn left_for(&self, e: &Failure) -> Jarred {
         self.left(&format!(
-            "{} can't be used ({e}), so nothing was started, and what this tab ran there may \
-             still run.\n^a R tries again; ^a x closes this tab.",
+            "{} can't be used ({e}). This tab's program may still run there.\n^a R tries again; \
+             ^a x closes this tab.",
             self.tab.host
         ))
     }

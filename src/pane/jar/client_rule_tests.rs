@@ -547,8 +547,8 @@ fn a_restart_whose_jar_sends_an_unknown_critical_kind_as_it_ends_starts_nothing(
     );
     assert!(
         refused.contains(&format!(
-            "this tab's jar sent a message this spyc doesn't know (kind {LATER_KIND})"
-        )) && refused.contains("nothing was started"),
+            "restart stopped: this tab's jar sent a message spyc doesn't know (kind {LATER_KIND})"
+        )) && refused.contains("didn't see it end"),
         "the restart's refusal doesn't say so: {refused}"
     );
     assert_eq!(

@@ -297,7 +297,7 @@ fn jars_that_never_say_whose_they_are_are_left_for_a_later_restore() {
     r.type_keys(&[number]);
     let restored = restore_noted(&world, &r);
     assert!(
-        restored.contains("2 jar(s) didn't answer, left alone and kept saved for a later restore"),
+        restored.contains("2 jar(s) didn't answer, kept saved for a later restore"),
         "the row said {status:?}, and the restore: {restored}"
     );
     assert!(status.starts_with("noanswer"), "the row said {status:?}");

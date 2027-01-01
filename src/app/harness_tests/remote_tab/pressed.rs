@@ -366,10 +366,10 @@ fn a_link_that_drops_before_the_jar_has_spycs_name_is_no_terminals() {
             let tab = tabs(&mut app).active();
             // Back once it has seen its connection go, not in the cut's moment.
             lost |= cut.load(Ordering::SeqCst) && tab.starting();
-            (lost && tab.jarred() && !tab.is_closed()) || said.contains("has this tab's program")
+            (lost && tab.jarred() && !tab.is_closed()) || said.contains("open in another terminal")
         });
         assert!(
-            !said.contains("A terminal"),
+            !said.contains("in another terminal"),
             "nobody else had it, and the tab stopped: {said}"
         );
         assert_eq!(scene.start(1), pid);

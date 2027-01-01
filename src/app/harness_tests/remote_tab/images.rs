@@ -180,7 +180,7 @@ fn a_pasted_image_goes_to_the_host_and_its_path_to_the_agent() {
                 ctrl_v(&mut app);
                 paths.push(given(&mut app, &got));
             });
-            says(&mut app, "its path was pasted");
+            says(&mut app, "its path pasted");
         }
         for path in &paths {
             assert_eq!(path.extension().unwrap(), "png");
@@ -297,10 +297,10 @@ fn esc_gives_an_image_up() {
         let image = bytes(3 << 20);
         with_image(Some((image.clone(), (2000, 1000))), || {
             half_way(scene, &mut app, &held);
-            let notice = "sending (Esc gives up): an image, 3.0M, to ri-esc";
+            let notice = "sending an image (3.0M; Esc cancels it) to ri-esc";
             assert!(on_screen(&mut app, notice), "it isn't said");
             ctrl_v(&mut app);
-            says(&mut app, "still on its way");
+            says(&mut app, "still sending an image");
             press(&mut app, KeyCode::Esc, KeyModifiers::NONE);
             says(&mut app, "gave up");
             assert!(!on_screen(&mut app, notice), "it is still said");
@@ -512,11 +512,11 @@ fn an_image_that_cant_go_says_why() {
             let start_up = scene.ssh.remote_dir().join("start-up");
             std::fs::write(&start_up, "cat > /dev/null").unwrap();
             ctrl_v(&mut app);
-            says(&mut app, "start-up file");
+            says(&mut app, "reads spyc's input");
             std::fs::remove_file(&start_up).unwrap();
             scene.ssh.put_far("wc", "7");
             ctrl_v(&mut app);
-            says(&mut app, "didn't come whole");
+            says(&mut app, "only part of it arrived");
             std::fs::remove_file(scene.ssh.far_bin().join("wc")).unwrap();
         });
         assert_eq!(images_there(scene).len(), 1, "only the one that went");

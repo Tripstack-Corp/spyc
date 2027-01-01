@@ -392,18 +392,33 @@ fn a_yes_takes_no_session_that_has_changed_since() {
     };
     let me = std::process::id();
     type Change<'a> = &'a dyn Fn(&Sage, &mut Manifest);
-    let changes: [(&str, Change); 5] = [
-        ("another terminal", &|sage, _| sage.attached_by(pid)),
-        ("another spyc", &|sage, _| sage.says(pid, &attached(me))),
-        ("another spyc, detached", &|sage, _| sage.says(pid, &[])),
-        ("ended", &|sage, _| sage.says.lock().unwrap().clear()),
-        ("another tab", &|_, saved| {
-            let one = saved.projects[0].tabs[0].clone();
-            saved.projects[0].tabs.push(one);
-            save_session_durably(saved).unwrap();
+    let ended = "it ended or started again";
+    let changes: [(&str, &str, Change); 5] = [
+        (
+            "another terminal",
+            "the terminal that has it changed",
+            &|sage, _| sage.attached_by(pid),
+        ),
+        ("another spyc", ended, &|sage, _| {
+            sage.says(pid, &attached(me));
         }),
+        ("another spyc, detached", ended, &|sage, _| {
+            sage.says(pid, &[]);
+        }),
+        ("ended", "its jar stopped naming its spyc", &|sage, _| {
+            sage.says.lock().unwrap().clear();
+        }),
+        (
+            "another tab",
+            "the projects or tabs it holds changed",
+            &|_, saved| {
+                let one = saved.projects[0].tabs[0].clone();
+                saved.projects[0].tabs.push(one);
+                save_session_durably(saved).unwrap();
+            },
+        ),
     ];
-    for (which, change) in changes {
+    for (which, why, change) in changes {
         beside_sage(&[1], |app, sage, saved| {
             assert!(attach(app, "tab SAGE").is_some(), "{which}: not asked");
             change(sage, saved);
@@ -412,7 +427,10 @@ fn a_yes_takes_no_session_that_has_changed_since() {
             assert_eq!(landed(app), None, "{which}");
             let said = flash(app);
             assert_eq!((sage.asked(), tabs_here(app)), (0, 0), "{which}: {said}");
-            assert!(said.contains("since you were asked"), "{which}: {said}");
+            assert!(
+                said.contains(&format!("{why}, so nothing moved")),
+                "{which}: {said}"
+            );
             sage.attached_by(me);
             assert!(attach(app, "tab SAGE").is_some(), "{which}: not again");
         });
@@ -441,7 +459,10 @@ fn a_yes_to_a_session_that_has_gone_says_so() {
                 std::fs::rename(&aside, socket).unwrap();
             }
             let said = flash(app);
-            assert!(said.contains("can't be reached"), "{its_jar_goes}: {said}");
+            assert!(
+                said.contains("it can't be reached any more"),
+                "{its_jar_goes}: {said}"
+            );
             assert!(
                 !said.contains("stays where it is"),
                 "{its_jar_goes}: {said}"

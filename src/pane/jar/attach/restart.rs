@@ -44,7 +44,7 @@ pub(super) fn after_restart(
     let mut wait = Wait::start();
     if !wait.goes_on_restarting(pid) {
         crate::stderr_capture::say(format_args!(
-            "spyc: the session's spyc {how}, and may be restarting: waiting for it"
+            "spyc: the session's spyc {how} and may be restarting; waiting"
         ));
     }
     loop {
@@ -107,7 +107,7 @@ impl Wait {
             ));
         }
         if now >= self.slow_at && !std::mem::replace(&mut self.said_slow, true) {
-            crate::stderr_capture::say("spyc: it is still restarting: waiting on");
+            crate::stderr_capture::say("spyc: still restarting; waiting");
         }
         true
     }

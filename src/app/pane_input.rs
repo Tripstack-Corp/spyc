@@ -123,7 +123,7 @@ impl App {
             return Some(format!("held for the tab's program, {held} in all"));
         }
         let holds = pane.active().holds_input();
-        holds.then(|| "held for the tab's program, till it is ready".into())
+        holds.then(|| "held for the tab's program".into())
     }
 
     /// A key let go goes where its press would have: to the pane in front, for

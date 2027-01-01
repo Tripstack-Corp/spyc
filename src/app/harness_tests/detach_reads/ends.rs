@@ -26,7 +26,7 @@ fn a_key_read_as_the_last_is_read_isnt_told_that_some_is_unread() {
         app.runtime.inputs_handled += 1;
         goes_on(app, Some(super::super::key('j')));
         let said = says(app);
-        assert!(said.contains("you're at work, so spyc stays"), "{said:?}");
+        assert!(said.contains("because you were using spyc"), "{said:?}");
         assert!(!said.contains("hasn't read"), "it has read all: {said:?}");
     });
 }
@@ -47,7 +47,7 @@ fn a_closed_tabs_program_isnt_said_to_have_read_its_input() {
         });
         goes_on(app, Some(super::super::key('j')));
         let said = says(app);
-        assert!(said.contains("you're at work, so spyc stays"), "{said:?}");
+        assert!(said.contains("because you were using spyc"), "{said:?}");
         assert!(!said.contains("has read"), "it read nothing: {said:?}");
     });
 }

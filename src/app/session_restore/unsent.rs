@@ -115,20 +115,22 @@ impl<'a> BackFrom<'a> {
         }
     }
 
-    /// What `tab`, left ended, says.
-    fn says_it_ended(self, tab: &SavedTab) -> String {
+    /// What `tab`, left ended, says, and whether the record its jar left is in it.
+    fn says_it_ended(self, tab: &SavedTab) -> (String, bool) {
         if !matches!(self, Self::Handover) && tab.program_state == State::Ended {
-            return format!("{HAD_ENDED}{RUNS_AGAIN}");
+            return (format!("{HAD_ENDED}{RUNS_AGAIN}"), false);
         }
         let restarted = match self {
-            Self::Handover | Self::Copy(_) => return ENDED.into(),
+            Self::Handover | Self::Copy(_) => return (ENDED.into(), false),
             Self::Save => "",
             Self::SaveOfEarlierBoot => RESTARTED_SINCE,
         };
         // A jar that went after its program ended may have left how.
         let record = tab.jar_socket.as_deref().and_then(jar::note_of_record);
+        let has_record = record.is_some();
         let (kept, record) = record.map_or((NOT_KEPT, String::new()), |r| (NOT_SHOWN, r));
-        format!("{ENDED_AWAY}{kept}{restarted}{record}{RUNS_AGAIN}")
+        let says = format!("{ENDED_AWAY}{kept}{restarted}{record}{RUNS_AGAIN}");
+        (says, has_record)
     }
 }
 
@@ -171,17 +173,14 @@ pub(super) enum ComesBack {
 }
 
 /// What a tab left unstarted for its prompt says.
-const UNSTARTED: &str = "spyc: this tab's agent wasn't started. Its command\n\
-                         gives the agent a prompt, or runs it once, and spyc knows no\n\
-                         conversation of it to go back to.\n\n\
-                         ^a R starts it, which sends any prompt again.\n";
+const UNSTARTED: &str = "spyc: this tab's agent wasn't started: spyc doesn't know \
+                         its\nconversation, and starting it may send its prompt again.\n\n^a R \
+                         starts it anyway.\n";
 
 /// What a tab says whose command spyc can't tell gives a prompt or not
 /// ([`crate::agent::resume::prompt_is_unknown`]).
-const UNTOLD: &str = "spyc: this tab's agent wasn't started. Its command has an option\n\
-                      spyc doesn't know, or words only the shell can read, so spyc can't\n\
-                      tell whether it gives the agent a prompt.\n\n\
-                      ^a R starts it, which sends any prompt again.\n";
+const UNTOLD: &str = "spyc: this tab's agent wasn't started: spyc can't read its whole\ncommand, \
+                      which may send a prompt again.\n\n^a R starts it anyway.\n";
 
 /// What a tab says whose resume spyc can't tell in its command
 /// ([`crate::agent::resume::resume_is_unclear`]).
@@ -192,31 +191,26 @@ const UNREAD: &str = "spyc: this tab's agent wasn't started. spyc can't tell the
 
 /// What a tab says whose conversation is known, and whose prompt spyc can't
 /// leave out of its command.
-const UNPARTED: &str = "spyc: this tab's agent wasn't started. spyc knows its conversation,\n\
-                        but its command may give the agent a prompt that spyc can't leave\n\
-                        out, or run it once.\n\n\
-                        ^a R starts it as saved, which sends any prompt again.\n";
+const UNPARTED: &str = "spyc: this tab's agent wasn't started: its command may send a\nprompt \
+                        again.\n\n^a R starts it anyway.\n";
 
 /// What a tab says that came back from a handover ended.
-const ENDED: &str = "spyc: this tab's program wasn't running when this spyc took the tab\n\
-                     over, so it wasn't started again. What it last showed and how it\n\
-                     ended weren't kept.\n\n\
-                     ^a R starts it again.\n";
+const ENDED: &str = "spyc: this tab's program has ended. Its output wasn't kept.\n\n^a R starts \
+                     it again.\n";
 
 /// What a tab says whose command ended with no spyc there: what of it wasn't
 /// kept, [`RESTARTED_SINCE`] too where that is known, the record its jar left if
 /// any, then [`RUNS_AGAIN`].
-const ENDED_AWAY: &str = "spyc: this tab's program ended while no spyc was here, so it wasn't\n\
-                          run again. ";
-const NOT_KEPT: &str = "What it last showed and how it ended weren't kept.\n";
+const ENDED_AWAY: &str = "spyc: this tab's program ended while spyc was away. ";
+const NOT_KEPT: &str = "Its output and exit status weren't kept.\n";
 /// [`NOT_KEPT`], where the jar's record says how it ended.
-const NOT_SHOWN: &str = "What it last showed wasn't kept.\n";
+const NOT_SHOWN: &str = "Its output wasn't kept.\n";
 /// What a tab says whose save has its program ended, here or on another host.
-pub(in crate::app) const HAD_ENDED: &str = "spyc: this tab's program had ended when spyc last saved the session, so\n\
-     it wasn't run again. What it last showed and how it ended weren't kept.\n";
-const RESTARTED_SINCE: &str = "The machine has restarted since: it may not have finished.\n";
+pub(in crate::app) const HAD_ENDED: &str = "spyc: this tab's program had ended. Its output and \
+                                            exit status weren't\nkept.\n";
+const RESTARTED_SINCE: &str = "The machine has restarted since, so it may not have finished.\n";
 pub(in crate::app) const RUNS_AGAIN: &str =
-    "\n^a R runs it again, and :start-held all such tabs of this project.\n";
+    "\n^a R runs it again; :start-held runs all such tabs of this project.\n";
 
 impl App {
     /// How `tab` comes back, `plan` its agent's, from what `from` says.
@@ -406,14 +400,14 @@ impl App {
         from: BackFrom<'_>,
     ) -> bool {
         let size = self.stand_in_size();
-        let says = from.says_it_ended(tab);
+        let (says, has_record) = from.says_it_ended(tab);
         let stand_in = crate::pane::jar::ended_unknown(&says, size);
         let opened = self.open_on_stand_in(tab, (&tab.command, cwd), None, (stand_in, size));
         if opened && let Some(info) = self.keeps_its_record(tab) {
             info.came_back_ended = true;
         }
         if opened
-            && says.contains(NOT_SHOWN)
+            && has_record
             && let Some(socket) = &tab.jar_socket
         {
             jar::note_was_shown(socket);
@@ -533,5 +527,30 @@ mod tests {
         }
         cat.kill().unwrap();
         cat.wait().unwrap();
+    }
+
+    /// A tab back ended marks its jar's record as shown only once it shows it: a
+    /// handover's says nothing of the record, which a later look keeps for that.
+    #[test]
+    fn only_a_tab_that_shows_its_jars_record_marks_it_shown() {
+        for (from, shows) in [(BackFrom::Save, true), (BackFrom::Handover, false)] {
+            let dir = tempfile::tempdir().unwrap();
+            let socket = dir.path().join("j.sock");
+            let record = spyc_jar::record::path(&socket);
+            std::fs::write(&record, "the jar's last words\n").unwrap();
+            let mut tab: SavedTab = serde_json::from_value(serde_json::json!({
+                "command": "cat", "label": "cat", "cwd": dir.path(), "pane_id": "p",
+            }))
+            .unwrap();
+            tab.jar_socket = Some(socket);
+            let (says, has_record) = from.says_it_ended(&tab);
+            assert_eq!(says.contains("the jar's last words"), shows, "{says}");
+            assert_eq!(has_record, shows, "{says}");
+            let mut app = App::test_app(dir.path().to_path_buf());
+            assert!(app.open_ended(&tab, dir.path(), from), "{says}");
+            let mut mark = record.into_os_string();
+            mark.push(".shown");
+            assert_eq!(std::path::Path::new(&mark).exists(), shows, "{says}");
+        }
     }
 }

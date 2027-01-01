@@ -245,7 +245,8 @@ impl App {
         let host = &far.host;
         if !matches!(self.state.mode, Mode::Normal) {
             let said = format!(
-                "restart: its program may still run on {host}; ^a R again once nothing else is asked"
+                "restart: its program may still run on {host}; answer the open question, then ^a \
+                 R again"
             );
             self.state.flash_info(said);
             return Some(true);
@@ -394,8 +395,8 @@ impl App {
             let far = FarTab::new(&info.id, &saved.host, None).in_folder(&tab.cwd);
             info.far = Some(self.far_tab(far));
             let why = format!(
-                "spyc: this tab wasn't started: it is in a copy of a session, whose own tab may\n\
-                 still run its program on {}.\n\n^a R starts another there.\n",
+                "spyc: this tab wasn't started: this is a copy, and the original may\nstill run \
+                 on {}.\n\n^a R starts another there.\n",
                 saved.host
             );
             return self.open_far_ended(info, &why, Lost::Unstarted);
@@ -410,14 +411,13 @@ impl App {
         if !saved.is_whole() {
             return self.open_far_ended(
                 info,
-                "spyc: this tab ran on another host, and its saved record can't be read, so\n\
-                 nothing was started. ^a x closes it.\n",
+                "spyc: this tab wasn't started: it ran on another host, and its saved\nrecord \
+                 can't be read. ^a x closes it.\n",
                 Lost::Held,
             );
         }
         if back == Why::TakenOver && tab.program_state == SavedProgramState::Ended {
-            let why = "spyc: this tab's program wasn't running when this spyc took the tab\n\
-                       over, so it wasn't started again.\n\n^a R starts it again.\n";
+            let why = "spyc: this tab's program isn't running.\n\n^a R starts it.\n";
             if !tab.says_it_ran() {
                 return self.open_far_ended(info, why, Lost::Unstarted);
             }

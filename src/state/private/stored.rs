@@ -81,10 +81,7 @@ fn refused_why(kind: FileType, owner: u32) -> Option<String> {
 fn refusal(path: &Path, why: &str) -> io::Error {
     io::Error::new(
         io::ErrorKind::PermissionDenied,
-        format!(
-            "{} {why}, so spyc refused it; it is left as it is there",
-            path.display()
-        ),
+        format!("{} {why}, so spyc won't use it", path.display()),
     )
 }
 

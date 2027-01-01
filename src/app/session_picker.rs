@@ -89,7 +89,7 @@ pub(super) fn picker_row(
         index + 1
     );
     match manifest.saved_where() {
-        Some(saved) => format!("{row} — {saved}; spyc can't see whether it still runs there"),
+        Some(saved) => format!("{row} — {saved}; it may still run there"),
         None => row,
     }
 }

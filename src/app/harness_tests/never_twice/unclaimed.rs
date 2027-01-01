@@ -116,7 +116,7 @@ fn a_copy_made_without_a_claim_starts_nothing_beside_the_original() {
         for part in [
             "a copy",
             "no claim on it could be made",
-            "nothing the original may still run was started",
+            "some tabs weren't started, as the originals may still run",
             "`spyc -r`",
         ] {
             assert!(said.contains(part), "it doesn't say {part:?}: {said}");
@@ -168,7 +168,7 @@ fn a_copy_comes_back(program: impl Fn(&Path) -> String) {
             assert_eq!(next.state.session_id, Some(copy.id), "premise: not a copy");
             settles(&mut next);
             let shown = says_it_is_a_copys(&mut next);
-            assert!(shown.contains("couldn't write its claim"), "{shown}");
+            assert!(shown.contains("couldn't claim the session"), "{shown}");
             let said = restarts(&mut next);
             says_it_is_a_copys(&mut next);
             assert!(said.contains("still runs"), "{said}");

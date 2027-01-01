@@ -116,27 +116,27 @@ pub(super) fn unstarted_in_a_copy(host: &str, tab: &SavedTab) -> String {
     use crate::agent::resume::fresh_start_gives_a_prompt;
     if !tab.is_an_agents() {
         return format!(
-            "spyc: this is a copy, so this tab's program wasn't started.\n\
-             The original may still run on {host}.\n\n^a R starts it.\n"
+            "spyc: this tab wasn't started: this is a copy, and the original may\nstill run on \
+             {host}.\n\n^a R starts it.\n"
         );
     }
     let does = match as_saved(tab) {
         AsSaved::GoesOn => {
-            "^a R starts it as saved, which continues a conversation\n\
-             the original may still be using. A fresh agent is a new tab."
+            "^a R continues a conversation the original may still be using.\nFor a fresh agent, \
+             open a new tab."
         }
         AsSaved::Unknown => {
-            "^a R starts it as saved, which may go on in a conversation\n\
-             the original is still using. A fresh agent is a new tab."
+            "^a R may continue a conversation the original is still using.\nFor a fresh agent, \
+             open a new tab."
         }
         AsSaved::Afresh if fresh_start_gives_a_prompt(tab) => {
-            "^a R starts it afresh, which sends any prompt again."
+            "^a R starts it fresh and sends any prompt again."
         }
-        AsSaved::Afresh => "^a R starts it afresh, in a new conversation.",
+        AsSaved::Afresh => "^a R starts it in a new conversation.",
     };
     format!(
-        "spyc: this is a copy, so this tab's agent wasn't started.\n\
-         The original may still run on {host}.\n\n{does}\n"
+        "spyc: this tab's agent wasn't started: this is a copy, and the\noriginal may still run \
+         on {host}.\n\n{does}\n"
     )
 }
 
@@ -155,17 +155,14 @@ pub(super) fn unstarted_unclaimed(host: &str, tab: &SavedTab) -> String {
         _ => "may still run",
     };
     let restart = if matches!(earlier, Earlier::Unknown { .. }) {
-        format!("^a R can't start this tab, as nothing shows whether\nthat {what} has ended.")
+        format!("^a R can't start this tab: spyc can't tell if\nthat {what} has ended.")
     } else {
         format!("^a R starts this tab once the original's {what} has ended{sends}.")
     };
     format!(
-        "spyc: this is a copy, so this tab's {what} wasn't started.\n\
-         spyc couldn't write its claim on the session, whose own\n\
-         {what} {runs} on {host}.\n\n\
-         To take the session back, quit, then run spyc -r once\n\
-         spyc's state folder can be written to.\n\
-         {restart}\n"
+        "spyc: this tab's {what} wasn't started: this is a copy, and the original\n{what} {runs} \
+         on {host}.\n\nspyc couldn't claim the session. To take it back, quit, then run\nspyc -r \
+         once spyc's state folder can be written to.\n{restart}\n"
     )
 }
 
@@ -177,17 +174,13 @@ pub(super) fn unstarted_agent(host: &str, tab: &SavedTab) -> String {
     use crate::agent::resume::{fresh_start_gives_a_prompt, goes_to_a_session};
     if goes_to_a_session(tab) && !fresh_start_gives_a_prompt(tab) {
         return format!(
-            "spyc: this is a copy, so this tab's agent wasn't started.\n\
-             The original runs on {host}, and this command may go to\n\
-             a session of the agent's that it has open.\n\n\
-             ^a R starts it as saved.\n"
+            "spyc: this tab's agent wasn't started: this is a copy, and its command\nmay reach \
+             the original, which runs on {host}.\n\n^a R starts it anyway.\n"
         );
     }
     format!(
-        "spyc: this is a copy, so this tab's agent wasn't started.\n\
-         The original runs on {host}, and this command may give\n\
-         its agent a prompt, or run it once.\n\n\
-         ^a R starts it, which sends any prompt again.\n"
+        "spyc: this tab's agent wasn't started: this is a copy, the original\nruns on {host}, and \
+         its command may send a prompt again.\n\n^a R starts it anyway.\n"
     )
 }
 

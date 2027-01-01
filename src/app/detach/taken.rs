@@ -22,7 +22,7 @@ impl App {
     pub(super) fn accept_detach(&mut self, ask: DetachAsk) -> McpResponse {
         if !ask.take_up() {
             return McpResponse::Error {
-                message: "its asker has been told no".into(),
+                message: "the request was refused".into(),
             };
         }
         if let Some(why) = self.keeps_its_terminal(&ask) {

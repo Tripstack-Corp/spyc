@@ -17,11 +17,10 @@ fn says_its_jar_ended(shown: &str) -> Vec<&'static str> {
     let shown = bare(shown);
     [
         "jar has gone",
-        "jar, which has gone",
         "jar lost",
         "lost jar",
         "jar is lost",
-        "outlived its jar",
+        "jar ended",
     ]
     .into_iter()
     .filter(|said| shown.contains(&bare(said)))
@@ -31,10 +30,8 @@ fn says_its_jar_ended(shown: &str) -> Vec<&'static str> {
 /// Whether `shown` says the tab's jar can't be found or reached, however its
 /// lines wrap.
 fn says_it_cant_be_found(shown: &str) -> bool {
-    shown
-        .split_whitespace()
-        .collect::<String>()
-        .contains("can'tbefoundorreached")
+    let shown: String = shown.split_whitespace().collect();
+    shown.contains("can'tbefoundorreached") || shown.contains("can'tfindthistab'sjar")
 }
 
 /// The active tab's name, and how it ended if it has.

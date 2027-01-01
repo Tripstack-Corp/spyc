@@ -79,7 +79,10 @@ fn on_a_real_disk_a_move_says_which_file_stays_at_the_source() {
                 assert_eq!(plain_names(&d), [ACCENTED[1]], "{how}: the rest goes");
                 let why = done.expect_err(&how).to_string();
                 assert!(why.contains(ACCENTED[1]), "{how}: {why}");
-                assert!(why.contains("its disk didn't remove it"), "{how}: {why}");
+                assert!(
+                    why.contains("the original couldn't be removed"),
+                    "{how}: {why}"
+                );
             } else {
                 done.unwrap_or_else(|e| panic!("{how}: {e}"));
                 assert_eq!(d.exists(), !in_a_folder, "{how}");

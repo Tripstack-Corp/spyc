@@ -316,7 +316,7 @@ fn not_seen_to_end(unseen: &[Unseen]) -> Vec<String> {
             format!(" (its jar never took {unsent})")
         };
         said.push(format!(
-            "{what}, closed, wasn't seen to end: its program may run on{unsent}"
+            "{what} was closed, but its program may still run{unsent}"
         ));
     }
     said.extend(hosts.into_iter().map(|(host, tabs)| {
@@ -344,7 +344,7 @@ mod tests {
                 of("tab c", Some("basil")),
             ]),
             [
-                "tab b, closed, wasn't seen to end: its program may run on",
+                "tab b was closed, but its program may still run",
                 "remote host basil was unavailable and likely still has running jars: tab a, tab c",
             ]
         );

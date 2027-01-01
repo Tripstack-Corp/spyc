@@ -328,9 +328,8 @@ impl App {
                 self.state
                     .note_event("`spyc shutdown` asked: saving the session and quitting");
                 if let Some(why) = unanswered {
-                    self.state.note_event(&format!(
-                        "`spyc shutdown` has gone, or can't read the answer: {why}"
-                    ));
+                    self.state
+                        .note_event(&format!("couldn't answer `spyc shutdown`: {why}"));
                 }
                 self.let_go_of(drop);
                 self.end_session();
@@ -343,8 +342,8 @@ impl App {
             // to pin nothing again.
             McpCommand::Disconnected { new_pid } => {
                 self.state.flash_info(format!(
-                    "MCP: an older spyc (PID {new_pid}) pinned this dir's agent config to \
-                     itself; agents started outside spyc will reach it"
+                    "MCP: an older spyc (PID {new_pid}) changed this folder's agent config; \
+                     agents started outside spyc will reach that one"
                 ));
                 McpResponse::Ok {
                     message: "acknowledged".into(),

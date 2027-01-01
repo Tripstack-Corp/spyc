@@ -95,7 +95,7 @@ fn a_far_path_names_its_host_for_a_tab_here_and_not_for_one_there() {
             on.on("empty/");
             on.keys("\n");
             assert!(on.app.send_selection_to_pane().is_empty(), "{host:?}");
-            assert!(on.said().contains("is opening"), "{}", on.said());
+            assert!(on.said().contains("is still opening"), "{}", on.said());
             on.go("");
             assert_eq!(on.title(), on.named("srv/empty"));
             chord(on, 's');
@@ -175,7 +175,11 @@ fn a_path_waits_for_a_tab_that_starts_or_comes_back() {
         assert!(!tabs(&mut on.app).active().jarred(), "it has started");
         on.app.set_pane_focus(false);
         chord(on, 's');
-        assert!(on.said().starts_with("held for"), "{}", on.said());
+        assert!(
+            on.said().starts_with("held for the tab's program"),
+            "{}",
+            on.said()
+        );
         type_into(&mut on.app, b"\r");
         land(&mut on.app);
         let typed = format!("{there} ");
@@ -188,7 +192,11 @@ fn a_path_waits_for_a_tab_that_starts_or_comes_back() {
         });
         on.app.set_pane_focus(false);
         chord(on, 's');
-        assert!(on.said().starts_with("held for"), "{}", on.said());
+        assert!(
+            on.said().starts_with("held for the tab's program"),
+            "{}",
+            on.said()
+        );
         type_into(&mut on.app, b"\r");
         assert_eq!(lines_read(on, &got, 2), [typed.as_str(), &typed]);
         close(on);

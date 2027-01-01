@@ -327,7 +327,7 @@ fn the_way_back_works_in_each_column() {
             assert!(at_home(on), "{side:?} left");
             let said = on.said();
             assert!(
-                said.contains("you disconnected fm-prev: :remote connect fm-prev"),
+                said.contains("fm-prev is disconnected; :remote connect fm-prev"),
                 "{side:?}: {said}"
             );
             assert!(hosts().connected("fm-prev").is_none(), "{side:?}");

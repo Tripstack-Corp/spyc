@@ -17,8 +17,8 @@ use super::*;
 mod leaves_beside_its_jar;
 
 /// What a waiting tab says, and what `^a R` flashes on one.
-const WAITS: &str = "startingitagainonceitsjarhasgone";
-const LEFT_TO_IT: &str = "startsagainonceitslastjarhasgone";
+const WAITS: &str = "Itsprogramhasended.Restarting";
+const LEFT_TO_IT: &str = "thistabisalreadyrestarting";
 
 /// A world whose jars stop with their files gone, once the test makes the FIFO.
 fn world_of_slow_jars() -> World {

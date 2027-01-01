@@ -502,7 +502,7 @@ fn a_file_opens_on_a_connected_host_with_no_tab() {
             run(&mut app, fx);
             row_says(&mut app, "rt-no-tab", "not connected");
             jump(&mut app, "rt-no-tab:~/a.rs");
-            assert_nothing_opened(&app, "you disconnected rt-no-tab");
+            assert_nothing_opened(&app, "rt-no-tab is disconnected");
         }
     });
 }
@@ -522,7 +522,7 @@ fn a_host_being_disconnected_is_asked_for_no_file() {
         hosts.cut_off("rt-going");
         assert!(hosts.connected("rt-going").is_some(), "premise: it is up");
         jump(&mut app, "rt-going:~/a.rs");
-        assert_nothing_opened(&app, "you disconnected rt-going");
+        assert_nothing_opened(&app, "rt-going is disconnected");
         hosts.end_cut_off("rt-going");
     });
 }
@@ -546,7 +546,7 @@ fn a_tabs_file_opens_over_the_connection_made_last() {
         answer(&mut app, 'y');
         says_disconnected(&mut app, "rt-next");
         jump(&mut app, "rt-next:~/src/a.rs");
-        assert_nothing_opened(&app, "you disconnected rt-next");
+        assert_nothing_opened(&app, "rt-next is disconnected");
 
         std::fs::write(src.join("a.rs"), "two\n").unwrap();
         connects("rt-next");

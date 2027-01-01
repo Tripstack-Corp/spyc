@@ -64,7 +64,7 @@ impl std::fmt::Display for ComposeError {
                 "prompt: {} isn't a UTF-8 path, so it can't be typed",
                 far_path::shown(p).unwrap_or_else(|| spyc_jar::clean::seen(&p.to_string_lossy()))
             ),
-            Self::Empty("%i") => write!(f, "prompt: the inventory is empty, so %i names nothing"),
+            Self::Empty("%i") => write!(f, "prompt: %i needs something in the inventory"),
             Self::Empty(token) => write!(f, "prompt: nothing selected for {token}"),
         }
     }

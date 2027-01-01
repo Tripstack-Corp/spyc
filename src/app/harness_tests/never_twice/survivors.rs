@@ -593,7 +593,11 @@ fn a_restart_as_its_jar_goes_names_the_program_that_outlives_it() {
         let _ends = Ends(vec![first]);
         let said = refuses_beside(&mut app, dir.path(), first);
         assert!(gives_its_kill(&said, first), "{said}");
-        assert!(!said.contains("can't be reached"), "{said}");
+        let bare: String = said.split_whitespace().collect();
+        assert!(
+            !bare.contains("can'tbereached") && !bare.contains("can'tfind"),
+            "{said}"
+        );
     });
 }
 

@@ -186,7 +186,7 @@ impl App {
         }
         if !matches!(self.state.mode, Mode::Normal) {
             self.state.flash_info(format!(
-                "restart: its {}; ^a R again once nothing else is asked",
+                "restart: its {}; answer the open question, then ^a R again",
                 held_program(told)
             ));
             return true;
@@ -195,7 +195,7 @@ impl App {
         self.ask_of_active_tab(Prompt::simple(
             PromptKind::RestartPane,
             format!(
-                "restart '{label}'? Its {}: y ends it there, then starts it again [y/N] ",
+                "restart '{label}'? Its {}. This ends it first [y/N] ",
                 held_program(told)
             ),
         ));
@@ -276,7 +276,7 @@ impl App {
         }
         if jar::place::socket_state(socket) == jar::place::SocketState::Unknown {
             return Some(format!(
-                "restart: nothing was started; spyc can't tell whether this tab's jar at {} still runs",
+                "can't restart: spyc can't tell if this tab's jar at {} is still running",
                 socket.display()
             ));
         }
@@ -291,7 +291,7 @@ impl App {
             ", where its program runs on"
         };
         Some(format!(
-            "restart: nothing was started; another spyc{pid} owns this tab's jar{runs}"
+            "can't restart: another spyc{pid} is using this tab's jar{runs}"
         ))
     }
 
@@ -373,11 +373,10 @@ impl App {
         let held = if entry.pane.host.jar_facts().told_to_end {
             held_program(true)
         } else {
-            "program still runs in its jar without this spyc"
+            "program is still running in its jar"
         };
-        self.state.flash_info(format!(
-            "restart: this tab's {held}; ^a R ends it there first"
-        ));
+        self.state
+            .flash_info(format!("restart: this tab's {held}; ^a R ends it first"));
         true
     }
 }
@@ -411,13 +410,10 @@ impl App {
         let said = if start.follows_nothing() {
             "this tab is starting already; ^a x closes it"
         } else if start.follows_what_was_left() {
-            "this tab's program has ended, but what it left still runs; ^a R starts the tab once \
-             that has gone, ^a x closes it"
-        } else if start.is_a_restores() {
-            "this tab's program has ended; the tab starts again once its last jar has gone, ^a x \
-             closes it"
+            "this tab's program has ended but left something running; ^a R works once that ends, \
+             ^a x closes the tab"
         } else {
-            "this tab's program has ended; the tab starts again by itself, ^a x closes it"
+            "this tab is already restarting; ^a x closes it"
         };
         self.state.flash_info(format!("restart: {said}"));
         true
@@ -438,7 +434,7 @@ impl App {
         } else if start.is_some_and(Forget::follows_nothing) {
             "restart: this tab is already starting"
         } else {
-            "restart: this tab's program has ended; it reads the hooks when it starts again"
+            "restart: this tab's program has ended; the hooks apply once it restarts"
         });
         true
     }
@@ -566,7 +562,7 @@ fn ending_at(socket: Option<&Path>, jar: jar::JarProcess) -> bool {
 /// kill went to it, never that it still runs (#1792).
 const fn held_program(told: bool) -> &'static str {
     if told {
-        "program was told to end in its jar, and its end wasn't seen"
+        "program was told to end, but spyc didn't see it end"
     } else {
         "program still runs in its jar"
     }

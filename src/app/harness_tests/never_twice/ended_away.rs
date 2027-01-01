@@ -230,7 +230,7 @@ fn the_log_doesnt_say_that_an_ended_program_was_taken_back() {
             let said: Vec<String> = (app.state.events.iter()).map(|e| e.text.clone()).collect();
             let as_running = |t: &&String| t.ends_with("taken back from its jar");
             assert_eq!(said.iter().find(as_running), None, "{state:?}: {said:?}");
-            let as_ended = said.iter().any(|t| t.contains("its program had ended"));
+            let as_ended = said.iter().any(|t| t.contains("its program has ended"));
             let left_ended = state == SavedProgramState::Running;
             assert_eq!(as_ended, left_ended, "{state:?}: {said:?}");
         });
@@ -283,7 +283,7 @@ fn a_command_an_older_spyc_ran_outside_a_jar_isnt_run_again() {
         restore(&mut app, &saved);
         let said = held_text(&mut app);
         assert!(starts(dir.path()).is_empty(), "it ran again: {said}");
-        assert!(said.contains("ended while no spyc was here"), "{said}");
+        assert!(said.contains("ended while spyc was away"), "{said}");
     });
 }
 
@@ -366,7 +366,7 @@ fn start_held_offers_a_command_left_ended() {
             let asked = start_held(&mut app);
             let said = app.flash_text().unwrap_or_default().to_owned();
             assert!(
-                asked.is_some_and(|q| q.contains("may do again what it did")),
+                asked.is_some_and(|q| q.contains("may repeat what it did")),
                 "jar has it: {jar_has_it}; it says {said:?}"
             );
             land(&mut app);
@@ -395,7 +395,7 @@ fn start_held_leaves_a_command_that_ended_here() {
             tabs(&mut app).active().is_closed()
         });
         assert_eq!(start_held(&mut app), None);
-        assert!(!held_text(&mut app).contains("while no spyc was here"));
+        assert!(!held_text(&mut app).contains("while spyc was away"));
     });
 }
 
@@ -449,7 +449,7 @@ fn a_command_saved_before_a_restart_says_the_machine_restarted() {
             restore(&mut app, &saved);
             let said = held_text(&mut app);
             assert!(starts(dir.path()).is_empty(), "it was run: {said}");
-            assert!(said.contains("ended while no spyc was here"), "{said}");
+            assert!(said.contains("ended while spyc was away"), "{said}");
             assert_eq!(
                 said.contains("The machine has restarted since"),
                 restarted,
@@ -578,7 +578,7 @@ fn a_shell_saved_as_ended_stays_ended() {
             let ended = tabs(&mut app).active().is_closed();
             assert_eq!(ended, stays, "{names_it}, {state:?}: {said}");
             if stays {
-                assert!(said.contains("had ended when spyc last saved"), "{said}");
+                assert!(said.contains("this tab's program had ended"), "{said}");
                 assert!(said.contains("^a R runs it again"), "{said}");
                 assert!(label(&mut app).ends_with("(exit unknown)"), "{said}");
                 assert!(start_held(&mut app).is_some(), "not offered: {said}");

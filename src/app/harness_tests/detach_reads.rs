@@ -208,7 +208,7 @@ fn what_the_user_does_in_the_wait_keeps_spyc() {
             assert_eq!(notice(app), "", "{what}: the wait isn't over");
             let said = says(app);
             assert!(
-                said.starts_with("detach: you're at work, so spyc stays (^d to go now): ")
+                said.starts_with("detach stopped because you were using spyc (^d to go now): ")
                     && said.ends_with(" hasn't read all its input"),
                 "{what}: {said:?}"
             );

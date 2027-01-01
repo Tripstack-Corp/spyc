@@ -297,7 +297,7 @@ impl App {
             let (verb, secs) = (leaving.verb(), STORE_NOTICE_AFTER.as_secs());
             self.state.flash_error(match what {
                 Some(what) => format!(
-                    "{verb}: waited {secs} s for {}; spyc stays: {}",
+                    "{verb} stopped after waiting {secs} s for {}: {}",
                     what.said(),
                     what.helps(leaving)
                 ),
@@ -363,10 +363,10 @@ impl App {
                     drawn = true;
                     let (asker, over) = (asker(&held.request), self.over(&held.what));
                     let _ = held.reply.send(McpResponse::Error {
-                        message: "its user is at work there, so it stays: ask again".into(),
+                        message: "someone is using it there; try again".into(),
                     });
                     self.stays_saying(format!(
-                        "{asker}: you're at work, so spyc keeps its session: {over}"
+                        "{asker}: stopped because you were using spyc: {over}"
                     ));
                 }
                 _ => {
@@ -421,7 +421,7 @@ impl App {
         } else {
             for held in std::mem::take(&mut self.start_wait().held) {
                 let _ = held.reply.send(McpResponse::Error {
-                    message: "its user kept it, so it stays".into(),
+                    message: "its user chose to keep it".into(),
                 });
             }
             "attach: refused; spyc keeps its session".into()

@@ -191,7 +191,7 @@ impl App {
         {
             return match self.alias_of(host) {
                 Some(other) if other != name => self.state.flash_error(format!(
-                    "remote: {} is a host already, ssh {}: :remote add <name> {} adds this one",
+                    "remote: {} is already a host (ssh {}); to add this one, :remote add <name> {}",
                     shown(host),
                     shown(&other),
                     shown(name)

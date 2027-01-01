@@ -25,9 +25,9 @@ impl Way {
         const INSTALL: &str = "Checkspyc'sinstallation";
         match self {
             Self::Missing => ["thereisno", INSTALL],
-            Self::AnotherBuild => ["isanotherbuild", INSTALL],
+            Self::AnotherBuild => ["isadifferentbuild", INSTALL],
             Self::NotAllowed => ["can'trun", INSTALL],
-            Self::NoRuntimeDir => ["can'tbemade", "set$XDG_RUNTIME_DIRtoadirectoryofyours"],
+            Self::NoRuntimeDir => ["can'tbemade", "set$XDG_RUNTIME_DIRtoafolderofyours"],
         }
     }
 }
@@ -177,7 +177,7 @@ fn with_no_room_on_disk_a_tab_says_why() {
     let mut left = Leftovers(Vec::new());
     let a = Spyc::start_from(&full, &dirs, &[]);
     left.0.push(a.pid());
-    says_and_runs_nothing(&a, &dirs, &["Filetoolarge", "Freesome"]);
+    says_and_runs_nothing(&a, &dirs, &["Filetoolarge", "freesomeandtryagain"]);
     a.crash();
 }
 

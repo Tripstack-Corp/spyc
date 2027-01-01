@@ -448,7 +448,7 @@ fn a_far_tab_closed_as_it_started_keeps_the_session_from_nobody() {
     let next = loop {
         let (next, no) = takes_over(&root, &host, &name);
         let Some(no) = no else { break next };
-        assert!(no.contains("a closed tab's start hasn't ended"), "{no:?}");
+        assert!(no.contains("a closed tab is still starting"), "{no:?}");
         patience.tick(|| no.clone());
     };
     moves_again(stall, &kept);

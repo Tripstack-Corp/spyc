@@ -541,7 +541,7 @@ fn described(
         }
         if say_at.is_some_and(|at| Instant::now() >= at) {
             say_at = None;
-            say_raw("the session doesn't answer: waiting for it; ^\\ leaves");
+            say_raw("the session isn't answering; waiting (^\\ leaves)");
         }
         std::thread::sleep(RECONNECT_RETRY);
     }

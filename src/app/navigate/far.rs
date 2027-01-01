@@ -83,11 +83,10 @@ impl Skipped {
     fn alone(&self, host: &str) -> String {
         match self.cause {
             Skip::NoFolder => format!(
-                "spyc can't tell which folder on {host} {} starts from. A path from `/` or `~/` \
-                 can be read",
+                "can't tell where on {host} {} starts. Use a path from `/` or `~/`",
                 self.shown()
             ),
-            Skip::Unshown => unshown(host),
+            Skip::Unshown => UNSHOWN.into(),
         }
     }
 
@@ -95,21 +94,16 @@ impl Skipped {
     fn passed_by(&self, host: &str) -> String {
         let raw = self.shown();
         match self.cause {
-            Skip::NoFolder => format!(
-                "this is an older path: spyc can't tell which folder on {host} {raw} starts from"
-            ),
-            Skip::Unshown => format!(
-                "this is an older path: {raw} holds characters that don't show, so {host} isn't \
-                 asked for it"
-            ),
+            Skip::NoFolder => {
+                format!("this is an older path, and spyc can't tell where on {host} {raw} starts")
+            }
+            Skip::Unshown => format!("this is an older path, and {raw} has hidden characters"),
         }
     }
 }
 
 /// Why nothing opens for a path there that can't be shown as itself.
-fn unshown(host: &str) -> String {
-    format!("that path holds characters that don't show, so {host} isn't asked for it")
-}
+const UNSHOWN: &str = "that path has hidden characters";
 
 /// A look for a path on a host, for a worker.
 #[derive(Debug)]
@@ -175,7 +169,7 @@ impl FarSeek {
         let led = (!cut_off()).then(|| self.look_there(ask));
         match led {
             Some(led) if led.is_ok() || !cut_off() => led,
-            _ => bail!("you disconnected {host}: :remote connect {host} first, to read its files"),
+            _ => bail!("{host} is disconnected; :remote connect {host} first"),
         }
     }
 
@@ -183,10 +177,7 @@ impl FarSeek {
     fn look_there(&self, ask: Ask) -> Result<Led> {
         let host = &self.host;
         let Some((link, ready)) = ssh::hosts().connected(host) else {
-            bail!(
-                "spyc has no link to {host} now, so its files can't be read: try again once a tab \
-                 there has one, or after :remote connect {host}"
-            );
+            bail!("not connected to {host}; :remote connect {host} first");
         };
         let Named { refs, skipped } = self.named_there(&ready.home)?;
         let here = |at: &PathRef| {
@@ -273,11 +264,8 @@ impl FarSeek {
     ) -> anyhow::Error {
         let host = &self.host;
         let found = match *answer {
-            Answer::Folder(at) => Some((at, "is a folder: `:cd` with that shows it in the list")),
-            Answer::Other(at) => Some((
-                at,
-                "is a device, a pipe or a socket, so spyc doesn't read it",
-            )),
+            Answer::Folder(at) => Some((at, "is a folder; `:cd` with this path opens it")),
+            Answer::Other(at) => Some((at, "isn't a regular file")),
             Answer::BrokenLink(at) => Some((at, "is a link that leads nowhere")),
             Answer::Unreadable(at) => Some((at, "can't be read by your user there")),
             Answer::File { .. } | Answer::Picture { .. } | Answer::Nothing => None,
@@ -298,7 +286,6 @@ impl FarSeek {
 
     /// The paths there that were printed or typed.
     fn named_there(&self, home: &str) -> Result<Named> {
-        let host = &self.host;
         // Asked of the tab's jar only once a relative path wants it.
         let folder = LazyCell::new(|| self.folder.now(home));
         let whole = |raw: &str| whole_there(raw, home, || folder.as_ref().ok().cloned());
@@ -308,7 +295,7 @@ impl FarSeek {
                 let refs = names.iter().flat_map(|name| named_refs(name, whole));
                 let refs: Vec<_> = refs.collect();
                 if refs.iter().any(|at| !files::askable(&at.path)) {
-                    bail!(unshown(host));
+                    bail!(UNSHOWN);
                 }
                 if refs.is_empty() {
                     self.placed_by(&folder)?;
@@ -345,7 +332,7 @@ impl FarSeek {
         let (_, skipped) = before.into_inner();
         if refs.is_empty() {
             match skipped.as_ref().map(|skipped| skipped.cause) {
-                Some(Skip::Unshown) => bail!(unshown(host)),
+                Some(Skip::Unshown) => bail!(UNSHOWN),
                 _ => self.placed_by(&folder)?,
             }
         }
@@ -356,8 +343,7 @@ impl FarSeek {
     fn placed_by(&self, folder: &Result<PathBuf>) -> Result<()> {
         let Err(why) = folder else { return Ok(()) };
         bail!(
-            "spyc can't tell which folder on {} this path starts from: {why:#}. One from `/` or \
-             `~/` can be read",
+            "can't tell where this path starts on {}: {why:#}. Use one from `/` or `~/`",
             self.host
         )
     }

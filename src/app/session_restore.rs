@@ -1124,16 +1124,16 @@ mod tests {
         use crate::state::sessions::AgentKind::{Claude, Codex, Zot};
         let id = "0195c0de-0000-7000-8000-000000000000";
         let goes_on = "continues a conversation";
-        let may = "may go on in a conversation";
-        let afresh = "starts it afresh";
+        let may = "may continue a conversation";
+        let afresh = "starts it in a new conversation";
         let rows = [
-            ("make watch".into(), None, "^a R starts it."),
+            ("make watch".into(), None, "starts it."),
             ("claude".into(), Some(Claude), afresh),
             ("claude --model opus".into(), Some(Claude), afresh),
             (
                 "claude 'fix the tests'".into(),
                 Some(Claude),
-                "sends any prompt again",
+                "starts it fresh and sends any prompt again",
             ),
             (format!("claude --resume {id}"), Some(Claude), goes_on),
             ("claude --continue".into(), Some(Claude), goes_on),
@@ -1154,8 +1154,7 @@ mod tests {
             let parts = [
                 "this is a copy",
                 "may still run on elsewhere-1848",
-                "^a R starts it",
-                does,
+                &format!("^a R {does}"),
             ];
             for part in parts {
                 assert!(
@@ -1226,7 +1225,7 @@ mod tests {
                 &RestoreOutcome::default(),
             );
             let restored = app.flash_text().unwrap_or_default().to_string();
-            let note = format!("SAME_NAME is another session's; this one goes by {name}");
+            let note = format!("SAME_NAME is in use; this session is {name}");
             assert!(
                 restored.contains(&note),
                 "the restore's flash doesn't say {note:?}: {restored:?}"

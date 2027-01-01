@@ -163,7 +163,7 @@ fn refused_for(app: &mut App, what: &str) {
     let answer = app.execute_mcp_command(McpCommand::Upgrade { ask: 1 });
     assert!(
         matches!(&answer, McpResponse::Error { message }
-            if message.contains(what) && message.contains("still being taken back")),
+            if message.contains(what) && message.contains("being restored")),
         "{answer:?}"
     );
     assert!(!app.runtime.upgrade_pending, "an upgrade was left pending");

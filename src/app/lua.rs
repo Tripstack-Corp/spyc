@@ -333,13 +333,13 @@ impl App {
         }
         if dropped && held {
             self.state.flash_info(format!(
-                "lua: what the script asked for was dropped; {}",
+                "lua: the script's actions were dropped; {}",
                 super::detach::MID_HANDOVER
             ));
         } else if dropped {
             self.drop_landing(
                 origin,
-                "lua: what the script asked for was dropped; run it again there",
+                "lua: the script's actions were dropped; run it again there",
             );
         }
         // Fire `startup` once, AFTER the last load's `on` handlers are installed. Not

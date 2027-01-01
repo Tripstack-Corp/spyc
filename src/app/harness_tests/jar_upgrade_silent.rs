@@ -270,7 +270,7 @@ fn a_new_binary_that_hangs_after_the_exec_holds_the_other_jars_back_until_it_ans
             "another jar was asked to run the binary the first hangs in"
         );
         let said = flashed(&app);
-        assert!(said.contains("no other jar is asked"), "{said}");
+        assert!(said.contains("the other jars wait for it"), "{said}");
         assert_eq!(says(&b_socket, "build").as_deref(), Some("old-build"));
 
         std::fs::write(&go, "").unwrap();

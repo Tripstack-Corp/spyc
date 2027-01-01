@@ -155,7 +155,7 @@ fn a_tab_restored_during_the_discard_waits_for_the_jars_process_too() {
         discard.join().unwrap().expect("the program ended");
         eventually("the restore to look at the jar's process", || {
             app.apply_pane_starts();
-            !tabs(&mut app).active().starting() || held_text(&mut app).contains("process to end")
+            !tabs(&mut app).active().starting() || held_text(&mut app).contains("last jar to end")
         });
         let shown = all_shown(&mut app);
         assert!(

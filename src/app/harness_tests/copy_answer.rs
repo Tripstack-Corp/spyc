@@ -78,7 +78,7 @@ fn the_last_whole_answer_is_copied_while_codex_works() {
         let info = agent_tab(app, dir, "codex");
         info.codex_home = Some(home);
         info.codex_session_id = Some(CODEX_ID.into());
-        let want = "copied codex's last whole answer (1 line): it is still working";
+        let want = "copied codex's last complete answer (1 line): it is still working";
         assert_eq!(copy_answer(app), want);
         assert_eq!(got(dir).as_deref(), Some("one line"));
     });
