@@ -13,6 +13,9 @@ use super::tests::{
 };
 use super::{ReplayGate, place, take};
 
+/// A hold that no test lives to see the end of.
+const OUTLASTS: Duration = Duration::from_secs(3600);
+
 /// With no hold at all, the size still goes back only on the jar's word:
 /// until the jar says its PTY took the size a row off, nothing more is sent
 /// however much else the reader handles; once it says so, the size goes back.
@@ -187,7 +190,7 @@ fn size_in(fields: &[(String, String)]) -> &str {
 fn a_take_back_slow_to_finish_leaves_the_program_its_size_a_row_off() {
     let dir = short_dir();
     let mut place = place_in(dir.path(), built_jar());
-    place.repaint_hold = Duration::from_secs(3600);
+    place.repaint_hold = OUTLASTS;
     let go = dir.path().join("go");
     let program = dir.path().join("program.sh");
     std::fs::write(
