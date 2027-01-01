@@ -315,9 +315,7 @@ fn snapshot_a_tab_here_whose_jar_is_held() {
         let mut held = step("still held by spyc 4242", began, State::Runs);
         held.at_most = Some(10 * SECOND);
         let mut start = start(began, vec![held], Some(began + 2 * SECOND));
-        start.said = "Its jar is still held by the spyc this session came from (pid 4242); \
-                      taking it back once that lets it go."
-            .into();
+        start.said = "Waiting for the spyc this session came from (pid 4242) to let go…".into();
         start.keys = LOCAL_KEYS.into();
         start
     };

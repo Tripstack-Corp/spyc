@@ -122,8 +122,8 @@ fn copy_headline(name: &str, taken: Taken, pid: Option<u32>, by: Option<&str>) -
     // Nobody is known to have it, so what brings it back is said (#2476).
     let here = if taken == Taken::Unclaimed {
         format!(
-            "nothing the original may still run was started; once spyc can write to its state \
-             folder, quit and `spyc -r` takes it back ({})",
+            "some tabs weren't started, as the originals may still run. Once spyc can write to \
+             its state folder, quit and run `spyc -r` ({})",
             by.unwrap_or("its claim failed")
         )
     } else {
@@ -160,7 +160,7 @@ impl App {
         // restore that isn't one says what it left alone.
         let unanswered = (judged.taken.is_none() && !judged.unanswered.is_empty()).then(|| {
             format!(
-                "{} jar(s) didn't answer, left alone and {kept} for a later restore",
+                "{} jar(s) didn't answer, {kept} for a later restore",
                 judged.unanswered.len()
             )
         });
@@ -227,12 +227,12 @@ impl App {
         let unstarted = self.unstarted_for_their_prompts();
         if unstarted > 0 {
             parts.push(format!(
-                "{unstarted} tab(s) not started: ^a R starts one, sending any prompt again"
+                "{unstarted} tab(s) not started: ^a R starts one and may send its prompt again"
             ));
         }
         if unopened > 0 {
             parts.push(format!(
-                "{unopened} tab(s) unopened, {kept} — session info shows reasons"
+                "{unopened} tab(s) not opened, {kept} (session info says why)"
             ));
         }
         parts.extend(unsaved);

@@ -346,7 +346,7 @@ impl App {
         )];
         if !opened.held.is_empty() {
             parts.push(format!(
-                "{} tab(s) start fresh: another agent is in their conversations",
+                "{} tab(s) start fresh: another agent has their conversations open",
                 opened.held.len()
             ));
         }
@@ -354,7 +354,7 @@ impl App {
         let unopened = self.state.active_project().deferred_tabs.len();
         if unopened > 0 {
             parts.push(format!(
-                "{unopened} tab(s) unopened, kept saved — session info shows reasons"
+                "{unopened} tab(s) not opened, kept saved (session info says why)"
             ));
         }
         parts.extend(opened.problem);
@@ -740,8 +740,7 @@ pub(super) fn named_dirs(saved: &SavedProject) -> (PathBuf, PathBuf) {
 pub(super) fn cmd_order(app: &mut App, args: &str) -> Vec<super::Effect> {
     let open = app.state.open_projects().count();
     if open < 2 {
-        app.state
-            .flash_error("order: one project is open, so there is nothing to order");
+        app.state.flash_error("order: only one project is open");
         return Vec::new();
     }
     if args.is_empty() {

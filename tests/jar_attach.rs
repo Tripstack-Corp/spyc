@@ -958,7 +958,7 @@ fn asking_a_stopped_jar() -> (Jar, Attached, impl Fn()) {
 fn a_client_outwaits_a_jar_stopped_for_long() {
     let (jar, mut term, go_on) = asking_a_stopped_jar();
     let mut patience = patience::Patience::new("the client to say that it waits, or to end");
-    while term.running() && !term.shown().contains("waiting for it") {
+    while term.running() && !term.shown().contains("isn't answering; waiting") {
         patience.tick(|| term.shown());
         std::thread::sleep(Duration::from_millis(100));
     }
@@ -1557,7 +1557,7 @@ fn a_paste_a_stopped_jar_never_took_is_said_to_be_left() {
     signal(jar.process.id(), Signal::STOP);
     // Little enough that none of it is held back for the jar's answers.
     term.type_keys(&numbered(spyc_jar::limits::INBOX_CAP / 2 - 4096));
-    term.wait_shown("waiting for it");
+    term.wait_shown("isn't answering; waiting");
     signal(jar.process.id(), Signal::CONT);
     term.wait_shown(UNREAD);
     let shown = term.shown();

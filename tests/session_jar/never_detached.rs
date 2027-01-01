@@ -276,7 +276,7 @@ fn the_flag_takes_a_session_from_a_live_terminal_which_is_told() {
         left.contains(&format!("{} was taken", old.name))
             && left.contains(&format!("pid {pid}"))
             && left.contains(&format!("`spyc attach -d {}` takes it back", old.name))
-            && !left.contains("wasn't kept"),
+            && !left.contains("what you just typed was lost"),
         "the terminal it left isn't told: {left:?}"
     );
     old.assert_kept(&dirs);
@@ -458,11 +458,12 @@ fn keys_typed_as_the_session_goes_are_said_not_to_be_kept() {
     let held = held_at(pauses.join("detach.jar-starting"));
     old.term.type_keys(b"jjj");
     old.term
-        .wait_for("the keys to be dropped", "keys are dropped");
+        // Only what changes is drawn, so no longer part of it comes whole.
+        .wait_for("the keys to be dropped", "ignored)");
     drop(held);
     let _ = old.term.exit();
     let left = after_spyc(&old.term);
-    assert!(left.contains("wasn't kept"), "{left:?}");
+    assert!(left.contains("what you just typed was lost"), "{left:?}");
     taker.wait_drawn(&dirs.mark());
     old.assert_kept(&dirs);
     taker.quit_spyc();
@@ -501,7 +502,7 @@ fn a_suspended_spyc_is_said_not_to_answer_and_keeps_its_session() {
     let said = refused_there(&dirs, &["attach", "-d", &old.name]);
     send_signal(old.spyc, Signal::CONT);
     assert!(
-        said.contains("doesn't answer") && said.contains("suspended"),
+        said.contains("isn't answering") && said.contains("suspended"),
         "{said:?}"
     );
     old.term.quit_spyc();
@@ -518,7 +519,7 @@ fn a_spyc_behind_a_foreground_program_keeps_its_session() {
     old.term.type_keys(b"$");
     old.term.wait_for("the `$` shell", "spyc subshell");
     let said = refused_there(&dirs, &["attach", "-d", &old.name]);
-    assert!(said.contains("a program there has"), "{said:?}");
+    assert!(said.contains("may be open there"), "{said:?}");
     old.term.type_keys(b"exit\r");
     eventually("spyc to draw once the shell has ended", || {
         let text = old.term.text();

@@ -266,7 +266,7 @@ impl App {
         let Some(spec) = profile.transcript_images() else {
             if report {
                 self.state.flash_error(format!(
-                    "{}: spyc can't read images from this agent's transcript",
+                    "{}: spyc can't read images from this agent",
                     profile.name()
                 ));
             }

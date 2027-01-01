@@ -170,7 +170,7 @@ impl Opening {
 }
 
 /// Said when what waited for a folder won't be run.
-pub(in crate::app) const DROPPED: &str = "what was asked for while it opened was dropped";
+pub(in crate::app) const DROPPED: &str = "what you asked for while it opened was dropped";
 
 /// What the openings of folders keep between them.
 #[derive(Default)]

@@ -165,7 +165,7 @@ fn a_change_saved_while_a_shutdown_asks_is_kept() {
         "the later change was dropped: {said}"
     );
     assert!(
-        said.contains("An archive changed again after it was listed was kept whole instead"),
+        said.contains("Any archive changed after that list was made was kept"),
         "it says it dropped it: {said}"
     );
 }

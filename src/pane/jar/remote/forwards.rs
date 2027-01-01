@@ -86,8 +86,8 @@ pub(super) fn fits_there(host: &str, at: &Ready, socket: &str) -> anyhow::Result
     };
     anyhow::ensure!(
         socket.len() <= most,
-        "{}, where spyc keeps a tab's socket on {host}, is too long a path for one: set a shorter \
-         XDG_RUNTIME_DIR or TMPDIR there",
+        "{} on {host} is too long a path for a socket: set a shorter XDG_RUNTIME_DIR or TMPDIR \
+         there",
         at.sockets
     );
     Ok(())

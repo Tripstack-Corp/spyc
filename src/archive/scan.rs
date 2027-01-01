@@ -60,7 +60,7 @@ pub struct IndexFacts {
 }
 
 /// Of a tar with a header that can't be read, or that ends in a member.
-const CUT: &str = "the archive is damaged, and what is past that isn't listed";
+const CUT: &str = "the archive is damaged, and entries after the damage aren't listed";
 
 impl IndexFacts {
     pub const fn record_reject(&mut self, reject: Reject) {

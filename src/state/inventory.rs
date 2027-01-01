@@ -546,8 +546,7 @@ fn say_unlisted(item: &CachedItem, dat: &Path, json: &Path) {
     crate::state::private::say_refused(
         dat,
         &format!(
-            "spyc: the inventory item {} isn't listed: {} {why}, so spyc refused it; \
-             it and {} are left as they are",
+            "spyc: inventory item {} isn't listed: {} {why}. It and {} are still on the disk",
             item.filename,
             dat.display(),
             json.display()
@@ -568,8 +567,8 @@ fn say_moved_aside(item: &CachedItem, dat: &Path, json: &Path) {
     crate::state::private::say_refused(
         dat,
         &format!(
-            "spyc: the inventory item {} isn't listed: its copy was refused, since \
-             others could write it, and moved aside; its bytes are at {}, beside {}",
+            "spyc: inventory item {} isn't listed: other users could write to its copy, which is \
+             now at {}, beside {}",
             item.filename,
             aside.display(),
             json.display()
@@ -1164,10 +1163,13 @@ mod tests {
                     let put = inv.put_item(id, &dest, &mut Apart::default());
                     let err = put.unwrap_err().why;
                     assert!(
-                        err.contains("refused") && err.contains(&*dat.to_string_lossy()),
+                        err.contains("spyc won't use it") && err.contains(&*dat.to_string_lossy()),
                         "a {kind} copy's put says {err:?}"
                     );
-                    assert!(!err.contains("anew"), "a {kind} copy's put says {err:?}");
+                    assert!(
+                        !err.contains("moved it aside"),
+                        "a {kind} copy's put says {err:?}"
+                    );
                 }
                 crate::state::health::check(tmp.path());
                 assert!(json.exists(), "a {kind} copy's item file was swept");

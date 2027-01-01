@@ -320,8 +320,8 @@ fn the_wait_has_an_end_and_spyc_stays() {
         assert_ne!(notice(app), "", "it ended early");
         settle_at_end(app);
         assert!(
-            flash(app).starts_with("detach: waited 60 s for the tab ")
-                && flash(app).ends_with("spyc stays: close it, then :detach"),
+            flash(app).starts_with("detach stopped after waiting 60 s for the tab ")
+                && flash(app).ends_with(": close it, then :detach"),
             "{:?}",
             flash(app)
         );
@@ -392,7 +392,7 @@ fn another_spycs_request_is_refused_at_its_end_at_esc_and_at_a_quit() {
     type Ending = (&'static str, fn(&mut App));
     let ends: [Ending; 3] = [
         ("starting", settle_at_end),
-        ("its user kept it", |app| {
+        ("its user chose to keep it", |app| {
             focus_pane(app, true);
             assert!(!app.input_held_for_handover(Some(&ESC)), "the pane's Esc");
             focus_pane(app, false);

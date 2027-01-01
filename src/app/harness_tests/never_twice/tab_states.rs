@@ -487,7 +487,7 @@ fn a_handover_waits_for_a_conversation_to_be_handed_back() {
                 .then(|| app.flash_text().unwrap_or_default().to_string());
             [detach, upgrade, project, tab]
         };
-        let why = "isn't back in its conversation yet";
+        let why = "still resuming its conversation";
         // The text, its Enter, then each check, at its own time.
         let mut sends = 0;
         while next_send(&mut app).is_some() {
@@ -544,7 +544,7 @@ fn a_conversation_to_be_handed_back_is_not_waited_for() {
         end_all(app);
         for (row, flash) in [detach, upgrade] {
             assert!(
-                row.is_empty() && flash.contains("isn't back in its conversation yet"),
+                row.is_empty() && flash.contains("still resuming its conversation"),
                 "{row:?} {flash:?}"
             );
         }

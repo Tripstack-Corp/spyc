@@ -439,7 +439,7 @@ mod checks {
         assert_eq!(
             first_note(&host),
             format!(
-                "input cut: {} of {} bytes went, then its jar no longer takes this tab's input",
+                "only {} of {} bytes of input were sent: its jar no longer takes this tab's input",
                 1 << 20,
                 paste.len()
             )
@@ -545,7 +545,7 @@ mod checks {
         assert_eq!(
             first_note(&host),
             format!(
-                "input cut: {} of {} bytes went, then its jar's connection ended",
+                "only {} of {} bytes of input were sent: its jar's connection ended",
                 1 << 20,
                 paste.len()
             )
@@ -802,7 +802,7 @@ mod checks {
         assert_eq!(
             said,
             [format!(
-                "input cut: {} of {} bytes went, then its jar's connection ended",
+                "only {} of {} bytes of input were sent: its jar's connection ended",
                 1 << 20,
                 paste.len()
             )]

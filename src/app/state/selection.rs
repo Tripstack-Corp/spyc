@@ -225,7 +225,7 @@ impl AppState {
     pub fn set_mark(&mut self, letter: char) {
         let dir = self.cur().listing.dir.clone();
         if dir.to_str().is_none() {
-            self.flash_error("can't mark this folder: its path isn't all text (UTF-8)");
+            self.flash_error("can't mark this folder: its path isn't valid UTF-8");
             return;
         }
         let row = self.cur().rows.get(self.cur().cursor.index);

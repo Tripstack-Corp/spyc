@@ -54,7 +54,9 @@ fn land(app: &mut App) {
         let cooking = app.runtime.cooking.any();
         let changed = app.drain_pager_stream();
         app.settle_closed_views();
-        if !cooking && !changed {
+        // A worker's last word is sent after it stops cooking.
+        let all_in = app.runtime.project().file_loads.is_empty();
+        if !cooking && !changed && all_in {
             break;
         }
         patience.tick(|| "the file is never all in".to_string());
@@ -509,7 +511,10 @@ fn a_closed_file_of_a_host_says_how_to_read_it_again() {
             }
             app.land_open_folders();
             let said = app.flash_text().unwrap_or_default();
-            assert!(said.contains("no link to buildbox"), "{typed}: {said}");
+            assert!(
+                said.contains("not connected to buildbox"),
+                "{typed}: {said}"
+            );
         });
     });
 }

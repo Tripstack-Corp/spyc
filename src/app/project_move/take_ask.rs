@@ -73,7 +73,7 @@ impl Seen {
     fn asked(&self, name: &str, taking: Taking) -> String {
         let name = spyc_jar::clean::shown_name(name);
         let has = match self.terminal {
-            Terminal::Untold => format!("Whether another terminal has {name} open can't be told."),
+            Terminal::Untold => format!("{name} may be open in another terminal."),
             _ => format!("{name} is open in another terminal."),
         };
         let holds = self.holds.map_or_else(
@@ -87,19 +87,18 @@ impl Seen {
             Taking::Projects => "Bring its projects here?",
             Taking::Tabs => "Bring its tabs into the project in view?",
         };
-        format!("{has} {holds} {brings} The session closes there, and its tabs' programs run on.")
+        format!("{has} {holds} {brings} It closes there, and its programs keep running.")
     }
 }
 
 /// Why a session the user said yes to isn't taken: `what` happened to it.
 pub(super) fn stays(what: &str) -> String {
-    format!("{what} since you were asked, so it stays where it is; the same command asks again")
+    format!("{what}, so nothing moved; run the command again")
 }
 
 /// Why nothing is taken of a session no jar answers for since the user was
 /// asked.
-pub(super) const GONE: &str = "it can't be reached since you were asked, as when it ended or \
-                               another spyc took it; `:attach` lists what runs";
+pub(super) const GONE: &str = "it can't be reached any more; `:attach` lists what is running";
 
 fn counted(n: usize, one: &str) -> String {
     format!("{n} {one}{}", if n == 1 { "" } else { "s" })
@@ -181,15 +180,15 @@ mod tests {
         assert_eq!(
             open.asked("SAGE", Taking::Projects),
             "SAGE is open in another terminal. It holds 2 projects and 1 tab. Bring its projects \
-             here? The session closes there, and its tabs' programs run on."
+             here? It closes there, and its programs keep running."
         );
         let untold = seen(Terminal::Untold, None);
         assert_eq!(
             untold.asked("SA\u{1b}[2JGE", Taking::Tabs),
             format!(
-                "Whether another terminal has {} open can't be told. What it holds can't be told. \
-                 Bring its tabs into the project in view? The session closes there, and its tabs' \
-                 programs run on.",
+                "{} may be open in another terminal. What it holds can't be told. \
+                 Bring its tabs into the project in view? It closes there, and its programs \
+                 keep running.",
                 spyc_jar::clean::shown_name("SA\u{1b}[2JGE")
             )
         );

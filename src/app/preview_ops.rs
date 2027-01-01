@@ -76,7 +76,7 @@ pub fn reload(req: PreviewReloadReq) -> PreviewOutcome {
     // place on this Mac was given up.
     let md = std::fs::metadata(&path);
     if md.is_ok_and(|md| crate::fs::not_here::size_to_download(&path, &md).is_some()) {
-        let error = "not on this Mac any more: shown as it was read".to_owned();
+        let error = "no longer on this Mac; showing the copy last read".to_owned();
         return PreviewOutcome::Failed { path, error };
     }
     match pager_handler::build_pager_view_on(&path, &theme, other_side, wrap_width, outline) {

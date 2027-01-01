@@ -257,7 +257,7 @@ fn an_input_reader_panic_leaves_a_captures_jar_running() {
     // follows the names: once drawn so far, it names every jar it offers.
     let offer = || {
         let shown = squeezed(&r.text()).replace('\u{2502}', "");
-        let from = shown.find("jar(s)nospycowns")?;
+        let from = shown.find("jar(s)leftbyanotherspyc")?;
         let to = from + shown[from..].find("Restorethemhere")?;
         Some(shown[from..to].to_string())
     };
@@ -792,9 +792,7 @@ fn a_restart_that_panics_on_its_worker_leaves_no_second_copy() {
     let from = a.text().len();
     restart_tab(&a, || {
         let said = squeezed(&a.text()[from..]);
-        world.starts().len() > started
-            || said.contains("restart:nothingwasstarted")
-            || said.contains("can'trestart:")
+        world.starts().len() > started || said.contains("can'trestart:")
     });
     assert_eq!(world.starts().len(), started + 1, "{}", a.tail());
     runs_only_its_own(&world, a.pid(), TABS, &mut seen);

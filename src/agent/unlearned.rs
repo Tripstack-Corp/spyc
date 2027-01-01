@@ -18,7 +18,7 @@ const fn way_back(kind: AgentKind) -> &'static str {
 /// Why one tab of `kind` starts fresh, and the way back.
 pub fn why(kind: AgentKind) -> String {
     format!(
-        "spyc can't tell which conversation was its own ({} goes back to one)",
+        "spyc doesn't know its conversation ({} opens one)",
         way_back(kind)
     )
 }
@@ -34,8 +34,7 @@ pub fn several(kinds: &[AgentKind]) -> Option<String> {
     ways.sort_unstable();
     (!kinds.is_empty()).then(|| {
         format!(
-            "{} tab(s) start fresh: spyc can't tell which conversations were their own \
-             ({} goes back to one)",
+            "{} tab(s) start fresh: spyc doesn't know their conversations ({} opens one)",
             kinds.len(),
             ways.join(" or ")
         )

@@ -901,8 +901,7 @@ fn keep_socket(path: &Path, fds: Option<&Mutex<()>>) -> (Option<UnixListener>, b
         if let Err(e) = crate::store::private_dir(dir) {
             if !SAID.swap(true, Ordering::SeqCst) {
                 crate::said::say(format_args!(
-                    "spyc-jar: not listening again at {}: its directory is open to others or \
-                     not this user's ({e:#})",
+                    "spyc-jar: can't listen at {}: its directory isn't private to you ({e:#})",
                     path.display()
                 ));
             }

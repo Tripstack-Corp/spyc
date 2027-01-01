@@ -127,7 +127,7 @@ impl World {
     fn hear(&mut self) {
         for event in self.app.state.events.take_pending() {
             self.note(&format!("    said: {} [{}]", event.text, event.ids));
-            if let Some((_, rest)) = event.text.split_once("into this tab meanwhile (") {
+            if let Some((_, rest)) = event.text.split_once("what you typed in this tab (") {
                 self.said += rest.split(' ').next().unwrap().parse::<usize>().unwrap();
             }
         }

@@ -66,9 +66,8 @@ impl App {
         self.back_from(side, &opening);
         if !still_there {
             let project = opening.shown_as();
-            self.state.flash_info(format!(
-                "not opened, since you had left the list: {project}"
-            ));
+            self.state
+                .flash_info(format!("not opened: you left the list ({project})"));
             return Vec::new();
         }
         self.open_found(found);

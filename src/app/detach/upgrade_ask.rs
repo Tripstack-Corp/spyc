@@ -110,7 +110,7 @@ impl App {
             drawn = true;
             match found {
                 Err(why) => {
-                    let said = format!("can't upgrade: {why}; spyc stays, its tabs with it");
+                    let said = format!("can't upgrade: {why}");
                     self.state.note_event(&said);
                     self.state.flash_error(said);
                 }
@@ -136,8 +136,8 @@ impl App {
         let question = Prompt::simple(
             PromptKind::OlderUpgrade,
             format!(
-                "The spyc installed at {} is {}, older than this one{ours}. Move this session \
-                 to the older one? Its tabs' programs run on.",
+                "The spyc at {} is {}, older than this one{ours}. Downgrade this session? Its \
+                 programs keep running.",
                 spyc_jar::clean::shown_path(
                     &stamp.path.display().to_string(),
                     spyc_jar::client::SHOWN_AT_MOST
@@ -156,9 +156,7 @@ impl App {
         let asked = self.runtime.handover_state.upgrade_ask.older.take();
         match (key.code, asked) {
             (KeyCode::Char('y' | 'Y'), Some((stamp, _))) => self.go_to(stamp),
-            _ => self
-                .state
-                .flash_info("upgrade: spyc stays, not moved to the older one"),
+            _ => self.state.flash_info("upgrade cancelled"),
         }
         Vec::new()
     }

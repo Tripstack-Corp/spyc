@@ -526,10 +526,7 @@ fn terminal_or_why<T>(setup: Result<T>) -> Result<T> {
             .filter_map(std::io::Error::raw_os_error)
             .any(|code| code == Errno::NXIO.raw_os_error() || code == Errno::NOTTY.raw_os_error());
         if none {
-            e.context(
-                "spyc needs a terminal to show its screen and ask you anything, and none is \
-                 attached: run it from a terminal",
-            )
+            e.context("spyc needs a terminal: run it from one")
         } else {
             e
         }

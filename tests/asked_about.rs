@@ -53,7 +53,7 @@ fn a_folder_that_came_to_the_files_path_is_not_removed() {
             "work",
             "{keys}:\n{shown}"
         );
-        assert!(shown.contains("a folder is there now"), "{keys}:\n{shown}");
+        assert!(shown.contains("it is a folder now"), "{keys}:\n{shown}");
     }
 }
 
@@ -64,7 +64,7 @@ fn another_file_that_came_to_the_path_is_not_removed() {
         std::fs::write(at, "another").unwrap();
     });
     assert_eq!(spyc.file("p/notes.txt"), "another", "{shown}");
-    assert!(shown.contains("another file is there now"), "{shown}");
+    assert!(shown.contains("the file there isn't the one"), "{shown}");
     // What is there now is on the list by then, and the same keys are for that.
     spyc.types("dd");
     spyc.until_shown("remove 1 file(s)?");

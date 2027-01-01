@@ -118,12 +118,7 @@ impl Named {
         let jar = self.shown();
         self.folder.as_ref().map_or_else(
             || format!("spyc: waiting for its session jar {jar} to answer; ^C stops waiting"),
-            |why| {
-                format!(
-                    "spyc: can't reach its session jar {jar} yet: {why}. It goes on once that is \
-                     put right; ^C stops waiting"
-                )
-            },
+            |why| format!("spyc: can't reach its session jar {jar}: {why}. Still trying; ^C stops"),
         )
     }
 
@@ -147,13 +142,12 @@ impl Named {
         let (jar, name) = (self.shown(), &self.name);
         match why {
             WontTake::Answered(why) => format!(
-                "spyc: its session jar {jar} won't take it: {why}. Nothing was started; \
-                 `spyc -r` brings a saved session back"
+                "spyc: its session jar {jar} refused it: {why}. `spyc -r` brings a saved session \
+                 back"
             ),
             WontTake::AnotherAnswers => format!(
-                "spyc: another session's jar answers at {name}, so this one can't reach its own. \
-                 Nothing was started; `spyc attach {name}` reaches that session, and `spyc -r` \
-                 brings a saved one back"
+                "spyc: the name {name} is in use: `spyc attach {name}` opens that session, and \
+                 `spyc -r` brings a saved one back"
             ),
         }
     }
@@ -216,7 +210,7 @@ fn wait_on(heard: &std::sync::mpsc::Receiver<Heard>, notice: impl FnOnce()) -> W
         Some(Heard::Linked(linked)) => Waited::Linked(linked),
         Some(Heard::Stop(signal)) => Waited::Stopped(signal),
         None => Waited::Linked(Err(anyhow::anyhow!(
-            "the link to spyc's own jar ended without a word"
+            "lost the connection to spyc's own jar"
         ))),
     }
 }
@@ -395,7 +389,7 @@ fn link_once(socket: &Path, parent: &impl Fn() -> Parent) -> anyhow::Result<OwnJ
                 break;
             }
             None if alive() => {}
-            None => anyhow::bail!("the jar didn't describe itself, and its lock is free"),
+            None => anyhow::bail!("the jar ended before it answered"),
             Some(_) => {}
         }
     }
@@ -820,7 +814,7 @@ mod tests {
         let open = said(0o755);
         assert!(
             open.contains(&format!("{} is open to others", sessions.display()))
-                && open.contains("^C stops waiting"),
+                && open.contains("^C stops"),
             "the wait doesn't name the folder: {open}"
         );
     }

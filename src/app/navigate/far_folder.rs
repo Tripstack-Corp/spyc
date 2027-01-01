@@ -174,10 +174,7 @@ impl FarOpen {
                     Ok(FarOpened::File(shown))
                 }
                 Answer::Folder(_) => self.list(&link, &ready, &path),
-                Answer::Other(_) => self.no(
-                    &path,
-                    "is a device, a pipe or a socket, so spyc doesn't read it",
-                ),
+                Answer::Other(_) => self.no(&path, "isn't a file or a folder"),
                 Answer::BrokenLink(_) => self.no(&path, "is a link that leads nowhere"),
                 Answer::Unreadable(_) => self.no(&path, REFUSED),
                 Answer::Nothing => self.no(&path, GONE),
@@ -233,10 +230,7 @@ impl FarOpen {
             Said::Folder(folder) => folder,
             // `follow` asks for the folder where it can't ask for a file.
             Said::NotAFolder if self.how == How::OrFile && !files::askable(path) => {
-                return self.no(
-                    path,
-                    "has a name that doesn't show as it is, so spyc doesn't ask for the file",
-                );
+                return self.no(path, "has hidden characters in its name");
             }
             Said::NotAFolder => return self.no(path, "isn't a folder"),
             Said::Gone => match self.unexpandable() {
@@ -244,17 +238,14 @@ impl FarOpen {
                 None => return self.no(path, GONE),
             },
             Said::Refused => return self.no(path, REFUSED),
-            Said::Circle => return self.no(path, "is a link that leads round in a circle"),
+            Said::Circle => return self.no(path, "is a link that leads back to itself"),
             Said::Failed(why) => {
                 let why = spyc_jar::clean::shown(&why, spyc_jar::client::SHOWN_AT_MOST);
                 return self.no(path, &format!("can't be listed: {why}"));
             }
         };
         let Some(listing) = far_list::listing(&self.host, folder) else {
-            bail!(
-                "{} can't be shown: its name is no name of a folder",
-                self.host
-            );
+            bail!("{} isn't a folder's name", self.host);
         };
         let row = row.map(|name| listing.dir.join(name));
         Ok(FarOpened::Folder {

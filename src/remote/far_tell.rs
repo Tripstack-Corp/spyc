@@ -675,12 +675,11 @@ pub fn ask_by(
         );
     }
     read(said, what, count).map_err(|none| match none {
-        NoAnswer::Unasked => anyhow!(
-            "nothing was asked: a start-up file on {host} (`.zshenv` or `.bashrc`) reads the \
-             input meant for spyc"
-        ),
+        NoAnswer::Unasked => {
+            anyhow!("can't read files on {host}: a startup file there, such as `.zshenv` or `.bashrc`, reads spyc's input")
+        }
         NoAnswer::Unusable => {
-            anyhow!("{host} gave no whole answer that spyc can use, so nothing is shown")
+            anyhow!("nothing to show: bad answer from {host}")
         }
     })
 }

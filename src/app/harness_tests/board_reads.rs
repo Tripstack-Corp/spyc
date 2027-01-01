@@ -818,7 +818,7 @@ fn a_read_never_waits_for_a_post() {
         let path = files().remove(0);
         std::fs::write(path, "{\"board\":2}\n").unwrap();
         let why = Agent::new(t, 0, one).read(t, json!({})).unwrap_err();
-        assert!(why.contains("later spyc"), "{why}");
+        assert!(why.contains("newer spyc"), "{why}");
     });
 }
 

@@ -82,7 +82,7 @@ These endings have no exit code to show. They come with `?`, never as a success:
 | `exit unknown` | Its jar couldn't learn how it ended |
 | `jar lost` | Its jar went away |
 | `not started` | It never ran |
-| `detached` | It runs on in its jar without this spyc. The reason follows, as in `detached: its jar refused this spyc` |
+| `detached` | It runs on in its jar without this spyc. The reason follows, as in `detached: its program is running in another spyc` |
 | `jar unreachable` | `spyc -r` can't find or reach its jar, and nothing shows that it ended. This can follow a logout that emptied the jars' directory. It may still run |
 
 A command that reads `detached` or `jar unreachable` stays in the background tasks, where

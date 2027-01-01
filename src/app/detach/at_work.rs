@@ -179,7 +179,7 @@ impl App {
         self.runtime.handover_state.asked = false;
         self.runtime.upgrade_pending = false;
         self.withdraw_agreement();
-        self.not_taken("its user is at work there, so it stays");
+        self.not_taken("someone is using it there");
         Some(begun)
     }
 
@@ -189,7 +189,7 @@ impl App {
         let (verb, key) = (leaving.verb(), leaving.key());
         // What to do comes first, where a long name can't push it off.
         self.stays_saying(format!(
-            "{verb}: you're at work, so spyc stays ({key} to go now): {what}"
+            "{verb} stopped because you were using spyc ({key} to go now): {what}"
         ));
         self.runtime.handover_state.at_work.names_ctrl_d = leaving == Leaving::Detach;
     }

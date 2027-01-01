@@ -230,7 +230,7 @@ fn a_key_waits_for_the_rest_only_if_it_needs_it() {
         keys(app, "k");
         assert_eq!(place(app), (15_000, 0), "`j` alone acted");
         let said = flash(app);
-        assert!(said.starts_with("the keys wait"), "{said:?}");
+        assert!(said.contains("your keys wait"), "{said:?}");
         keys(app, "\u{1b}");
         assert!(
             app.view.project().pager.is_none(),

@@ -600,7 +600,7 @@ fn a_codex_tab_whose_conversation_isnt_known_restarts_fresh_and_says_so() {
         assert_eq!(agent_argv(&cwd, "codex"), ["--no-daemon"]);
         let flash = app.flash_text().unwrap_or_default();
         assert!(
-            flash.contains("fresh") && flash.contains("which conversation"),
+            flash.contains("fresh") && flash.contains("know its conversation"),
             "{flash}"
         );
     });

@@ -111,8 +111,7 @@ pub(super) fn fits(control: &Path) -> Result<(), Failure> {
     }
     let dir = control.parent().unwrap_or(control);
     Err(Failure::Other(format!(
-        "{}, where spyc keeps its ssh connections, is too long a path for one: set a shorter \
-         XDG_RUNTIME_DIR or TMPDIR here",
+        "{} is too long a path for an ssh socket: set a shorter XDG_RUNTIME_DIR or TMPDIR here",
         dir.display()
     )))
 }

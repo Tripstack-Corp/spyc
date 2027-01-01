@@ -132,7 +132,7 @@ fn a_tab_that_cant_move_names_the_command_that_detaches() {
         assert_eq!(app.tab_to_move(""), None);
         let said = flash(app);
         assert!(
-            said.contains("it has no link to buildbox; :detach, then spyc attach, takes it back"),
+            said.contains("not connected to buildbox; :detach, then `spyc attach`"),
             "{said}"
         );
         app.dispatch_command("detach");

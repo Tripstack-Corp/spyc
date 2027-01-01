@@ -195,7 +195,11 @@ fn a_project_does_not_take_the_place_of_a_folder_that_opens() {
         on.keys("\ndd");
         let other = on.other();
         on.app.open_project_typed(&other.display().to_string());
-        assert!(on.said().contains("a folder is opening"), "{}", on.said());
+        assert!(
+            on.said().contains("a folder is still opening"),
+            "{}",
+            on.said()
+        );
         slow.let_go();
         land_all(on);
         assert_eq!((open(on), on.dir()), (1, &*on.sub));

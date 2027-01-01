@@ -183,10 +183,7 @@ fn taken_over(term: &Attached) {
     let mut patience = patience::Patience::new("the session drawn on the terminal that took it");
     loop {
         let text = term.text();
-        assert!(
-            !text.contains("didn't let go"),
-            "the takeover failed: {text:?}"
-        );
+        assert!(!text.contains("Error: "), "the takeover failed: {text:?}");
         if text
             .rfind(ALT_SCREEN)
             .is_some_and(|at| text[at..].contains(NAME))

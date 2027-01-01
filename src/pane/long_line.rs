@@ -103,8 +103,7 @@ impl Pane {
 
     fn say_cut(&mut self) {
         self.note_input(format!(
-            "the tab's program reads by the line: its terminal may have cut what was sent, a \
-             line of over {MOST} bytes, and lost its Enter"
+            "that line is over {MOST} bytes, so the terminal may have cut it and lost the Enter"
         ));
     }
 

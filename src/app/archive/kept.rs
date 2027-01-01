@@ -279,8 +279,8 @@ impl App {
             if let Err(e) = private::write(&note_beside(&root), note.as_bytes()) {
                 if unnoted.insert(archive.to_path_buf()) {
                     failed = Some(format!(
-                        "archive: can't list {}'s unwritten changes in {}, so a spyc that is \
-                         killed loses them (:archive write): {e:#}",
+                        "archive: run :archive write, or the changes to {} are lost if spyc is \
+                         killed: they can't be noted in {}: {e:#}",
                         super::display_name(archive),
                         shown(&note_beside(&root)),
                     ));
@@ -389,12 +389,9 @@ impl App {
                     let next = if noted.contains_key(&archive) {
                         "the next spyc you start tries again"
                     } else {
-                        "copy them out before you start spyc again, which deletes them"
+                        "copy them out before you start spyc again, or they are deleted"
                     };
-                    format!(
-                        "are left in {}, not moved to a folder of their own ({e:#}): {next}",
-                        shown(&root)
-                    )
+                    format!("are still in {} ({e:#}): {next}", shown(&root))
                 }
             };
             self.say_unwritten(&archive, &said);
@@ -433,10 +430,7 @@ impl App {
                 let left = shown(&held.root);
                 self.say_unwritten(
                     archive,
-                    &format!(
-                        "are left in {left}, not moved to a folder of their own ({e:#}): the \
-                         next spyc you start tries again"
-                    ),
+                    &format!("are still in {left} ({e:#}): the next spyc tries again"),
                 );
                 true
             }

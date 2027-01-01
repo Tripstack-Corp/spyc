@@ -813,7 +813,7 @@ fn a_tab_whose_jar_still_runs_never_starts_its_program_twice() {
     let e = spawn_in(&place, &format!("touch {}", mark.display()), dir.path())
         .err()
         .expect("a second start while the tab's jar runs");
-    assert!(format!("{e:#}").contains("wasn't started twice"), "{e:#}");
+    assert!(format!("{e:#}").contains("wasn't restarted"), "{e:#}");
     assert!(!mark.exists(), "the program ran twice");
     first.write_all(b"still\n").unwrap();
     read_until(&first, "still");

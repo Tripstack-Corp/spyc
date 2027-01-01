@@ -46,13 +46,13 @@ fn a_path_never_answers_what_the_agent_asks() {
         let mut report = ReportedStatus::new(AgentActivity::Blocked, now, now);
         report.blocked_on = Some("Bash".into());
         tabs(&mut app).active_info_mut().reported = Some(report);
-        says(&mut app, "asks something");
+        says(&mut app, "is asking something");
         none_stays(scene, &mut app);
 
         app.state.flash = None;
         with_image(Some(small()), || {
             ctrl_v(&mut app);
-            says(&mut app, "asks something");
+            says(&mut app, "is asking something");
         });
         assert_eq!(images_there(scene), [] as [PathBuf; 0]);
         assert_eq!(read(&got), "", "the question was answered");
@@ -88,7 +88,7 @@ fn a_path_never_answers_a_question_on_the_screen() {
         shows(&mut app, "esc to cancel");
         with_image(Some(small()), || {
             ctrl_v(&mut app);
-            says(&mut app, "asks something");
+            says(&mut app, "is asking something");
         });
         had_nothing(&mut app, &got);
         scene.close(&mut app);
@@ -127,7 +127,7 @@ fn a_path_is_never_typed_as_keys() {
         let got = agent_drawing(scene, &mut app, 1, ("claude", &claude_box()));
         with_image(Some(small()), || {
             ctrl_v(&mut app);
-            says(&mut app, "takes no paste");
+            says(&mut app, "can't take a paste");
         });
         none_stays(scene, &mut app);
         had_nothing(&mut app, &got);
@@ -210,7 +210,7 @@ fn the_event_log_has_no_path_and_no_host() {
             ] {
                 half_way(scene, &mut app, &held);
                 ctrl_v(&mut app);
-                says(&mut app, "still on its way");
+                says(&mut app, "still sending an image");
                 press(&mut app, key, KeyModifiers::NONE);
                 says(&mut app, told);
                 landed(&mut app);

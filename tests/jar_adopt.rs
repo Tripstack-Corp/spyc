@@ -1231,10 +1231,12 @@ fn ctrl_d_leaves_no_tab_detached_and_runs_no_program_twice() {
     };
     back.eventually("the session's spyc decides about its tabs", || {
         let shown = squeezed(&back.since_last_screen());
-        shown.contains("camefrom") || shown.contains("foranotherspyc") || owned_by(&jar_spyc)
+        shown.contains("camefrom")
+            || shown.contains("isrunninginanotherspyc")
+            || owned_by(&jar_spyc)
     });
     assert!(
-        !squeezed(&back.since_last_screen()).contains("foranotherspyc"),
+        !squeezed(&back.since_last_screen()).contains("isrunninginanotherspyc"),
         "a tab was given up as another spyc's: {:?}",
         squeezed(&back.since_last_screen())
     );
@@ -2278,7 +2280,7 @@ fn the_event_log_follows_a_session_through_a_handover_and_a_quit() {
         "detach: starting",
         "started, pid",
         "terminal attached",
-        "quit: the session saved",
+        "quit: session saved",
     ];
     let in_order = |text: &str| {
         let mut rest = text;

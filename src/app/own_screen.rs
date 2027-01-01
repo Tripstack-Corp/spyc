@@ -118,12 +118,11 @@ impl App {
             crate::spyc_debug!("own screen: the terminal wasn't told why: {e:#}");
         }
         if jar.detach_client() {
-            self.state.flash_error(
-                "a tab of this session attached to it: that terminal has been detached",
-            );
+            self.state
+                .flash_error("a tab was showing its own session, so its terminal was detached");
         } else {
             self.state.flash_error(
-                "a tab of this session is attached to it, and spyc's jar didn't answer",
+                "a tab is showing its own session, and spyc couldn't detach its terminal",
             );
         }
         true

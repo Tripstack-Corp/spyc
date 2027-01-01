@@ -69,6 +69,7 @@ fn a_start_its_host_cant_speak_of_yet_is_never_said_not_to_have_started() {
         scene.unreachable();
         eventually("the tab to say its program may run there", || {
             let said = shown(&mut app);
+            assert!(!said.contains("nothing was started"), "{said}");
             said.contains("may still be running") || said.contains("may still run on")
         });
         saved_as_remote(&mut app, "rt-unheard");
@@ -116,7 +117,9 @@ fn a_tab_closed_before_its_start_is_answered_leaves_nothing_on_its_host() {
         app.see_closes_out("test");
         let events: Vec<String> = app.state.events.iter().map(|e| e.text.clone()).collect();
         assert!(
-            !events.iter().any(|e| e.contains("wasn't seen to end")),
+            !events
+                .iter()
+                .any(|e| e.contains("its program may still run")),
             "{events:?}"
         );
         assert!(scene.starts().is_empty(), "{:?}", scene.starts());

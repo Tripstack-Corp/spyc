@@ -12,9 +12,9 @@ use crate::ui::pager::PagerView;
 use crate::ui::pager::table::Table;
 use crate::ui::pager::table::rows::is_table_path;
 
-const SELECTS_TEXT: &str = "a table has no lines to select: m shows the file as written";
-const MARKS_TEXT: &str = "a table marks no whitespace: m shows the file as written";
-const WRAPS_TEXT: &str = "a table wraps no lines: m shows the file as written";
+const SELECTS_TEXT: &str = "can't select lines in a table: m shows the plain file";
+const MARKS_TEXT: &str = "can't mark whitespace in a table: m shows the plain file";
+const WRAPS_TEXT: &str = "can't wrap lines in a table: m shows the plain file";
 
 /// What worker `id` came to, which went on with a long search in a table.
 pub struct TableFound {

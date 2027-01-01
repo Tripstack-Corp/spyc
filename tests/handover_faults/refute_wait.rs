@@ -308,9 +308,10 @@ fn a_held_release_is_refused_while_a_project_moves_out() {
         "the held release is answered",
         || {
             !alive(own)
-                || squeezed(&c.text()).contains("attachproject") && c.text().contains("so it stays")
+                || squeezed(&c.text()).contains("attachproject")
+                    && c.text().contains("someone is using it")
                 || c.text().contains("handover")
-                || c.text().contains("moving into its own jar")
+                || c.text().contains("a detach is under way")
         },
         || format!("{:?}\n{}", noted_by(&world, own), c.tail()),
     );

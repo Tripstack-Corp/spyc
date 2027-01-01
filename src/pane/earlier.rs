@@ -176,22 +176,14 @@ pub struct Refused {
 impl std::fmt::Display for Refused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         if self.untied {
-            f.write_str(
-                "restart: nothing was started; something runs under this tab's program's process \
-                 group or session that can't be tied to the program, so this tab can't be \
-                 restarted while that runs",
-            )
+            f.write_str("can't restart: something from this tab's program may still be running")
         } else if self.left.is_empty() {
-            f.write_str(
-                "restart: nothing was started; this tab's program's end wasn't seen, so this tab \
-                 can't be restarted",
-            )
+            f.write_str("can't restart: spyc didn't see this tab's program end")
         } else {
             let pids: Vec<String> = self.left.iter().map(|(pid, _)| pid.to_string()).collect();
             write!(
                 f,
-                "restart: nothing was started; what this tab's program left still runs (pid {}), \
-                 and this tab can't be restarted while it does",
+                "can't restart: this tab's program left pid {} running",
                 pids.join(" ")
             )
         }

@@ -436,8 +436,7 @@ fn a_tab_restored_as_its_jar_ends_starts_once_that_has_gone() {
         assert!(app.spawn_pane_tab(&saved.command, dir.path(), slot, None, Some(&saved), None));
         eventually("the tab to wait for its jar, or give up", || {
             app.apply_pane_starts();
-            !tabs(&mut app).active().starting()
-                || held_text(&mut app).contains("once its jar has gone")
+            !tabs(&mut app).active().starting() || says_it_waits(&held_text(&mut app))
         });
         assert_eq!(starts(dir.path()), vec![first], "started beside its jar");
         drop(holding);
@@ -589,8 +588,7 @@ fn a_restart_as_a_tab_waits_for_a_jar_that_comes_back_starts_it_once() {
         assert!(app.spawn_pane_tab(&saved.command, dir.path(), slot, None, Some(&saved), None));
         eventually("the tab to wait for its jar, or start", || {
             app.apply_pane_starts();
-            !tabs(&mut app).active().starting()
-                || held_text(&mut app).contains("once its jar has gone")
+            !tabs(&mut app).active().starting() || says_it_waits(&held_text(&mut app))
         });
         // A jar that was back sooner has let the tab start already.
         if tabs(&mut app).active().starting() {

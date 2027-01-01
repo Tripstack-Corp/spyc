@@ -86,11 +86,10 @@ impl App {
             if !said {
                 said = true;
                 crate::stderr_capture::say(format_args!(
-                    "spyc: waiting for {left} task(s) still starting, to end them…"
+                    "spyc: ending {left} task(s) still starting…"
                 ));
-                self.state.note_event(&format!(
-                    "quit: waiting for {left} task(s) still starting, to end them"
-                ));
+                self.state
+                    .note_event(&format!("quit: ending {left} task(s) still starting"));
                 self.flush_events();
             }
             self.runtime.capture_starts.wait_for_one();
@@ -185,7 +184,7 @@ impl App {
             }
             Err(e) => {
                 crate::stderr_capture::say(format_args!(
-                    "spyc: the saved session still lists the tasks this quit ended: {e:#}"
+                    "spyc: couldn't take the ended tasks out of the saved session: {e:#}"
                 ));
             }
         }

@@ -54,7 +54,7 @@ fn a_drag_of_a_kept_diffs_edge_changes_nothing() {
         assert_eq!(pager(app).last_content_area.get().right(), edge);
         assert_eq!(app.view.outline_by_hand.width, None, "nothing was set");
         let flash = pager(app).flash.clone().unwrap_or_default();
-        assert!(flash.contains("from the history"), "{flash:?}");
+        assert!(flash.contains("an old diff keeps its layout"), "{flash:?}");
     });
 }
 

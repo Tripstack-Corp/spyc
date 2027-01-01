@@ -634,7 +634,7 @@ fn write_tar_members(
 }
 
 /// What a write says that would drop something no index told of.
-const UNLISTED: &str = "it holds more than spyc lists, which a write would drop";
+const UNLISTED: &str = "writing it would lose data spyc can't keep";
 
 fn staged_bytes(staged: &Path, inner: &str) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
@@ -711,7 +711,7 @@ fn verify(written: &Path, was: &ArchiveIndex, steps: &[RepackStep], budget: u64)
     };
 
     if indexed.index.carried.len() != was.carried.len() {
-        bail!("the written archive doesn't have what spyc doesn't list of the old one");
+        bail!("the new archive is missing entries that spyc can't list in the old one");
     }
     let mut expected: Vec<&str> = steps.iter().map(|s| s.out.as_str()).collect();
     expected.sort_unstable();
@@ -728,7 +728,7 @@ fn verify(written: &Path, was: &ArchiveIndex, steps: &[RepackStep], budget: u64)
         let missing: Vec<&&str> = expected.iter().filter(|n| !actual.contains(n)).collect();
         let extra: Vec<&&str> = actual.iter().filter(|n| !expected.contains(n)).collect();
         bail!(
-            "the written archive doesn't match the plan — {} missing {missing:?}, {} unexpected {extra:?}",
+            "the new archive is wrong: {} missing {missing:?}, {} unexpected {extra:?}",
             missing.len(),
             extra.len(),
         );
@@ -1618,7 +1618,7 @@ mod tests {
         let err = repack(&indexed.index, &steps, tmp.path(), &opts()).unwrap_err();
         let msg = format!("{err:#}");
         assert!(
-            msg.contains("doesn't match the plan"),
+            msg.contains("the new archive is wrong"),
             "the refusal must come from verify, not an earlier guard: {msg}"
         );
         assert_eq!(

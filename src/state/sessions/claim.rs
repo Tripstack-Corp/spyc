@@ -275,8 +275,7 @@ impl Refused {
             return format!("{} took it", self.who.named());
         }
         format!(
-            "{}, and spyc can't see from here whether that spyc still runs. \
-             Run `spyc -r` again to be asked whether to take it over anyway",
+            "{}, and that spyc may still run. Run `spyc -r` again to take it over anyway",
             self.who.described()
         )
     }
@@ -417,9 +416,8 @@ fn take_a_slot(
         }
     }
     anyhow::bail!(
-        "all {SLOTS} claims on it are taken, by spycs that stopped before they \
-         finished or took it from another machine: remove the files named \
-         {generation}* in {}, then run `spyc -r` again",
+        "all {SLOTS} claims on it are taken: once no spyc has it open, on any machine, remove the \
+         files named {generation}* in {}, then run `spyc -r` again",
         dir.display()
     )
 }

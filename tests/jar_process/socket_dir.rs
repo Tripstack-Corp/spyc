@@ -28,7 +28,7 @@ fn a_jar_never_binds_its_socket_again_in_a_directory_open_to_others() {
             !jar.socket.exists(),
             "the jar listened again in a directory open to others"
         );
-        if said().contains("open to others") {
+        if said().contains("isn't private to you") {
             break;
         }
         patience.tick(|| format!("{:?}", said()));

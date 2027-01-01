@@ -255,7 +255,10 @@ fn a_program_that_outlives_a_failed_starts_jar_stays_named() {
     let mut r = restored(&world);
     eventually(
         "the tab says that some of it runs, or a program starts",
-        || squeezed(&r.text()).contains("leaveswhatrunsofitrunning") || world.starts().len() > 1,
+        || {
+            squeezed(&r.text()).contains("wasstillrunningwhenthesessionwasrestored")
+                || world.starts().len() > 1
+        },
         || r.tail(),
     );
     assert_eq!(world.starts().len(), 1, "{}", r.tail());

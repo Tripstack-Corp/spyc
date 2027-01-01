@@ -17,7 +17,7 @@ pub fn refuse(repo: &gix::Repository) -> anyhow::Result<()> {
     refuse_set_aside(repo.git_dir(), "the worktree")?;
     if let Some(commit) = on_no_name(repo).context("looking for what else has HEAD's commit")? {
         anyhow::bail!(
-            "HEAD is at {}, which no branch or tag has: `git branch <name>` in it keeps it",
+            "HEAD is at {}, which is on no branch or tag: `git branch <name>` there keeps it",
             commit.to_hex_with_len(7)
         );
     }
@@ -31,9 +31,9 @@ pub fn refuse(repo: &gix::Repository) -> anyhow::Result<()> {
         if let Some(commit) = unpushed(&submodule).with_context(look)? {
             let commit = commit.to_hex_with_len(7);
             anyhow::bail!(
-                "commit {commit} of the submodule {name} is on no branch fetched from its remote, \
-                 and would go with the worktree: `git push origin {commit}:refs/heads/<name>` in \
-                 the submodule keeps it. A stash counts too"
+                "commit {commit} of the submodule {name} isn't on any fetched branch and would be \
+                 lost: `git push origin {commit}:refs/heads/<name>` in the submodule keeps it. A \
+                 stash counts too"
             );
         }
         refuse_set_aside(&dir, &format!("the submodule {name}"))?;
@@ -55,8 +55,8 @@ fn refuse_set_aside(dir: &Path, place: &str) -> anyhow::Result<()> {
             (file.try_exists()).with_context(|| format!("looking at {}", file.display()))?;
         anyhow::ensure!(
             !there,
-            "a {command} under way in {place} has set changes aside: finish it, or \
-             `git {command} --abort` there, and they come back"
+            "a {command} in {place} has set changes aside: finish it, or `git {command} --abort` \
+             there to get them back"
         );
     }
     Ok(())

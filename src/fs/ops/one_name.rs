@@ -65,7 +65,7 @@ impl Skipped {
             Why::NotListed => return "one is there, in a folder you can't list".to_owned(),
             Why::Came => return "one came there since spyc looked".to_owned(),
             Why::Changed => return "the one there changed since you were asked".to_owned(),
-            Why::NotRemoved => return "it is copied, but its disk didn't remove it".to_owned(),
+            Why::NotRemoved => return "copied, but the original couldn't be removed".to_owned(),
         };
         let name = Path::new(taken_by.file_name().unwrap_or_default());
         let folder = taken_by.parent().and_then(Path::file_name);

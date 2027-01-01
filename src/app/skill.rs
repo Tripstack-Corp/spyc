@@ -382,7 +382,7 @@ impl App {
                 self.say_it_waits(leaving, "the spyc skill's files");
             } else {
                 let said =
-                    "the spyc skill's files weren't done in time: `:skill` says how they are";
+                    "the spyc skill's files weren't finished in time; `:skill` shows how it went";
                 crate::stderr_capture::say(format_args!("spyc: {said}"));
                 self.state.note_event(&format!("{leaving}: {said}"));
                 return;

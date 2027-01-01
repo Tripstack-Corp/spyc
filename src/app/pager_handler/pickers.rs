@@ -288,7 +288,7 @@ impl App {
             if let Some(view) = active_pager_mut!(self) {
                 let from = view.picker_cursor.unwrap_or(0);
                 view.picker_move(idx.cast_signed() - from.cast_signed(), viewport);
-                view.flash = Some("typed before the list was shown: Enter opens this row".into());
+                view.flash = Some("typed before the list appeared; Enter opens this row".into());
             }
             return;
         }

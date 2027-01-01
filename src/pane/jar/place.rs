@@ -102,8 +102,8 @@ pub(super) fn this_users_dirs() -> Vec<PathBuf> {
 }
 
 /// What to do about a directory for jars' sockets that can't be used.
-pub(super) const INSTEAD: &str = "Mend that, or set $XDG_RUNTIME_DIR to a directory of yours, or \
-                                  $TMPDIR where that isn't set, and start spyc again";
+pub(super) const INSTEAD: &str = "Fix that, or set $XDG_RUNTIME_DIR to a folder of yours, or \
+                                  $TMPDIR if that isn't set, and start spyc again";
 
 impl Place {
     /// This user's: the jar beside the running spyc, sockets in the runtime
@@ -300,13 +300,13 @@ fn own_socket(meta: &std::fs::Metadata, path: &Path) -> anyhow::Result<()> {
     use std::os::unix::fs::{FileTypeExt, MetadataExt};
     anyhow::ensure!(
         meta.file_type().is_socket(),
-        "{} isn't a socket (a link?); no jar is trusted there",
+        "{} isn't a socket (a link?), so spyc won't use it",
         path.display()
     );
     let uid = rustix::process::getuid().as_raw();
     anyhow::ensure!(
         meta.uid() == uid,
-        "{} belongs to uid {}, not this user's {uid}; no jar is trusted there",
+        "{} belongs to uid {}, not you ({uid}), so spyc won't use it",
         path.display(),
         meta.uid()
     );
@@ -852,14 +852,14 @@ fn asides_of(socket: &Path) -> Vec<u32> {
 
 /// The line the newest record set aside carries when older ones went to keep
 /// the bound, its count first.
-const WENT: &str = " older record(s) set aside at this socket went, to keep no more than";
+const WENT: &str = " older record(s) deleted, to keep no more than";
 
-/// How many records the one at `record` says went before it.
+/// How many records the one at `record` says went before it, in [`WENT`]'s words or 3.0's.
 fn went_before(record: &Path) -> u64 {
     std::fs::read_to_string(record)
         .unwrap_or_default()
         .lines()
-        .filter(|l| l.contains(WENT))
+        .filter(|l| l.contains(" older record(s) "))
         .find_map(|l| l.strip_prefix("spyc: ")?.split(' ').next()?.parse().ok())
         .unwrap_or(0)
 }

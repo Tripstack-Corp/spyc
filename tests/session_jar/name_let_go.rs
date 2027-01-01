@@ -52,7 +52,7 @@ fn a_session_shut_down_lets_its_name_go() {
     assert!(!name_is_free(&jar), "premise: its jar holds the name");
     let said = shut_down(&dirs);
     assert!(
-        name_is_free(&jar) || said.contains("still holds the name"),
+        name_is_free(&jar) || said.contains("the name is still in use"),
         "the session's jar holds its name past the shutdown, and nothing says so: {said}"
     );
     eventually("the ended session's jar lets its name go", || {
@@ -84,7 +84,7 @@ fn a_shutdown_whose_jar_hasnt_ended_says_it_holds_the_name() {
     let said = shut_down(&dirs);
     assert!(!name_is_free(&jar), "premise: its jar stands at the point");
     assert!(
-        said.contains("still holds the name"),
+        said.contains("the name is still in use"),
         "its jar holds the name, and nothing says so: {said}"
     );
     let gate = spyc_jar::pause::Gate::open_now(&fifo).expect("the jar at the point");

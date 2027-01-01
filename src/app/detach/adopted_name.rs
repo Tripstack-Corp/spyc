@@ -80,9 +80,7 @@ impl App {
             && now != saved
         {
             let name = spyc_jar::clean::shown_name(saved);
-            parts.push(format!(
-                "{name} is another session's; this one goes by {now}"
-            ));
+            parts.push(format!("{name} is in use; this session is {now}"));
         }
         parts
     }
@@ -125,7 +123,7 @@ impl App {
         if self.runtime.handover_state.first_name.is_none() {
             self.leave_event_log(taken);
         }
-        let said = format!("{taken} is another session's; this one goes by {name}");
+        let said = format!("{taken} is in use; this session is {name}");
         self.state.flash_info(said);
         self.state.session_name = Some(name.clone());
         name

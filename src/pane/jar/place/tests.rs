@@ -1774,3 +1774,23 @@ fn only_a_tabs_note_or_spyc_jars_marks_a_record_shown() {
         .collect();
     assert_eq!(marking, shown, "where a record is marked shown");
 }
+
+/// A record set aside says how many went before it, in this spyc's words or 3.0's, whose
+/// records may still be there.
+#[test]
+fn a_record_says_how_many_went_before_it_in_either_wording() {
+    let dir = tempfile::tempdir().unwrap();
+    let record = dir.path().join("j.sock.1.log");
+    for (says, went) in [
+        (format!("spyc: 5{WENT} {ASIDE_AT_MOST}."), 5),
+        (
+            "spyc: 7 older record(s) set aside at this socket went, to keep no more than 64."
+                .to_owned(),
+            7,
+        ),
+        ("a line of the jar's own".to_owned(), 0),
+    ] {
+        std::fs::write(&record, format!("the jar's line\n{says}\n")).unwrap();
+        assert_eq!(went_before(&record), went, "{says}");
+    }
+}

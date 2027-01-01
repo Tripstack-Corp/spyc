@@ -222,7 +222,7 @@ fn an_archive_whose_outer_one_went_while_it_was_extracted_says_so() {
         settle(&mut t.app, extracting);
         t.assert_each_has_its_outer();
         let said = t.app.flash_text().unwrap_or_default().to_string();
-        assert!(said.contains("the archive it is in"), "{said:?}");
+        assert!(said.contains("its archive was closed"), "{said:?}");
         t.walk(&["outer.zip", "bundle.zip"]);
         assert_eq!(row_names(&t.app), ["deep/", "inner.txt"]);
         t.app.settle_archive_edits();

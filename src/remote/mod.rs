@@ -165,15 +165,12 @@ impl fmt::Display for Failure {
             Self::CantConnect(said) => write!(f, "can't connect: {}", clean(said)),
             Self::CutOff => f.write_str("you disconnected it"),
             Self::Unnamed(host) => write!(f, "spyc knows no host named {}", clean(host)),
-            Self::Ended { step, said } if said.is_empty() => write!(
-                f,
-                "the host ended spyc's command while {step}, though the connection stands"
-            ),
-            Self::Ended { step, said } => write!(
-                f,
-                "spyc's command failed while {step}, though the connection stands: {}",
-                clean(said)
-            ),
+            Self::Ended { step, said } if said.is_empty() => {
+                write!(f, "the host ended spyc's command while {step}")
+            }
+            Self::Ended { step, said } => {
+                write!(f, "spyc's command failed while {step}: {}", clean(said))
+            }
             Self::Lost { step, said } if said.is_empty() => {
                 write!(f, "the connection was lost while {step}")
             }
@@ -185,9 +182,9 @@ impl fmt::Display for Failure {
             }
             Self::NotCarried { target, looked } => write!(
                 f,
-                "this spyc carries no build for {target} (looked in {}): \
-                 add the package spyc-targets where apt installed spyc, \
-                 else install spyc with Homebrew or from a release archive (INSTALL.md)",
+                "this spyc has no build for {target} (looked in {}): if apt installed spyc, \
+                 add the package spyc-targets; if not, install spyc with Homebrew or from a \
+                 release archive (INSTALL.md)",
                 looked.display()
             ),
             Self::OtherBuild { target } => write!(

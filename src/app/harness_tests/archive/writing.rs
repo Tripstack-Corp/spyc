@@ -713,7 +713,10 @@ fn a_copy_past_the_read_back_limit_is_never_put_back() {
             "a copy past the limit was put back"
         );
         let said = format!("{:?}", app.flash_text());
-        assert!(said.contains("past the"), "the refusal is said: {said}");
+        assert!(
+            said.contains("too big to read back"),
+            "the refusal is said: {said}"
+        );
     });
 }
 

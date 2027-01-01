@@ -119,9 +119,16 @@ fn held_text(app: &mut App) -> String {
         .join("\n")
 }
 
+/// Whether `shown` says that the tab starts, or can be started, once its last jar has gone.
+fn says_it_waits(shown: &str) -> bool {
+    shown.contains("Restarting…") || shown.contains("once its jar has ended")
+}
+
 /// Whether `shown` says that nothing was started.
 pub(super) fn says_refused(shown: &str) -> bool {
-    shown.contains("nothing was started") || shown.contains("can't restart")
+    ["nothing was started", "can't restart", "restart stopped:"]
+        .iter()
+        .any(|says| shown.contains(says))
 }
 
 /// Whether `shown`, however it wraps, says that no `^a R` will start the tab: a
@@ -134,7 +141,10 @@ fn says_no_restart(shown: &str) -> bool {
         "can'trestart:spycdidn'tsee",
         "can'trestart:spycdoesn'tknow",
         "can'trestart:thistabwasstillstarting",
-        "can'trestart:somethingrunsunder",
+        "can'trestart:somethingmaystillberunning",
+        "can'trestart:somethingfromthistab",
+        "can'trestart:thistab'sprogramleftpid",
+        "^aRworksoncethathasended",
     ]
     .iter()
     .any(|said| shown.contains(said))
@@ -426,7 +436,7 @@ fn a_tab_whose_jar_is_silent_past_one_welcome_is_taken_back_once_it_answers() {
         );
         loop {
             if app.runtime.pane_starts.wait(Duration::from_millis(50))
-                || screen(&mut app).contains("hasn't answered")
+                || screen(&mut app).contains("isn't answering")
             {
                 break;
             }
@@ -722,7 +732,7 @@ fn restarting_a_tab_whose_jar_lost_its_socket_file_waits_for_it_to_come_back() {
             eventually("the restart began its wait on the jar", || {
                 app.drain_pane_output();
                 let shown = screen(&mut app);
-                shown.contains("Ending its program") || shown.contains("socket has gone")
+                shown.contains("Ending its program") || shown.contains("socket is missing")
             });
             // The premise: the jar stays silent past the restart's own
             // 20-second wait, as a socket check that far off leaves it.
@@ -771,7 +781,7 @@ fn a_tab_whose_jar_has_no_token_here_says_so_and_restart_refuses() {
         ));
         land(&mut app);
         eventually("the tab says it has no token for its jar", || {
-            screen(&mut app).contains("no token")
+            screen(&mut app).contains("lost its token")
         });
         assert!(
             tabs(&mut app).active().detached(),
@@ -878,7 +888,7 @@ fn a_restart_that_looks_as_its_jar_ends_starts_once_the_jar_has_gone() {
         // The restart looks while the jar is held with its files gone and its
         // process alive, and says it waits for the jar to go.
         eventually("the restart to wait on the ending jar", || {
-            screen(&mut app).contains("waiting for it to go")
+            screen(&mut app).contains("Waiting for it to end")
         });
         drop(holding);
         eventually("its program started again", || {
@@ -1158,7 +1168,7 @@ fn all_shown(app: &mut App) -> String {
 /// lines wrap: what a tab whose program was told to end never says.
 fn says_it_may_still_run(shown: &str) -> bool {
     let bare: String = shown.split_whitespace().collect();
-    bare.contains("stillruns") || bare.contains("maystillrun")
+    bare.contains("stillrun")
 }
 
 /// How many jars [`pausing_at`] has started: a launch waits for its jar,
@@ -1239,7 +1249,7 @@ fn a_restart_whose_jar_doesnt_answer_sends_its_program_nothing() {
         app.handle_key(key('y')).unwrap();
         eventually("the restart to refuse", || {
             app.apply_pane_starts();
-            screen(&mut app).contains("Its program still runs in its jar")
+            screen(&mut app).contains("Its program is still running in its jar")
         });
         let shown = screen(&mut app);
         assert_eq!(
@@ -1300,7 +1310,7 @@ fn a_restart_that_has_sent_its_kill_waits_for_its_program_to_end() {
         eventually("the restart to wait for its program, or to refuse", || {
             app.apply_pane_starts();
             let shown = held_text(&mut app);
-            shown.contains("waiting for it to end") || says_refused(&shown)
+            shown.contains("Waiting for its program to end") || says_refused(&shown)
         });
         let shown = held_text(&mut app);
         assert!(
@@ -1374,7 +1384,9 @@ fn a_restart_closed_once_its_kill_is_sent_says_so_and_names_its_jar() {
         app.handle_key(key('y')).unwrap();
         let holding = reached(&dir.path().join("signal-looked"));
         eventually("the restart to say it told its program to end", || {
-            screen(&mut app).replace('\n', "").contains("told to end")
+            screen(&mut app)
+                .replace('\n', "")
+                .contains("Waiting for its program to end")
         });
         close_tab(&mut app);
         let said = app.flash_text().unwrap_or_default().to_string();
@@ -1386,7 +1398,7 @@ fn a_restart_closed_once_its_kill_is_sent_says_so_and_names_its_jar() {
         );
         assert!(
             said.contains("told to end")
-                && said.contains("wasn't seen")
+                && said.contains("didn't see")
                 && said.contains(&scene.socket.display().to_string()),
             "{said}"
         );
@@ -1434,10 +1446,7 @@ fn a_restart_whose_kill_went_never_says_its_program_still_runs() {
         }
         // A screen's line may break inside a phrase.
         let shown = shown.replace('\n', "");
-        assert!(
-            !shown.contains("still runs") && !shown.contains("may still run"),
-            "{shown}"
-        );
+        assert!(!shown.contains("still run"), "{shown}");
         assert!(shown.contains("told to end"), "{shown}");
     });
 }
@@ -1623,7 +1632,7 @@ fn once_its_kill_went_neither_r_nor_hooks_says_its_program_still_runs() {
         assert_eq!(starts(dir.path()), vec![first], "a second copy started");
         for said in [&asked, &hooks] {
             assert!(
-                !said.contains("still runs")
+                !said.contains("still run")
                     && !said.contains("runs on")
                     && !said.contains("may still run"),
                 "{said}"
@@ -1703,7 +1712,7 @@ fn a_restart_whose_jar_goes_before_its_programs_exit_starts_nothing_and_says_so(
         });
         let shown = held_text(&mut app);
         assert!(
-            shown.contains("told to end") && !shown.contains("still runs"),
+            shown.contains("told to end") && !shown.contains("still run"),
             "{shown}"
         );
     });
@@ -1820,7 +1829,7 @@ fn a_token_restart_whose_jar_dies_holding_its_kill_starts_nothing() {
             "a second copy started beside the first: {shown}"
         );
         assert!(
-            shown.contains("told to end") && !shown.contains("still runs"),
+            shown.contains("told to end") && !shown.contains("still run"),
             "{shown}"
         );
     });
@@ -1969,7 +1978,7 @@ fn a_restart_over_its_tabs_own_connection_starts_once_its_jar_has_gone() {
         let holding = reached(&dir.path().join("files-gone"));
         eventually("the restart to wait for its jar to go, or to start", || {
             app.apply_pane_starts();
-            screen(&mut app).contains("waiting for its jar to go") || starts(dir.path()).len() > 1
+            screen(&mut app).contains("Waiting for its jar to end") || starts(dir.path()).len() > 1
         });
         assert_eq!(
             starts(dir.path()),
@@ -2012,7 +2021,7 @@ fn a_detached_tabs_restart_whose_token_went_after_the_question_starts_nothing_an
         let mut patience = crate::patience::Patience::new(
             "the wait in a_detached_tabs_restart_whose_token_went_after_the_question_starts_nothing_and_says_why",
         );
-        while !screen(&mut app).contains("no token") {
+        while !screen(&mut app).contains("lost its token") {
             patience.tick(|| "never: the tab says it has no token for its jar".to_string());
             app.apply_pane_starts();
             app.drain_pane_output();
@@ -2073,7 +2082,7 @@ fn a_tab_whose_jar_cant_be_told_about_says_so_and_restart_refuses() {
         ));
         land(&mut app);
         eventually("the tab started or said it can't tell", || {
-            screen(&mut app).contains("Can't tell") || !starts(dir.path()).is_empty()
+            screen(&mut app).contains("may still be running") || !starts(dir.path()).is_empty()
         });
         assert!(starts(dir.path()).is_empty(), "its program was started");
         app.restart_active_tab();

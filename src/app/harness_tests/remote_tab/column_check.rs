@@ -352,7 +352,7 @@ fn a_host_being_disconnected_is_asked_for_no_folder() {
             assert!(on.app.view.project().pager.is_none(), "{name} was read");
             assert_eq!(on.title(), on.named("srv"), "{name} was opened");
             let said = on.said();
-            assert!(said.contains("you disconnected fk-going"), "{said}");
+            assert!(said.contains("fk-going is disconnected"), "{said}");
         }
         on.far();
         on.on("sub/");
@@ -401,7 +401,7 @@ fn a_file_with_an_odd_name_is_said_to_have_one() {
             .expect("its row");
         on.on(&odd);
         on.go("\n");
-        assert!(on.said().contains("doesn't show"), "{}", on.said());
+        assert!(on.said().contains("hidden characters"), "{}", on.said());
         assert_eq!(on.title(), on.named("srv"));
     });
 }

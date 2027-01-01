@@ -298,7 +298,7 @@ impl ZipParts {
                 && self.damaged == 0
                 && !self.unlisted
                 && self.parts.len() == listed,
-            "it holds more than spyc lists, which a write would drop"
+            "writing it would lose data spyc can't keep"
         );
         Ok(())
     }

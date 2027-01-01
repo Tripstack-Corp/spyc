@@ -26,22 +26,19 @@ impl Doubt {
     pub(super) fn screen(self, host: &str) -> String {
         let why = match self {
             Self::NoRecord => format!(
-                "{host} has no record of this tab's program, which ran before.\n\
-                 The name may reach another machine now, or {host} has lost its files,\n\
-                 so the program may still run where it was started."
+                "{host} has no record of this tab's program.\nIt may be another machine now, or \
+                 its files were deleted.\nThe program may still run where it was started."
             ),
             Self::Elsewhere => format!(
-                "{host} isn't the machine this tab's program ran on,\n\
-                 though it has the record of its start. The program may still run on the other."
+                "{host} isn't the machine this tab's program ran on.\nThe program may still run \
+                 on the other one."
             ),
             Self::Left(pid) => format!(
-                "This tab's jar on {host} has gone, but not what it ran:\n\
-                 pid {pid} still runs there, where no tab can reach it."
+                "This tab's jar on {host} has gone, but left pid {pid} running,\nand no tab can \
+                 reach it."
             ),
         };
-        format!(
-            "{why}\n\nNothing was started. ^a R asks before it starts another;\n^a x closes this tab."
-        )
+        format!("{why}\n\n^a R asks, then starts another; ^a x closes this tab.")
     }
 
     /// The question `^a R` asks of the tab `label` on `host`.
@@ -90,25 +87,21 @@ impl super::FarStart<'_> {
 /// What a restored tab says whose command had ended before spyc came back (#2788).
 fn ended_away(host: &str) -> String {
     format!(
-        "This tab's program on {host} had ended when this spyc came back for it,\nso it wasn't run \
-         again. What it last showed and how it ended weren't kept.\n^a R runs it \
-         again; ^a x closes this tab."
+        "This tab's program on {host} has ended. Its output and exit status weren't kept.\n^a R \
+         runs it again; ^a x closes this tab."
     )
 }
 
 /// What a tab says whose program ended before this spyc had it.
 fn ended_before(host: &str) -> String {
-    format!(
-        "This tab's program on {host} ended before this spyc took the tab over, so it wasn't \
-         started again.\n^a R starts it again; ^a x closes this tab."
-    )
+    format!("This tab's program on {host} has ended.\n^a R starts it again; ^a x closes this tab.")
 }
 
 /// What a tab says whose program ended while spyc had no link to it.
 fn ended_meanwhile(host: &str) -> String {
     format!(
-        "This tab's program on {host} ended while there was no link to it, so it wasn't \
-         started again.\n^a R starts it again; ^a x closes this tab."
+        "This tab's program on {host} ended while disconnected.\n^a R starts it again; ^a x \
+         closes this tab."
     )
 }
 
@@ -129,12 +122,10 @@ fn held(why: &'static str, size: (u16, u16)) -> crate::pane::jar::Jarred {
 /// What a tab says, here or on another host, that is held since its command may
 /// give a prompt to a program spyc doesn't know
 /// ([`crate::agent::behind_a_shell::cant_tell_what_it_starts`]).
-pub const PROGRAM_NOT_TOLD: &str = "spyc: this tab's program wasn't started. spyc can't tell what its\n\
-                                    command starts, or whether that is sent a prompt.\n\n\
-                                    ^a R starts it, which sends any prompt again.\n";
+pub const PROGRAM_NOT_TOLD: &str = "spyc: this tab wasn't started, as that might send a prompt \
+                                    again.\n\n^a R starts it anyway.\n";
 
 /// What a tab says whose agent was given a prompt when it first ran.
-const HAS_ITS_PROMPT: &str = "spyc: this tab's agent wasn't started again. Its command gives the\n\
-                                  agent a prompt, or runs it once, and spyc knows no conversation\n\
-                                  of an agent on another host to go back to.\n\n\
-                                  ^a R starts it, which sends any prompt again.\n";
+const HAS_ITS_PROMPT: &str = "spyc: this tab's agent wasn't started: spyc doesn't know \
+                              its\nconversation, and starting it may send its prompt again.\n\n^a \
+                              R starts it anyway.\n";

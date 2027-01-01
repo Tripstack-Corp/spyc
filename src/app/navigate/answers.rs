@@ -43,9 +43,7 @@ impl FolderAnswer {
         let response = match self.asked {
             Asked::Worktree(response) => response,
             Asked::Navigate | Asked::ColumnB(_) => McpResponse::Error {
-                message: "the folder was not opened: the user gave it up, or the column was sent \
-                          elsewhere meanwhile"
-                    .into(),
+                message: "the folder wasn't opened: it was cancelled, or the column moved".into(),
             },
         };
         // An agent that has stopped waiting took its end of this away.

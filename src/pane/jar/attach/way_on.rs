@@ -33,15 +33,11 @@ pub(super) fn left_hint(name: &str) -> Option<String> {
 /// its tabs to `spyc -r` (#2542).
 pub fn no_token(subcommand: &str, name: &str, pid: Option<i32>) -> String {
     let deleted = pid.map_or_else(String::new, |pid| {
-        format!(
-            "; if its token was deleted, `kill {pid}` ends its spyc, and `spyc -r` then brings \
-             the session back"
-        )
+        format!("; if that fails, `kill {pid}`, then `spyc -r` brings the session back")
     });
     format!(
-        "{name} is quitting, or its token was deleted, so `spyc {subcommand}` can't reach it: if \
-         it was quitting, `spyc {subcommand} {name}` again in a moment says what became of \
-         it{deleted}"
+        "can't reach {name}, which may be quitting: try `spyc {subcommand} {name}` again in a \
+         moment{deleted}"
     )
 }
 
@@ -75,10 +71,7 @@ fn is_open(session: &Manifest) -> String {
     if let Some(pid) = session.pid.filter(|pid| crate::mcp::is_older(*pid)) {
         return super::plain::why_kept(&crate::mcp::Kept::Older, &name, pid);
     }
-    format!(
-        "{name} is open in another terminal, or one whose link hangs: `spyc attach -d {name}` \
-         takes it from there, as detaching there does"
-    )
+    format!("{name} is open in another terminal; `spyc attach -d {name}` takes it over")
 }
 
 /// With no session `asked` for, the newest of `manifests` open in a terminal,
@@ -93,9 +86,8 @@ pub(super) fn open_hint(manifests: &[Manifest], asked: Option<&str>) -> Option<S
 /// from there.
 pub(super) fn is_attached(name: &str) -> String {
     format!(
-        "{name} is attached in another terminal, or one whose link hangs: `spyc attach -d {name}` \
-         takes it from there. If it was detached there just now, `spyc attach {name}` again in a \
-         moment"
+        "{name} is open in another terminal; `spyc attach -d {name}` takes it over. If you just \
+         detached it, try `spyc attach {name}` again in a moment"
     )
 }
 
@@ -103,8 +95,7 @@ pub(super) fn is_attached(name: &str) -> String {
 /// from there.
 pub(super) fn all_attached(names: &[String]) -> String {
     format!(
-        "each session is attached in another terminal, or one whose link hangs: `spyc attach -d \
-         NAME` takes one from there, NAME being one of {}",
+        "every session is open in another terminal; `spyc attach -d NAME` takes one over: {}",
         names.join(", ")
     )
 }
@@ -152,7 +143,7 @@ pub(super) fn or_lost(name: &str, e: anyhow::Error) -> anyhow::Error {
         return e;
     }
     anyhow::anyhow!(
-        "another terminal attached to {name} meanwhile; `spyc attach -d {name}` takes it from there"
+        "another terminal attached to {name} first; `spyc attach -d {name}` takes it over"
     )
 }
 
@@ -167,14 +158,9 @@ pub(super) fn said(restored: Option<&str>) -> String {
             } else {
                 format!("the saved session {}", spyc_jar::clean::shown_name(name))
             };
-            format!(
-                "`spyc -r` restores {which}, starting its tabs' programs again as needed, and \
-                 `spyc` starts a new one"
-            )
+            format!("`spyc -r` restores {which}; `spyc` starts a new one")
         }
-        None => {
-            "`spyc` starts one, and `^d` twice in it leaves it running for `spyc attach`".to_owned()
-        }
+        None => "`spyc` starts one, and `^d` twice detaches it".to_owned(),
     }
 }
 
@@ -274,10 +260,10 @@ mod tests {
     #[test]
     fn the_way_to_detach_is_one_that_works() {
         let new = said(None);
-        assert!(new.contains("`^d` twice in it leaves it running"), "{new}");
+        assert!(new.contains("`^d` twice detaches it"), "{new}");
         let open = is_open(&saved("ANISE"));
         assert!(
-            open.ends_with("takes it from there, as detaching there does"),
+            open.ends_with("takes it over") && !open.contains("^d"),
             "{open}"
         );
     }
@@ -337,7 +323,7 @@ mod tests {
             !odd.contains('\u{1b}') && odd.contains("`spyc -r`"),
             "{odd:?}"
         );
-        assert!(said(Some("")).contains("the last saved session,"));
+        assert!(said(Some("")).contains("restores the last saved session;"));
         assert!(!said(None).contains("spyc -r"));
     }
 }

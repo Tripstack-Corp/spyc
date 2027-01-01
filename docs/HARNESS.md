@@ -982,7 +982,7 @@ past that, input waits in spyc until the program reads, as it would in a
 terminal, and the tab says `input waits:` with the jar's reason and how many
 bytes wait. A paste reaches the program whole and in order: no part of it goes ahead of a part
 still waiting. If the jar stops taking the tab's input partway, nothing
-after that goes, and the tab says how much went (`input cut: …`).
+after that goes, and the tab says how much went (`only N of M bytes of input were sent: …`).
 
 File piping (`^a P`) above 8 MiB shows the size and asks `y/N` before sending.
 Only an unmodified `y`/`Y` proceeds; Enter, Esc and other keys cancel without

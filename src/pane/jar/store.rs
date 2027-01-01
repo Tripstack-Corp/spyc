@@ -180,7 +180,8 @@ fn beside(source: &Path, build: Build, copy: &anyhow::Error, wanted: &dyn Fn() -
 
 fn another_build(source: &Path, (commit, built): &(String, String), build: Build) -> String {
     format!(
-        "{} is another build ({commit} {built}, not {} {}): if spyc was upgraded since it started, start it again",
+        "{} is a different build ({commit} {built}, not {} {}). If you upgraded spyc, start it \
+         again",
         source.display(),
         build.commit,
         build.built
@@ -491,7 +492,7 @@ impl Lands {
 
 impl Drop for Lands {
     fn drop(&mut self) {
-        let why = "the look for spyc-jar ended before it found one";
+        let why = "couldn't find spyc-jar";
         self.land(Binary::None(why.to_string()));
     }
 }
@@ -589,7 +590,7 @@ pub(super) fn start_unless(
             match &binary {
                 Binary::Entry(_) => {}
                 Binary::Beside(at, why) => crate::stderr_capture::say(format_args!(
-                    "spyc: jars start from {} this session; the store's copy can't run ({why})",
+                    "spyc: jars will start from {}: the stored copy can't run ({why})",
                     at.display()
                 )),
                 Binary::None(_) | Binary::Short(_) if !wanted() => {}

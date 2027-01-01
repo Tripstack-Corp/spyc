@@ -286,7 +286,7 @@ impl App {
         }
         if !names.is_empty() {
             self.state.flash_progress(format!(
-                "detach: session {}'s jar hasn't answered after {secs} s; ^d stops waiting",
+                "detach: no answer from session {} after {secs} s; ^d stops waiting",
                 names.join(", ")
             ));
         }
@@ -307,7 +307,7 @@ impl App {
             .any(|wait| wait.stop.load(Ordering::SeqCst));
         if !stopping {
             self.state
-                .flash_progress("detach: starting the session's own jar; keys are dropped");
+                .flash_progress("detach: starting… (keys are ignored)");
         }
     }
 

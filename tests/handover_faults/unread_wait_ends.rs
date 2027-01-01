@@ -23,7 +23,7 @@ fn what_is_typed_in_the_wait_follows_the_paste() {
     p.a.type_keys(b"\x01j");
     // The terminal is sent only the cells that change. Before these the row had the
     // reader's folder, whose name is any letters, so one can be there already.
-    p.says(at, "pyc stays (^d to go now)");
+    p.says(at, "you were using spyc (^d to go now)");
     p.a.type_keys(b"after");
     p.lets_it_read();
     eventually(

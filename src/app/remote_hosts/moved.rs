@@ -81,7 +81,7 @@ pub(in crate::app) fn changed_hosts(
 fn moved_text(name: &str, now: &str, left: &str, tabs: usize) -> String {
     let run = if tabs == 1 { "runs" } else { "run" };
     format!(
-        "remote {name} is now {now}: {} open there still {run} on {left}, the machine it was",
+        "remote {name} is now {now}; {} there still {run} on {left}",
         counted(tabs)
     )
 }
@@ -106,13 +106,11 @@ mod tests {
     fn the_user_is_told_which_machine_the_tabs_run_on() {
         assert_eq!(
             moved_text("studio", "10.0.0.2", "10.0.0.1", 2),
-            "remote studio is now 10.0.0.2: 2 tabs open there still run on 10.0.0.1, \
-             the machine it was"
+            "remote studio is now 10.0.0.2; 2 tabs there still run on 10.0.0.1"
         );
         assert_eq!(
             moved_text("studio", "10.0.0.2", "10.0.0.1", 1),
-            "remote studio is now 10.0.0.2: 1 tab open there still runs on 10.0.0.1, \
-             the machine it was"
+            "remote studio is now 10.0.0.2; 1 tab there still runs on 10.0.0.1"
         );
     }
 }

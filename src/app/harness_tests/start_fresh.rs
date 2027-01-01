@@ -208,7 +208,7 @@ fn a_typed_last_conversation_is_the_first_starts_alone() {
             assert_eq!(started_with(dir, agent), own, "{agent}: `^a R`");
             let said = flash(&app);
             assert!(said.contains("fresh") && said.contains(back), "{said}");
-            assert!(said.contains("which conversation"), "{said}");
+            assert!(said.contains("know its conversation"), "{said}");
 
             end_stand_ins(app, [&mut saved]);
             let mut app = App::test_app_in_jars(dir.to_path_buf(), jars);

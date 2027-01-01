@@ -31,7 +31,7 @@ enum Said {
 /// Why a start is refused beside a jar at `socket` that says its program runs.
 pub(super) fn still_runs(socket: &Path) -> anyhow::Error {
     anyhow::anyhow!(
-        "this tab's jar still runs at {}; its program wasn't started twice",
+        "this tab's jar is still running at {}, so its program wasn't restarted",
         socket.display()
     )
 }
@@ -65,17 +65,19 @@ pub(super) fn clear_for_start(
     match found {
         (SocketState::Live, Said::Runs) => return Err(still_runs(socket)),
         (SocketState::Live, Said::Met(met)) => anyhow::bail!(
-            "this tab's last jar at {} sent a message this spyc doesn't know (kind {}); its program wasn't started twice",
+            "this tab's last jar at {} sent a message spyc doesn't know (kind {}), so its program \
+             wasn't restarted",
             socket.display(),
             met.kind
         ),
         (SocketState::Live, Said::Ended) => anyhow::bail!(
-            "this tab's last jar at {} says its program has ended, but it didn't go; its program wasn't started again",
+            "this tab's last jar at {} didn't end, so its program wasn't restarted",
             socket.display()
         ),
         // A jar that never answered may be busy or gone: nothing says which.
         (SocketState::Live, Said::Nothing) | (SocketState::Unknown, _) => anyhow::bail!(
-            "can't tell whether this tab's last jar still runs at {}; its program wasn't started twice",
+            "can't tell if this tab's last jar at {} is still running, so its program wasn't \
+             restarted",
             socket.display()
         ),
         (SocketState::Stale, _) => {
@@ -109,14 +111,12 @@ fn ended_on_evidence(socket: &Path, watch: Option<&Watch>) -> (SocketState, Said
                 Some(Ok(true)) => {
                     said = Said::Ended;
                     if let Some(w) = watch {
-                        w.say(
-                            "Its last jar says its program has ended: waiting for the jar to go…",
-                        );
+                        w.say("Its program has ended. Waiting for its jar to end…");
                     }
                 }
                 None => {
                     if let Some(w) = watch.filter(|_| !told_silent) {
-                        w.say("Its last jar is still there and doesn't answer: asking it again…");
+                        w.say("Its jar isn't answering. Trying again…");
                         told_silent = true;
                     }
                 }

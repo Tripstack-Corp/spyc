@@ -792,7 +792,7 @@ fn an_attach_whose_wait_runs_out_leaves_the_attached_client_be() {
     // With no `-d` it is told who has the session, not that a wait ran out.
     let mut at = u.attach_from(&other);
     assert_eq!(watch(&u.socket, &mut at, &[]), Seen::Ended, "{}", said(&at));
-    let left = squeezed("is attached in another terminal");
+    let left = squeezed("is open in another terminal");
     assert!(said(&at).contains(&left), "{}", said(&at));
     for exe in [&other, &u.installed] {
         let mut at = u.take_from(exe);
@@ -970,7 +970,7 @@ fn assert_left_to(u: &Unreached, seen: Seen, at: &Spyc, x: &Spyc) {
     // Its own look's words, not those of the jar's refusal of a second owner,
     // which comes once the tabs' SSH agent has moved.
     let wanted = format!(
-        "{0} is attached in another terminal, or one whose link hangs: `spyc attach -d {0}`",
+        "{0} is open in another terminal; `spyc attach -d {0}`",
         u.name
     );
     assert!(said(at).contains(&squeezed(&wanted)), "{}", said(at));
@@ -1317,7 +1317,7 @@ fn an_upgrade_whose_send_fails_is_no_refusal() {
     assert_eq!(seen, Seen::Ended, "{}", said(&at));
     let shown = squeezed(&at.text());
     assert!(
-        !shown.contains("isn'tupgrading"),
+        !shown.contains("couldn'tupgrade"),
         "spyc attach took an upgrade it couldn't send for a refusal: {}",
         said(&at)
     );

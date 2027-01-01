@@ -71,8 +71,7 @@ fn kept_by_another(dir: &Path, socket: &Path) -> Option<String> {
 pub(super) fn not_anothers(place: &Place, socket: &Path) -> anyhow::Result<()> {
     match kept_by_another(&place.tokens, socket) {
         Some(owner) => anyhow::bail!(
-            "{} is the jar token a spyc on {owner} keeps under this name in a home this \
-             machine shares: it isn't replaced",
+            "{} belongs to a spyc on {owner}, which shares this home folder, so it wasn't replaced",
             path(place, socket).unwrap_or_default().display()
         ),
         None => Ok(()),
@@ -225,9 +224,7 @@ pub fn give_back_all(failed: anyhow::Error, taken: Vec<Taken>) -> anyhow::Error 
     if kept == 0 {
         return failed;
     }
-    failed.context(format!(
-        "{kept} of the jar tokens it took weren't given back"
-    ))
+    failed.context(format!("{kept} jar tokens couldn't be put back"))
 }
 
 /// What the token file of the jar at `socket` held, and its owner record,
@@ -365,8 +362,8 @@ fn repair(fd: &rustix::fd::OwnedFd, dir: &Path, notes: &NoteBook) -> anyhow::Res
         notes,
         dir,
         format!(
-            "{} was open to others (mode {:o}): set back to 0700, {removed} {} other than \
-             this user's token files removed{kept}",
+            "{} was open to others (mode {:o}); it is 0700 now, and {removed} {} that aren't your \
+             token files were removed{kept}",
             dir.display(),
             mode.bits(),
             entries(removed),

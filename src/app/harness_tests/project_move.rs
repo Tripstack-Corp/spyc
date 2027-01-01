@@ -101,7 +101,7 @@ fn a_project_that_cant_be_saved_stays_where_it_is() {
         std::fs::write(state.join("sessions"), "in the way").unwrap();
         app.detach_project("");
         let flash = app.flash_text().unwrap_or_default().to_string();
-        assert!(flash.contains("wasn't saved, so it stays"), "{flash}");
+        assert!(flash.contains("couldn't be saved"), "{flash}");
         assert_eq!(app.state.active, x, "the user was moved off it");
         assert_eq!(app.state.open_projects().count(), 2);
         assert_eq!(app.state.scope_registry.len(), 1);
@@ -120,7 +120,7 @@ fn a_folder_entered_last_is_written_before_a_project_moves() {
         std::fs::write(state.join("sessions"), "in the way").unwrap();
         app.detach_project("");
         let flash = app.flash_text().unwrap_or_default().to_string();
-        assert!(flash.contains("wasn't saved, so it stays"), "{flash}");
+        assert!(flash.contains("couldn't be saved"), "{flash}");
         assert_eq!(crate::state::Frecency::load().search("0deep"), [deep]);
     });
 }
@@ -136,7 +136,7 @@ fn a_folder_entered_last_is_written_before_a_tab_moves() {
         std::fs::write(state.join("sessions"), "in the way").unwrap();
         app.detach_tab("");
         let flash = app.flash_text().unwrap_or_default().to_string();
-        assert!(flash.contains("wasn't saved, so it stays"), "{flash}");
+        assert!(flash.contains("couldn't be saved"), "{flash}");
         assert_eq!(crate::state::Frecency::load().search("0deep"), [deep]);
     });
 }

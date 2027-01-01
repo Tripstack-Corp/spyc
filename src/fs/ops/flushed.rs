@@ -153,7 +153,12 @@ pub fn kept_by_the_trash(
     given.map_err(|e| but("it can't be flushed to its disk", &e))?;
     take(paths)?;
     let kept = disk.folder(within).and_then(|()| disk.flush());
-    kept.map_err(|e| but("it is in the system trash, but can't be flushed there", &e))
+    kept.map_err(|e| {
+        but(
+            "it is in the system trash, but may not be on the disk yet",
+            &e,
+        )
+    })
 }
 
 /// `opened`, or nothing where this user may not.

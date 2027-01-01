@@ -542,7 +542,7 @@ fn a_match_never_answers_what_an_agent_asks() {
         super::send_at_a_question::reports_blocked(app, Some("Bash"));
     });
     assert!(!typed, "the question a hook told of was answered");
-    assert!(said.contains("asks something"), "{said}");
+    assert!(said.contains("is asking something"), "{said}");
 
     let mut shown: Vec<(&str, String, &str)> = CLAUDE_ASKS
         .iter()
@@ -568,7 +568,7 @@ fn an_agent_that_takes_no_paste_gets_no_match() {
     let screen = claude_waiting("❯\u{a0}").replace("\x1b[?2004h", "");
     let (typed, said) = typed_over("claude", &screen, "the end", |_| {});
     assert!(!typed);
-    assert!(said.contains("no paste"), "{said}");
+    assert!(said.contains("can't take a paste"), "{said}");
 }
 
 /// `fixture`, a screen of an agent's, under an address and short enough for the pane.

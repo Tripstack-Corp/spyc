@@ -221,11 +221,11 @@ fn a_hostile_host_gets_no_more_than_a_plain_answer() {
         std::os::unix::fs::symlink("a b.rs", src.join("link")).unwrap();
         for (path, why) in [
             ("./folder", "is a folder"),
-            ("./pipe", "is a device, a pipe or a socket"),
-            ("/dev/zero", "is a device, a pipe or a socket"),
+            ("./pipe", "isn't a regular file"),
+            ("/dev/zero", "isn't a regular file"),
             ("./broken", "is a link that leads nowhere"),
-            ("a\u{1b}[2Jb.rs", "holds characters that don't show"),
-            ("a\u{202e}b.rs", "holds characters that don't show"),
+            ("a\u{1b}[2Jb.rs", "has hidden characters"),
+            ("a\u{202e}b.rs", "has hidden characters"),
         ] {
             picked(&mut app, path);
             assert_nothing_opened(&app, why);
@@ -248,7 +248,7 @@ fn a_hostile_host_gets_no_more_than_a_plain_answer() {
             "exec yes yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
         );
         picked(&mut app, "a b.rs");
-        assert_nothing_opened(&app, "rf-odd sent more than was asked for");
+        assert_nothing_opened(&app, "rf-odd sent too much");
         far_head(scene, "echo no such luck >&2; exit 1");
         picked(&mut app, "a b.rs");
         assert_nothing_opened(&app, "no such luck");
@@ -304,7 +304,7 @@ fn esc_ends_a_read_and_a_lost_link_is_said() {
 
         scene.unreachable();
         picked(&mut app, "a.rs");
-        assert_nothing_opened(&app, "no link to rf-esc now");
+        assert_nothing_opened(&app, "not connected to rf-esc");
         scene.note_way(None, &[]);
         eventually("the tab to come back", || {
             stall::turn(&mut app);
@@ -445,7 +445,7 @@ fn a_start_up_file_that_reads_its_input_never_has_one_file_shown_as_another() {
                     Some((title, _, text)) => {
                         opens && title.ends_with("/src/a.rs") && text == "I am a\n"
                     }
-                    None => !opens && said(&app).contains("start-up file"),
+                    None => !opens && said(&app).contains("reads spyc's input"),
                 };
                 if !right {
                     wrong.push(format!("{line:?}, {key}: {shown:?}, {:?}", said(&app)));
@@ -550,7 +550,7 @@ fn gf_says_which_newer_path_it_couldnt_place() {
         assert_eq!(paged(&app).2, "old\n");
         let why = quiet(&app);
         assert!(
-            why.contains("new.rs") && why.contains("which folder"),
+            why.contains("new.rs") && why.contains("can't tell where"),
             "{why:?}"
         );
 
@@ -558,7 +558,7 @@ fn gf_says_which_newer_path_it_couldnt_place() {
         std::fs::remove_file(src.join("old.rs")).unwrap();
         for old in ["gone", "a folder"] {
             gf(&mut app, true);
-            assert_nothing_opened(&app, "which folder");
+            assert_nothing_opened(&app, "can't tell where");
             assert!(said(&app).contains("new.rs"), "{old}: {}", said(&app));
             if old == "gone" {
                 std::fs::create_dir(src.join("old.rs")).unwrap();
@@ -622,9 +622,9 @@ fn gf_says_which_newer_path_it_wouldnt_ask_for() {
         std::fs::write(src.join("new.rs"), "new\n").unwrap();
         prints(&mut app, "caf\u{fffd}.rs:1");
         gf(&mut app, true);
-        assert_nothing_opened(&app, "holds characters that don't show");
+        assert_nothing_opened(&app, "has hidden characters");
         picked(&mut app, "caf\u{fffd}.rs");
-        assert_nothing_opened(&app, "holds characters that don't show");
+        assert_nothing_opened(&app, "has hidden characters");
 
         let quiet = |app: &App| {
             let pager = app.view.project().pager.as_ref();
@@ -641,7 +641,7 @@ fn gf_says_which_newer_path_it_wouldnt_ask_for() {
             assert_eq!(paged(&app).2, "old\n");
             let why = quiet(&app);
             assert!(
-                why.contains("an older path") && why.contains("characters that don't show"),
+                why.contains("an older path") && why.contains("hidden characters"),
                 "{why:?}"
             );
         }
@@ -674,7 +674,7 @@ fn gf_says_the_newer_of_two_paths_it_passed_by() {
         std::fs::set_permissions(src.join("shut.rs"), shut).unwrap();
         prints(&mut app, "old.rs:1");
         for (newer, said) in [
-            ("caf\u{fffd}.rs:1", "characters that don't show"),
+            ("caf\u{fffd}.rs:1", "hidden characters"),
             ("shut.rs:1", "can't be read"),
         ] {
             prints(&mut app, newer);
@@ -713,7 +713,7 @@ fn a_folder_printed_last_hides_neither_path_gf_passed_by() {
         gf(&mut app, true);
         let pager = app.view.project().pager.as_ref().expect("old.rs opens");
         let why = pager.flash.clone().unwrap_or_default();
-        assert!(why.contains("characters that don't show"), "{why:?}");
+        assert!(why.contains("hidden characters"), "{why:?}");
         scene.close(&mut app);
     });
 }

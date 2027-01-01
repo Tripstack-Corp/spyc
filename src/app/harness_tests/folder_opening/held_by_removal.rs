@@ -50,10 +50,10 @@ fn the_prompt_row_says_so_while_keys_wait_for_a_removal() {
         for _ in 0..3 {
             on.keys("j");
             let shown = drawn(&mut on.app);
-            assert!(shown.contains("Esc drops it"), "{:?}", on.said());
+            assert!(shown.contains("Esc drops them"), "{:?}", on.said());
         }
         ends(on, &removal);
-        assert!(!drawn(&mut on.app).contains("Esc drops it"));
+        assert!(!drawn(&mut on.app).contains("Esc drops them"));
     });
 }
 

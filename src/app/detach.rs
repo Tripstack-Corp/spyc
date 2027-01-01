@@ -554,10 +554,8 @@ impl App {
     /// Say that `spyc/release`'s handover wasn't confirmed, and why, with
     /// `more` after it: on standard error, in the event log and as a flash.
     pub(super) fn say_release_unconfirmed(&mut self, why: &str, more: &str) {
-        let said = format!(
-            "attach: the handover to the spyc that asked wasn't confirmed ({why}): \
-             spyc keeps its tabs{more}"
-        );
+        let said =
+            format!("attach: the handover wasn't confirmed ({why}), so the tabs stay here{more}");
         crate::stderr_capture::say(format_args!("spyc: {said}"));
         self.state.note_event(&said);
         self.state.flash_error(said);
@@ -719,7 +717,7 @@ impl App {
             let err = next_image(exe).exec();
             return Err(err).with_context(|| {
                 format!(
-                    "run {}; {name}'s tabs run on in their jars: `spyc -r` takes them back",
+                    "run {}; {name}'s tabs are still running, and `spyc -r` brings them back",
                     exe.display()
                 )
             });
@@ -941,7 +939,7 @@ impl App {
         use crate::mcp_cmd::McpResponse;
         let why = match (&self.runtime.own_jar, refused) {
             (_, Some(why)) => why,
-            (None, None) => "this spyc runs in no session jar of its own",
+            (None, None) => "this spyc has no session jar",
             (Some(_), None) if token.is_none() => "it carries no token",
             (Some(jar), None) => {
                 return McpResponse::Ok {
@@ -958,7 +956,7 @@ impl App {
 
 /// What a quit, `spyc shutdown` or an MCP call that changes the session is
 /// told while the jar a `^d` or a `:detach` hands a session to starts.
-pub(super) const MID_HANDOVER: &str = "a session is moving into its own jar: ask again once it has";
+pub(super) const MID_HANDOVER: &str = "a detach is under way; try again once it is done";
 
 /// The save a spyc in its own jar, named `name` at `address`, restores: the
 /// one `handed` names, from the `^d` or `:detach` that started it, else the
@@ -980,7 +978,7 @@ fn own_session_save(
 
 /// What a `^d` that stays says.
 fn refused_detach(e: &anyhow::Error) -> String {
-    format!("can't detach: {e:#}; spyc stays, its tabs with it")
+    format!("can't detach: {e:#}")
 }
 
 #[cfg(test)]
@@ -1130,7 +1128,7 @@ mod tests {
             app.apply_handover_starts();
             let shown = app.flash_text().unwrap_or_default().to_string();
             assert!(
-                shown.contains("SLOW_NAME's jar hasn't answered after 10 s")
+                shown.contains("no answer from SLOW_NAME's jar after 10 s")
                     && shown.contains("^d again stops waiting"),
                 "the status line didn't say the jar hasn't answered: {shown:?}"
             );
@@ -1722,7 +1720,8 @@ mod tests {
             for command in changing {
                 let asked = format!("{command:?}");
                 match app.execute_mcp_command(command) {
-                    McpResponse::Error { message } if message.contains("own jar") => {}
+                    McpResponse::Error { message } if message.contains("a detach is under way") => {
+                    }
                     other => panic!("{asked} was answered as ever: {other:?}"),
                 }
             }
@@ -1807,7 +1806,7 @@ mod tests {
             };
             for what in [
                 "this session's first line",
-                &format!("goes by {tried}"),
+                &format!("this session is {tried}"),
                 "can't detach",
             ] {
                 assert_eq!(held(what), 1, "{what:?} held {} times", held(what));
@@ -1820,7 +1819,7 @@ mod tests {
             let shared = log("SHARED");
             for what in [
                 "the other session's line",
-                &format!("goes by {tried}"),
+                &format!("this session is {tried}"),
                 &format!("starting {tried}'s own jar"),
                 "can't detach",
             ] {
@@ -1999,7 +1998,7 @@ mod tests {
                 land_starts(&mut app, false);
             }
             assert!(
-                started && shown.contains("CRASH_NAME's jar hasn't answered"),
+                started && shown.contains("no answer from CRASH_NAME's jar"),
                 "a ^d at a dead socket (its lock file there: {lock_file}) didn't start its jar: {shown:?}"
             );
         });

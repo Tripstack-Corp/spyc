@@ -430,6 +430,6 @@ fn an_open_quotes_message_starts_with_the_row() {
     let view = view(&("a,b\n".to_owned() + &"5\",foo,\"bar\n".repeat(17)));
     assert_eq!(
         view.flash.as_deref(),
-        Some("cells from row 17 on may be split wrongly: a quote may be open")
+        Some("columns may be wrong from row 17 on: check for an open quote")
     );
 }

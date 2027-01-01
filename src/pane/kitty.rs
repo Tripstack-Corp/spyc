@@ -126,8 +126,8 @@ impl Pane {
                     self.kitty_owner_asked = None;
                     if !self.held_input.held.is_empty() {
                         self.kitty_note = Some(
-                            "its jar didn't say in time who turned the kitty keyboard flags on; \
-                             what was typed meanwhile went by the program in front"
+                            "its jar was slow to answer, so some keys may have gone in the wrong \
+                             format"
                                 .into(),
                         );
                     }

@@ -22,8 +22,7 @@ fn pager_text_for_the_editor(view: &PagerView) -> std::io::Result<std::path::Pat
 }
 
 /// What the user hears who leaves a file whose copy waits.
-pub(super) const LEFT_TOO_EARLY: &str =
-    "nothing was copied: the file was left while it was still being read";
+pub(super) const LEFT_TOO_EARLY: &str = "nothing copied: you left the file before it had loaded";
 
 impl App {
     /// `y` copies the source of the pager's text and `Y` the text it shows,

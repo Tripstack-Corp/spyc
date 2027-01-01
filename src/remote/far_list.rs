@@ -302,9 +302,7 @@ fn ask_within(
             spyc_jar::clean::shown(&why, spyc_jar::client::SHOWN_AT_MOST)
         );
     }
-    read(said).ok_or_else(|| {
-        anyhow!("{host} gave no whole answer that spyc can use, so the folder isn't shown")
-    })
+    read(said).ok_or_else(|| anyhow!("can't show the folder: bad answer from {host}"))
 }
 
 /// `folder` of `host` as a column's listing; `None` for a host with no name a
@@ -550,13 +548,13 @@ mod tests {
         let ask = |body: &str, wait| ask_for(&Arc::downgrade(&column), body, wait);
         let long = Duration::from_secs(600);
         let said = ask("exec sleep 600", Duration::from_secs(1));
-        assert!(said.contains("box hasn't answered within 1 s"), "{said}");
+        assert!(said.contains("no answer from box after 1 s"), "{said}");
         let said = ask("head -c 100000 /dev/zero; exec sleep 600", long);
-        assert!(said.contains("more than was asked for"), "{said}");
+        assert!(said.contains("sent too much"), "{said}");
         let said = ask("echo spyc-answers; echo failed it is not there", long);
         assert!(said.contains("it is not there"), "{said}");
         let said = ask("echo spyc-answers; printf spyc-lists", long);
-        assert!(said.contains("no whole answer"), "{said}");
+        assert!(said.contains("bad answer from"), "{said}");
         // Its column gone, before its time is up.
         let said = ask_for(&Weak::new(), "exec sleep 600", Duration::from_secs(5));
         assert_eq!(said, "given up");

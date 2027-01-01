@@ -6,7 +6,7 @@ expression: terminal.backend()
 "    ▄████████   This Mac can't find its address. Is the VPN or the network down?                    "
 "  ▄███████▀▀    ssh says: Could not resolve hostname shop.example.com: nodename nor servname        "
 "████▀▀▀▀        provided, or not known                                                              "
-"                Your program there is left alone; it may still be running.                          "
+"                Your program may still be running there.                                            "
 "                                                                                                    "
 "                ✗ logging in with ssh  0.1 s                                                        "
 "                Next try in 13 s                                                                    "

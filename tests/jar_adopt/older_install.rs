@@ -61,7 +61,7 @@ fn an_older_install_is_called_older_and_asked() {
     let from = first.printed();
     first.type_keys(b"\r");
     first.eventually("told the session stays", || {
-        since(from).contains("spycstays")
+        since(from).contains("upgradecancelled")
     });
     assert_eq!(first.screens(), screens, "an Enter moved the session");
 

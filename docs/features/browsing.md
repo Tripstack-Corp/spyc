@@ -542,8 +542,8 @@ left as it is, and what was to go there is skipped: `1 not copied: src/a.txt (on
 since spyc looked)`. The next `c` asks about it.
 
 It is for the files you picked too. If another file or a folder has come to the path of one of
-them since, spyc copies or moves nothing: `nothing moved: src/a.txt: another file is there now
-than the one you were asked about`. `M` looks at this from when its prompt opened, also where it
+them since, spyc copies or moves nothing: `nothing moved: src/a.txt: the file there isn't
+the one you were asked about`. `M` looks at this from when its prompt opened, also where it
 would replace nothing. Press the key again to take what is there now.
 
 In the inventory and the graveyard spyc doesn't look which file is at the path. On a FAT or
@@ -635,7 +635,7 @@ before it removes any here, so that it waits for the disk once and not for each.
   `all of src is kept`. The rest of that folder is on the other disk too.
 - **An exFAT disk,** as many USB sticks are, may refuse to remove a file with an accent in
   its name that was made since you plugged it in. The file is copied and stays there too,
-  and spyc names it: `it is copied, but its disk didn't remove it`. To remove it, plug the
+  and spyc names it: `copied, but the original couldn't be removed`. To remove it, plug the
   disk in again.
 
 ### When spyc ends during a copy

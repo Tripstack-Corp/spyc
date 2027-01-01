@@ -489,7 +489,7 @@ fn many_slow_agents_leave_the_user_every_way_to_a_folder() {
             let answer = serve(on, command, None);
             on.pass();
             if let Ok(McpResponse::Error { message }) = answer.try_recv() {
-                refused += usize::from(message.contains("haven't answered"));
+                refused += usize::from(message.contains("waiting on a slow disk"));
             }
         }
         let out = on.app.runtime.listing_refresh.out.len();
@@ -499,7 +499,7 @@ fn many_slow_agents_leave_the_user_every_way_to_a_folder() {
         on.keys(&format!(":cd {}\n", other.display()));
         crate::patience::until("the user's folder", Duration::from_millis(1), || {
             on.pass();
-            on.dir() == other || on.said().contains("haven't answered")
+            on.dir() == other || on.said().contains("waiting on a slow disk")
         });
         assert_eq!(on.dir(), other, "{:?}", on.said());
         slow.let_go();

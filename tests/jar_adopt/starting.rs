@@ -374,7 +374,7 @@ fn a_look_after_a_held_starts_save_lists_its_jar_leaves_the_jar() {
         "src/app/orphan_jars.rs no longer logs {LOOK_OFFERS:?}: change both together"
     );
     assert!(
-        debug_says(&dirs, &format!("{LOOK_OFFERS} 0")) && !other.shows("no spyc owns"),
+        debug_says(&dirs, &format!("{LOOK_OFFERS} 0")) && !other.shows("left by another spyc"),
         "a spyc offered, as a jar no spyc owns, the jar a held start runs, which a save \
          of its spyc's session lists:\n{}",
         debug_lines(&dirs, "orphan")

@@ -50,7 +50,7 @@ fn a_restart_as_a_lapsed_tab_is_taken_back_starts_it() {
         lands_or_ends(&mut app, dir.path(), 2);
         let all = starts(dir.path());
         let _started = Ends(all.clone());
-        assert!(!said.contains("by itself"), "{said}");
+        assert!(!said.contains("already restarting"), "{said}");
         assert_eq!(all.len(), 2, "{said}\n{}", all_shown(&mut app));
     });
 }

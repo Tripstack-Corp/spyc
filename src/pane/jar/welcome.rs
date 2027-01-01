@@ -20,8 +20,7 @@ impl std::fmt::Display for Unwelcomed {
         let status = self.0.map_or_else(String::new, |s| format!(" ({s})"));
         write!(
             f,
-            "the tab's jar ended before it welcomed spyc{status}, and any program it had \
-             started with it"
+            "the tab's jar ended before it was ready{status}, with any program it had started"
         )
     }
 }
@@ -90,7 +89,7 @@ pub(super) fn said_of_start(e: anyhow::Error, cwd: &std::path::Path) -> anyhow::
             "this tab's program didn't start: its directory, {cwd}, isn't there"
         );
     }
-    e.context("this tab's jar ran nothing")
+    e.context("this tab's jar has no program")
 }
 
 /// The most columns of a directory's path a tab shows.

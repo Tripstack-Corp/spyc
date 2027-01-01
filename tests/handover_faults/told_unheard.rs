@@ -357,7 +357,7 @@ fn a_kill_a_jar_reads_too_late_is_sent_again() {
     let mut r = restored(&left.world);
     eventually(
         "the -r spyc keeps the tab for a later restore",
-        || shown_since(&r, 0).contains("leftaloneandkeptsavedforalaterrestore"),
+        || shown_since(&r, 0).contains("didn'tanswer,keptsavedforalaterrestore"),
         || r.tail(),
     );
     drop(left.stands.take());
@@ -400,13 +400,15 @@ fn an_end_a_restore_doesnt_see(closes: bool) {
     eventually(
         "the tab says its program's end wasn't seen, or a program starts",
         || {
-            shown_since(&r, 0).contains("butitsendwasn'tseen")
+            shown_since(&r, 0).contains("butspycdidn'tseeitend")
                 || left.world.starts().len() > left.ran
         },
         || r.tail(),
     );
     assert_eq!(left.world.starts().len(), left.ran, "{}", r.tail());
-    assert!(!shown_since(&r, 0).contains("stillruns"), "{}", r.tail());
+    let shown = shown_since(&r, 0);
+    let runs = shown.contains("stillruns") || shown.contains("stillrunning");
+    assert!(!runs, "{}", r.tail());
     saved_as(&left.world, "told_to_end", &r);
     let tab = saved_tabs(&left.world).remove(0);
     eprintln!("the save: {tab}");

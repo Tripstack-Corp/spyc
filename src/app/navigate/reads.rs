@@ -74,8 +74,7 @@ impl App {
             return None;
         }
         if let Some(most) = most {
-            let why =
-                format!("{most} folders or files haven't answered: try again once their disk does");
+            let why = format!("{most} reads are still waiting on a slow disk; try again later");
             let read = Err(why);
             let results = self
                 .runtime

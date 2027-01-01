@@ -723,7 +723,8 @@ fn offer_text(found: &[Orphan], held: &[Orphan]) -> String {
         (", their programs still running", ", ending their programs")
     };
     format!(
-        "{} jar(s) no spyc owns{running}: {}. Restore them here, or discard them{ending}?{left}",
+        "{} jar(s) left by another spyc{running}: {}. Restore them here, or discard \
+         them{ending}?{left}",
         found.len(),
         names.join(", ")
     )
@@ -740,18 +741,16 @@ fn discard_text(found: &[Orphan]) -> (OrphanDiscard, String) {
             [one] => (
                 OrphanDiscard::Jar,
                 format!(
-                    "Discard the jar no spyc owns whose program has ended: {}? What it shows \
-                     and how its program ended are lost. Y (shift-y) discards it; any other key \
-                     doesn't.",
+                    "Discard the jar of an ended program: {}? Its output and exit status are \
+                     lost. Y (shift-y) discards it; any other key doesn't.",
                     with_session(one)
                 ),
             ),
             many => (
                 OrphanDiscard::Jars,
                 format!(
-                    "Discard the {} jars no spyc owns whose programs have ended: {}? What they \
-                     show and how their programs ended are lost. Y (shift-y) discards them; any \
-                     other key doesn't.",
+                    "Discard the jars of {} ended programs: {}? Their output and exit \
+                     statuses are lost. Y (shift-y) discards them; any other key doesn't.",
                     many.len(),
                     all_with_sessions(many)
                 ),
@@ -773,8 +772,8 @@ fn discard_text(found: &[Orphan]) -> (OrphanDiscard, String) {
     (
         OrphanDiscard::Programs,
         format!(
-            "End {} program(s) no spyc owns: {}? Their jars end with them, and what they were \
-             doing is lost.{ended} Y (shift-y) ends them; any other key doesn't.",
+            "End {} program(s) left by another spyc: {}? Unfinished work is lost.{ended} Y \
+             (shift-y) ends them; any other key doesn't.",
             running.len(),
             all_with_sessions(&running)
         ),
@@ -1135,7 +1134,7 @@ mod tests {
         assert!(!one_ended.contains("ending their programs"), "{one_ended}");
         assert!(one_ended.contains("test, its program ended"), "{one_ended}");
         assert!(
-            one_ended.starts_with("2 jar(s) no spyc owns: "),
+            one_ended.starts_with("2 jar(s) left by another spyc: "),
             "{one_ended}"
         );
     }

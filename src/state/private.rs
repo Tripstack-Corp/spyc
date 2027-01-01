@@ -83,20 +83,19 @@ fn untrusted(dir: &Path, why: Untrusted, uid: u32) -> anyhow::Error {
             anyhow::Error::from(e).context(format!("look at {}", dir.display()))
         }
         Untrusted::NotADirectory => anyhow::anyhow!(
-            "{} isn't a directory (a link?); spyc doesn't trust it",
+            "{} isn't a directory (a link?), so spyc won't use it",
             dir.display()
         ),
-        Untrusted::NotAFile => anyhow::anyhow!(
-            "{} isn't a plain file; spyc doesn't trust it",
-            dir.display()
-        ),
+        Untrusted::NotAFile => {
+            anyhow::anyhow!("{} isn't a plain file, so spyc won't use it", dir.display())
+        }
         Untrusted::Owner(owner) => anyhow::anyhow!(
-            "{} belongs to {}, not this user (uid {uid}); spyc doesn't trust it",
+            "{} belongs to {}, not you (uid {uid}), so spyc won't use it",
             dir.display(),
             owner_name(owner)
         ),
         Untrusted::Open(mode) => anyhow::anyhow!(
-            "{} is open to others (mode {mode:o}); spyc doesn't trust it",
+            "{} is open to others (mode {mode:o}), so spyc won't use it",
             dir.display()
         ),
     }
@@ -434,7 +433,7 @@ fn open_as(path: &Path, more: OFlags, mode: Mode) -> io::Result<std::fs::File> {
 fn exposed(st: &rustix::fs::Stat) -> Option<String> {
     if st.st_nlink > 1 {
         return Some(format!(
-            "has {} links, so it may be a file of the user's elsewhere",
+            "has {} hard links, so it may be one of your own files",
             st.st_nlink
         ));
     }
@@ -574,10 +573,7 @@ fn open_existing(path: &Path, access: OFlags) -> io::Result<std::fs::File> {
         set_aside(&dir, name, path, &st, &why)?;
         return Err(io::Error::new(
             io::ErrorKind::NotFound,
-            format!(
-                "{} {why}; it was moved aside and spyc starts anew",
-                path.display()
-            ),
+            format!("{} {why}; spyc moved it aside", path.display()),
         ));
     }
     Ok(std::fs::File::from(fd))

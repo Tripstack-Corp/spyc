@@ -170,7 +170,7 @@ fn fails_then_looks(failing: usize) {
         }
         looks_first(&mut app, dir.path(), first);
         assert!(
-            gives_its_kill(&said, first) && said.contains("and then ^a R starts this tab"),
+            gives_its_kill(&said, first) && said.contains("then ^a R starts this tab"),
             "the tab promised a start its program holds up: {said}"
         );
     });

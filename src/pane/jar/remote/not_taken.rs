@@ -17,7 +17,7 @@ use super::super::{end_held, link};
 use super::{FarStart, Next, Reached, Unsettled, Why, back, shown};
 
 /// Why a jar that holds a connection of this spyc's from before isn't taken yet.
-pub(super) const STILL_HELD: &str = "an earlier connection to its jar there hasn't closed yet";
+pub(super) const STILL_HELD: &str = "its last connection hasn't closed yet";
 
 /// The spyc that `word` names, for a screen: its pid and its host.
 fn named(word: &str) -> Option<String> {
@@ -73,24 +73,21 @@ impl Reached<'_> {
     pub(super) fn not_taken(&self, e: &anyhow::Error, forward: &Path) -> Result<Next, Unsettled> {
         let host = &self.start.tab.host;
         if back::hello_cut_short(e) {
-            return Err(Unsettled::Unheard(
-                "the link stood still as its jar there was asked".into(),
-            ));
+            return Err(Unsettled::Unheard("the connection stalled".into()));
         }
         if let Some(refusal) = e.downcast_ref::<Refusal>() {
             if refusal.reason != reason::OWNER_PRESENT {
                 return Ok(self.done(&format!(
-                    "This tab's jar on {host} refused this spyc ({}), so its program was neither \
-                     taken back nor started again, and may run on there.\n^a x ends it, if the \
-                     jar lets it, and closes this tab.",
+                    "This tab's jar on {host} refused spyc ({}). Its program may still run \
+                     there.\n^a x ends it if the jar allows, and closes this tab.",
                     shown(&refusal.why)
                 )));
             }
             let (holder, by) = holder_far(forward).unzip();
             if holder == Some(Holder::Unnamed) && self.taken_meanwhile() {
                 return Ok(self.done(&format!(
-                    "A terminal (spyc attach) has this tab's program on {host}, so it wasn't \
-                     taken back.\n^a x closes this tab."
+                    "This tab's program on {host} is open in another terminal (spyc attach).\n^a \
+                     x closes this tab."
                 )));
             }
             if matches!(holder, Some(Holder::Other(_))) {
@@ -98,8 +95,7 @@ impl Reached<'_> {
                     self.start.tab.is_anothers();
                 }
                 return Ok(self.done(&format!(
-                    "Another spyc has this tab's program on {host}, so it was neither taken back \
-                     nor started again.\n^a x closes this tab."
+                    "Another spyc is using this tab's program on {host}.\n^a x closes this tab."
                 )));
             }
             self.show_held(by.as_deref());

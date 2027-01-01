@@ -513,7 +513,7 @@ impl App {
             && let Some((what, left)) = start.left
         {
             self.state.note_event(&format!(
-                "quit: {label}, not yet taken back, to end in its jar at {}",
+                "quit: ending {label} in its jar at {}",
                 left.socket.display()
             ));
             self.closes().end_in_its_jar(named.unwrap_or(what), left);

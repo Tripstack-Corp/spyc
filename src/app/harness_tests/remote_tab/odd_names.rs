@@ -88,11 +88,11 @@ fn a_name_that_isnt_utf_8_is_listed_and_its_folder_opened() {
         assert_eq!(on.rows().len(), 2, "{:?} {}", on.rows(), on.said());
         on.on("in");
         on.go("\n");
-        assert!(on.said().contains("doesn't show"), "{}", on.said());
+        assert!(on.said().contains("hidden characters"), "{}", on.said());
         let file = on.rows().iter().position(|row| row.starts_with('f'));
         on.app.state.cur_mut().cursor.index = file.expect("its row");
         on.go("\n");
-        assert!(on.said().contains("doesn't show"), "{}", on.said());
+        assert!(on.said().contains("hidden characters"), "{}", on.said());
     });
 }
 

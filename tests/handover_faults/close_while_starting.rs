@@ -170,8 +170,7 @@ fn noted_its_end(world: &World, pid: i32, held: usize) {
         assert!(said.contains("every tab runs on in its jar"), "{said}");
     } else {
         assert!(
-            !said.contains("every tab runs on")
-                && said.contains(&format!("{held} still starting or being taken back")),
+            !said.contains("every tab runs on") && said.contains(&format!("{held} still starting")),
             "a start under way is said to run: {said}"
         );
     }
