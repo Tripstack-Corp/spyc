@@ -463,7 +463,8 @@ PR, as skipped on one that changes no Rust, so it can be required. All jobs must
 them or in two. `SHARD=lib` runs the four library parts, `lib-slow`,
 `lib-harness`, `lib-app` and `lib-rest`, in one go. A new library test needs an
 entry only if it reads the docs or the source: any other falls into one of the
-four by its name.
+four by its name. `SHARD=programs` runs `programs-sessions` and `programs-rest`,
+the tests of the binaries and of `tests/`: a new file there is in `programs-rest`.
 
 **A PR that changes only documentation gets a short run.** Every `.md` outside
 `src/`, `tests/` and `fuzz/` counts, and all of `docs/` but its Rust files and

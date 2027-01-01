@@ -1,24 +1,28 @@
 #!/usr/bin/env bash
 # Runs one part of `make test`, so CI's Linux job can run the parts side by side:
 #
-#   scripts/test-shard.sh docs         the library tests that read the repo's documentation,
-#                                      all that a pull request changing only docs runs
-#   scripts/test-shard.sh guards       the library tests that read the source
-#   scripts/test-shard.sh remote       the library tests of tabs on another host, the slowest
-#   scripts/test-shard.sh lib-slow     the slowest groups of the harness's library tests
-#   scripts/test-shard.sh lib-harness  the harness's other library tests
-#   scripts/test-shard.sh lib-app      the library tests of the rest of src/app
-#   scripts/test-shard.sh lib-rest     every library test in none of the parts above
-#   scripts/test-shard.sh programs     the binaries', the examples' and tests/*.rs
-#   scripts/test-shard.sh lib          the four lib parts in one run: no part of its own
-#   scripts/test-shard.sh --check      fail unless the parts hold each test of `make test` once
+#   scripts/test-shard.sh docs               the library tests that read the repo's documentation,
+#                                            all that a pull request changing only docs runs
+#   scripts/test-shard.sh guards             the library tests that read the source
+#   scripts/test-shard.sh remote             the library tests of tabs on another host, the slowest
+#   scripts/test-shard.sh lib-slow           the slowest groups of the harness's library tests
+#   scripts/test-shard.sh lib-harness        the harness's other library tests
+#   scripts/test-shard.sh lib-app            the library tests of the rest of src/app
+#   scripts/test-shard.sh lib-rest           every library test in none of the parts above
+#   scripts/test-shard.sh programs-sessions  a session and its jars, here and on another host
+#   scripts/test-shard.sh programs-rest      every other test of the binaries, the examples
+#                                            and tests/*.rs
+#   scripts/test-shard.sh lib                the four lib parts in one run: no part of its own
+#   scripts/test-shard.sh programs           the two programs parts in one run, as `lib` is
+#   scripts/test-shard.sh --check            fail unless the parts hold each test of `make test` once
 #
 # `--check` is what lets a part be added or moved: a test in no part, or in two, fails it.
 # And a test outside `docs` that opens a doc fails its part, on Linux (docs_only.py --watch).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 lib_parts=(lib-slow lib-harness lib-app lib-rest)
-parts=(docs guards remote lib-slow lib-harness lib-app lib-rest programs)
+programs_parts=(programs-sessions programs-rest)
+parts=(docs guards remote lib-slow lib-harness lib-app lib-rest programs-sessions programs-rest)
 
 # A library test whose name holds one of these is a `docs` test, and none of them
 # starts the spyc or spyc-jar binary: that part doesn't build them.
@@ -122,6 +126,10 @@ slow=(
   app::harness_tests::reopen_preview::
   app::harness_tests::sessions_elsewhere::
 )
+# The files of tests/ whose tests are `programs-sessions`, each a binary of its own.
+# They take as long as all the others with test-jar-differ, which ends
+# `programs-rest`: weigh a file by a CI log's times before it is moved.
+sessions=(jar_adopt jar_attach remote_host session_jar)
 not_docs=()
 for d in "${docs[@]}"; do not_docs+=(--skip "$d"); done
 not_guards=()
@@ -130,6 +138,16 @@ not_slow=()
 for s in "${slow[@]}"; do not_slow+=(--skip "$s"); done
 # What each lib part leaves out.
 not_lib=(--skip "$remote" "${not_guards[@]}" "${not_docs[@]}")
+
+# cargo takes the files to run and none to leave out, so `programs-rest` names each
+# one that isn't above, the other crates' too.
+session_files=()
+for s in "${sessions[@]}"; do session_files+=(--test "$s"); done
+other_files=()
+for f in tests/*.rs crates/*/tests/*.rs; do
+  f=$(basename "$f" .rs)
+  [[ " ${sessions[*]} " = *" $f "* ]] || other_files+=(--test "$f")
+done
 
 cargo=(cargo)
 
@@ -147,8 +165,10 @@ part() {
     lib-app) "${cargo[@]}" test --locked --workspace --lib -- app:: --skip app::harness_tests:: "${not_lib[@]}" "$@" ;;
     lib-rest) "${cargo[@]}" test --locked --workspace --lib -- --skip app:: "${not_lib[@]}" "$@" ;;
     programs) "${cargo[@]}" test --locked --workspace --bins --examples --test '*' -- "$@" ;;
+    programs-sessions) "${cargo[@]}" test --locked --workspace "${session_files[@]}" -- "$@" ;;
+    programs-rest) "${cargo[@]}" test --locked --workspace --bins --examples "${other_files[@]}" -- "$@" ;;
     *)
-      echo "usage: scripts/test-shard.sh docs|guards|remote|lib-slow|lib-harness|lib-app|lib-rest|programs|lib|--check" >&2
+      echo "usage: scripts/test-shard.sh docs|guards|remote|lib-slow|lib-harness|lib-app|lib-rest|programs-sessions|programs-rest|lib|programs|--check" >&2
       return 2
       ;;
   esac
@@ -167,6 +187,9 @@ if [ "${1:-}" = --check ]; then
   part lib --list | names > "$dir/lib"
   for p in "${lib_parts[@]}"; do part "$p" --list; done | names > "$dir/lib-parts"
   diff -u "$dir/lib" "$dir/lib-parts" || { echo "lib isn't what the lib parts hold" >&2; exit 1; }
+  part programs --list | names > "$dir/programs"
+  for p in "${programs_parts[@]}"; do part "$p" --list; done | names > "$dir/programs-parts"
+  diff -u "$dir/programs" "$dir/programs-parts" || { echo "programs isn't what the programs parts hold" >&2; exit 1; }
   # A pattern of these that names no test is a test renamed, now in another part.
   part docs --list | names > "$dir/docs"
   part guards --list | names > "$dir/guards"
