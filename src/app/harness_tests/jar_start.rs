@@ -50,7 +50,7 @@ pub(super) fn gated_jar(dir: &Path) -> PathBuf {
     path
 }
 
-pub(super) fn jar_app(dir: &Path, binary: PathBuf, hold: Duration) -> App {
+pub(in crate::app) fn jar_app(dir: &Path, binary: PathBuf, hold: Duration) -> App {
     let mut app = App::test_app(dir.to_path_buf());
     jars_in(&mut app, dir, binary, hold);
     app

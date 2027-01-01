@@ -442,7 +442,11 @@ mod tests {
     fn a_non_reading_real_pty_keeps_input_responsive_and_rejection_keeps_attention() {
         let tmp = TestDir::new("js");
         crate::state::with_state_root(tmp.path(), || {
-            let mut app = crate::app::App::test_app_in_jars(tmp.path().to_path_buf(), &tmp);
+            let mut app = crate::app::harness_tests::jar_start::jar_app(
+                tmp.path(),
+                crate::pane::jar::test_dir::built_jar(),
+                crate::pane::jar::place::HOLD,
+            );
             assert!(app.open_landed_tab_in(
                 "/bin/sh -c 'stty raw -echo; printf NON_READING_READY; exec tail -f /dev/null'",
                 tmp.path()
@@ -590,6 +594,9 @@ mod tests {
             drop(goes_on);
             drop(returned);
             guard.join().expect("no input waited for the program");
+            let tabs = app.runtime.project_mut().pane_tabs.as_mut().unwrap();
+            tabs.active_mut()
+                .shutdown_reporting(Duration::from_millis(500), || {});
         });
     }
 
