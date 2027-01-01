@@ -419,7 +419,8 @@ impl App {
             return false;
         };
         self.state.flash_error(format!(
-            "attach project: {open} is open here too; try `:attach tab {name}`"
+            "attach project: {open} is open here too; `:attach tab {name}` adds its tabs to the \
+             project in view"
         ));
         true
     }

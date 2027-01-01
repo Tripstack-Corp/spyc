@@ -1653,7 +1653,7 @@ fn a_dropped_take_over_says_spyc_r_restores_it() {
         let dropped = app.state.pending_sessions.is_none();
         send_signal(stopped, rustix::process::Signal::CONT);
         assert!(
-            said.contains("not taken over") && said.contains("spyc -r"),
+            said.contains("take-over of") && said.contains("stopped") && said.contains("spyc -r"),
             "a dropped take-over doesn't say so, or that `spyc -r` restores it: {said:?}"
         );
         assert!(

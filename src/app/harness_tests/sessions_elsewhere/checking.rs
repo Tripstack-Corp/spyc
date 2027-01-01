@@ -38,7 +38,7 @@ fn a_dropped_take_overs_jars_are_never_offered() {
         let said = app.flash_text().map_or_default(str::to_string);
         send_signal(stopped, rustix::process::Signal::CONT);
         assert!(
-            said.contains("not taken over"),
+            said.contains("take-over of") && said.contains("stopped"),
             "premise: the take-over is dropped: {said:?}"
         );
         let sockets = jars_with_no_owner();

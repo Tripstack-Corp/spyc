@@ -63,7 +63,7 @@ fn an_attach_while_the_session_is_between_spycs_waits_for_the_new_one() {
 
 /// What `spyc attach` says, words run together, while it waits for the
 /// session's spyc: that it upgrades, by its own word, or that it may.
-const WAITING: &str = "ing:waiting";
+const WAITING: &str = "waiting";
 
 /// What it asks before it upgrades the session's spyc.
 const ASKED: &str = "Upgradeit?[Y/n]";

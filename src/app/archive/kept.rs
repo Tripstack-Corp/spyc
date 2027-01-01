@@ -328,7 +328,7 @@ impl App {
         };
         for (folder, archive) in &kept {
             self.state.note_event(&format!(
-                "unwritten changes to {} are kept in {}",
+                "unwritten changes to {} are kept in {}: copy out what you need, then delete it",
                 shown(archive),
                 shown(folder)
             ));

@@ -528,7 +528,7 @@ impl App {
             return false;
         };
         self.state.flash_info(format!(
-            "{name} not taken over; `spyc -r` restores it after you quit"
+            "take-over of {name} stopped; `spyc -r` restores it after you quit"
         ));
         true
     }

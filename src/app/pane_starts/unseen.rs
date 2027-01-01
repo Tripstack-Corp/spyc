@@ -84,7 +84,7 @@ const UNSEEN: &str = "can't restart: spyc didn't see this tab's program end. ^a 
 /// for, written while one ran or while a start was in flight (#1869), and no
 /// kill had gone to it.
 const UNSEEN_SAVED: &str =
-    "can't restart: spyc doesn't know this tab's program. ^a x closes the tab";
+    "can't restart: spyc doesn't know this tab's program, which may still run. ^a x closes the tab";
 
 /// Why nothing was started when something runs under the program's group
 /// or session ids that can't be tied to it by its start: a later process
@@ -1038,6 +1038,7 @@ mod tests {
         };
         let why = super::said(refused.into(), super::LastJar::Unnamed).to_string();
         assert_eq!(why, super::UNSEEN_SAVED);
+        assert!(why.contains("may still run"), "{why}");
         assert!(why.contains("^a x closes the tab"), "{why}");
     }
 

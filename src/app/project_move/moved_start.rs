@@ -269,8 +269,9 @@ impl App {
             crate::spyc_debug!("detach: {name}'s file stays: {e:#}");
         }
         handover_fault::reached(Point::MoveKept);
-        self.state
-            .flash_error(format!("can't detach {shown}: {name} didn't start ({why})"));
+        self.state.flash_error(format!(
+            "can't detach {shown}: its session {name} didn't start ({why})"
+        ));
     }
 
     /// Say which detached sessions' jars haven't answered after `secs` s, and
