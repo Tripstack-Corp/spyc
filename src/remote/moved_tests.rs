@@ -3,9 +3,106 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use super::super::ssh::Hosts;
+use super::super::ssh::{Hosts, Master};
 use super::super::{Failure, Ready, Ssh, Target, Way};
+
+/// An `ssh` whose master never gets as far as its control socket: a login that
+/// waits.
+fn never_logs_in(dir: &Path) -> Ssh {
+    let ssh = ssh(dir);
+    let script = "#!/bin/sh\ncase \"$*\" in *' -V'|*'-O '*) exit 0;; esac\nexec sleep 600\n";
+    crate::fork_lock::write_program(&ssh.program, script).unwrap();
+    ssh
+}
+
+/// A tab's connect to a host, which waits for the login until the tab closes.
+struct Connects {
+    closes: Arc<AtomicBool>,
+    ends: std::thread::JoinHandle<Result<(), Failure>>,
+    login: Arc<Master>,
+}
+
+impl Connects {
+    fn begin(hosts: &Arc<Hosts>, ssh: &Ssh, name: &'static str, alias: &'static str) -> Self {
+        let closes = Arc::new(AtomicBool::new(false));
+        let (theirs, ssh, closed) = (Arc::clone(hosts), ssh.clone(), Arc::clone(&closes));
+        let ends = std::thread::spawn(move || {
+            let wanted = move || !closed.load(Ordering::SeqCst);
+            let _asking = spyc_jar::client::rest::while_wanted(wanted);
+            theirs.master(&ssh, name, alias).map(|_| ())
+        });
+        let mut patience = crate::patience::Patience::new("the login to begin");
+        let login = loop {
+            let login = hosts.masters.lock().unwrap().get(name).cloned();
+            if let Some(login) = login {
+                break login;
+            }
+            patience.tick(String::new);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        };
+        Self {
+            closes,
+            ends,
+            login,
+        }
+    }
+
+    /// The tab closes: its login, for whoever else wants it.
+    fn close(self) -> Arc<Master> {
+        self.closes.store(true, Ordering::SeqCst);
+        let how = self.ends.join().unwrap();
+        assert_eq!(how, Err(super::super::given_up::unwanted()));
+        self.login
+    }
+}
+
+/// A login goes on to the machine its host's name left, and ends as the last
+/// tab that waits for it closes: one that waits for the name's new address
+/// doesn't keep it.
+#[test]
+fn a_login_left_by_a_moved_name_ends_with_the_last_that_wants_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let ssh = never_logs_in(dir.path());
+    let hosts = Arc::new(Hosts::default());
+    hosts.note_way("left", way(&ssh, "first.example"));
+    let tab = Connects::begin(&hosts, &ssh, "left", "first.example");
+    let another = hosts.wanting("left");
+    hosts.note_way("left", way(&ssh, "second.example"));
+    let of_the_new = hosts.wanting("left");
+    let login = tab.close();
+    assert!(login.alive(), "a login another tab waits for was ended");
+    drop(another);
+    let runs = login.alive();
+    hosts.end_all();
+    drop(of_the_new);
+    assert!(!runs, "the login runs on with no tab that wants it");
+}
+
+/// The same once the name has its first address back, and with it the login.
+#[test]
+fn a_login_a_name_came_back_to_ends_with_the_last_that_wants_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let ssh = never_logs_in(dir.path());
+    let hosts = Arc::new(Hosts::default());
+    hosts.note_way("back", way(&ssh, "first.example"));
+    let tab = Connects::begin(&hosts, &ssh, "back", "first.example");
+    hosts.note_way("back", way(&ssh, "second.example"));
+    let left = hosts.known_as("back", "first.example");
+    assert_ne!(left, "back", "premise");
+    let closing = hosts.wanting(&left);
+    hosts.note_way("back", way(&ssh, "first.example"));
+    let login = tab.close();
+    assert!(
+        login.alive(),
+        "a login a closed tab's end waits for was ended"
+    );
+    drop(closing);
+    let runs = login.alive();
+    hosts.end_all();
+    assert!(!runs, "the login runs on with no tab that wants it");
+}
 
 /// An `ssh` in `dir` whose master makes its control socket and stays: it
 /// knows every option, and says that any master answers.

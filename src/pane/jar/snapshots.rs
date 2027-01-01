@@ -11,8 +11,8 @@
 //! A jar on another host is sent its snapshots over the link, ahead of what
 //! the user types, so there one waits, too, until about as much was printed
 //! as it would replace ([`Copies::wants`], #2834), and is sent only when the
-//! link has shown that it carries that much well within the jar's lease
-//! ([`carried`]).
+//! link has shown that it carries that much well within the jar's lease, or a
+//! while after it gave one up ([`carried`]).
 
 mod carried;
 

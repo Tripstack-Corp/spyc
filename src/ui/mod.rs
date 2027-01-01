@@ -33,6 +33,7 @@ pub mod remote_hosts;
 pub mod remote_programs;
 pub mod room;
 pub mod scrollback;
+pub mod start_steps;
 pub mod status;
 pub mod status_flags;
 pub mod status_segments;

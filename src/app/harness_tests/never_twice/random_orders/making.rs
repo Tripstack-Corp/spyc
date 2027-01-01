@@ -86,8 +86,11 @@ impl World {
             JarKilled => self.jar_killed(),
             Killed => {
                 let slot = self.front().expect("a tab").slot;
-                kill(self.slots[slot].runs().expect("it runs"));
-                self.unseen = true;
+                // One that a restart ends may have gone since `can` saw it run.
+                if let Some(pid) = self.slots[slot].runs() {
+                    kill(pid);
+                    self.unseen = true;
+                }
             }
         }
     }

@@ -19,7 +19,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Result, anyhow, bail};
 
-use super::bootstrap::in_its_entry;
+use super::behind::entry_of_spyc;
 use super::files::{self, Limits};
 use super::ssh::last_line;
 use super::{Link, Ready, far_path};
@@ -251,7 +251,7 @@ fn entry(told: &[u8]) -> Option<FarEntry> {
     })
 }
 
-fn to_hex(path: &Path) -> String {
+pub(super) fn to_hex(path: &Path) -> String {
     use std::fmt::Write as _;
     let bytes = path.as_os_str().as_bytes();
     let mut hex = String::with_capacity(bytes.len() * 2);
@@ -261,7 +261,7 @@ fn to_hex(path: &Path) -> String {
     hex
 }
 
-fn from_hex(hex: &str) -> Option<PathBuf> {
+pub(super) fn from_hex(hex: &str) -> Option<PathBuf> {
     let digits = hex.as_bytes();
     if !digits.len().is_multiple_of(2) || !digits.iter().all(u8::is_ascii_hexdigit) {
         return None;
@@ -289,7 +289,7 @@ fn ask_within(
     limits: Limits,
     wanted: &Weak<()>,
 ) -> Result<Said> {
-    let entry = in_its_entry(&format!("{}/spyc", at.entry), &at.spyc_sha256)
+    let entry = entry_of_spyc(link, at, || wanted.strong_count() > 0)
         .map_err(|e| anyhow!("{host}: {e}"))?;
     let script = format!("{entry} \"./$j\" --far-list {}", to_hex(path));
     let ran = files::run(link, &script, b"", limits, wanted)

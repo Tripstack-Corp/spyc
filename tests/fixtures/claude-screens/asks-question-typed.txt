@@ -1,0 +1,18 @@
+❯ Ask me one
+
+
+
+
+
+
+────────────────────────────────────────────────────────────
+  Ask · Colour
+
+  Which colour should the gate be?
+    1. Red
+       Bright
+    2. Blue
+       Calm
+  ❯ 3. green
+
+  enter to submit · ctrl+g to edit in Vim · esc to cancel

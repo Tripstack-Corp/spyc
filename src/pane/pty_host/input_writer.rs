@@ -51,6 +51,8 @@ pub(super) struct InputWriter {
     /// Bytes typed into the tab that no program had, before this writer or
     /// with no jar to write to (`PtyHost::note_lost_input`).
     pub(super) lost: AtomicUsize,
+    /// Bytes [`Self::take_unsent`] gave up on, its worker stuck.
+    pub(super) given_up: AtomicUsize,
     /// How many undelivered bytes the user was told of as the tab was to move
     /// (`Pane::undelivered_unsaid`).
     pub(super) told: AtomicUsize,
@@ -354,8 +356,16 @@ impl InputWriter {
             unsent: Arc::default(),
             given: Arc::default(),
             lost: AtomicUsize::new(0),
+            given_up: AtomicUsize::new(0),
             told: AtomicUsize::new(0),
         }
+    }
+
+    /// A jar's writer whose worker gets no further, as on a machine too busy to
+    /// run it, until what this returns with it is dropped.
+    #[cfg(test)]
+    pub(super) fn stalled() -> (Self, mpsc::Sender<()>) {
+        tests::gone_after(Duration::ZERO)
     }
 
     /// How much a jar was given since it was last known to hold none of it.
@@ -381,7 +391,7 @@ impl InputWriter {
 
     /// The input queued since its jar's connection ended, which never went,
     /// once the worker has tried it all: whole and in order, or, should the
-    /// worker not get to its end, none.
+    /// worker not get to its end, none, and [`Self::given_up`] says how much.
     pub(super) fn take_unsent(&self) -> Vec<Vec<u8>> {
         let Some(queue) = &self.queue else {
             return Vec::new();
@@ -396,6 +406,10 @@ impl InputWriter {
             let now = batches();
             if now >= left {
                 crate::spyc_debug!("input typed as the jar's connection ended was dropped");
+                let kept = self.unsent.lock().unwrap_or_else(PoisonError::into_inner);
+                let bytes = self.queued() + kept.iter().map(Vec::len).sum::<usize>();
+                drop(kept);
+                self.given_up.store(bytes, Ordering::Release);
                 return Vec::new();
             }
             left = now;
@@ -710,7 +724,7 @@ mod tests {
 
     /// A jar's writer whose connection has ended, each write told so only once the
     /// sender given has gone, and after `each`.
-    fn gone_after(each: Duration) -> (InputWriter, mpsc::Sender<()>) {
+    pub(super) fn gone_after(each: Duration) -> (InputWriter, mpsc::Sender<()>) {
         struct Gone(mpsc::Receiver<()>, Duration);
         impl Write for Gone {
             fn write(&mut self, _: &[u8]) -> io::Result<usize> {

@@ -4,6 +4,7 @@
 
 use std::fmt::Write as _;
 use std::path::PathBuf;
+use std::sync::{Arc, Weak};
 use std::time::SystemTime;
 
 use crate::app::file_ops::FileOp;
@@ -20,14 +21,48 @@ const IGNORED_SHOW_NOTHING: &str =
 /// short-circuit or walk again), the markers shown and the worker generation.
 /// If the poll short-circuits yet the markers disagree with `git status`, the
 /// cache was stamped stale.
+///
+/// One report at a time reads a repository: each keeps a thread for as long as
+/// a dead disk holds it.
 pub(in crate::app) fn cmd_why_git(app: &mut App, _args: &str) -> Vec<Effect> {
     let worker = app.state.git_worker_available;
-    let columns = app
+    let columns: Vec<Column> = app
         .state
         .active_sides()
         .map(|side| Column::of(side, app.state.col(side), worker))
         .collect();
-    vec![Effect::FileOp(FileOp::WhyGit(Box::new(Dump(columns))))]
+    let gitdirs = columns.iter().filter_map(|c| c.gitdir.clone()).collect();
+    let Some(asking) = app.runtime.disks.git_reports.ask(gitdirs) else {
+        app.state
+            .flash_info("the last :why-git still waits: the repository's disk hasn't answered");
+        return Vec::new();
+    };
+    let dump = Dump {
+        columns,
+        _asking: asking,
+    };
+    vec![Effect::FileOp(FileOp::WhyGit(Box::new(dump)))]
+}
+
+/// The gitdirs that the reports under way read.
+#[derive(Default)]
+pub(in crate::app) struct GitReports(Vec<(PathBuf, Weak<()>)>);
+
+impl GitReports {
+    /// Note a report of `gitdirs`, under way for as long as what this returns
+    /// is held. `None` while another reads one of them.
+    fn ask(&mut self, gitdirs: Vec<PathBuf>) -> Option<Arc<()>> {
+        self.0.retain(|(_, report)| report.strong_count() > 0);
+        if self.0.iter().any(|(asked, _)| gitdirs.contains(asked)) {
+            return None;
+        }
+        let asking = Arc::new(());
+        let noted = gitdirs
+            .into_iter()
+            .map(|gitdir| (gitdir, Arc::downgrade(&asking)));
+        self.0.extend(noted);
+        Some(asking)
+    }
 }
 
 impl App {
@@ -41,7 +76,11 @@ impl App {
 
 /// The report, as far as the loop knows it.
 #[derive(Debug)]
-pub struct Dump(Vec<Column>);
+pub struct Dump {
+    columns: Vec<Column>,
+    /// The repositories may be asked again once it is gone.
+    _asking: Arc<()>,
+}
 
 /// One column's part of it: the lines `before` and `after` those that need the
 /// disk.
@@ -177,7 +216,7 @@ impl Dump {
             IGNORED_SHOW_NOTHING.to_string(),
             String::new(),
         ];
-        out.extend(self.0.into_iter().flat_map(Column::lines));
+        out.extend(self.columns.into_iter().flat_map(Column::lines));
         out
     }
 }

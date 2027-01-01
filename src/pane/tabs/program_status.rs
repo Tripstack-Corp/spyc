@@ -93,6 +93,11 @@ impl ProgramRecords {
         self.records.clear();
     }
 
+    /// Hold `was`'s records: the same program runs on in this tab.
+    pub fn go_on_from(&mut self, was: Self) {
+        self.records = was.records;
+    }
+
     /// The tab's state from its records: the most urgent one's, blocked first,
     /// then error, working, done and idle. `None` with no records.
     pub fn activity(&self) -> Option<AgentActivity> {

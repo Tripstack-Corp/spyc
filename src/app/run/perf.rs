@@ -310,6 +310,7 @@ fn stream_paths() -> Box<dyn FnMut()> {
             walk_rx: None,
             walk_complete: false,
             passed: crate::fs::Tally::default(),
+            there: None,
             top: crate::fs::finder::TopK::default(),
         };
         for batch in paths.chunks(256) {

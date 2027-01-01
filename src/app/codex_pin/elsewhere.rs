@@ -39,7 +39,7 @@ pub(super) fn codexes(sessions: &[Manifest], own: Option<u64>, since: u64) -> Ve
         let tabs = session.projects.iter().flat_map(|project| &project.tabs);
         for tab in tabs.filter(|tab| runs_codex(tab)) {
             let program = tab.jar_program.filter(|_| !far);
-            if session.epoch_secs >= since || program.is_some_and(jar::runs) {
+            if session.epoch_secs >= since || program.is_some_and(jar::program_runs) {
                 out.push(Elsewhere::of(tab, program));
             }
         }
@@ -128,6 +128,16 @@ mod tests {
         assert_eq!(count(session(2, 100, ended)), 1, "it ran beside one here");
         assert_eq!(count(session(2, 99, ended)), 0, "it had ended before");
         assert_eq!(count(session(1, 100, Some(this_process()))), 0, "its own");
+    }
+
+    /// One that runs as another user may still write.
+    #[test]
+    fn a_codex_that_runs_as_another_user_counts() {
+        let Some(program) = crate::proc_group::other_user_tests::others_program() else {
+            return;
+        };
+        let saved = session(2, 50, Some(program));
+        assert_eq!(codexes(&[saved], Some(1), 100).len(), 1);
     }
 
     /// A record a spyc couldn't open, or a copy's of its original's tab, runs

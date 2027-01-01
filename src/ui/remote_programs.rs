@@ -7,6 +7,7 @@
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
+use crate::ui::pager::column_names::ColumnNames;
 use crate::ui::project_chips::cut;
 use crate::ui::remote_hosts::cut_end;
 use crate::ui::theme::Theme;
@@ -14,6 +15,9 @@ use crate::ui::{display_pad_right, display_width};
 
 /// The fewest columns that say something of a text that is cut.
 const CUT: usize = 4;
+
+/// The names of the columns before the directory's.
+pub const NAMES: [&str; 3] = ["program", "who has it", "project"];
 
 /// One program.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -74,19 +78,33 @@ impl Programs {
         // Two before the first, and a directory cut short.
         let mut left = room.saturating_sub(2 + CUT);
         [
-            widest(|r| &r.name, (room / 3).max(12)),
-            widest(|r| &r.has, (room / 3).max(20)),
-            widest(|r| &r.project, (room / 6).max(8)),
+            (widest(|r| &r.name, (room / 3).max(12)), NAMES[0]),
+            (widest(|r| &r.has, (room / 3).max(20)), NAMES[1]),
+            (widest(|r| &r.project, (room / 6).max(8)), NAMES[2]),
         ]
-        .map(|wanted| {
+        .map(|(wanted, name)| {
+            let named = if wanted > 0 { name.len() } else { 0 };
             // Two after each.
-            let width = wanted.min(left.saturating_sub(2));
+            let width = wanted.max(named).min(left.saturating_sub(2));
             if width < wanted.min(CUT) {
                 return 0;
             }
             left -= if width > 0 { width + 2 } else { 0 };
             width
         })
+    }
+
+    /// The names of the columns [`Self::lines`] has for `room`; `None` with no row,
+    /// or where one is narrower than its name.
+    pub fn column_names(&self, room: usize) -> Option<ColumnNames> {
+        let widths = self.widths(room);
+        let cut = |(width, name): (&usize, &str)| *width > 0 && *width < name.len();
+        if self.rows.is_empty() || widths.iter().zip(NAMES).any(cut) {
+            return None;
+        }
+        let cells = |width: usize| if width > 0 { width + 2 } else { 0 };
+        let columns = NAMES.into_iter().zip(widths.map(cells));
+        Some(ColumnNames::of(2, columns.chain([("directory", 1)])))
     }
 
     /// The rows drawn for `room` columns. Who has it comes before the directory,
@@ -152,10 +170,15 @@ mod tests {
         assert_eq!(
             drawn(&programs, 80),
             [
-                "  claude@gpu  in a tab here           web  /srv/web",
-                "  claude@gpu  no tab has it           web  /srv/web",
-                "  make        started from elsewhere  web  /srv/web",
+                "  claude@gpu  in a tab here           web      /srv/web",
+                "  claude@gpu  no tab has it           web      /srv/web",
+                "  make        started from elsewhere  web      /srv/web",
             ]
+        );
+        let names = programs.column_names(80).map(|n| n.line(0, 80).to_string());
+        assert_eq!(
+            names.as_deref(),
+            Some("  program     who has it              project  directory")
         );
         assert_eq!(programs.line_of("c"), Some(2));
         assert_eq!(programs.step(2, true), Some(2));

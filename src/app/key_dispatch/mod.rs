@@ -125,7 +125,7 @@ impl App {
     /// held for is open, or once the menu or question it was typed at has gone.
     pub(in crate::app) fn dispatch_key(&mut self, key: KeyEvent) -> Result<Vec<Effect>> {
         // Any keypress clears a lingering flash message.
-        self.state.flash = None;
+        let unseen = self.state.clear_flash_for_key();
         // Per-turn; the pager sink re-arms it (#166 flash relocation).
         self.view.input_went_to_pager = false;
 
@@ -257,9 +257,13 @@ impl App {
         if let Some(effects) = self.view_key(key) {
             return Ok(effects);
         }
+        let by_leader = self.state.resolver.in_leader();
         let outcome = self.feed_resolver_noting(key);
         if crate::key_trace::is_enabled() {
             crate::key_trace::log(&format!("  resolver -> {outcome:?}"));
+        }
+        if !by_leader && self.only_asks_to_detach(&outcome, key, unseen) {
+            return Ok(Vec::new());
         }
         match outcome {
             ResolverOutcome::Action(action) => return self.dispatch_key_action(action, key.code),
@@ -656,8 +660,13 @@ impl App {
         if self.about_is_open() {
             self.reopen_in_place(Self::open_about);
         }
+        let theme = self.view.theme.clone();
         if let Some(list) = self.view.project_mut().pager.as_mut() {
             list.fit_list(area);
+            list.fit_list_help(area, &theme);
+            if let Some(covered) = list.covered.as_deref_mut() {
+                covered.fit_list(area);
+            }
         }
         // A git-view pager (diff/show) bakes its side-by-side columns and
         // wrapped long lines to a fixed body width — re-lay-out at the new

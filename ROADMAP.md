@@ -27,12 +27,18 @@ durability after 3.0, at which point the target user's stack simply no longer
 contains tmux. That is the full extent of the tmux claim: we don't replace it
 for anyone else; we remove the reason our user runs it.
 
-## Where we are (v2.4.0)
+## Where we are
+
+3.0 is out: agents and other programs outlive spyc, its terminal and a crash
+(see "The 3.0 horizon" below). 3.1 is being built:
+[`docs/drafts/PLAN_3_1.md`](docs/drafts/PLAN_3_1.md) says what it is for and in
+what order it comes. [`CHANGELOG.md`](CHANGELOG.md) has what each release
+brought. The rest of this section says how spyc got here.
 
 The structural foundation has been **done** for a while: the full MVU/Elm
 migration (Model/Runtime/ViewState split, effects-as-data, single message
-channel, pure render), the `app/mod.rs` decomposition (12.4k → 425 lines,
-ceiling-guard-enforced at 600), the complete git→gix migration
+channel, pure render), the `app/mod.rs` decomposition (from 12.4k lines to under
+the 600 a guard allows), the complete git→gix migration
 (100% in-process, guard-enforced, with in-house side-by-side diff/show/blame
 views), off-thread PagerStream (grep / git-view / agent transcripts on one
 seam), and unified input routing (`route_input`/`InputSink`, `Focus` as the
@@ -88,13 +94,11 @@ done-criteria confirmed and the parts that never shipped named. 2.1 shipped:
 v2.1.1 adds one packaging fix: `docs/ABOUT.md` is compiled into the binary via
 `include_str!` and was missing from the published crate (#426).
 
-Since the tag, `main` (`2.2.0-CURRENT`) has picked up the 2.2 items marked as
-shipped under "Road to 2.2" below, plus work the plan never scoped. That
-includes the pager's markdown outline folding and heading motions (#439) and the
+2.2 brought what is listed under "Road to 2.2" below, and work its plan never
+scoped: the pager's markdown outline folding and heading motions (#439) and the
 renderer fixes that came before it (#436), the apt repo deployed as a Pages
-artifact instead of a `gh-pages` branch (#441, #443), and the Canadian-English
-prose guard (#449). All of it ships in 2.2. `make changelog` previews the
-section.
+artifact instead of a `gh-pages` branch (#441, #443) and the Canadian-English
+prose guard (#449). 2.3 was Projects, and 2.4 the menus (both below).
 
 ## Working tracks
 
@@ -112,15 +116,10 @@ foundations work continues throughout.
 
 ## Road to 2.2
 
-2.2 lands the prerequisites Projects needs and closes the bugs a daily driver
-hits weekly. Every item is one or the other. Scope and sequencing:
-[`docs/archive/V2_2_PLAN.md`](docs/archive/V2_2_PLAN.md). **2.2 tags once the
-whole list is done, and not before.** For `PROJECTS_PLAN.md`, done means
-authored: its approval gates 2.3, not the tag (decisions log, 2026-10-02).
-Everything else already merged to `main` ships with it (decisions log,
-2026-09-29).
-
-**Shipped on `main`:**
+2.2 landed the prerequisites Projects needed and closed the bugs a daily driver
+hit weekly. Every item was one or the other. Scope and sequencing:
+[`docs/archive/V2_2_PLAN.md`](docs/archive/V2_2_PLAN.md). It was tagged on
+2026-10-15.
 
 - **The VT engine: libghostty-vt replaces vt100** (#459, #461, #462, #465,
   #466). This item joined the scope after the spike reported. The soak has
@@ -171,9 +170,7 @@ Everything else already merged to `main` ships with it (decisions log,
   2026-09-30). Attribution, not authorization — SECURITY.md says which.
 - **[#490](https://github.com/Tripstack-Corp/spyc/issues/490): crates.io
   publishing.** The release job publishes `spyc-vt-sys` before spyc (#499),
-  0.1.0 is on crates.io, and CI packages both crates on every PR. The release
-  matrix hasn't run since the vendored archives landed, so `v2.2.0-rc.1` still
-  goes out before `v2.2.0`.
+  0.1.0 is on crates.io, and CI packages both crates on every PR.
 - **[#8](https://github.com/Tripstack-Corp/spyc/issues/8): session forking
   (`^a F`)** (#516). The active tab's conversation carries on in a new tab as a
   branch, and the original stays put: claude via `--resume <id>
@@ -204,8 +201,6 @@ Everything else already merged to `main` ships with it (decisions log,
   agent; nothing is written into projects, and older versions' project copies
   are taken out. `spyc --mcp` serves only the agents spyc launched (decisions
   log, 2026-10-12).
-
-**Open:** nothing.
 
 ## The 2.3 horizon: Projects
 
@@ -264,7 +259,7 @@ assessed separately.
 
 ## The 3.0 horizon: Slow Cooker (durable sessions)
 
-The goal is that spyc stops needing tmux underneath it. Detach, close the
+Shipped as 3.0. The goal was that spyc stops needing tmux underneath it. Detach, close the
 laptop, let the agents keep working; `spyc attach` restores the client and
 everything is where you left it.
 
@@ -321,9 +316,11 @@ The live, actionable work — features, fixes, tooling, and the speculative
 icebox — is tracked in **[GitHub Issues](https://github.com/Tripstack-Corp/spyc/issues)**,
 labelled by `area:*` / `type:*` and organized on the **[roadmap board](https://github.com/orgs/Tripstack-Corp/projects/1)**. Signposts:
 
-- **`2.2` milestone** — the scoped 2.2 work (see "Road to 2.2" above).
+- **`2.2` milestone** — the scoped 2.2 work, complete (see "Road to 2.2" above).
 - **`2.3` milestone** — Projects, complete (see "The 2.3 horizon: Projects" above).
 - **2.4** — UX 2.0 (see "The 2.4 horizon: UX 2.0" above).
+- **3.0** — durable sessions (see "The 3.0 horizon" above).
+- **`3.1` milestone** — what is being built ([plan](docs/drafts/PLAN_3_1.md)).
 - **`icebox`** — speculative / nice-to-have ideas.
 - **`needs-design`** — items with a design doc in `docs/drafts/` or needing a spike.
 - **`needs-repro`** — reported, not yet reproducible; evidence wanted before design.

@@ -4,8 +4,9 @@ expression: out
 ---
 60 by 24
 ┌  taking over SAFFRON_CUMIN: checking its jars, then┐
-│ q drop it                                          │
+│ H help   q drop it                                 │
 ├────────────────────────────────────────────────────┤
+│       session                saved          project│
 │  [n]  new session                                  │
 │  [1]  SAFFRON_CUMIN          2 hours ago    /src/we│
 │b                                                   │
@@ -23,17 +24,16 @@ expression: out
 │~                                                   │
 │~                                                   │
 │~                                                   │
-│~                                                   │
 └─────────────────────────────────────────────  All  ┘
 
 100 by 24
 ┌  taking over SAFFRON_CUMIN: checking its jars, then restoring it  ─────────────────────┐
-│ q drop it                                                                              │
+│ H help   q drop it                                                                     │
 ├────────────────────────────────────────────────────────────────────────────────────────┤
+│       session                saved          project                                    │
 │  [n]  new session                                                                      │
 │  [1]  SAFFRON_CUMIN          2 hours ago    /src/web                                   │
 │[EOF]                                                                                   │
-│~                                                                                       │
 │~                                                                                       │
 │~                                                                                       │
 │~                                                                                       │
@@ -52,12 +52,12 @@ expression: out
 
 160 by 24
 ┌  taking over SAFFRON_CUMIN: checking its jars, then restoring it  ───────────────────────────────────────────────────────────────────────────┐
-│ q drop it                                                                                                                                    │
+│ H help   q drop it                                                                                                                           │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+│       session                saved          project                                                                                          │
 │  [n]  new session                                                                                                                            │
 │  [1]  SAFFRON_CUMIN          2 hours ago    /src/web                                                                                         │
 │[EOF]                                                                                                                                         │
-│~                                                                                                                                             │
 │~                                                                                                                                             │
 │~                                                                                                                                             │
 │~                                                                                                                                             │
@@ -76,12 +76,12 @@ expression: out
 
 100 by 12
 ┌  taking over SAFFRON_CUMIN: checking its jars, then restoring it  ─────────────────────┐
-│ q drop it                                                                              │
+│ H help   q drop it                                                                     │
 ├────────────────────────────────────────────────────────────────────────────────────────┤
+│       session                saved          project                                    │
 │  [n]  new session                                                                      │
 │  [1]  SAFFRON_CUMIN          2 hours ago    /src/web                                   │
 │[EOF]                                                                                   │
-│~                                                                                       │
 │~                                                                                       │
 │~                                                                                       │
 │~                                                                                       │

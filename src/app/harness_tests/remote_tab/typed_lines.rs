@@ -4,6 +4,7 @@
 
 use super::stall::{far_socket, jar_says};
 use super::*;
+use crate::test_programs::cleans_up_when_asked;
 
 /// Put `prog` in the host's home, which notes its arguments, then its pid as the
 /// start it is, and runs on.
@@ -236,10 +237,9 @@ fn what_a_line_of_several_runs_is_asked_to_end_and_never_stays() {
     scene.run(|scene| {
         let home = scene.ssh.remote_dir();
         let start = format!("echo \"$$ $HOME $PWD\" >> {}", scene.noted().display());
-        let cleans = format!(
-            "#!/bin/sh\ntrap 'sleep 0.3; echo done > ~/cleaned; exit 0' TERM\n{start}\n\
-             tail -f /dev/null & wait\n"
-        );
+        let clean = "sleep 0.3; echo done > ~/cleaned";
+        let cleans = cleans_up_when_asked("TERM", clean, &start, &home);
+        let cleans = format!("#!/bin/sh\n{cleans}\n");
         let stays = format!("#!/bin/sh\ntrap '' TERM HUP\n{start}\nexec tail -f /dev/null\n");
         for (name, body) in [("cleans", cleans), ("stays", stays)] {
             crate::fork_lock::write_program(home.join(name), body).unwrap();

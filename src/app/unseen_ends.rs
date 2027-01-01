@@ -90,6 +90,16 @@ impl AnsweredBy {
             Self::After(sent) => handled > *sent,
         }
     }
+
+    /// Whether it takes the keys from a program in front of the list: one that
+    /// replaces files does only from hands that were still, so that a key meant
+    /// for the program isn't even a no.
+    pub(super) fn takes_over_another(&self, handled: u64, before: Option<TypedKey>) -> bool {
+        match self {
+            Self::OnceStill(still) => still.were_still(handled, before),
+            _ => self.takes_input(handled),
+        }
+    }
 }
 
 /// A question that is up, as the loop tells it from another.
@@ -98,7 +108,8 @@ pub(super) enum QuestionUp {
     /// `R`'s, by its number (`removals_asked`): it says more once its files
     /// are counted, and still asks about the same ones.
     Removal(u64),
-    /// Any other, by its text, which nothing changes while it is up.
+    /// Any other, by its text: one about leaving that is put anew
+    /// (`App::settle_leave_question`) is another question.
     Says(String),
 }
 
@@ -192,9 +203,15 @@ impl App {
     /// A frame was written to the terminal, after which the reader had sent
     /// `inputs_seen`. A question that waits to be drawn, or a pop-up about jars
     /// no spyc owns (`orphan_jars`), is answered only by input sent after the
-    /// first frame that showed it. A frame below the size floor shows none.
+    /// first frame that showed it. A frame below the size floor shows none, nor
+    /// does one with a pager over the question, nor the full-screen image, drawn
+    /// over everything.
     pub(super) fn note_frame_drawn(&mut self, inputs_seen: u64) {
-        if self.frame_too_small() {
+        if self.frame_too_small() || self.view.image_view.is_some() {
+            return;
+        }
+        self.note_failure_drawn(inputs_seen);
+        if self.a_pager_hides_the_question() {
             return;
         }
         let Mode::Prompting(p) = &mut self.state.mode else {
@@ -208,6 +225,16 @@ impl App {
             let shown_after = &mut self.runtime.orphan_jars.shown_after;
             shown_after.get_or_insert(inputs_seen);
         }
+    }
+
+    /// Whether a pager in front may cover the prompt row and its question: a `!`
+    /// command's doesn't (`render_modal_pager`), nor any a question's pop-up.
+    fn a_pager_hides_the_question(&self) -> bool {
+        let pager = self.view.project().pager.as_ref();
+        let popup = matches!(&self.state.mode, Mode::Prompting(p) if p.kind.draws_as_popup());
+        pager.is_some_and(|view| matches!(view.mount, crate::ui::pager::Mount::Overlay))
+            && !popup
+            && !self.capture_is_in_front()
     }
 
     /// Let the question that replaces files take what is typed from now on, if the user's

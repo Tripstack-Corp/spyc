@@ -20,7 +20,9 @@ pub enum Deadline {
     /// 1 Hz git safety-net poll (1 s). Armed only while
     /// `git_info.is_some()`. PRE-recv timer.
     GitPoll,
-    /// One finite source-freshness edge; old or unavailable HUD data arms nothing.
+    /// When the agent strip next changes on its own: a sample goes stale, a plan
+    /// cell or the minutes the agent has run read otherwise. Armed only while
+    /// one can, so at most once a minute at rest. PRE-recv.
     AgentHudExpiry,
     /// 1 s activity-monitor rollover. Armed only while `show_activity`.
     /// POST-recv timer.
@@ -113,6 +115,15 @@ pub enum Deadline {
     /// grace, then each frame. Armed only while a worker cooks, so idle stays
     /// 0 dps. PRE-recv (`settle_cooking`).
     Cooking,
+    /// The steps of the start that the tab in view waits for: wake once it has
+    /// lasted long enough to be shown, then for each frame that moves, or once a
+    /// second where only its seconds do. Armed only while that tab is in view
+    /// and starting, so idle stays 0 dps. PRE-recv (`settle_start_steps`).
+    StartSteps,
+    /// The prompt row says anew how much of `spyc` has come to a host that a folder,
+    /// `F` or `L` waits for: 4 Hz. Armed only while one does, or while a folder on a
+    /// host is slow to open, so idle stays 0 dps. PRE-recv (`settle_spyc_on_its_way`).
+    SpycOnItsWay,
     /// When the soonest busy jar may be asked again for its upgrade
     /// (`app::jar_upgrades`). Armed only while a busy jar waits. PRE-recv.
     JarUpgradeRetry,
@@ -127,6 +138,9 @@ pub enum Deadline {
     /// tab that is starting (`app/detach/start_wait.rs`). Armed only while one
     /// waits. PRE-recv.
     StartWait,
+    /// When a first `^d`'s message lapses (`app/detach/asks_first.rs`). Armed
+    /// only while it shows. PRE-recv.
+    DetachAsk,
     /// When a `^d` that waits for a program to read its input looks again
     /// (`app/detach/read_wait.rs`). Armed only while one waits. PRE-recv.
     ReadWait,
@@ -160,6 +174,10 @@ pub enum Deadline {
     /// When the hint that names `Shift-PgUp` goes (`app/pane_history_key.rs`).
     /// Armed only while it shows, once in a run. PRE-recv.
     PaneHistoryHint,
+    /// When the tab in view may be asked again which folder it is in, its program
+    /// having printed something since the last time. Armed only while a frame
+    /// owes that look. PRE-recv (`settle_tab_folder`).
+    TabFolder,
 }
 
 /// Run()-local deadline scheduler. **Advisory** — it only computes the

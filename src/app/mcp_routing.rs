@@ -358,12 +358,12 @@ impl App {
 
     /// The open project whose root holds `cwd`, the nearest when roots nest. A
     /// root is a project's `start_dir`: the path its context file names and the
-    /// sidecar lists, so binding agrees with discovery.
+    /// sidecar lists, so binding agrees with discovery. `cwd` is canonical, as
+    /// the connection's thread made it.
     fn project_holding(&self, cwd: &Path) -> Option<ProjectId> {
-        let cwd = std::fs::canonicalize(cwd).ok()?;
         self.state
             .open_projects()
-            .filter_map(|p| Some((std::fs::canonicalize(&p.start_dir).ok()?, p.id)))
+            .map(|p| (self.state.real_dir(&p.start_dir), p.id))
             .filter(|(root, _)| cwd.starts_with(root))
             .max_by_key(|(root, _)| root.components().count())
             .map(|(_, id)| id)

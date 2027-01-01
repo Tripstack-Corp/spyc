@@ -11,6 +11,7 @@ use ratatui::text::Line;
 
 mod above;
 pub mod below;
+pub mod column_names;
 mod construct;
 pub mod diff;
 mod display_only;
@@ -19,12 +20,14 @@ pub mod held_keys;
 mod hits;
 mod hits_shown;
 mod layout;
+pub mod list_help;
 pub mod list_keys;
 pub mod outline;
 mod output;
 pub mod panel;
 mod place;
 mod render;
+mod replaced;
 mod scroll_search;
 mod selection;
 pub mod table;
@@ -237,7 +240,11 @@ pub struct PagerView {
     pub title: String,
     /// The keys of the list it shows, drawn over its lines.
     pub list_keys: Option<list_keys::ListKeys>,
-    /// The rows those and their rule took in the last frame.
+    /// The names of its rows' columns, drawn under its keys.
+    pub column_names: Option<column_names::ColumnNames>,
+    /// The list this is the help of.
+    pub help_of: Option<list_keys::ListKeys>,
+    /// The rows its keys, their rule and its columns' names took in the last frame.
     last_keys_h: std::cell::Cell<u16>,
     /// Pre-styled lines. ANSI escapes in source are already converted to
     /// styled spans; plain text becomes a single unstyled span per line.

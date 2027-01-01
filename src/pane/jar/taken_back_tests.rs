@@ -18,6 +18,8 @@ use crate::patience::Patience;
 /// A jar's window, and how much of its output it keeps.
 const WINDOW: u64 = 1 << 20;
 const RING: u64 = 4 << 20;
+/// The most a jar reads of its program at once.
+const READ: u64 = 8 << 10;
 
 /// The spec of the next owner of the jar at `socket`.
 fn next_owner(place: &Place, socket: &Path, replay_from: Option<u64>) -> Spec {
@@ -214,7 +216,11 @@ fn fifty_megabytes_come_whole_through_five_owners_gone() {
     let mut host = start(new_spec(&place, NAME));
     let socket = host.jar_socket().unwrap().to_path_buf();
     let mut read = 0;
+    // How far the jar was told for sure that its output was read.
+    let mut told = 0;
     for gone in 1..=5 {
+        // What the jar had printed as this owner came.
+        let came = host.jar_signals().unwrap().0.gate.live_from();
         let upgrading = (gone == 3).then(|| {
             let jar = host.jar_signals().unwrap();
             std::thread::spawn(move || jar.upgrade(&built_jar(), UPGRADE_WAIT))
@@ -231,15 +237,29 @@ fn fifty_megabytes_come_whole_through_five_owners_gone() {
         }
         let from = let_go(host, &all, &mut read);
         // At most a window of what it read, and one read more, was not yet
-        // acknowledged: the program prints on past this, then waits for room.
-        let full = from + RING - WINDOW - 2 * (8 << 10);
+        // acknowledged, once the program had printed on for it. Of what the
+        // jar held as it came, a whole ring of it, none may have been.
+        if from > came + READ {
+            told = from - WINDOW - READ;
+        }
+        // The program prints on past this, then waits for room.
+        let full = told + RING - READ;
         assert!(
             full < ALL as u64,
             "premise: owner {gone} goes in the middle"
         );
-        waited_for("the program to fill what its jar keeps", || {
-            log_printed_and_base(&socket).0 >= full
-        });
+        crate::patience::until_seen(
+            "the program to fill what its jar keeps",
+            POLL,
+            || log_printed_and_base(&socket).0 >= full,
+            || {
+                let (printed, base) = log_printed_and_base(&socket);
+                format!(
+                    "owner {gone} came at {came} and read to {from}; \
+                     {printed} printed, held from {base}, {full} awaited"
+                )
+            },
+        );
         host = start(next_owner(&place, &socket, Some(from)));
     }
     reads_in_place(&host, &all, &mut read, |read| read == ALL);

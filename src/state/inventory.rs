@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::fs::ops::Apart;
+use crate::state::graveyard::Graveyard;
 
 /// Metadata for a single cached inventory item.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -100,6 +101,41 @@ fn now_secs() -> u64 {
     crate::sysinfo::epoch_secs()
 }
 
+/// `item` as an entry of the graveyard, from `file`, its stored copy, which `was` the mode
+/// it has if the item records none.
+fn archived(
+    item: &CachedItem,
+    file: &mut std::fs::File,
+    was: u32,
+) -> std::io::Result<crate::state::graveyard::Entry> {
+    let mode = item.mode.unwrap_or(was);
+    Graveyard::write_file_entry_as(file, &item.filename, item.orig_path.clone(), mode)
+}
+
+fn not_archived(item: &CachedItem, e: &std::io::Error) {
+    let (id, name) = (&item.id, &item.filename);
+    crate::spyc_debug!("inventory→graveyard archive failed for {id} ({name}): {e}");
+}
+
+/// Whether `file` is the one that was `seen`, not written since: a disk may give a file's
+/// inode to a later one.
+fn is_still(seen: &crate::state::private::Listed, file: &std::fs::File) -> bool {
+    let written = file.metadata().and_then(|now| now.modified());
+    seen.is_open_in(file).unwrap_or(false) && written.is_ok_and(|now| now == seen.modified())
+}
+
+/// Remove what the inventory's folder `dir` has of the item `id`, if its stored copy is
+/// still the one `file` has open: the same file may have been yanked again meanwhile.
+fn remove_pair(dir: &Path, id: &str, file: &std::fs::File) {
+    let dat = dir.join(format!("{id}.dat"));
+    let stored = crate::state::private::look(&dat);
+    if !stored.is_ok_and(|it| it.is_open_in(file).unwrap_or(false)) {
+        return;
+    }
+    let _ = crate::state::private::remove(&dat);
+    let _ = crate::state::private::remove(&dir.join(format!("{id}.json")));
+}
+
 impl Inventory {
     pub fn new() -> Self {
         Self {
@@ -178,6 +214,7 @@ impl Inventory {
         // Replaced, not written into: a new `0600` copy renamed into place.
         crate::state::private::copy_in(read, &dat_path)
             .map_err(|e| format!("can't copy {} to the inventory: {e}", record_as.display()))?;
+        crate::fs::ops::reached("inventory.copied");
         let json = serde_json::to_string_pretty(&item).map_err(|e| format!("json: {e}"))?;
         crate::state::private::write(&json_path, json.as_bytes())
             .map_err(|e| format!("write meta: {e}"))?;
@@ -189,6 +226,9 @@ impl Inventory {
     /// content with the original filename, which is there once all of it is. The error
     /// starts with that name, or with the one its folder lists for it. The puts of one
     /// operation share `apart`.
+    ///
+    /// The item's pair on the disk goes to the graveyard with it, or stays when it can't.
+    /// One that was yanked again meanwhile stays too, with what it has now.
     pub fn put_item(&self, id: &str, dest_dir: &Path, apart: &mut Apart) -> Result<Put, NotPut> {
         let item = self
             .items
@@ -206,6 +246,7 @@ impl Inventory {
             crate::state::private::open_stored(&src).map_err(|e| failed_at(&name, &e, &src))?;
         // An item 2.4.0 yanked records no mode: its copy kept the file's.
         let mode = item.mode.unwrap_or(was) & 0o7777;
+        let mut kept = None;
         let refused = crate::fs::ops::new_file(&dst, apart, |made, there| {
             // No wider than the item from the first byte, and for good on a disk that
             // refuses the mode below.
@@ -216,8 +257,19 @@ impl Inventory {
             std::io::copy(&mut from, &mut to)?;
             // A file made with its mode has it, though the disk lets nobody give one.
             let has_it = || to.metadata().is_ok_and(|m| m.mode() & 0o7777 == mode);
-            Ok(give_mode(&to, mode).err().filter(|_| !has_it()))
+            let refused = give_mode(&to, mode).err().filter(|_| !has_it());
+            // Before the file has its name: only the item's removal is left to do then.
+            kept = std::io::Seek::rewind(&mut from)
+                .and_then(|()| archived(item, &mut from, was))
+                .inspect_err(|e| not_archived(item, e))
+                .ok();
+            Ok(refused)
         });
+        match &kept {
+            Some(_) if refused.is_ok() => remove_pair(&dir, id, &from),
+            Some(entry) => Graveyard::delete_entry(entry),
+            None => {}
+        }
         let refused = refused.map_err(|e| match e.kind() {
             std::io::ErrorKind::AlreadyExists => {
                 let at = crate::fs::ops::as_listed(&dst, dest_dir);
@@ -263,9 +315,8 @@ impl Inventory {
                 }
             }
         }
-        // Remove put items from inventory (move to graveyard).
         for id in &removed {
-            self.move_to_graveyard(id);
+            self.items.remove(id);
         }
         self.picks.clear();
         (count, removed, first_err)
@@ -281,9 +332,10 @@ impl Inventory {
         Some(out)
     }
 
-    /// Remove an item by ID, moving it to the graveyard.
+    /// Remove an item by ID, moving it to the graveyard. One that is yanked again
+    /// meanwhile stays on the disk, with what it has now.
     pub fn remove_by_id(&mut self, id: &str) {
-        self.move_to_graveyard(id);
+        self.move_to_graveyard(id, None);
         self.picks.remove(id);
     }
 
@@ -306,44 +358,43 @@ impl Inventory {
     /// callers don't have a place to surface a flash). The .dat
     /// file is left in place if archiving fails so manual recovery
     /// is still possible.
-    fn move_to_graveyard(&mut self, id: &str) {
+    ///
+    /// With `seen`, what was there earlier, a stored copy that isn't that one any more
+    /// is left as it is.
+    fn move_to_graveyard(&mut self, id: &str, seen: Option<&crate::state::private::Listed>) {
         let Some(item) = self.items.remove(id) else {
             return;
         };
         let Some(inv_dir) = inventory_dir() else {
             return;
         };
-        let dat = inv_dir.join(format!("{id}.dat"));
-        let json = inv_dir.join(format!("{id}.json"));
         // Archived from the handle `private` checked, never by its path.
-        let res = crate::state::private::open_stored(&dat).and_then(|(mut file, was)| {
-            crate::state::graveyard::Graveyard::write_file_entry_as(
-                &mut file,
-                &item.filename,
-                item.orig_path.clone(),
-                item.mode.unwrap_or(was),
-            )
-        });
-        match res {
-            Ok(_entry) => {
-                // Archive succeeded; drop the inventory pair.
-                let _ = crate::state::private::remove(&dat);
-                let _ = crate::state::private::remove(&json);
-            }
-            Err(e) => {
-                crate::spyc_debug!(
-                    "inventory→graveyard archive failed for {id} ({}): {e}",
-                    item.filename
-                );
-            }
+        let stored = crate::state::private::open_stored(&inv_dir.join(format!("{id}.dat")));
+        let (mut file, was) = match stored {
+            Ok(stored) => stored,
+            Err(e) => return not_archived(&item, &e),
+        };
+        if seen.is_some_and(|seen| !is_still(seen, &file)) {
+            return;
+        }
+        match archived(&item, &mut file, was) {
+            Ok(_entry) => remove_pair(&inv_dir, id, &file),
+            Err(e) => not_archived(&item, &e),
         }
     }
 
-    /// Clear all inventory items (move everything to graveyard).
+    /// Clear all inventory items (move everything to graveyard). One that is yanked
+    /// again before the clear is done stays on the disk, with what it has now.
     pub fn clear(&mut self) {
-        let ids: Vec<String> = self.items.keys().cloned().collect();
-        for id in ids {
-            self.move_to_graveyard(&id);
+        let dir = inventory_dir();
+        let look = |id: &String| {
+            let dat = dir.as_ref()?.join(format!("{id}.dat"));
+            crate::state::private::look(&dat).ok()
+        };
+        // All of them first: each waits for those before it.
+        let seen: Vec<_> = (self.items.keys().map(|id| (id.clone(), look(id)))).collect();
+        for (id, seen) in seen {
+            self.move_to_graveyard(&id, seen.as_ref());
         }
         self.picks.clear();
     }
@@ -592,6 +643,153 @@ mod tests {
                 assert_eq!(has & !mode, 0, "{has:o}, and the item is {mode:o}");
             });
         }
+    }
+
+    /// Not once all are put: a spyc that ends between two of them would keep the item
+    /// of a file that is there, for the next `p` to be refused.
+    #[test]
+    fn a_put_lets_go_of_its_item_as_the_file_arrives() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let mut inv = Inventory::new();
+            for name in ["a.txt", "b.txt"] {
+                inv.yank(&make_test_file(tmp.path(), name, name)).unwrap();
+            }
+            let dest = tmp.path().join("dest");
+            std::fs::create_dir(&dest).unwrap();
+            let mut apart = Apart::default();
+            for (n, id) in inv.selected_ids().iter().enumerate() {
+                let put = inv.put_item(id, &dest, &mut apart).unwrap();
+                assert!(put.at.exists());
+                assert!(!Inventory::load().items.contains_key(id));
+                assert_eq!(Graveyard::load().entries.len(), n + 1);
+            }
+        });
+    }
+
+    /// One that is refused keeps its item, and the graveyard gets nothing: also when
+    /// another program takes the name once the file is whole.
+    #[test]
+    fn a_refused_put_keeps_its_item() {
+        for meanwhile in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            crate::state::with_state_root(tmp.path(), || {
+                let mut inv = Inventory::new();
+                inv.yank(&make_test_file(tmp.path(), "a.txt", "old"))
+                    .unwrap();
+                let dest = tmp.path().join("dest");
+                std::fs::create_dir(&dest).unwrap();
+                let there = dest.join("a.txt");
+                let taken = {
+                    let there = there.clone();
+                    move || std::fs::write(there, "newer").unwrap()
+                };
+                if meanwhile {
+                    crate::fs::ops::meanwhile("copy.made", taken);
+                } else {
+                    taken();
+                }
+                let id = &inv.selected_ids()[0];
+                assert!(inv.put_item(id, &dest, &mut Apart::default()).is_err());
+                assert_eq!(std::fs::read_to_string(&there).unwrap(), "newer");
+                assert!(Inventory::load().items.contains_key(id));
+                assert!(Graveyard::load().entries.is_empty(), "{meanwhile}");
+            });
+        }
+    }
+
+    /// The file yanked again while its item is put: the put lets go of what it put alone.
+    #[test]
+    fn a_put_leaves_what_was_yanked_meanwhile() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let file = make_test_file(tmp.path(), "a.txt", "old");
+            let mut inv = Inventory::new();
+            inv.yank(&file).unwrap();
+            let id = &inv.selected_ids()[0];
+            let dest = tmp.path().join("dest");
+            std::fs::create_dir(&dest).unwrap();
+            crate::fs::ops::meanwhile("copy.made", move || {
+                std::fs::write(&file, "newer").unwrap();
+                Inventory::load().yank(&file).unwrap();
+            });
+            let put = inv.put_item(id, &dest, &mut Apart::default()).unwrap();
+            assert_eq!(std::fs::read_to_string(put.at).unwrap(), "old");
+            let kept = Inventory::load().read_content(id);
+            assert_eq!(kept.as_deref(), Some(&b"newer"[..]));
+        });
+    }
+
+    /// Run `take_out` on an inventory of `a.txt` and `b.txt`, each yanked again as the
+    /// first of them goes to the graveyard: what the inventory and the graveyard have then.
+    fn yanked_again_as(take_out: impl FnOnce(&mut Inventory)) -> (Vec<String>, Vec<String>) {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let files = ["a.txt", "b.txt"].map(|name| make_test_file(tmp.path(), name, "old"));
+            let mut inv = Inventory::new();
+            for file in &files {
+                inv.yank(file).unwrap();
+            }
+            crate::fs::ops::meanwhile("graveyard.packed", move || {
+                let mut again = Inventory::load();
+                for file in &files {
+                    std::fs::write(file, "newer").unwrap();
+                    again.yank(file).unwrap();
+                }
+            });
+            take_out(&mut inv);
+            let now = Inventory::load();
+            let has = |item: &CachedItem| {
+                let text = String::from_utf8(now.read_content(&item.id).unwrap()).unwrap();
+                format!("{} {text}", item.filename)
+            };
+            let back = tmp.path().join("back");
+            let went = Graveyard::load().entries.into_iter().map(|entry| {
+                let to = back.join(&entry.id);
+                Graveyard::restore(&entry, &to).unwrap();
+                let text = std::fs::read_to_string(to.join(&entry.filename)).unwrap();
+                format!("{} {text}", entry.filename)
+            });
+            (now.items().map(has).collect(), went.collect())
+        })
+    }
+
+    /// `x` on a row whose file is yanked again meanwhile.
+    #[test]
+    fn an_item_taken_out_leaves_what_was_yanked_meanwhile() {
+        let (kept, went) = yanked_again_as(|inv| {
+            let id = inv.items().next().unwrap().id.clone();
+            inv.remove_by_id(&id);
+        });
+        assert_eq!(kept, ["a.txt newer", "b.txt newer"]);
+        assert_eq!(went, ["a.txt old"]);
+    }
+
+    /// A clear takes what was there as it began: neither the file it was at when that was
+    /// yanked again, nor one it had still to come to.
+    #[test]
+    fn a_clear_leaves_what_was_yanked_meanwhile() {
+        let (kept, went) = yanked_again_as(Inventory::clear);
+        assert_eq!(kept, ["a.txt newer", "b.txt newer"]);
+        assert_eq!(went, ["a.txt old"]);
+    }
+
+    /// Another spyc that starts looks for what a killed one left, as this one has the copy
+    /// there and its `.json` still to write.
+    #[test]
+    fn a_spyc_that_starts_leaves_an_item_that_is_being_yanked() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let file = make_test_file(tmp.path(), "a.txt", "mine");
+            let state = tmp.path().to_path_buf();
+            crate::fs::ops::meanwhile("inventory.copied", move || {
+                crate::state::health::check(&state);
+            });
+            Inventory::new().yank(&file).unwrap();
+            let now = Inventory::load();
+            let id = &now.selected_ids()[0];
+            assert_eq!(now.read_content(id).as_deref(), Some(&b"mine"[..]));
+        });
     }
 
     #[test]

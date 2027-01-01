@@ -5,10 +5,10 @@
 //!
 //! A process is placed by its terminal: a tab's codex is on the tab's and in
 //! front there, be it behind a wrapper or typed into a shell. A job in the
-//! background there isn't it. One on another terminal is the tab's only if
-//! what gave it that one, as `script` does, is in front on the tab's; else it
-//! is in no tab here. One on no terminal says nothing: codex's shared server
-//! writes for all. Nor does a file nobody has open.
+//! background there isn't it. One on another terminal is the tab's only if it
+//! is in front there and what gave it that one, as `script` does, is in front
+//! on the tab's; else it is in no tab here. One on no terminal says nothing:
+//! codex's shared server writes for all. Nor does a file nobody has open.
 //!
 //! The system is asked on the scan's worker, once a look, and only while a tab
 //! with no conversation yet has a file in its directory written since it
@@ -64,7 +64,7 @@ pub(super) fn written(files: Vec<(String, PathBuf)>, tabs: &[(Tab, u32)]) -> Vec
 }
 
 /// Where a process is.
-#[derive(PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 enum Place {
     /// In front on this terminal, a tab's.
     Front(u32),
@@ -74,21 +74,34 @@ enum Place {
     Elsewhere,
 }
 
-/// Where process `pid` is, `None` for one on no terminal. The first of it and
-/// those it descends from that is on a tab's terminal tells.
+/// Where process `pid` is, `None` for one on no terminal.
 fn place(pid: u32, tabs: &[(Tab, u32)]) -> Option<Place> {
+    place_among(pid, tabs, process)
+}
+
+/// [`place`], `process` saying what each is. Of it and those it descends from,
+/// the first on each terminal has to be in front there, up to a tab's.
+fn place_among(
+    pid: u32,
+    tabs: &[(Tab, u32)],
+    process: impl Fn(u32) -> Option<Process>,
+) -> Option<Place> {
     let mut at = process(pid)?;
     let own = at.terminal?;
+    let mut last = None;
     loop {
-        let here = at
-            .terminal
-            .filter(|on| tabs.iter().any(|(_, tab)| tab == on));
-        if let Some(terminal) = here {
-            return Some(match (at.in_front, terminal == own) {
-                (false, _) => Place::Elsewhere,
-                (true, true) => Place::Front(terminal),
-                (true, false) => Place::Under(terminal),
-            });
+        if let Some(terminal) = at.terminal.filter(|on| Some(*on) != last) {
+            if !at.in_front {
+                return Some(Place::Elsewhere);
+            }
+            if tabs.iter().any(|(_, tab)| *tab == terminal) {
+                return Some(if terminal == own {
+                    Place::Front(terminal)
+                } else {
+                    Place::Under(terminal)
+                });
+            }
+            last = Some(terminal);
         }
         // The first process has none, and it ends the walk; another user's
         // can't be read, and no tab's program is behind it.
@@ -415,6 +428,45 @@ mod tests {
             child.wait().unwrap();
         }
         assert_eq!(found, [[appends.id()]]);
+    }
+
+    /// On terminal 1, a tab's, a shell has a program in front that made terminal
+    /// 2, whose shell has another in front that made terminal 3. A codex is the
+    /// tab's while each of those is in front, however many shells wait behind it.
+    #[test]
+    fn a_job_in_the_background_of_any_terminal_on_the_way_is_in_no_tab() {
+        let tab = Tab {
+            program: 10,
+            since: None,
+        };
+        // Each process's parent, terminal and whether it is in front there, the
+        // process `behind` being in the background.
+        let placed = |pid: u32, behind: u32| {
+            let process = |pid: u32| {
+                let (parent, terminal, in_front) = match pid {
+                    10 => (1, 1, false),
+                    11 => (10, 1, true),
+                    20 => (11, 2, false),
+                    21 => (20, 2, true),
+                    30 => (21, 3, false),
+                    31 => (30, 3, true),
+                    _ => return None,
+                };
+                Some(Process {
+                    parent,
+                    terminal: Some(terminal),
+                    in_front: in_front && pid != behind,
+                })
+            };
+            place_among(pid, &[(tab, 1)], process)
+        };
+        assert_eq!(placed(11, 0), Some(Place::Front(1)));
+        assert_eq!(placed(21, 0), Some(Place::Under(1)));
+        assert_eq!(placed(31, 0), Some(Place::Under(1)));
+        for (pid, behind) in [(11, 11), (21, 11), (21, 21), (31, 11), (31, 21), (31, 31)] {
+            let found = placed(pid, behind);
+            assert_eq!(found, Some(Place::Elsewhere), "{pid} with {behind} behind");
+        }
     }
 
     /// A tab that writes in two is told neither, nor one another tab writes

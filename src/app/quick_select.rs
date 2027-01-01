@@ -10,9 +10,8 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Frame;
 
 use super::clipboard::SaidIn;
+use super::pane_input::asks::{agent_there, question_in};
 use super::{App, Effect, PaneInput, PaneTarget};
-use crate::agent::{chrome, detect_rules};
-use crate::pane::AgentActivity;
 use crate::pane::quick_select::{Intent, Match};
 use crate::state::sessions::AgentKind;
 
@@ -118,8 +117,10 @@ impl App {
         let typed: String = (qs.pending_first.into_iter())
             .chain([c.to_ascii_lowercase()])
             .collect();
-        // No label begins another, so a whole one is that match's alone.
-        if let Some(m) = qs.matches.iter().find(|m| m.label == typed).cloned() {
+        // No label begins another, so a whole one is that text's alone. Of its
+        // places, one with a mark after it says the most.
+        let labelled = qs.matches.iter().filter(|m| m.label == typed);
+        if let Some(m) = labelled.max_by_key(|m| m.marks.len()).cloned() {
             let tab = std::mem::take(&mut qs.tab);
             close(self);
             return self.dispatch_quick_select(&m, intent, tab);
@@ -184,34 +185,12 @@ impl App {
         let Some((_, entry)) = self.runtime.tab_of_pane(tab) else {
             return Some("its tab has gone");
         };
-        let info = &entry.info;
-        // Of one on another host, the command alone tells.
-        let agent = match info.agent() {
-            agent if agent.kind() == AgentKind::Other => info.named_agent(),
-            agent => agent,
-        };
-        let blocked = |said| said == Some(AgentActivity::Blocked);
-        let lines = entry.pane.visible_lines();
-        let on_screen = detect_rules::scan(&lines, agent.detection_rules()).map(|(state, _)| state);
-        if blocked(info.reported.as_ref().map(|report| report.status))
-            || blocked(info.said_activity())
-            || blocked(on_screen)
-        {
-            return Some("the agent asks something, and it could answer that");
-        }
-        if !agent.takes_text(&lines) {
-            return Some(
-                "the agent's input box isn't on the screen, and it could answer a question",
-            );
-        }
-        // Of what spyc has no rule for, or doesn't know for an agent, as in a tab
-        // of `cd api && claude`. Claude's own box said enough above.
-        if agent.kind() != AgentKind::Claude && chrome::choices_shown(&lines) {
-            return Some("a list of choices is on the screen, and it could pick one");
-        }
-        // Not known to be on is as good as off: only a tab in a jar knows the two apart.
-        (agent.kind() != AgentKind::Other && entry.pane.known_paste_mode() != Some(true))
-            .then_some("the agent takes no paste now")
+        question_in(entry).or_else(|| {
+            let agent = agent_there(&entry.info);
+            // Not known to be on is as good as off: only a tab in a jar knows the two apart.
+            (agent.kind() != AgentKind::Other && entry.pane.known_paste_mode() != Some(true))
+                .then_some("the agent takes no paste now")
+        })
     }
 
     /// Hand `target` to the system handler via the `open` crate
@@ -354,7 +333,7 @@ enum QsAction {
     Yank,
     /// Hand a URL to the system opener.
     OpenUrl(String),
-    /// Navigate spyc to a filesystem path.
+    /// Navigate spyc to a filesystem path, given with the marks after it.
     JumpPath(String),
     /// Open `git show <sha>` in the pager.
     GitShow(String),
@@ -377,7 +356,7 @@ fn quick_select_action(m: &Match, intent: Intent) -> QsAction {
     }
     match &m.kind {
         MatchKind::Url => QsAction::OpenUrl(m.text.clone()),
-        MatchKind::Path => QsAction::JumpPath(m.text.clone()),
+        MatchKind::Path => QsAction::JumpPath(format!("{}{}", m.text, m.marks)),
         MatchKind::GitSha => QsAction::GitShow(m.text.clone()),
         MatchKind::Custom {
             url_template: Some(t),
@@ -395,6 +374,7 @@ mod tests {
     fn m(kind: MatchKind, text: &str) -> Match {
         Match {
             text: text.to_string(),
+            marks: String::new(),
             kind,
             label: "a".to_string(),
             row: 0,

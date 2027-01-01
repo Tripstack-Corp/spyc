@@ -64,7 +64,7 @@ use crate::handover_fault::{self, Point};
 use crate::pane::jar::attach::who_has;
 use crate::pane::{AgentActivity, ReportedStatus, TabInfo};
 use crate::state::handover_lock;
-use crate::state::scope_registry::ScopeClaim;
+use crate::state::scope_registry::{ScopeClaim, next_id};
 use crate::state::sessions::{AgentKind, Held, MANIFEST_VERSION, Manifest, SavedLive, SavedVim};
 pub(super) use moved_start::{MovedStart, MovedWait, Moving};
 
@@ -149,7 +149,7 @@ impl App {
         };
         if self.state.open_projects().nth(1).is_none() {
             self.state
-                .flash_error("detach project: it's the only one open (^d detaches spyc)");
+                .flash_error("detach project: it's the only one open (^d twice detaches spyc)");
             return None;
         }
         Some(id)
@@ -715,9 +715,11 @@ impl App {
         for claim in claims {
             let mut claim = claim.clone();
             let registry = &self.state.scope_registry;
+            let given = &mut self.state.claim_ids_given;
             if registry.iter().any(|c| c.id == claim.id) {
-                claim.id = registry.iter().map(|c| c.id).max().unwrap_or(0) + 1;
+                claim.id = next_id(registry, given);
             }
+            *given = claim.id.max(*given);
             self.state.scope_registry.push(claim);
         }
     }
@@ -902,7 +904,7 @@ fn unused_name(sessions: Option<&std::path::Path>) -> String {
 
 /// The status `info`'s agent last reported, as a moved project carries it.
 fn saved_live(info: &TabInfo, now: Instant) -> Option<SavedLive> {
-    let live = info.reported.as_ref()?;
+    let live = info.reported.as_ref().filter(|live| !live.said_idle)?;
     Some(SavedLive {
         status: live.status.name().to_string(),
         note: live.note.clone(),

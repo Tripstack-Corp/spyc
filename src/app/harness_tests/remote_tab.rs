@@ -19,33 +19,40 @@ use crate::state::sessions::{Manifest, SavedProgramState};
 
 #[path = "../../../tests/common/ssh_host.rs"]
 mod ssh_host;
-use ssh_host::{Setup, SshHost};
+use ssh_host::{Held, Setup, SshHost};
 
 mod back;
+mod beside_upgrades;
 mod checker;
 mod column;
 mod column_check;
+mod copied_paths;
 mod copies;
 mod dropped;
 mod ended_away;
 mod far_home;
 mod files;
+mod find;
 mod had_ended;
 mod hosts;
 mod images;
+mod jar_first;
 mod joined;
 mod leaving;
 mod lines;
+mod long_list;
 mod lost_start;
 mod marks;
 mod moved_host;
 mod moved_on;
 mod name_taken;
+mod named_later;
 mod new_tab;
 mod no_record;
 mod no_room;
 mod not_from_here;
 mod odd_names;
+mod one_copy;
 mod one_rule;
 mod pastes;
 mod pictures;
@@ -55,9 +62,13 @@ mod prompts;
 mod read_wait;
 mod refused;
 mod reopened;
+mod scene_ends;
+mod send_path;
 mod shells;
 mod stall;
+mod steps_shown;
 mod stood_still;
+mod stopped;
 mod tools;
 mod typed_lines;
 mod typing;
@@ -188,6 +199,12 @@ impl Scene {
     /// Have spyc go to the host by [`Self::way`].
     fn note_way(&self, program: Option<PathBuf>, more: &[&str]) {
         crate::remote::ssh::hosts().note_way(self.name, self.way(program, more));
+    }
+
+    /// Hold the copy of `spyc` that follows a jar to the host at its `cat -`, which
+    /// nothing else there runs, until the hold is let go or dropped.
+    fn holding_spyc(&self) -> Held {
+        self.ssh.hold_far_back_with("cat", "-")
     }
 
     /// An App that knows the host.
@@ -335,6 +352,10 @@ fn host_of(app: &mut App) -> Option<String> {
     let far = tabs(app).active_info().far.as_ref();
     far.map(|far| far.host.clone())
 }
+
+/// The threads a restore has a tab's folder and its project looked at on, before
+/// it starts the tab (`session_restore/waiting.rs`).
+const LOOKS: usize = 2;
 
 /// The active tab's record in a save.
 fn saved(app: &mut App) -> (Manifest, crate::state::sessions::SavedTab) {
@@ -489,7 +510,7 @@ fn a_restart_of_an_unreachable_remote_tab_never_runs_here() {
         saved_as_remote(&mut app, "rt-far-only");
         assert!(restart(&mut app), "a live program ended unasked");
         eventually("the restart to say the host can't be reached", || {
-            shown(&mut app).contains("rt-far-only can't be reached")
+            shown(&mut app).contains("Can't reach rt-far-only.")
         });
         saved_as_remote(&mut app, "rt-far-only");
         assert_eq!(scene.starts().len(), 1, "it started without its host");
@@ -550,7 +571,7 @@ fn a_remote_tab_quit_and_restored_starts_again_on_its_host() {
         scene.unreachable();
         app.restore_session(&manifest);
         eventually("the tab to say it waits for its host", || {
-            shown(&mut app).contains("rt-quit can't be reached")
+            shown(&mut app).contains("Can't reach rt-quit.")
         });
         assert_eq!(scene.starts().len(), 1);
         saved_as_remote(&mut app, "rt-quit");

@@ -321,7 +321,7 @@ fn the_wait_has_an_end_and_spyc_stays() {
         settle_at_end(app);
         assert!(
             flash(app).starts_with("detach: waited 60 s for the tab ")
-                && flash(app).ends_with("spyc stays: close it, then ^d"),
+                && flash(app).ends_with("spyc stays: close it, then :detach"),
             "{:?}",
             flash(app)
         );

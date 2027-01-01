@@ -3,11 +3,9 @@
 //! `PaneTabs` wraps a `Vec<TabEntry>` and an active-tab index, keeping
 //! all tab lifecycle logic out of `App`.
 
-use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::path::PathBuf;
 
 use super::{Closes, Pane};
-use crate::remote::far_path;
 
 mod agent;
 mod ended;
@@ -15,6 +13,7 @@ mod esc;
 mod given;
 mod label;
 mod later;
+mod live_cwd;
 mod order;
 mod program_status;
 mod report;
@@ -401,7 +400,8 @@ impl TabInfo {
                 {
                     last.retired_reason = Some(RetiredReason::PaneQuiet(window));
                 }
-                if expired && r.status == AgentActivity::Working && self.turn_open {
+                let runs_on = r.status == AgentActivity::Working && !r.said_idle;
+                if expired && runs_on && self.turn_open {
                     self.esc.report_ran_out();
                 }
                 self.reported = None;
@@ -543,40 +543,11 @@ pub struct Marked {
     pub late: bool,
 }
 
-/// Where a lookup found a tab's program.
-struct Found {
-    cwd: PathBuf,
-    /// Whether that is another folder than the one the tab started in, however
-    /// the two are spelled: the system gives `cwd` with every link resolved.
-    moved: bool,
-}
-
-impl Found {
-    /// Reads the disk, so it is for the lookup's own thread.
-    fn new(cwd: PathBuf, start: &Path) -> Self {
-        let moved = cwd != start && !crate::fs::ops::same_file(&cwd, start);
-        Self { cwd, moved }
-    }
-}
-
 /// A single tab: a `Pane` plus its metadata.
 pub struct TabEntry {
     pub pane: Pane,
     pub info: TabInfo,
-    /// Last-known live cwd of the child. A plain cache field: the pure
-    /// `live_cwd` draw read clones it, and the `&mut refresh_live_cwd` kick
-    /// (driven from `prepare_panes`, the pre-draw settle point) updates it
-    /// from `live_cwd_lookup` when a background refresh lands. `None` until
-    /// the first refresh succeeds.
-    live_cwd_cache: Option<Found>,
-    /// The background cwd lookup in flight, if one is: at most one at a time.
-    /// `cwd_for_pid` is a `lsof` fork-exec on macOS (~5–17 ms); running it
-    /// inline in the render path stalled the whole event loop once per
-    /// `LIVE_CWD_TTL` (a visible per-second typing hitch), so it runs
-    /// off-thread and the result is picked up on a later frame.
-    live_cwd_lookup: Option<Receiver<Option<Found>>>,
-    /// When we last kicked a refresh — the `LIVE_CWD_TTL` gate.
-    live_cwd_kicked_at: Option<std::time::Instant>,
+    live_cwd: live_cwd::LiveCwd,
     /// The looks at the repository the tab is in, for its own agent.
     pub repo_looks: super::in_turn::InTurn,
     /// Stashed `^a-v` scrollback pager. Holds the whole `PagerView`
@@ -589,103 +560,14 @@ pub struct TabEntry {
     pub stashed_scrollback_pager: Option<crate::ui::pager::PagerView>,
 }
 
-/// How long a resolved live-cwd is reused before kicking a background
-/// re-poll. The lookup runs off-thread (see `live_cwd`), so this only
-/// bounds how often a refresh thread is spawned, not any render cost.
-const LIVE_CWD_TTL: std::time::Duration = std::time::Duration::from_secs(1);
-
 impl TabEntry {
     pub fn new(pane: Pane, info: TabInfo) -> Self {
         Self {
             pane,
             info,
-            live_cwd_cache: None,
-            live_cwd_lookup: None,
-            live_cwd_kicked_at: None,
+            live_cwd: live_cwd::LiveCwd::default(),
             repo_looks: super::in_turn::InTurn::default(),
             stashed_scrollback_pager: None,
-        }
-    }
-
-    /// PURE `&self` read for the draw pass: the last resolved live cwd of the
-    /// subprocess, or the spawn-time cwd until the first refresh lands. Never
-    /// blocks, never spawns, never mutates — the landed-result pickup and the
-    /// off-thread `cwd_for_pid` kick live in `refresh_live_cwd`, run from
-    /// `prepare_panes` (the `&mut` pre-draw settle point). Keeping this pure is
-    /// what lets `render_pane_status_line` honour the "render mutates nothing"
-    /// contract (a TestBackend snapshot render no longer forks `lsof`).
-    pub fn live_cwd(&self) -> std::path::PathBuf {
-        self.live_cwd_cache
-            .as_ref()
-            .map_or_else(|| self.info.cwd.clone(), |found| found.cwd.clone())
-    }
-
-    /// [`Self::live_cwd`] for a reader of what is there: the folder of a tab on
-    /// another host as a column holds it, which is none here, since one here may
-    /// have the same path.
-    pub fn cwd_to_read(&self) -> PathBuf {
-        let Some(far) = &self.info.far else {
-            return self.live_cwd();
-        };
-        far_path::held(&far.host, &self.info.cwd).unwrap_or_else(|| far_path::ROOT.into())
-    }
-
-    /// [`Self::live_cwd`] as the divider shows it, and whether the program has
-    /// left the folder the tab started in, which keeps the user's spelling.
-    /// Only for show: a link's own parents aren't its folder's, so whoever
-    /// looks for a repo from it needs the resolved path.
-    pub fn shown_cwd(&self) -> (&Path, bool) {
-        match &self.live_cwd_cache {
-            Some(found) if found.moved => (&found.cwd, true),
-            _ => (&self.info.cwd, false),
-        }
-    }
-
-    /// Record that the child has moved to `cwd`, as a landed refresh would.
-    #[cfg(test)]
-    pub fn set_live_cwd(&mut self, cwd: PathBuf) {
-        self.live_cwd_cache = Some(Found::new(cwd, &self.info.cwd));
-    }
-
-    /// `&mut` settle step (called from `prepare_panes`, NOT the draw): pick up
-    /// any cwd a background refresh has landed, then kick a fresh lookup when
-    /// the cached value is stale and none is in flight. The lookup runs on a
-    /// detached thread and is picked up here on a later frame, so no frame
-    /// waits on another process's state.
-    pub fn refresh_live_cwd(&mut self) {
-        // Pick up the lookup that finished, if one did. One whose thread died
-        // without an answer ends too, so the next can start.
-        if let Some(lookup) = &self.live_cwd_lookup {
-            match lookup.try_recv() {
-                Ok(found) => {
-                    if found.is_some() {
-                        self.live_cwd_cache = found;
-                    }
-                    self.live_cwd_lookup = None;
-                }
-                Err(TryRecvError::Disconnected) => self.live_cwd_lookup = None,
-                Err(TryRecvError::Empty) => {}
-            }
-        }
-        let now = std::time::Instant::now();
-        let stale = self
-            .live_cwd_kicked_at
-            .is_none_or(|at| now.duration_since(at) >= LIVE_CWD_TTL);
-        if stale
-            && self.live_cwd_lookup.is_none()
-            && let Some(pid) = self.pane.process_id()
-        {
-            self.live_cwd_kicked_at = Some(now);
-            let (tx, rx) = mpsc::channel();
-            self.live_cwd_lookup = Some(rx);
-            let start = self.info.cwd.clone();
-            let thread = crate::threads::refusable(std::thread::Builder::new());
-            // One refused drops `tx`, which ends the lookup: a later frame asks
-            // again.
-            let _ = thread.spawn(move || {
-                let cwd = crate::proc_cwd::cwd_for_pid(pid);
-                let _ = tx.send(cwd.map(|cwd| Found::new(cwd, &start)));
-            });
         }
     }
 }
@@ -964,7 +846,7 @@ impl PaneTabs {
 #[cfg(test)]
 mod tests {
     use super::shown::strip_exit_suffix;
-    use super::{Found, PaneTabs, TabEnd, TabEntry, TabInfo};
+    use super::{PaneTabs, TabEnd, TabEntry, TabInfo};
     use crate::pane::{Closes, Pane};
 
     /// A shell tab's agent is the one detected in its foreground, timed from
@@ -997,7 +879,7 @@ mod tests {
 
     /// A long-lived dummy tab: `cat` blocks reading stdin so the pty
     /// stays open for the lifetime of the test.
-    fn dummy_tab() -> TabEntry {
+    pub(super) fn dummy_tab() -> TabEntry {
         let tmp = std::env::temp_dir();
         let ctx = tmp.join("spyc-tabs-test-context.json");
         let pane = Pane::spawn("cat", 24, 80, &tmp, &ctx, std::sync::Arc::new(|| {}))
@@ -1213,40 +1095,5 @@ mod tests {
     fn requires_terminating_bracket() {
         // No closing `]` means it wasn't our suffix; leave alone.
         assert_eq!(strip_exit_suffix("claude [exited 0"), "claude [exited 0");
-    }
-
-    #[test]
-    fn live_cwd_reads_cache_purely_and_refresh_picks_up_landed() {
-        use std::path::PathBuf;
-        let mut entry = dummy_tab();
-        let spawn_cwd = entry.info.cwd.clone();
-        // The pure `&self` draw read returns the spawn-time cwd until the
-        // first refresh lands — and never mutates / spawns.
-        assert_eq!(entry.live_cwd(), spawn_cwd);
-
-        // Seed a finished lookup and a fresh kick time, so the `&mut` settle
-        // step only PICKS UP the landed value (no nondeterministic `lsof`
-        // kick), then the pure read reflects it.
-        let landed = PathBuf::from("/tmp/spyc-live-cwd-test");
-        let (tx, rx) = std::sync::mpsc::channel();
-        tx.send(Some(Found::new(landed.clone(), &spawn_cwd)))
-            .unwrap();
-        entry.live_cwd_lookup = Some(rx);
-        entry.live_cwd_kicked_at = Some(std::time::Instant::now());
-        entry.refresh_live_cwd();
-        assert_eq!(entry.live_cwd(), landed);
-    }
-
-    /// A lookup whose thread died without an answer ends, so the next one
-    /// can start.
-    #[test]
-    fn a_dead_lookup_ends_its_flight() {
-        let mut entry = dummy_tab();
-        let (tx, rx) = std::sync::mpsc::channel::<Option<Found>>();
-        drop(tx);
-        entry.live_cwd_lookup = Some(rx);
-        entry.live_cwd_kicked_at = Some(std::time::Instant::now());
-        entry.refresh_live_cwd();
-        assert!(entry.live_cwd_lookup.is_none());
     }
 }

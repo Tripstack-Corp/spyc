@@ -17,6 +17,9 @@
 //! thread. The loop gives it [`WAIT`], which a disk that answers never uses up,
 //! and goes on without it: each folder holds one thread, and a move that ends
 //! late wakes the loop, which owes the next one if the user has gone elsewhere.
+//! `getcwd` waits too, on macOS, as libc looks at the folder it names. So a
+//! thread of its own asks it, with the same [`WAIT`], and while it doesn't
+//! answer the loop goes by where it last moved the process.
 //!
 //! The loop settles before a Lua event fires, since a handler reads the cwd on
 //! its own thread, and again last before it waits. Between a navigation and the
@@ -27,7 +30,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel};
 use std::time::Duration;
 
 use super::landing::spawn_worker;
@@ -37,9 +40,14 @@ use crate::fs::WakingSender;
 /// How long the loop waits for a move before it goes on without it.
 const WAIT: Duration = Duration::from_millis(100);
 
-/// The moves the loop has stopped waiting for.
-#[derive(Default)]
+/// Where the process is, the moves the loop has stopped waiting for among it.
 pub(super) struct Moves {
+    /// `getcwd`, or a test's.
+    getcwd: Arc<dyn Fn() -> Option<PathBuf> + Send + Sync>,
+    /// The thread that asks it, from the first ask on.
+    asker: Option<Asker>,
+    /// Where the process was last found, or moved to since.
+    stands: Option<PathBuf>,
     /// Those still to end, each with whether it got there.
     out: Vec<(PathBuf, Receiver<bool>)>,
     /// The folder a late move couldn't get to, asked for again once the user
@@ -47,13 +55,83 @@ pub(super) struct Moves {
     refused: Option<PathBuf>,
 }
 
+/// Asks where the process is each time it is told to, until dropped.
+struct Asker {
+    ask: Sender<()>,
+    answers: Receiver<Option<PathBuf>>,
+    /// The loop has stopped waiting for an answer, which is still to come.
+    late: bool,
+}
+
+impl Asker {
+    fn on_a_thread(
+        getcwd: Arc<dyn Fn() -> Option<PathBuf> + Send + Sync>,
+    ) -> std::io::Result<Self> {
+        let (ask, asked) = channel();
+        let (tx, answers) = channel();
+        let work = move || {
+            while asked.recv().is_ok() && tx.send(getcwd()).is_ok() {}
+        };
+        crate::threads::refusable(std::thread::Builder::new()).spawn(work)?;
+        Ok(Self {
+            ask,
+            answers,
+            late: false,
+        })
+    }
+
+    /// An `Err` while the disk it is on doesn't answer.
+    fn answer(&mut self) -> Result<Option<PathBuf>, RecvTimeoutError> {
+        if self.late {
+            // Of where the process was then: ask again.
+            let was = self.answers.try_recv();
+            was.map_err(|_| RecvTimeoutError::Timeout)?;
+            self.late = false;
+        }
+        let asked = self.ask.send(());
+        asked.map_err(|_| RecvTimeoutError::Disconnected)?;
+        let answer = self.answers.recv_timeout(WAIT);
+        self.late = answer.is_err();
+        answer
+    }
+}
+
+impl Default for Moves {
+    fn default() -> Self {
+        Self {
+            getcwd: Arc::new(|| std::env::current_dir().ok()),
+            asker: None,
+            stands: None,
+            out: Vec::new(),
+            refused: None,
+        }
+    }
+}
+
 impl Moves {
+    /// Where the process is, `None` when that can't be read. While the disk it
+    /// is on doesn't answer, where it was last known to be.
+    fn stands(&mut self) -> Option<PathBuf> {
+        if self.asker.is_none() {
+            match Asker::on_a_thread(Arc::clone(&self.getcwd)) {
+                Ok(asker) => self.asker = Some(asker),
+                Err(_) => return (self.getcwd)(),
+            }
+        }
+        if let Some(Ok(answer)) = self.asker.as_mut().map(Asker::answer) {
+            self.stands = answer;
+        }
+        self.stands.clone()
+    }
+
     /// Whether a move to `desired` is out, or was refused late.
     fn hold(&mut self, desired: &Path) -> bool {
-        let refused = &mut self.refused;
+        let (refused, stands) = (&mut self.refused, &mut self.stands);
         self.out.retain(|(dir, ended)| match ended.try_recv() {
             Ok(moved) => {
-                if !moved {
+                if moved {
+                    *stands = Some(dir.clone());
+                } else {
                     *refused = Some(dir.clone());
                 }
                 false
@@ -79,7 +157,7 @@ impl App {
         self.state.cur_real_dir()
     }
 
-    /// Reconcile the process cwd against the focused column. One `getcwd` on an
+    /// Reconcile the process cwd against the focused column. One `getcwd` asked on an
     /// iteration that was happening anyway, and nothing emitted when they
     /// agree, so idle stays at 0 dps.
     pub(super) fn settle_process_cwd(&mut self) -> Vec<Effect> {
@@ -87,7 +165,7 @@ impl App {
         if self.state.cur().unread || self.runtime.cwd_moves.hold(self.state.cur_real_dir()) {
             return Vec::new();
         }
-        let actual = std::env::current_dir().ok();
+        let actual = self.runtime.cwd_moves.stands();
         owed_chdir(self.desired_process_cwd(), actual.as_deref())
             .map_or_default(|dir| vec![Effect::SetProcessCwd { dir }])
     }
@@ -127,7 +205,10 @@ impl App {
         });
         // Detached: a quit doesn't wait for a move the disk holds.
         spawn_worker(sender, chdir, |_| false);
-        if ended.recv_timeout(wait).is_ok() {
+        if let Ok(moved) = ended.recv_timeout(wait) {
+            if moved {
+                self.runtime.cwd_moves.stands = Some(dir);
+            }
             return;
         }
         // It may end just now: `late` is set first, so either it wakes the loop
@@ -230,6 +311,39 @@ mod tests {
             assert_eq!(owed(&mut app), Some(near));
             app.state.cur_mut().listing.dir.clone_from(&far);
             assert_eq!(owed(&mut app), Some(far));
+        });
+    }
+
+    /// macOS's `getcwd` looks at the folder it names, so it waits on a disk
+    /// that has stopped answering: the loop goes by where it last moved the
+    /// process, and still leaves for a folder elsewhere.
+    #[test]
+    fn a_process_in_a_folder_that_doesnt_answer_holds_no_loop() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let mut app = App::test_app(tmp.path().join("far"));
+            let far = owed(&mut app).expect("the column is elsewhere");
+            app.move_process_cwd_by(far.clone(), Duration::from_secs(600), || true);
+            let (gate, held) = channel::<std::path::PathBuf>();
+            let held = std::sync::Mutex::new(held);
+            let the_loop = std::thread::current().id();
+            app.runtime.cwd_moves.asker = None;
+            app.runtime.cwd_moves.getcwd = std::sync::Arc::new(move || {
+                assert_ne!(std::thread::current().id(), the_loop, "asked on the loop");
+                held.lock().unwrap().recv().ok()
+            });
+            assert_eq!(owed(&mut app), None, "it was moved there");
+
+            let near = tmp.path().join("near");
+            app.state.cur_mut().listing.dir.clone_from(&near);
+            assert_eq!(owed(&mut app), Some(near.clone()));
+            app.move_process_cwd_by(near.clone(), Duration::from_secs(600), || true);
+            assert_eq!(owed(&mut app), None);
+
+            // The late answer is of a folder it has left.
+            gate.send(far).unwrap();
+            gate.send(near).unwrap();
+            assert_eq!(owed(&mut app), None);
         });
     }
 

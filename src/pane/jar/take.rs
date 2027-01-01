@@ -45,6 +45,7 @@ use std::time::{Duration, Instant};
 
 use portable_pty::PtySize;
 use spyc_jar::client::{Client, Refusal, UnknownKind};
+use spyc_jar::limits::OWNER_DEADLINE;
 use spyc_jar::proto::{Msg, reason};
 
 use super::confirmed::confirmed;
@@ -269,19 +270,6 @@ pub(super) fn holder_at_most(socket: &Path, wait: Duration) -> Option<Holder> {
     }
 }
 
-/// [`holder`] of a jar on another host, by its owner's own word alone: the pid
-/// its jar gives is that host's ssh server's.
-pub(super) fn holder_far(forward: &Path) -> Option<Holder> {
-    let said = Described::by(forward).ok()?;
-    if !(said.field("owner")).is_some_and(|o| o.starts_with("connected")) {
-        return Some(Holder::Nobody);
-    }
-    Some(holder_by(
-        said.field(OWNER_SPYC).filter(|s| !s.is_empty()),
-        None,
-    ))
-}
-
 /// Who owns a jar that says `said` of itself.
 fn holder_in(said: &Described) -> Holder {
     let field = |key: &str| said.field(key);
@@ -322,7 +310,7 @@ const SINCE_OWNER_SPYC: [&str; 4] = [
 /// that pid is of this table (#2410). A host's name doesn't say so: the jar
 /// does, where it runs here ([`Described::is_here`]) and gives as its
 /// owner's process the pid that owner gives itself.
-fn holder_by(owner_spyc: Option<&str>, owner_pid: Option<u32>) -> Holder {
+pub(super) fn holder_by(owner_spyc: Option<&str>, owner_pid: Option<u32>) -> Holder {
     let (pid, by_word) = match owner_spyc.map(|word| owner_word::read(word, me())) {
         Some(Read::Me) => return Holder::This,
         Some(Read::Elsewhere) => return Holder::Other(None),
@@ -452,17 +440,37 @@ enum LetGo {
 /// `since` the jar first said this spyc held it. Only a restore (`verdict`)
 /// concludes anything: from the jar's own answer, never from silence. A
 /// lookup that meets a critical kind spyc doesn't know ends it at once.
-fn wait_let_go(socket: &Path, watch: Option<&Watch>, since: Instant, verdict: bool) -> LetGo {
+fn wait_let_go(socket: &Path, spec: &Spec, by: &Holder, since: Instant, verdict: bool) -> LetGo {
+    let watch = spec.watch.as_ref();
+    show_holder(watch, by);
     loop {
         let answer = holder(socket);
         if let Some(found) = let_go_verdict(answer.as_ref(), since.elapsed(), verdict) {
             return found;
+        }
+        if let Some(watch) = watch.filter(|_| answer.is_some()) {
+            watch.steps().answered();
         }
         let wanted = watch.is_none_or(Watch::wanted);
         if !wanted || socket_state(socket) != SocketState::Live {
             return LetGo::Unanswered;
         }
         std::thread::sleep(LET_GO_POLL);
+    }
+}
+
+/// A step of the start: the jar is still held `by` a spyc, for as long as it lets a
+/// connection live that has said nothing.
+fn show_holder(watch: Option<&Watch>, by: &Holder) {
+    let pid = match by {
+        Holder::This => std::process::id(),
+        Holder::Predecessor(pid) | Holder::Gone(pid) => *pid,
+        _ => return,
+    };
+    if let Some(watch) = watch {
+        let steps = watch.steps();
+        steps.answered();
+        steps.holds(&format!("still held by spyc {pid}"), Some(OWNER_DEADLINE));
     }
 }
 
@@ -534,6 +542,11 @@ fn try_once(spec: &Spec, socket: &Path, size: (u16, u16), known: &mut Option<Jar
     let Some(token) = tokens::load(place, socket) else {
         return Try::NoToken;
     };
+    // SPYC-TRAP(jar-never-twice): the tab's next start keeps its token once this
+    // one's tab has closed, so the token of a tab still open is no later jar's.
+    if !spec.watch.as_ref().is_none_or(Watch::wanted) {
+        return Try::Silent("its tab has closed".into());
+    }
     let (mut client, welcome) =
         match super::place::connect_owner(&place.tokens, socket, ADOPT_WAIT, &token) {
             Ok(answered) => answered,
@@ -548,7 +561,7 @@ fn try_once(spec: &Spec, socket: &Path, size: (u16, u16), known: &mut Option<Jar
     // Its owner now, this spyc marks the jar as a start does, in place of a
     // mark a starter that crashed left, until its own save lists the jar
     // (#1793). A take that fails lets the jar go, and the mark with it.
-    let mut marked = super::start_mark::mark_taken(place, socket);
+    let mut marked = super::start_mark::mark_taken(place, socket, &token);
     // The jar's pid from the connection itself: a lookup could go unanswered
     // under load, and would hold the adoption's replay back meanwhile.
     if known.is_none() {
@@ -711,7 +724,7 @@ fn back_or_left(
                     let why = owned_elsewhere(pid);
                     return Ok(Some(link::detached(socket, &why, size)));
                 }
-                Some(Holder::This) => {
+                Some(by @ Holder::This) => {
                     say(
                         "Its jar still has this spyc's last connection to it; taking it back \
                          once that has gone."
@@ -722,7 +735,7 @@ fn back_or_left(
                     // spyc's holding it.
                     this_since = this_since_after(this_since, Heard::This, Instant::now());
                     let since = this_since.unwrap_or_else(Instant::now);
-                    let heard = match wait_let_go(socket, watch, since, !spec.retake) {
+                    let heard = match wait_let_go(socket, spec, &by, since, !spec.retake) {
                         LetGo::StillThis => {
                             let why = format!(
                                 "Another tab of this spyc has this tab's jar ({}); its program \
@@ -737,12 +750,12 @@ fn back_or_left(
                     };
                     this_since = this_since_after(this_since, heard, Instant::now());
                 }
-                Some(held @ (Holder::Predecessor(_) | Holder::Gone(_))) => {
-                    say(letting_go(&held));
+                Some(by @ (Holder::Predecessor(_) | Holder::Gone(_))) => {
+                    say(letting_go(&by));
                     // That spyc lets go once this one runs, or its jar drops it
                     // at the jar's deadline if it died; a dead one's jar reads
                     // its close: the jar says which.
-                    if let LetGo::Met(met) = wait_let_go(socket, watch, Instant::now(), false) {
+                    if let LetGo::Met(met) = wait_let_go(socket, spec, &by, Instant::now(), false) {
                         return Ok(Some(met_tab(socket, met, size)));
                     }
                     this_since = this_since_after(this_since, Heard::Other, Instant::now());
@@ -1218,6 +1231,30 @@ mod tests {
             [false, true, true],
             "with a free one: (a jar that runs, one that doesn't, none named)"
         );
+    }
+
+    /// A take-back whose tab closed since its last look asks no jar: the token
+    /// there may be that of the same tab's next start, whose jar would run the
+    /// program for this one.
+    #[test]
+    fn a_take_back_whose_tab_has_closed_asks_nothing() {
+        let dir = super::super::tests::short_dir();
+        let place = super::super::tests::place_in(dir.path(), "no-jar".into());
+        place.prepare().unwrap();
+        let socket = place.socket("tab");
+        super::super::tokens::save(&place, &socket, b"next").unwrap();
+        let next = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        next.set_nonblocking(true).unwrap();
+        let (stand_in, watch) = super::super::starting_watched("", None, (24, 80));
+        let spec = Spec {
+            adopt: Some(socket.clone()),
+            watch: Some(watch),
+            ..super::super::tests::new_spec(&place, "tab")
+        };
+        drop(stand_in);
+        let tried = try_once(&spec, &socket, (24, 80), &mut None);
+        assert!(matches!(tried, Try::Silent(_)), "it came to more");
+        assert!(next.accept().is_err(), "the next start's jar was asked");
     }
 
     /// A take-back learns its jar's pid from its owner connection's peer,

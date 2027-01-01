@@ -119,7 +119,7 @@ const SECTIONS: &[Section] = &[
             ),
             (
                 "F",
-                "find file (project-wide fuzzy: gitignore-aware walk, type to filter)",
+                "find file (project-wide fuzzy, gitignore-aware; on a host, below the folder shown)",
             ),
         ],
     },
@@ -139,11 +139,11 @@ const SECTIONS: &[Section] = &[
             ("y y", "yank file(s) into inventory cache"),
             (
                 "y f",
-                "yank absolute path of file or dir under cursor (or picks) to clipboard",
+                "yank absolute path of entry or picks to clipboard (on a host, host:/path)",
             ),
             (
                 "y d",
-                "yank absolute path of the column's directory to clipboard",
+                "yank absolute path of the column's directory (on a host, host:/path)",
             ),
             ("y p", "yank visible pane output to clipboard"),
             ("y P", "yank last typed prompt to clipboard"),
@@ -254,7 +254,7 @@ const SECTIONS: &[Section] = &[
             ),
             (
                 ":name <NEW>",
-                "rename the session (SPICE_SPICE style); or click its name",
+                "rename the session (SPICE_SPICE style); or double-click its name",
             ),
             (":whoami", "show user@host"),
         ],
@@ -314,7 +314,7 @@ const SECTIONS: &[Section] = &[
             ("g F", "jump + open pager at line number"),
             (
                 "J <host>:<path>",
-                "show a remote host's file (g f, g F and ^a u do in its tab)",
+                "show a remote host's file or folder (g f, g F, ^a u: a file in its tab)",
             ),
         ],
     },
@@ -386,7 +386,7 @@ const SECTIONS: &[Section] = &[
             ),
             (
                 "●  ■  ○  ·",
-                "agent tab dot: pulse ● working, red square ■ blocked, teal square ■ done (◊ in mono), blue ○ waiting on background work, dim · idle (:why-status explains it in a pager)",
+                "agent tab dot: pulse ● working, red square ■ blocked, teal square ■ done (◊ in mono), blue ○ waiting on background work, dim · idle, ✕ failed or ended, ? an end spyc didn't see (:why-status explains it in a pager)",
             ),
             (
                 ":hooks [on|on!|off|ask] [agent]",
@@ -464,7 +464,7 @@ const SECTIONS: &[Section] = &[
             ),
             (
                 "^a s",
-                "send selection paths to pane stdin (relative to the pane's cwd; dirs end in /)",
+                "send selection paths to the pane (relative to its cwd; dirs end in /; on a host, host:/path)",
             ),
             (
                 "^a ↓",
@@ -729,7 +729,7 @@ const SECTIONS: &[Section] = &[
             ),
             (
                 "^d  Space d  :detach",
-                "detach: spyc runs on, spyc attach returns (Esc stops its wait)",
+                "detach (^d twice): spyc runs on, spyc attach returns (Esc stops its wait)",
             ),
             (
                 ":detach project [NAME]",
@@ -1030,6 +1030,16 @@ mod tests {
         let leader = "Global menu (leader: Space, or ^a Space from the pane)";
         let taken = described(&["map <Space> down"], leader, "Space s");
         assert_eq!(taken, "session info (you rebound Space)");
+    }
+
+    /// The marks a tab shows beside its name: a failed or ended program has its own.
+    #[test]
+    fn the_dots_row_names_the_marks_of_an_ended_program() {
+        let split = "Split pane (^a prefix, ^w also works)";
+        let said = described(&[], split, "●  ■  ○  ·");
+        for mark in ["✕ failed or ended", "? an end spyc didn't see"] {
+            assert!(said.contains(mark), "no {mark:?}: {said}");
+        }
     }
 
     #[test]

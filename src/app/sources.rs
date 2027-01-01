@@ -523,6 +523,7 @@ mod tests {
             Message::Wake(Wake::Autosave),
             Message::Wake(Wake::Visits),
             Message::Wake(Wake::SessionsJudged),
+            Message::Wake(Wake::Launch),
             Message::Wake(Wake::ClosedRows),
             Message::Wake(Wake::WorktreeRows),
         ];

@@ -436,9 +436,9 @@ fn behind(socket: &Path) -> anyhow::Result<Option<offer::Offer>> {
     let Some(pid) = pid else {
         return Ok(None);
     };
-    // The spyc knows what it runs: an upgrade in place keeps its pid, and so
-    // the start time below. Asked of every session's spyc, so that one out
-    // of reach, or that doesn't answer, is waited for whatever it runs from.
+    // The spyc knows what it runs, which its pid doesn't tell: an upgrade in
+    // place keeps it. Asked of every session's spyc, so that one out of
+    // reach, or that doesn't answer, is waited for whatever it runs from.
     let answer = match crate::mcp::ask_behind(pid) {
         Ok(answer) => answer,
         Err(e) => match out_of_reach(&e, socket, pid) {

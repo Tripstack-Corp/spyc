@@ -21,6 +21,7 @@ mod scroll_cost;
 mod selection;
 mod selection_render;
 mod shown_part;
+mod swapped;
 mod tabs;
 mod tall_line;
 

@@ -103,7 +103,7 @@ impl Hosts {
                 .unwrap_or_else(PoisonError::into_inner)
                 .get(name)
                 .cloned()
-                .ok_or_else(|| Failure::Other(format!("spyc knows no host named {name}")))?;
+                .ok_or_else(|| Failure::Unnamed(name.to_string()))?;
             let made = way.ready(self, name);
             if !again && self.goes_elsewhere(name, &way.alias) {
                 continue;
@@ -121,8 +121,7 @@ impl Hosts {
     /// name's master: not once that was set aside. Whether it was noted.
     pub fn note_ready(&self, name: &str, link: Link, ready: super::Ready) -> bool {
         let masters = self.masters.lock().unwrap_or_else(PoisonError::into_inner);
-        let current =
-            (masters.get(name)).is_some_and(|m| link.control.as_ref() == Some(&m.control));
+        let current = (masters.get(name)).is_some_and(|m| m.has(&link));
         if current {
             self.readied
                 .lock()
@@ -154,8 +153,8 @@ impl Hosts {
         Some(left)
     }
 
-    /// Have `to` be what the master of `from` is known by, with what it readied.
-    /// The caller holds `masters`' lock.
+    /// Have `to` be what the master of `from` is known by, with what it readied
+    /// and who wants its login. The caller holds `masters`' lock.
     fn carry(&self, masters: &mut HashMap<String, Arc<Master>>, from: &str, to: &str) {
         let Some(master) = masters.remove(from) else {
             return;
@@ -171,6 +170,11 @@ impl Hosts {
             readied.insert(to.to_string(), carried);
         }
         drop(readied);
+        // Those who want its login go with it, to end it as the last lets go.
+        let mut wanted = self.wanted.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(by) = wanted.remove(from) {
+            wanted.entry(to.to_string()).or_default().extend(by);
+        }
     }
 
     /// Whether a connect to host `name` at `alias` is for an address the name

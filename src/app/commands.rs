@@ -10,7 +10,7 @@
 
 mod why_git;
 
-pub(super) use why_git::{Dump, cmd_why_git};
+pub(super) use why_git::{Dump, GitReports, cmd_why_git};
 
 use crate::keymap::Action;
 use crate::pane::PaneTabs;
@@ -383,8 +383,22 @@ pub(super) fn cmd_activity(app: &mut App, args: &str) -> Vec<Effect> {
     };
     app.view.activity_style = style;
     app.view.show_activity = true;
-    app.state.flash_info(format!("activity monitor: {name}"));
+    let said = app.activity_on_note(&format!("activity monitor: {name}"));
+    app.state.flash_info(said);
     Vec::new()
+}
+
+impl App {
+    /// `A` and a bare `:activity`: the monitor on or off, and said which.
+    pub(super) fn toggle_activity(&mut self) {
+        self.view.show_activity = !self.view.show_activity;
+        let said = if self.view.show_activity {
+            self.activity_on_note("activity monitor on")
+        } else {
+            "activity monitor off".to_owned()
+        };
+        self.state.flash_info(said);
+    }
 }
 
 /// `:agent hud` controls the native strip; `list` / `registry` dump coordination to
@@ -775,6 +789,49 @@ mod tests {
         let mut app = App::test_app(std::env::temp_dir());
         app.view.project_mut().pager = Some(PagerView::new_plain("t", vec!["line".to_string()]));
         app
+    }
+
+    /// On a screen too narrow for the monitor, turning it on says so and how
+    /// wide it has to be; on a wide one it says only that it is on (#2793).
+    #[test]
+    fn activity_on_a_screen_too_narrow_says_so() {
+        let mut wrong = Vec::new();
+        for command in ["activity", "activity solid", "activity transparent"] {
+            for (width, narrow) in [(20, true), (200, false)] {
+                let mut app = App::test_app(std::env::temp_dir());
+                app.view.term_size = (width, 40);
+                app.dispatch_command(command);
+                let flash = app.state.flash.as_ref().map(|f| f.text.clone());
+                let says = flash.as_deref().unwrap_or_default();
+                let right =
+                    says.contains("too narrow") == narrow && (!narrow || says.contains("columns"));
+                if !app.view.show_activity || !right {
+                    wrong.push(format!("{command} at {width}: {flash:?}"));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// The note on a screen too narrow for the monitor fits a screen of 80
+    /// columns whole, and on one of 60 it still gives the width needed (#2793).
+    #[test]
+    fn the_note_that_activity_doesnt_fit_fits_itself() {
+        let mut wrong = Vec::new();
+        for command in ["activity", "activity solid", "activity transparent"] {
+            for width in [80, 60] {
+                let mut app = App::test_app(std::env::temp_dir());
+                app.view.term_size = (width, 40);
+                app.dispatch_command(command);
+                let text = app.flash_text().unwrap_or_default().to_owned();
+                let shown = crate::ui::display_truncate(&text, usize::from(width));
+                let whole = width < 80 || shown == text;
+                if !whole || !shown.contains("too narrow") || !shown.contains(" columns") {
+                    wrong.push(format!("{command} at {width}: {shown:?}"));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     /// Picking a style shows the monitor in it; a bad argument changes nothing

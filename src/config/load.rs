@@ -112,7 +112,16 @@ impl ConfigPlaces {
     pub fn stand_in(&self, anchor: &Path) -> Config {
         let scan = super::project_file::scan_dir;
         let files = self.projects.as_deref().map_or_default(scan);
-        Config::stand_in_of(self.home.as_deref(), anchor, &files)
+        let own = super::project_file::find(&files, anchor).0;
+        Config::stand_in_of(self.home.as_deref(), own.as_ref())
+    }
+
+    /// [`Self::stand_in`] while the disk of `anchor` hasn't answered: only the
+    /// user's own files are read, no project's folder looked at.
+    pub fn stand_in_unanswered(&self, anchor: &Path) -> Config {
+        let find = super::project_file::find_as_written;
+        let own = (self.projects.as_deref()).and_then(|dir| find(dir, anchor));
+        Config::stand_in_of(self.home.as_deref(), own.as_ref())
     }
 }
 
@@ -187,16 +196,12 @@ impl Config {
     /// the user's own can't be loaded: the defaults, with the `agent_hud` those
     /// files name where it can still be read, so a strip turned off stays off.
     pub fn stand_in(anchor: &Path, files: &[super::project_file::Entry]) -> Self {
-        Self::stand_in_of(home_dir().as_deref(), anchor, files)
+        let own = super::project_file::find(files, anchor).0;
+        Self::stand_in_of(home_dir().as_deref(), own.as_ref())
     }
 
-    fn stand_in_of(
-        home: Option<&Path>,
-        anchor: &Path,
-        files: &[super::project_file::Entry],
-    ) -> Self {
+    fn stand_in_of(home: Option<&Path>, own: Option<&super::project_file::ProjectFile>) -> Self {
         let named = super::agent_hud::named_in;
-        let own = super::project_file::find(files, anchor).0;
         let mut cfg = Self::default();
         cfg.board.agents_read = false;
         let of_home = home.map_or(Ok(None), |h| named(&h.join(".spycrc.toml")));
@@ -653,6 +658,16 @@ impl Config {
         // Colours: any Some() in this file overrides the accumulated value.
         // Field list lives once in the `color_overrides!` macro, so a new
         // colour can't be merged-by-omission (which dropped delete_warning).
+        let unread = file.colors.drop_unread();
+        if !unread.is_empty() {
+            let names: Vec<_> = unread.iter().map(|name| format!("`{name}`")).collect();
+            self.warnings.push(format!(
+                "{}: [colors] {} skipped: no colour spyc can read. \
+                 Write `#rrggbb`, `#rgb` or a name such as `light_blue`",
+                super::project_file::tilde(source),
+                names.join(", ")
+            ));
+        }
         self.colors.merge(file.colors);
 
         // Layout: per-field merge — only overwrite when the file
@@ -747,11 +762,16 @@ impl Config {
 
         // Keymap: append. An untrusted (project-local) rc may not introduce a
         // binding that runs a shell command or jumps to an arbitrary path on a
-        // keypress — that's the `.spycrc` keypress-RCE vector. Drop it silently:
-        // such bindings must live in $HOME/.spycrc.toml. Plain prompt-openers
-        // (copy/move/remove) carry no payload and are left alone.
-        let may = |b: &UserBinding| trust == Trust::Trusted || !b.action.is_executing();
-        self.bindings.extend(bindings.into_iter().filter(may));
+        // keypress — that's the `.spycrc` keypress-RCE vector. Such bindings
+        // must live in the user's own files, and the warning names their keys.
+        // Plain prompt-openers (copy/move/remove) carry no payload and are left alone.
+        let (kept, refused): (Vec<_>, Vec<_>) = bindings
+            .into_iter()
+            .partition(|b| trust == Trust::Trusted || !b.action.is_executing());
+        self.bindings.extend(kept);
+        if !refused.is_empty() {
+            self.warnings.push(refused_keys_warning(source, &refused));
+        }
     }
 }
 
@@ -860,6 +880,27 @@ fn mistakes_warnings(path: &Path, mistakes: &[Mistake]) -> Vec<String> {
         said.push(format!("{path}: {more} more skipped"));
     }
     said
+}
+
+/// The warning for a repo's file at `path` whose `refused` bindings would run
+/// something: the first few keys, then how many more.
+fn refused_keys_warning(path: &Path, refused: &[UserBinding]) -> String {
+    const NAMED: usize = 3;
+    let named = refused.iter().take(NAMED);
+    let keys: Vec<String> = named
+        .map(|b| format!("`{}`", shown_name(&b.chord.display())))
+        .collect();
+    let more = match refused.len().saturating_sub(NAMED) {
+        0 => String::new(),
+        n => format!(" and {n} more"),
+    };
+    format!(
+        "{}: keymap lines for {}{more} ignored — a repo's file may not bind a key to a \
+         command, a script, a prompt, a path or an action that types into the pane. \
+         Put them in ~/.spycrc.toml",
+        super::project_file::tilde(path),
+        keys.join(", ")
+    )
 }
 
 /// The warning for a file's unknown keys. It names the first few, so a long

@@ -97,7 +97,7 @@ fn left_with_every_program(world: &World, mut a: Spyc, n: usize, runs: usize) {
 fn a_detach_goes_once_the_last_jar_has() {
     let _turn = Turn::take();
     let (world, a, going) = plain();
-    says(&a, b"\x04", DETACH_WAITS);
+    says(&a, b"\x04\x04", DETACH_WAITS);
     assert_eq!(world.starts().len(), 2, "started beside its last jar");
     drop(going);
     left_with_every_program(&world, a, 3, 2);
@@ -112,7 +112,7 @@ fn another_terminal_is_told_no_until_the_last_jar_has_gone() {
         let (world, mut a, going) = plain();
         let name = session_name(&world);
         if detaches {
-            says(&a, b"\x04", DETACH_WAITS);
+            says(&a, b"\x04\x04", DETACH_WAITS);
         }
         let take = |home: &str| {
             let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
@@ -151,7 +151,7 @@ fn an_upgrade_as_a_detach_waits_for_a_last_jar_starts_it_once() {
     let installed = copied_to(&world, "bin");
     let (a, going) = one_waits(&world, &installed);
     newer_install(&installed);
-    says(&a, b"\x04", DETACH_WAITS);
+    says(&a, b"\x04\x04", DETACH_WAITS);
     a.type_keys(b":upgrade\r");
     std::thread::sleep(Duration::from_secs(1));
     assert_eq!(world.starts().len(), 2, "started beside its last jar");
@@ -187,7 +187,7 @@ fn on_screen(text: &str) -> String {
 /// and its quit leaves no more than `n` starts in all.
 fn then_leaves(world: &World, mut a: Spyc, n: usize, runs: usize) {
     to_files(&a.seen, |keys| a.type_keys(keys));
-    a.type_keys(b"\x04");
+    a.type_keys(b"\x04\x04");
     assert!(a.exit().success(), "the ^d failed: {}", a.tail());
     eventually(
         "the session's own jar runs its spyc",
@@ -214,7 +214,7 @@ fn then_leaves(world: &World, mut a: Spyc, n: usize, runs: usize) {
 fn a_tab_closed_as_a_detach_waits_for_its_last_jar_starts_nothing() {
     let _turn = Turn::take();
     let (world, a, going) = plain();
-    says(&a, b"\x04", DETACH_WAITS);
+    says(&a, b"\x04\x04", DETACH_WAITS);
     a.type_keys(b"\x01x");
     shows("closerunningtab'sh'?[y/N]", || on_screen(&a.text()));
     a.type_keys(b"y");
@@ -234,7 +234,7 @@ fn a_detach_stopped_or_worked_through_leaves_the_tab_to_start_once() {
         (b"\x01R", LEFT_TO_IT, Some(AT_WORK)),
     ] {
         let (world, mut a, going) = plain();
-        says(&a, b"\x04", DETACH_WAITS);
+        says(&a, b"\x04\x04", DETACH_WAITS);
         a.type_keys(keys);
         shows(taken, || on_screen(&a.text()));
         drop(going);

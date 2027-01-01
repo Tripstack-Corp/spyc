@@ -16,6 +16,7 @@ mod apply;
 mod dispatch;
 mod folder;
 mod navigation;
+mod views;
 
 /// Build a minimal `AppState` for testing. Uses an empty listing
 /// and sensible defaults — no disk I/O, no terminal.

@@ -12,6 +12,7 @@ use ratatui::text::{Line, Span};
 
 use super::{age, lead, next_age};
 use crate::agent::board_posts::{ANSWERS, Kind, Post, Thread, Whose};
+use crate::ui::pager::column_names::ColumnNames;
 use crate::ui::project_chips::cut;
 use crate::ui::wrap::word_wrap_ranges;
 use crate::ui::{display_pad_right, display_truncate, display_width};
@@ -114,7 +115,12 @@ pub struct Threads {
     rows: Vec<ThreadRow>,
     /// A heading, then a line for each row.
     lines: Vec<Line<'static>>,
+    column_names: ColumnNames,
 }
+
+/// The names of a row's columns after its number: how long ago, who began it and
+/// where, its kind, its title and its end.
+pub const NAMES: [&str; 6] = ["age", "by", "", "kind", "title", "answers"];
 
 impl PartialEq for Threads {
     fn eq(&self, other: &Self) -> bool {
@@ -136,14 +142,19 @@ impl Threads {
             ThreadRow::of(thread, secs)
         };
         let rows: Vec<ThreadRow> = threads.iter().map(row).collect();
-        let lines = lines(&rows, &made_for);
+        let (lines, column_names) = lines(&rows, &made_for);
         Self {
             made_for,
             from: now,
             until,
             rows,
             lines,
+            column_names,
         }
+    }
+
+    pub(super) const fn column_names(&self) -> &ColumnNames {
+        &self.column_names
     }
 
     /// Whether these are the rows for `made_for` at `now`, too.
@@ -203,8 +214,9 @@ const NARROWER: [Parts; 5] = {
 
 /// A heading, then a line for each of `rows`: its number, how long ago its last
 /// post came, who wrote the first, its kind and its title, and at the end how
-/// long that one is and how many answers it has.
-fn lines(rows: &[ThreadRow], made_for: &MadeFor) -> Vec<Line<'static>> {
+/// long that one is and how many answers it has. With them the names of the
+/// columns that there is room for.
+fn lines(rows: &[ThreadRow], made_for: &MadeFor) -> (Vec<Line<'static>>, ColumnNames) {
     let room = made_for.room;
     let name_most = (room / 8).clamp(6, 24);
     let widest = |text: &dyn Fn(&ThreadRow) -> String| {
@@ -232,7 +244,17 @@ fn lines(rows: &[ThreadRow], made_for: &MadeFor) -> Vec<Line<'static>> {
     };
     let parts = NARROWER.into_iter().enumerate().find(fits);
     let parts = parts.map_or(NARROWER[NARROWER.len() - 1], |(_, parts)| parts);
-    let (title_w, _) = laid_out(parts);
+    let (title_w, end_w) = laid_out(parts);
+    let has = |part: bool, width: usize| if part { width } else { 0 };
+    let widths = [
+        age_w + 2,
+        has(parts.agent, agent_w + if parts.place { 1 } else { 2 }),
+        has(parts.agent && parts.place, place_w + 2),
+        has(parts.kind, 8 + 2),
+        has(title_w > 0, title_w + 2),
+        has(title_w > 0, end_w),
+    ];
+    let names = ColumnNames::of(1 + number_w + 2, NAMES.into_iter().zip(widths));
     let dim = Style::default().add_modifier(Modifier::DIM);
     let line = |row: &ThreadRow| {
         let number = format!("#{}", row.number);
@@ -266,7 +288,7 @@ fn lines(rows: &[ThreadRow], made_for: &MadeFor) -> Vec<Line<'static>> {
         .add_modifier(Modifier::BOLD);
     let mut lines = vec![Line::from(Span::styled(cut(&heading, room), bold))];
     lines.extend(rows.iter().map(line));
-    lines
+    (lines, names)
 }
 
 /// The thread a page shows.

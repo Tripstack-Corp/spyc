@@ -151,7 +151,7 @@ pub(super) fn back(
 fn had_ended(earlier: Earlier) -> bool {
     match earlier {
         Earlier::Ended => true,
-        Earlier::Ran { program, .. } => !super::runs(program),
+        Earlier::Ran { program, .. } => !super::program_runs(program),
         Earlier::None | Earlier::Unknown { .. } | Earlier::Starting { .. } => false,
     }
 }
@@ -495,5 +495,19 @@ mod tests {
         assert_eq!(found(gone, &["", "signal 11"]), (false, (2, false)));
         let me = std::process::id();
         assert_eq!(found(me, &["", "signal 15"]), (false, (1, false)));
+    }
+
+    /// A program that runs as another user hasn't ended, so its unreached jar
+    /// isn't waited out as one with only its own end left.
+    #[test]
+    fn a_program_that_runs_as_another_user_hadnt_ended() {
+        let Some(program) = crate::proc_group::other_user_tests::others_program() else {
+            return;
+        };
+        assert!(!had_ended(Earlier::Ran {
+            program,
+            told: false,
+            jarred: true,
+        }));
     }
 }

@@ -30,7 +30,7 @@ use std::sync::mpsc::Sender;
 
 use crate::mcp_cmd::{McpCommand, McpResponse};
 
-use super::navigate::Asked;
+use super::navigate::{Asked, Reread};
 use super::state::folder::{Seek, Want};
 use super::{App, Wake};
 
@@ -161,21 +161,24 @@ pub fn run_worktree_job(job: WorktreeJob) -> WorktreeJobResult {
         } => {
             let anchor = create_anchor(&anchors);
             // A default branch with no local copy here, as `origin/HEAD` can
-            // name, leaves the start to HEAD; the caller's own base is `add`'s
-            // to refuse.
+            // name, leaves the start to HEAD; the caller's own base is
+            // `create`'s to refuse.
             let base = base.or_else(|| {
                 (home.as_deref())
                     .and_then(crate::git::branch::default_base)
                     .or_else(|| {
                         crate::git::branch::default_base(&super::state::find_repo_root(anchor)?)
                     })
+                    // In full: a tag can have the same short name.
+                    .map(|default| format!("refs/heads/{default}"))
                     .filter(|default| crate::git::worktree::names_a_commit(anchor, default))
             });
-            match crate::git::worktree::add(anchor, &branch, base.as_deref()) {
-                Ok(path) => {
+            match crate::git::worktree::create(anchor, &branch, base.as_deref()) {
+                Ok(crate::git::worktree::Created { path, commit }) => {
                     let json = serde_json::json!({
                         "branch": branch,
                         "path": path.display().to_string(),
+                        "commit": commit,
                     });
                     WorktreeJobResult {
                         response: McpResponse::Ok {
@@ -250,7 +253,7 @@ fn remove_clean(tree: std::path::PathBuf) -> WorktreeJobResult {
     }
 }
 
-/// The first of `anchors` inside a repo `worktree::add` can open, else the
+/// The first of `anchors` inside a repo `worktree::create` can open, else the
 /// first, whose discovery error is then the one the caller sees. A `.git` that
 /// isn't a repo (a stub holding only `info/exclude`) doesn't count, as it
 /// doesn't for `list_worktrees` (#890). Opens each anchor's repo, so it runs
@@ -395,11 +398,14 @@ impl App {
             flash,
             mutated,
             open_path,
-            removed: _,
+            removed,
             leave_for: _,
             created_path: _,
         } = run_worktree_job(job);
         if mutated {
+            if let Some(tree) = &removed {
+                self.drop_claims_in(tree);
+            }
             self.after_worktree_mutation(flash, open_path);
         }
         response
@@ -498,6 +504,10 @@ impl App {
                 created_path,
             } = result;
             let still_active = project == self.state.active;
+            // The registry is spyc's, whichever project asked.
+            if let Some(tree) = removed.as_ref().filter(|_| mutated) {
+                self.drop_claims_in(tree);
+            }
             match completion {
                 WorktreeCompletion::Mcp(reply) => {
                     // The client may have timed out (5 s) and dropped its
@@ -600,8 +610,8 @@ impl App {
 
     /// Shared post-mutation step: optionally open the freshly-created worktree
     /// in column `b` (`create_worktree open=true`), surface the status flash,
-    /// refresh the focused listing (the worktree lives in a sibling dir, so
-    /// usually a no-op), and rewrite the context file synchronously (the client
+    /// have the focused listing read again (the worktree lives in a sibling dir,
+    /// so usually a no-op), and rewrite the context file synchronously (the client
     /// commonly reads it right after). Whether `b` is opening.
     fn after_worktree_mutation(
         &mut self,
@@ -615,8 +625,18 @@ impl App {
         if let Some(message) = flash {
             self.state.flash_info(message);
         }
-        // The refresh looks for a column left in a removed tree, too.
-        self.state.refresh_listing();
+        let side = self.state.focused_side();
+        let dir = self.state.cur().listing.dir.clone();
+        if self.state.mounts.contains(&dir) {
+            // Listed from its index, with no read of a disk.
+            self.state.refresh_listing();
+        } else {
+            // A column left in a removed tree is looked for, too.
+            self.state.check_columns();
+            if !self.state.cur().unread && !self.state.mounts.is_reading_again(&dir) {
+                self.reread(side, Reread::Always);
+            }
+        }
         self.write_context();
         opens
     }

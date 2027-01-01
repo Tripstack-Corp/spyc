@@ -13,6 +13,7 @@
 //! reads as "clicks are off by one sometimes" rather than as a width bug.
 
 use crate::pane::tabs::{PaneTabs, TabEntry};
+use crate::ui::theme::PROD_WIDTH;
 use unicode_segmentation::UnicodeSegmentation;
 
 /// A tab's clickable extent on the divider: absolute screen columns
@@ -124,13 +125,13 @@ pub fn tab_layout(
     let held = crate::app::held_lines::left_by_the_tabs(tabs, bar_width);
     let bar_width = bar_width.saturating_sub(held);
     let mut marked: Vec<bool> = tabs.tabs().iter().map(is_production).collect();
-    let marks = marked.iter().filter(|m| **m).count() * PRODUCTION.len();
+    let marks = marked.iter().filter(|m| **m).count() * PROD_WIDTH;
     if items.iter().map(|(fixed, _)| fixed).sum::<usize>() + marks > usize::from(bar_width) {
         for (i, mark) in marked.iter_mut().enumerate() {
             *mark &= i == active;
         }
     }
-    let mark_width = |mark: bool| if mark { PRODUCTION.len() } else { 0 };
+    let mark_width = |mark: bool| if mark { PROD_WIDTH } else { 0 };
     let with_marks: Vec<(usize, String)> = items
         .into_iter()
         .zip(&marked)

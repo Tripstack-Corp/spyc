@@ -94,7 +94,8 @@ it switches a [mask](#ignore-masks--filtering).
   looks through the column's worktree, or `PROJECT_HOME` outside a repository, or else the
   current directory. The best matches come first. The arrows move, `Enter` goes to the file
   and `Esc` cancels. Files that `.gitignore` names, and hidden ones, are left out. There is
-  no index to build: spyc reads the tree when you press `F`.
+  no index to build: spyc reads the tree when you press `F`. In a list on another host it
+  finds [names on that host](pane.md#find-a-file-on-a-host).
 
 ## Git markers
 
@@ -130,7 +131,8 @@ marker, though Git still has it by the old name. Its diff and its blame (`gd`, `
   `no git changes in this directory`.
 - **`:why-git`** shows how each column's markers were last brought up to date. Use it the
   moment they look wrong. For a file with no marker, `git check-ignore -v FILE` names the
-  rule that ignores it.
+  rule that ignores it. If the repository's disk doesn't answer, the report waits for it, and
+  asking again starts no second one.
 
 ### Files an agent has claimed
 
@@ -150,6 +152,10 @@ The status bar and the row's menu (`.`) say who:
   it does with the file and how long ago it said so. An old claim may be one it forgot. For a
   directory it also names the files. An agent of another project has that project's name before
   its own, and no key: choose its line with the arrows and `Enter`, or click it.
+- **Below the rule,** the menu's first rows drop a claim: `drop claude's claim` for each agent
+  under `Claimed by:`. spyc asks first, naming the agent and how many paths the claim has, and
+  says so when a merge that waits on it would go on. An agent that ends while the menu is open
+  loses its line. On a short screen these rows give way before the menu's own do.
 - **Click the mark** for those lines alone. `j` and `k` move there too.
 
 ```
@@ -258,7 +264,8 @@ Commands act on the column you are in:
   `b` in another worktree searches its own files, and has its own harpoon.
 
 `gw` takes the column to the top of its worktree, and `Space p` to `PROJECT_HOME`. To close
-`b` use `^s x`, not `^d`. `^d` [detaches](projects.md#detaching-and-attaching), and the
+`b` use `^s x`, not `^d`. If its folder is still opening, what you typed for it is dropped,
+and spyc says so. `^d` twice [detaches](projects.md#detaching-and-attaching), and the
 split comes back with the session.
 
 **`^s r`** opens a second list you closed again as it was: its directory, the file the cursor
@@ -286,11 +293,12 @@ your main branch, go to `b` first.
 - A number and then `Enter` goes to that row, such as `12 Enter`. The number shows at the
   foot while you type it, and `Esc` drops it.
 - `/` searches, with the cursor on the match. `n` and `N` go to the next and the previous.
+- `H` or `F1` explains the list's columns and its keys.
 - `s` sorts the list by when each worktree was last updated, with the cursor still on the
   worktree it was on.
 
 The main worktree comes first, marked `(main worktree)`. The others follow, the one
-updated last first. Each row has the branch, cut with `…` past 40 characters, and when the
+updated last first. Each row has the branch, cut with `…` past 40 columns, and when the
 worktree was last updated, in local time and how long ago. That is its newest commit,
 checkout or change to a file or directory that Git doesn't ignore. So a build into
 `target/` doesn't count. `← current` marks the worktree that the column is at the top of.
@@ -344,7 +352,7 @@ Picks end when you leave the directory. File operations act on them, and in a sh
   out of the inventory. If you press it while `yy` still copies, it waits for that.
 - **`Y`** takes the file under the cursor out of the inventory.
 - **`z`** empties the inventory into the graveyard, without asking.
-- **`i`** shows the inventory in place of the list, or goes back.
+- **`i`** shows the inventory in place of the list, or goes back to where you were in it.
 - **`^a i`** sends the text of the same files to the pane, and keeps them.
 
 The inventory is in `~/.local/state/spyc/inventory/`, so it is there in your next session
@@ -357,16 +365,21 @@ In the inventory view:
 - **`x`** or **`d`** sends the item under the cursor to the graveyard.
 - **`Esc`** goes back to the directory.
 
+If you yank a file again while `x`, `d`, `Y` or `z` still sends its older copy to the
+graveyard, the item stays, with the newer text.
+
 `p` never replaces a file. It keeps an item in the inventory when:
 
 - a file of that name is there, or another program saves one meanwhile
 - the disk is full, or something else fails
 - it is cut short, as when the terminal closes
+- you yank the file again meanwhile: the item has the newer text
 
 No part of a file is left behind. As with [`c`](#file-operations), spyc makes the file in a
-hidden `.spyc-copy-` folder, and it gets its name once it is whole. On a disk that refuses
-the file's permissions, spyc puts it without them, no more open to others than the item
-was, and says so.
+hidden `.spyc-copy-` folder, and it gets its name once it is whole. Its item leaves the
+inventory at that moment, whatever becomes of the other files you put with it. On a disk
+that refuses the file's permissions, spyc puts it without them, no more open to others than
+the item was, and says so.
 
 One item that fails doesn't stop the rest. spyc says how many weren't put, how many lost
 their permissions, and why the first one did:
@@ -374,7 +387,8 @@ their permissions, and why the first one did:
 
 ### Copy text to the clipboard
 
-The other `y` keys copy text to the system clipboard:
+The other `y` keys copy text to the system clipboard. In a list on another host, `yf` and `yd`
+put the host in front, as in `buildbox:/srv/app/a.rs`:
 
 | Key | What it copies |
 |---|---|
@@ -478,7 +492,11 @@ be written again, though its text is the same.
 **What is refused.** spyc puts no folder where a file is and no file where a folder is. `M` on
 the same disk puts no folder where one is, unless that is empty: `not moved: 'old/notes' is
 there already, not empty`. The name of a folder that is there means into that folder, also one
-the list leaves out.
+the list leaves out. The prompt says so while you type it: `into conf.o/`. It knows the folders
+in your open columns, not others, and doesn't say it for a link.
+
+`!cp -r conf conf.o` is not `c`. When `conf.o` is there, `cp` puts `conf` inside it, also when you
+run the same line again.
 
 If a mask hides what is in the way, spyc says so and names your key for it: `not moved:
 'notes.o/notes' is there, hidden (o shows it), not empty`.
@@ -488,8 +506,9 @@ If a mask hides what is in the way, spyc says so and names your key for it: `not
 - A key is named only where it shows the file. If a filter (`=`) leaves the file out, spyc says
   `hidden by the filter`. While you look at the inventory or the graveyard it says `hidden in
   the list by a mask`.
-- `p` says the same, and so does `c` or `M` of a file that is skipped for one there in another
-  case.
+- `p` says the same, and so do `:undo` and a restore from the graveyard. So does `c` or `M` of
+  a file that is skipped for one there in another case.
+- If you type `f.o/new` and `f.o` is a file, spyc names `f.o` and says that it is not a folder.
 - Where the message has no room for the whole path, `:events` has it.
 
 **While spyc counts,** in a large folder or on a slow disk, the prompt row says
@@ -510,7 +529,7 @@ meant for the list. After a `y` the pause is a little longer, as a `y` may be he
   meant it.
 - **After that,** a no does nothing more, whatever the key does in the list, the inventory or
   the graveyard. Only a key that begins something longer goes on with it: `:`, `/`, `=`, `!`,
-  `;`, `c`, `M`, `J`, `F`, `T`, `+` and `O` open their prompts, `^d` detaches, and a count or the
+  `;`, `c`, `M`, `J`, `F`, `T`, `+` and `O` open their prompts, `^d` twice detaches, and a count or the
   first key of any chord, as of `^a j`, `gg`, `'a` or `dd`, begins it. So `dd` asks whether to
   remove your picks, which are back, or the row under the cursor.
 - `n` and `Esc` alone and `^c` are never more than a no. A paste is no answer.
@@ -718,7 +737,9 @@ Where nothing of its name is, a restore brings all of a file or a folder back, o
 One that fails, as on a full disk, or is cut short, as when the terminal closes, leaves
 nothing, and the entry stays in the graveyard. spyc unpacks it in a hidden `.spyc-copy-`
 folder, as with [`c`](#file-operations). When spyc ends it waits a second at most for that
-folder to go, so a large one may stay until the next restore, `c` or `p` there.
+folder to go, so a large one may stay until the next restore, `c` or `p` there. Where the
+paths would be too long for the system in that folder, spyc unpacks further up on the same
+disk and moves the result into place.
 
 The keys work while `p`, `P` or `:undo` restores, and the entry's row stays until it is
 back. `:q` and the first `^d` ask first, as they do while a removal runs.
@@ -726,6 +747,9 @@ back. `:q` and the first `^d` ask first, as they do while a removal runs.
 If a folder of the same name is there, it takes what it hasn't got. But if a file is in
 both, nothing is restored, unless the two are the same: bytes, permissions and time. Then the
 one that is there stays.
+
+While spyc, or another spyc, still removes something, it can't be restored: `:undo` and `p`
+say `it is still being removed`. Try again once that is done.
 
 Into such a folder the parts go one by one. One that can't go in takes the others out again.
 But if spyc ends in the middle, those that are in stay. The entry is still in the graveyard,
@@ -754,7 +778,9 @@ or directories, and spyc saves it on every change.
 - **`Hx`** takes it out.
 - **`H1`** to **`H9`** go to that slot: into the directory, or to the file with the cursor
   on it. They don't open the file, so you choose what comes next, such as `Enter`, `V`, or
-  `^a s` to send its path to the pane.
+  `^a s` to send its path to the pane. If the file is gone, spyc says so and keeps the slot.
+  For one in an archive it still opens the folder that the file was in. If that archive is
+  inside another one, open it yourself first.
 - **`Hh`** opens the list.
 - **`=h`**, or `:limit h`, shows only what is in the list. The directories on the way to it
   show too. If you pinned `src/foo/bar/hello.c` and are in `src/`, you see `foo/`. The
@@ -813,7 +839,7 @@ on the folder you are in, and after a moment the prompt row says `opening`.
 - **What you type at the list waits** for the folder you asked for. So `Enter` and then
   `dd` asks about a file in the new folder, never in the one you are leaving. If the folder
   can't be opened, or you go to the pane, the other column or another project first, those
-  keys are dropped. A file reached by a link then stays closed, so no editor takes the
+  keys are dropped. So is what you type before spyc shows that it failed. A file reached by a link then stays closed, so no editor takes the
   keyboard from you.
 - **If one of those keys removes files** or brings some back, those after it wait until
   that is done, so `j` starts from the rows that are left. The prompt row says so for as
@@ -905,18 +931,35 @@ The markers and the branch stay as they were until it answers again. The panes, 
 quit don't wait for it. An agent there that asks spyc for its context is answered after a
 few seconds, without what is said of its own tab.
 
-Some things do wait for the disk, and all of spyc with them:
+A session you restore with `spyc -r` or `spyc attach` waits on the screen, which names the
+folders that haven't answered. It goes on by itself once they have.
 
-- a start in a folder there, before spyc has drawn anything
-- restoring a session with a folder or a tab there
+- **`Esc`** or **`^C`** restores it without them. The other projects and tabs come back. A
+  list there stays empty until its disk answers, then shows as you left it. A tab there comes
+  back if its program still runs. Else it stays saved, unopened, and is never started later
+  by itself.
+- **`q`** gives the restore up, and the session stays saved.
 
-A project on a healthy disk can wait too, for one open or closed lately on the dead one, but
-`Esc` gives it up. `Space j` lists no closed project while the disk of any of them is dead.
+It can't be detached or upgraded while it waits, since its projects aren't back yet.
+
+**Starting spyc in a folder there** draws within a second, with the folder named and `Esc` to give
+it up. Until the disk answers, spyc goes by its default settings. The project's own settings, the
+colours and the startup tabs come once it does.
+
+Your other projects don't wait for it. `Space j` lists a closed project
+there too, with `no answer from its disk`. If you pick it, it opens once the disk answers, and
+`Esc` gives it up.
 
 ### A folder that is removed
 
 When the folder a column shows is removed, the column goes to `PROJECT_HOME`, or to the
-nearest folder above that is still there.
+nearest folder above that is still there. The prompt row says `directory not found, …`. The
+same goes for a folder that a file has taken the place of, or a link that leads nowhere. If a
+link to another folder has, the column shows what is in that one.
+
+A folder that is removed and made again at once, as a build does with its output, stays on
+screen, and what is made in it from then on shows by itself. If it is gone for more than
+about half a second, the column has left it by then.
 
 ## Very large trees, on Linux
 
@@ -935,6 +978,7 @@ the pane run on and keep the size they had, and everything comes back when the w
 
 Until then, keys, pastes and the mouse do nothing, even with a pager or a menu open. Only
 detaching works: `^d` or `Space d`, `^a Space d` from the pane, or a key you bound to it.
+After a first `^d` the line says `^d again to detach`.
 The first key of a pair, such as `g`, is forgotten when the window grows, and a drag that
 was cut short copies nothing. A key bound to a Lua script starts nothing there, but a script
 already running carries on.

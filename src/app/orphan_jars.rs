@@ -206,12 +206,22 @@ impl App {
     /// Whether startup has settled: no session waits to be restored, or on the
     /// question whether to take it over, no startup command or Lua startup is
     /// pending, and no jar of this spyc's is still being started or taken back.
-    pub(super) fn startup_settled_for_jars(&self) -> bool {
+    fn startup_settled_for_jars(&self) -> bool {
+        self.startup_is_done() && !self.jar_start_pending()
+    }
+
+    /// Whether the jars of this machine may be asked to take this build: startup
+    /// has settled but for tabs on other hosts, whose jars take none from here and
+    /// may wait for their host as long as they are open (#2874).
+    pub(super) fn settled_for_upgrades(&self) -> bool {
+        self.startup_is_done() && !self.any_jar_start_pending(|tab| tab.info.far.is_none())
+    }
+
+    const fn startup_is_done(&self) -> bool {
         self.state.pending_sessions.is_none()
             && !self.asking_to_take_over()
             && self.state.startup_commands.is_empty()
             && self.runtime.lua_events.loads_pending == 0
-            && !self.jar_start_pending()
     }
 
     /// Whether `-r` asks whether to take over a session saved elsewhere: the
@@ -227,9 +237,14 @@ impl App {
     /// Whether a tab, capture or task of this spyc's is still starting or
     /// taking back its jar, which the look would take for an orphan.
     pub(super) fn jar_start_pending(&self) -> bool {
+        self.any_jar_start_pending(|_| true)
+    }
+
+    /// [`Self::jar_start_pending`], of the tabs that `counts` alone.
+    fn any_jar_start_pending(&self, counts: impl Fn(&crate::pane::TabEntry) -> bool) -> bool {
         self.runtime
             .every_tab_set()
-            .any(|(_, tabs)| tabs.tabs().iter().any(|e| e.pane.starting()))
+            .any(|(_, tabs)| tabs.tabs().iter().any(|e| e.pane.starting() && counts(e)))
             || self
                 .runtime
                 .pending_capture

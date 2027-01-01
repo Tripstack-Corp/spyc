@@ -383,6 +383,7 @@ impl AppState {
             | PromptKind::ArchiveMountConfirm { .. }
             | PromptKind::ArchiveWriteConfirm { .. }
             | PromptKind::BoardClearConfirm(_)
+            | PromptKind::DropClaims(_)
             | PromptKind::BoardTakeOffConfirm(_)
             | PromptKind::GraveyardPurgeAllConfirm(_) => PromptResult::Handled,
             // These need terminal/overlay/pager — caller handles them.

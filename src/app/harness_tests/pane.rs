@@ -937,6 +937,7 @@ fn qs_path_overlay(target: &str) -> crate::pane::quick_select::QuickSelect {
     crate::pane::quick_select::QuickSelect {
         matches: vec![crate::pane::quick_select::Match {
             text: target.to_string(),
+            marks: String::new(),
             kind: crate::pane::quick_select::MatchKind::Path,
             label: "a".to_string(),
             row: 0,
@@ -1005,6 +1006,7 @@ fn quick_select_two_letter_uppercase_first_arms_open_intent() {
         let mut app = App::test_app(tmp.path().to_path_buf());
         let mk = |label: &str| crate::pane::quick_select::Match {
             text: "x".to_string(),
+            marks: String::new(),
             kind: crate::pane::quick_select::MatchKind::Path,
             label: label.to_string(),
             row: 0,

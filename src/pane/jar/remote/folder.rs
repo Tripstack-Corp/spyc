@@ -77,6 +77,13 @@ impl FarTab {
         (went, Some(said))
     }
 
+    /// The address its program was reached at, which its host's name may no longer
+    /// stand for; `None` before it was.
+    pub fn reached_at(&self) -> Option<String> {
+        let jar = self.jar();
+        (jar.may_run() && !jar.reached_at.is_empty()).then_some(jar.reached_at)
+    }
+
     /// Where its last start puts its program.
     pub(super) fn starts_in(&self) -> PathBuf {
         self.instead().clone().unwrap_or_else(|| self.cwd.clone())

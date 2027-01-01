@@ -63,7 +63,12 @@ pub struct Mcp {
 
 impl Mcp {
     pub fn connect(dirs: &Dirs, jar: &Jar) -> Self {
-        let sock = dirs.state.join(format!("spyc/mcp-{}.sock", spyc_of(jar)));
+        Self::connect_to(dirs, spyc_of(jar))
+    }
+
+    /// [`Self::connect`], to the spyc of pid `spyc`.
+    pub fn connect_to(dirs: &Dirs, spyc: u32) -> Self {
+        let sock = dirs.state.join(format!("spyc/mcp-{spyc}.sock"));
         let mut stream = None;
         eventually("spyc's MCP socket accepts", || {
             stream = UnixStream::connect(&sock).ok();

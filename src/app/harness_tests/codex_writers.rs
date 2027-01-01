@@ -350,6 +350,52 @@ fn a_tab_whose_codex_has_a_terminal_of_its_own_is_given_its_conversation() {
     });
 }
 
+/// A job in the background of the terminal `script` made isn't the codex the
+/// tab shows either: what it writes is not the tab's.
+#[test]
+fn a_tab_is_not_given_what_a_job_behind_its_own_terminals_codex_writes() {
+    let body = |dir: &Path| {
+        let (at, own) = (dir.display(), goes(dir, 3));
+        let inner = format!(
+            r#"mkfifo {at}/job
+set -m
+(read -r file < {at}/job; exec 3>>"$file"; echo '{{}}' >&3; exec tail -f /dev/null) &
+set +m
+echo $! > {at}/its-pid
+echo $$ > {at}/own-pid
+{own}exec tail -f /dev/null
+"#
+        );
+        script(dir, "inner", &inner);
+        if cfg!(target_os = "macos") {
+            format!("exec script -q /dev/null {at}/inner\n")
+        } else {
+            format!("exec script -qc {at}/inner /dev/null\n")
+        }
+    };
+    with_codex(body, |place, spyc| {
+        let mut app = spyc();
+        opens(place, &mut app, 1);
+        let pid = |of: &str| std::fs::read_to_string(place.dir.join(of)).unwrap_or_default();
+        eventually("codex to start", || pid("own-pid").ends_with('\n'));
+        let job = Job(pid("its-pid").trim().parse().unwrap());
+        writers::ask(job.0);
+        writers::ask(pid("own-pid").trim().parse().unwrap());
+        let its = place.conversation(MINE, &now());
+        sends(&place.dir.join("job"), &its);
+        scan(&mut app);
+        let before = ids(&mut app);
+        another_second();
+        let own = place.conversation(BESIDE, &now());
+        uses(place, &mut app, &own);
+        scan(&mut app);
+        let after = ids(&mut app);
+        end(&mut app);
+        assert_eq!(before, known(&[None]));
+        assert_eq!(after, known(&[Some(BESIDE)]));
+    });
+}
+
 /// A shell's codex ends and its next one starts while a look is out: what the
 /// look saw the first write isn't the second's.
 #[test]

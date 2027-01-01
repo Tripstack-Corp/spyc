@@ -112,7 +112,7 @@ fn a_detach_from_a_terminal_that_doesnt_read_holds_up_no_agent() {
     own_jar::fifo(&pause, WRITES);
     send_signal(spyc_of(&jar), rustix::process::Signal::WINCH);
     let writes = held_at(pause.join(WRITES));
-    terminal.type_keys(b"\x04");
+    terminal.type_keys(b"\x04\x04");
     let _ = taken_until(&dirs, "Char('d')");
     answers_an_agent(&mut mcp);
     assert!(terminal.exit().success());
@@ -139,7 +139,7 @@ fn a_detach_while_the_look_is_put_off_takes_nothing_of_the_shells() {
     send_signal(spyc_of(&jar), rustix::process::Signal::WINCH);
     let writes = held_at(pause.join(WRITES));
     let mut second = attach(&dirs, &jar, &["attach", "-d", NAME], &Arc::default());
-    second.type_keys(b"\x04");
+    second.type_keys(b"\x04\x04");
     let _ = taken_until(&dirs, "Char('d')");
     answers_an_agent(&mut mcp);
     drop(writes);
@@ -172,4 +172,85 @@ fn answers_that_are_there_before_the_questions_are_written_type_nothing() {
     terminal.wait_for("the keyboard flag", KITTY_PUSH);
     terminal.type_keys(b"G");
     assert_eq!(taken_until(&dirs, "Char('G')"), ["Char('G')"]);
+}
+
+/// `:q` in a session's own jar, at a terminal that doesn't take what spyc
+/// writes: the session ends without waiting for it (#2860).
+#[test]
+fn a_quit_at_an_attached_terminal_that_doesnt_read_ends_the_session() {
+    let dirs = Dirs::new();
+    let (jar, pause) = session_with_a_picture(&dirs);
+    let mut terminal = Attached::start(&dirs, &["attach", NAME]);
+    terminal.wait_drawn(PICTURE);
+    let spyc = spyc_of(&jar);
+    own_jar::fifo(&pause, WRITES);
+    send_signal(spyc, rustix::process::Signal::WINCH);
+    let writes = held_at(pause.join(WRITES));
+    terminal.type_keys(b":q\r");
+    eventually("the session's spyc to end", || !runs(spyc));
+    let _ = terminal.exit();
+    drop(writes);
+    let text = terminal.text();
+    let left = text.rsplit_once(ALT_SCREEN).map_or("", |(_, left)| left);
+    assert!(left.contains("\x1b[?1049l"), "not put back: {text:?}");
+}
+
+/// `:upgrade` in a session's own jar, at a terminal that doesn't take what
+/// spyc writes: spyc stays and says why, and no agent waits for the terminal.
+/// Asked again once it reads, the upgrade goes (#2860).
+#[test]
+fn an_upgrade_at_a_terminal_that_doesnt_read_is_refused() {
+    let dirs = Dirs::new();
+    let _sessions = EndSessions(&dirs);
+    let built = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    let bin = dirs.root.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let spyc = bin.join("spyc");
+    fork_lock::copy_program(built, &spyc).unwrap();
+    fork_lock::copy_program(built.with_file_name("spyc-jar"), bin.join("spyc-jar")).unwrap();
+    let pause = dirs.root.path().join("pause");
+    std::fs::create_dir(&pause).unwrap();
+    let env: &[(&str, &Path)] = &[
+        ("SPYC_KEY_TRACE", Path::new("1")),
+        ("SPYC_PAUSE", Path::new(WRITES)),
+        ("SPYC_PAUSE_DIR", &pause),
+    ];
+    let mut plain = Attached::start_program(&dirs, &spyc, &[], env);
+    plain.wait_drawn(&dirs.mark());
+    plain.type_keys(b"\x04\x04");
+    assert!(plain.exit().success(), "{:?}", plain.text());
+    let mut terminal = Attached::start_program(&dirs, &spyc, &["attach"], env);
+    terminal.wait_drawn(&dirs.mark());
+    let sessions = sockets_in(&dirs.runtime.join("spyc/sessions"));
+    let [socket] = sessions.as_slice() else {
+        panic!("not one session's jar: {sessions:?}");
+    };
+    let own = described(socket, "program_pid").expect("its spyc's pid");
+    let own: u32 = own.parse().unwrap();
+    let mut mcp = Mcp::connect_to(&dirs, own);
+
+    fork_lock::copy_program(built, bin.join("new")).unwrap();
+    std::fs::rename(bin.join("new"), &spyc).unwrap();
+    let set_up = || terminal.text().matches(ALT_SCREEN).count();
+    let before = set_up();
+    own_jar::fifo(&pause, WRITES);
+    send_signal(own, rustix::process::Signal::WINCH);
+    let writes = held_at(pause.join(WRITES));
+    terminal.type_keys(b":upgrade\r");
+    let _ = taken_until(&dirs, "Enter");
+    answers_an_agent(&mut mcp);
+    // Its next image would stop there too.
+    std::fs::remove_file(pause.join(WRITES)).unwrap();
+    drop(writes);
+    terminal.wait_for("why it stays", "isn't reading");
+    answers_an_agent(&mut mcp);
+    assert_eq!(set_up(), before, "another image took the terminal");
+    terminal.type_keys(b":upgrade\r");
+    eventually("the new spyc to set the terminal up", || set_up() > before);
+    let text = || {
+        let text = terminal.text();
+        text[text.rfind(ALT_SCREEN).unwrap()..].to_string()
+    };
+    eventually("the new spyc to draw", || text().contains(&dirs.mark()));
+    terminal.quit_spyc();
 }

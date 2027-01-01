@@ -442,6 +442,7 @@ mod follow;
 mod framing;
 pub mod git_reads;
 mod hooks;
+mod late_reads;
 mod let_go;
 mod moved;
 mod pane_spyc;

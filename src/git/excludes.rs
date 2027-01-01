@@ -9,50 +9,61 @@
 //! event batch (the exclude stack borrows the opened repo, so it can't be
 //! cached across calls).
 //!
-//! [`Stamp`] is the times of the two exclude files outside the worktree, by
-//! which the git worker tells that one changed.
+//! [`Stamp`] is the times of the two exclude files outside the worktree, and of
+//! the configuration that names one of them, by which the git worker tells that
+//! one changed.
 
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 /// The exclude files outside a repo's worktree, `info/exclude` and the user's
-/// own, each with its time when a status walk was about to read it. A change
-/// to one changes what `status` reports, and moves nothing in the marker
-/// poll's key (`git::status::poll_key`).
+/// own, and the configuration files, one of which may name another exclude file,
+/// each with its time when a status walk was about to read it. A change to one
+/// changes what `status` reports, and moves nothing in the marker poll's key
+/// (`git::status::poll_key`), which has the repo's own configuration alone.
 ///
 /// Read off spyc's first thread: `core.excludesFile` names any path, one on a
 /// mount that doesn't answer too (#2558).
 #[derive(Clone, Debug, Default)]
-pub struct Stamp(Vec<(PathBuf, Option<SystemTime>)>);
+pub struct Stamp {
+    excludes: Vec<Timed>,
+    config: Vec<Timed>,
+}
+
+/// A file and its time, if it has one.
+type Timed = (PathBuf, Option<SystemTime>);
 
 impl Stamp {
-    /// The exclude files of the repo at `repo_root`, as they are now. Neither
-    /// need exist.
+    /// The files that say what the repo at `repo_root` excludes, as they are
+    /// now. None need exist.
     pub fn of(repo_root: &Path) -> Self {
         let Ok(repo) = gix::open(repo_root) else {
             return Self::default();
         };
         let shared = repo.common_dir().join("info/exclude");
-        let files = [Some(shared), own_excludes_path(&repo)];
-        Self(
-            files
-                .into_iter()
-                .flatten()
-                .map(|file| {
-                    let time = changed_at(&file);
-                    (file, time)
-                })
-                .collect(),
-        )
+        let excludes = [Some(shared), own_excludes_path(&repo)];
+        let mut config = config_files(&repo);
+        let mut seen = std::collections::HashSet::new();
+        config.retain(|file| seen.insert(file.clone()));
+        let timed = |file: PathBuf| {
+            let time = changed_at(&file);
+            (file, time)
+        };
+        Self {
+            excludes: excludes.into_iter().flatten().map(timed).collect(),
+            config: config.into_iter().map(timed).collect(),
+        }
     }
 
     /// Whether each file still has the time it had.
     pub fn is_current(&self) -> bool {
-        self.0.iter().all(|(file, time)| changed_at(file) == *time)
+        let mut files = self.excludes.iter().chain(&self.config);
+        files.all(|(file, time)| changed_at(file) == *time)
     }
 
-    pub fn files(&self) -> &[(PathBuf, Option<SystemTime>)] {
-        &self.0
+    /// The exclude files alone, which `:why git` lists as such.
+    pub fn files(&self) -> &[Timed] {
+        &self.excludes
     }
 }
 
@@ -73,12 +84,40 @@ fn own_excludes_path(repo: &gix::Repository) -> Option<PathBuf> {
         .config_snapshot()
         .trusted_path("core.excludesFile")
         .ok()?;
-    named.or_else(|| {
-        let config = std::env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .or_else(|| Some(crate::config::home_dir()?.join(".config")))?;
-        Some(config.join("git/ignore"))
-    })
+    named.or_else(|| Some(own_git_dir()?.join("ignore")))
+}
+
+/// The user's folder for git's files.
+fn own_git_dir() -> Option<PathBuf> {
+    let config = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| Some(crate::config::home_dir()?.join(".config")))?;
+    Some(config.join("git"))
+}
+
+/// The files `repo`'s configuration was read from, with those it includes, and
+/// the user's own. One that may be made later, or included on a condition that
+/// doesn't hold now, is among them.
+fn config_files(repo: &gix::Repository) -> Vec<PathBuf> {
+    let snapshot = repo.config_snapshot();
+    let mut files = Vec::new();
+    for section in snapshot.plumbing().sections() {
+        let Some(file) = &section.meta().path else {
+            continue;
+        };
+        files.push(file.clone());
+        let name = section.header().name().to_string();
+        if name.eq_ignore_ascii_case("include") || name.eq_ignore_ascii_case("includeIf") {
+            for included in section.values("path") {
+                let included = crate::paths::expand_tilde(&included.to_string());
+                files.push(file.with_file_name("").join(included));
+            }
+        }
+    }
+    files.extend(std::env::var_os("GIT_CONFIG_GLOBAL").map(PathBuf::from));
+    files.extend(crate::config::home_dir().map(|home| home.join(".gitconfig")));
+    files.extend(own_git_dir().map(|dir| dir.join("config")));
+    files
 }
 
 // Counts `with_checker` calls so tests can assert how often a code path pays
@@ -172,6 +211,74 @@ mod tests {
             "{stamp:?}"
         );
         assert!(stamp.is_current());
+    }
+
+    /// #2687: a configuration file that comes to name another exclude file is a
+    /// change, by any file git reads for it.
+    #[test]
+    fn a_change_to_the_configuration_is_a_change() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("r");
+        gix::init(&root).unwrap();
+        let own = tmp.path().join("own.conf");
+        let include = own.to_str().unwrap();
+        crate::git::test_support::run_git(&root, &["config", "include.path", include]);
+        std::fs::write(&own, "[core]\nexcludesFile = /nowhere/one\n").unwrap();
+        let stamp = Stamp::of(&root);
+        assert!(stamp.is_current(), "premise");
+        // Past the file times' granularity.
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        std::fs::write(&own, "[core]\nexcludesFile = /nowhere/two\n").unwrap();
+        assert!(!stamp.is_current(), "{stamp:?}");
+    }
+
+    /// An included file that isn't there yet may come to name an exclude file,
+    /// one under a condition too.
+    #[test]
+    fn an_included_file_made_later_is_a_change() {
+        for key in ["include.path", "includeIf.gitdir:**/r/.path"] {
+            let tmp = tempfile::tempdir().unwrap();
+            let root = tmp.path().canonicalize().unwrap().join("r");
+            gix::init(&root).unwrap();
+            let own = root.with_file_name("own.conf");
+            crate::git::test_support::run_git(&root, &["config", key, own.to_str().unwrap()]);
+            assert!(gix::open(&root).is_ok(), "{key}: a missing one is no error");
+            let stamp = Stamp::of(&root);
+            assert!(stamp.is_current(), "{key}: premise");
+            std::fs::write(&own, "[core]\nexcludesFile = /nowhere/one\n").unwrap();
+            assert!(!stamp.is_current(), "{key}: {stamp:?}");
+            let named = Stamp::of(&root);
+            let one = named
+                .files()
+                .iter()
+                .any(|(f, _)| f.ends_with("nowhere/one"));
+            assert!(one, "{key}: {named:?}");
+        }
+    }
+
+    /// Git refuses a configuration that includes itself: there is an answer all
+    /// the same, and at once.
+    #[test]
+    fn a_configuration_that_includes_itself_has_a_stamp() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        gix::init(root).unwrap();
+        crate::git::test_support::run_git(root, &["config", "include.path", "config"]);
+        let stamp = Stamp::of(root);
+        assert!(stamp.is_current(), "{stamp:?}");
+    }
+
+    /// The user's own configuration counts before it exists.
+    #[test]
+    fn the_users_configuration_is_among_the_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        gix::init(tmp.path()).unwrap();
+        let home = tmp.path().join("home");
+        crate::config::with_home_root(&home, || {
+            let stamp = Stamp::of(tmp.path());
+            let files: Vec<_> = stamp.config.iter().map(|(file, _)| file).collect();
+            assert!(files.contains(&&home.join(".gitconfig")), "{files:?}");
+        });
     }
 
     #[test]

@@ -186,7 +186,7 @@ fn a_board_with_no_post_is_as_it_was() {
         assert_eq!(was.1, "agents");
         assert_eq!(
             keys(&t.app),
-            "Enter go, s seen, < later, u posts, / search, q close"
+            "Enter go, s seen, < later, u posts, / search, H help, q close"
         );
     });
 }

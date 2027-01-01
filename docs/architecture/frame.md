@@ -224,6 +224,14 @@ the focused column's folder and that of any other column flagged. Session restor
 columns: the saved split persists `b`'s cwd (`SavedVsplit::right_cwd`) and `-r`
 reopens the second commander there.
 
+An inotify watch is of a folder, not of its path, so on Linux a listed folder that
+is removed and made again would go unheard (#2646). The worker also watches the
+nearest folder above each listing (`watch/above.rs`), alone, and looks once when the
+listing or a folder on the way to it comes or goes. While the listing isn't there it
+watches the folder above that one too, as a folder tells nobody of its own end while a
+program stands beneath it. What else happens in them is dropped in the watcher's
+callback, so an idle spyc is not woken.
+
 ## Git: 100% in-process gix
 
 Production git is entirely in-process via `gix` (gitoxide) — status,
@@ -304,8 +312,9 @@ from the mechanism it exists to explain.
 The exclude files outside the worktree (`info/exclude` and the user's own)
 decide what `status` reports too, and are not in the key: `core.excludesFile`
 names any path, and one on a mount that doesn't answer would hold up the
-thread that reads the key, keys and a quit with it (#2558). Each walk notes
-their times (`git::excludes::Stamp`), and a look that finds the key as it
+thread that reads the key, keys and a quit with it (#2558). Nor is the user's
+own configuration, which may come to name another such file. Each walk notes
+the times of them all (`git::excludes::Stamp`), and a look that finds the key as it
 was has the git worker look at them again. The worker walks if one changed and
 otherwise answers nothing, so an idle spyc is not woken. A column has one
 look out at a time, so one that never comes back is followed by no other.

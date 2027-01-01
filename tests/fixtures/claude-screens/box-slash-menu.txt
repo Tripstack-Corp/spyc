@@ -1,0 +1,23 @@
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ /
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ❯ /add-dir                    Add a working directory
+    /auto-mode-setup            Teach auto mode about your environment
+    /autocompact                Set how full the context gets before auto-summarizing
+    /background                 Send this session to the background and free the terminal
+    /branch                     Create a branch of the current conversation at this point
+    /btw                        Ask a side question without interrupting Claude
+    /bug                        Report a bug or share your session
+    /cd                         Move this session to a new working directory
+    /changelog                  View release notes
+    /clear                      Start a new session with empty context; loops carry over, and the old one stays in /r…
+    /color                      Set the prompt bar color for this session
+    /compact                    Free up context by summarizing the conversation so far
+    /config                     Open settings
+    /context                    Show what fills the context
+    /copy                       Copy the last response to clipboard (/copy 2 for the one before)
+    /diff                       Toggle the diff panel showing uncommitted changes
+    /effort                     Set the model's effort level
+    /exit                       Exit the CLI
+    /export                     Export this session to a file or clipboard
+    ↓ 60 more

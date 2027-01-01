@@ -79,6 +79,7 @@ mod spec;
 mod stand_ins;
 pub mod start_mark;
 mod start_token;
+pub mod steps;
 pub mod store;
 mod take;
 mod tokens;
@@ -239,6 +240,16 @@ pub fn runs(process: JarProcess) -> bool {
     use crate::proc_group::Saved;
     matches!(
         crate::proc_group::saved_exactly(process.pid, process.started, process.exact),
+        Saved::Ours | Saved::Unconfirmed
+    )
+}
+
+/// Whether the program `process` names still runs, or may: as [`runs`], but
+/// whichever user it runs as (`proc_group::saved_program`).
+pub fn program_runs(process: JarProcess) -> bool {
+    use crate::proc_group::Saved;
+    matches!(
+        crate::proc_group::saved_program(process.pid, process.started, process.exact),
         Saved::Ours | Saved::Unconfirmed
     )
 }

@@ -77,3 +77,55 @@ fn a_project_reopened_as_its_host_is_silent_keeps_its_program_there() {
         scene.close(&mut app);
     });
 }
+
+/// #2769: the close has seen the program end and let its jar's token go, and the host still
+/// says that the jar runs, which is on its way out. The tab asks it again until it says that
+/// the jar has gone, and then starts.
+#[test]
+fn a_project_reopened_as_its_tabs_jar_goes_starts_the_tab_again() {
+    let Some(scene) = Scene::new("rt-reopen-going") else {
+        return;
+    };
+    scene.run(|scene| {
+        let at = |name: &str| scene.dir.path().join(name);
+        let (going, said) = (at("going"), at("said-runs"));
+        let path = at("still-there-ssh");
+        let body = format!(
+            "#!/bin/sh\ncase \"$*\" in *' probe '*)\n if test -e '{going}'; then\n  \
+             echo runs; echo >> '{said}'; exit 0\n fi;;\nesac\nexec '{ssh}' \"$@\"\n",
+            going = going.display(),
+            said = said.display(),
+            ssh = scene.ssh.client().program.display(),
+        );
+        crate::fork_lock::write_program(&path, body).expect("write the ssh");
+        scene.note_way(Some(path), &[]);
+        let mut app = scene.app_as_noted();
+        let first = scene.tab(&mut app);
+        let one = app.state.active;
+        let two = at("two");
+        std::fs::create_dir_all(&two).unwrap();
+        app.add_test_project(&two);
+        app.switch_project(one);
+        crate::fork_lock::write_file(&going, b"").expect("the jar lingers");
+        app.close_project();
+        if matches!(app.state.mode, Mode::Prompting(_)) {
+            app.handle_key(key('y')).unwrap();
+        }
+        assert!(app.closes().wait().is_empty(), "premise: it is seen to end");
+        assert!(!alive(first), "premise: the close ended the program");
+
+        reopen(&mut app);
+        eventually("the host to say that the jar runs", || said.exists());
+        for _ in 0..20 {
+            app.apply_pane_starts();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let shows = shown(&mut app);
+        assert!(tabs(&mut app).active().starting(), "it gave up: {shows}");
+        std::fs::remove_file(&going).unwrap();
+        lands_jarred(&mut app);
+        scene.start(2);
+        scene.close(&mut app);
+        assert_eq!(scene.starts().len(), 2);
+    });
+}

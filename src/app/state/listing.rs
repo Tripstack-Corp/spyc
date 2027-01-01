@@ -622,15 +622,10 @@ impl AppState {
     /// for the `apply()` arm to emit) so this stays a pure-Model transition.
     /// Focus is by the just-left directory's path — the parent's row for that
     /// child has `r.path == old_dir`, so it lands on the same row the former
-    /// by-display-name match did. The inventory-exit branch does no IO and
-    /// clamps the cursor itself (it previously relied on `apply()`'s trailing
-    /// clamp, which the effect early-return now skips).
+    /// by-display-name match did. The inventory-exit branch does no IO.
     pub fn climb(&mut self) -> Vec<Effect> {
         if self.cur().view == View::Inventory {
-            self.cur_mut().view = View::Dir;
-            self.rebuild_rows();
-            let row_count = self.cur().rows.len();
-            self.cur_mut().cursor.clamp(row_count);
+            self.show_view(View::Dir);
             return Vec::new();
         }
         let dir = &self.cur().listing.dir;

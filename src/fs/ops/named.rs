@@ -23,7 +23,8 @@ fn is_bare(e: &io::Error) -> bool {
     e.get_ref().is_none()
 }
 
-fn failed_at(e: io::Error, path: &Path) -> io::Error {
+/// `e` with `path` in it.
+pub fn failed_at(e: io::Error, path: &Path) -> io::Error {
     if !is_bare(&e) {
         return e;
     }

@@ -75,10 +75,22 @@ pub(super) const NAMES_NOT_WRITES: &[(&str, &str, &str, &str)] = &[
         "`update` is the reading a tail folded, not `App::update`",
     ),
     (
+        "src/config/project_file.rs",
+        "look",
+        "in_doubt",
+        "`in_doubt` is whether a broken file may be this project's, not the far jar's `in_doubt`",
+    ),
+    (
         "src/app/archive/edits.rs",
         "stat_staged",
         "update",
         "`STAGED_STATS` is a test's `Cell` counter: `Cell::update`",
+    ),
+    (
+        "src/app/git_state/walks.rs",
+        "answer_each",
+        "run",
+        "`run` is a repository's `InTurn::run`, whose jobs only read, not `App::run`",
     ),
     (
         "src/app/detach.rs",
@@ -110,7 +122,7 @@ pub(super) const NAMES_NOT_WRITES: &[(&str, &str, &str, &str)] = &[
         "src/app/watch.rs",
         "spawn_watch_worker",
         "upgrade",
-        "`recount` is the watcher's `Weak<Sender>` to its worker: `Weak::upgrade`, not `:upgrade`",
+        "`worker` is the watcher's `Weak<Sender>` to its worker: `Weak::upgrade`, not `:upgrade`",
     ),
     (
         "src/archive/read/print.rs",
@@ -166,6 +178,12 @@ pub(super) const NAMES_NOT_WRITES: &[(&str, &str, &str, &str)] = &[
         "ask_jar",
         "upgrade",
         "`link` is the thread's `Weak<Link>` to its connection: `Weak::upgrade`, not `:upgrade`",
+    ),
+    (
+        "src/pane/jar/watch.rs",
+        "steps",
+        "upgrade",
+        "`tab` is the stand-in's `Weak<Starting>`: `Weak::upgrade`, not `:upgrade`",
     ),
     (
         "src/pane/jar/watch.rs",
@@ -331,8 +349,8 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
         "src/pane/in_turn.rs",
         "run",
         false,
-        "looks at the repository a tab is in and answers its agent's `get_spyc_context` on \
-         a channel: no file",
+        "looks at a repository, a tab's for its agent's `get_spyc_context` or a column's for its \
+         git markers, and answers on a channel: no file",
     ),
     (
         "src/fs/ops/apart.rs",
@@ -402,18 +420,35 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
         "collects an agent's HUD metrics: it reads, and writes nothing",
     ),
     (
+        "src/app/bootstrap/launch.rs",
+        "begin",
+        false,
+        "a start's look at its folder, begun before any handover: it reads the config files, and \
+         removes the context files that spycs which ended left there",
+    ),
+    (
+        "src/app/recently_closed/looks.rs",
+        "begin",
+        false,
+        "looks at a closed project's folders for the switcher: it reads, and writes nothing",
+    ),
+    (
+        "src/merge_driver.rs",
+        "install_beside_start",
+        false,
+        "adds git's merge driver to the user's git config, begun before any handover",
+    ),
+    (
         "src/app/bootstrap.rs",
-        "new",
-        true,
-        "spyc's start, before any handover. The thread it starts itself, the git worker, reads \
-         and writes no file; the write is a startup tab's, its start marked as asking its jar \
-         (`start_mark::asking`) on a worker of `spawn_worker`'s",
+        "start_git_worker",
+        false,
+        "spyc's git reader, begun at its start, before any handover: it reads, and writes no file",
     ),
     (
         "src/app/find_picker.rs",
-        "open_find_picker",
+        "start_finder",
         false,
-        "walks the tree for the find picker: it reads, and writes nothing",
+        "walks the tree for the find picker, or has a host do it: it reads, and writes nothing",
     ),
     (
         "src/app/git_view_session.rs",
@@ -470,6 +505,18 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
         "spyc's start, before any handover: the loop's workers",
     ),
     (
+        "src/app/process_cwd.rs",
+        "on_a_thread",
+        false,
+        "asks where the process is: it reads, and writes nothing",
+    ),
+    (
+        "src/paths.rs",
+        "asked_within",
+        false,
+        "asks after the folder of a start: it reads, and writes nothing",
+    ),
+    (
         "src/app/watch.rs",
         "gather",
         false,
@@ -501,7 +548,7 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
     ),
     (
         "src/fs/disk_tree.rs",
-        "scan",
+        "scan_up_to",
         false,
         "walks the tree for sizes: it reads, and writes nothing",
     ),
@@ -510,6 +557,25 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
         "walk",
         false,
         "walks the tree for sizes: it reads, and writes nothing",
+    ),
+    (
+        "src/remote/behind.rs",
+        "follow",
+        false,
+        "sends spyc's program to a host through its connection, which ends before a handover \
+         begins: it writes there alone",
+    ),
+    (
+        "src/remote/far_tell.rs",
+        "look",
+        false,
+        "reads what a listing shows of files, on the host, and writes nothing",
+    ),
+    (
+        "src/remote/far_tell.rs",
+        "sizes",
+        false,
+        "walks a folder's tree for sizes, on the host: it reads, and writes nothing",
     ),
     (
         "src/fs/finder.rs",
@@ -638,6 +704,12 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
         "waits for a jar's process to end, then wakes the loop: it writes nothing",
     ),
     (
+        "src/pane/jar/exit_watch.rs",
+        "on_all_of",
+        false,
+        "waits for what a tab's program left running to end, then wakes the loop: it writes nothing",
+    ),
+    (
         "src/pane/jar/store.rs",
         "start_unless",
         false,
@@ -692,8 +764,8 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
         "waits for a killed program of spyc's own, to reap it: it writes nothing",
     ),
     (
-        "src/pane/tabs.rs",
-        "refresh_live_cwd",
+        "src/pane/tabs/live_cwd.rs",
+        "look_for_cwd",
         false,
         "reads a program's working directory",
     ),
@@ -726,6 +798,32 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
 /// reviewer against the callers.
 pub(super) const HANDED_WORK: &[(&str, &str, &str, &str)] = &[
     (
+        "src/app/process_cwd.rs",
+        "on_a_thread",
+        "getcwd",
+        "`getcwd`: it reads where the process is",
+    ),
+    (
+        "src/paths.rs",
+        "asked_within",
+        "ask",
+        "`getcwd`, or a look for the folder of a session taken over: each reads",
+    ),
+    (
+        "src/remote/far_tell.rs",
+        "look",
+        "out",
+        "runs on the caller's thread, not the one that looks at the disk: the standard output \
+         of `spyc --far-tell`, on the host",
+    ),
+    (
+        "src/remote/far_tell.rs",
+        "sizes",
+        "out",
+        "runs on the caller's thread, not the one that looks at the disk: the standard output \
+         of `spyc --far-tell`, on the host",
+    ),
+    (
         "src/pane/jar/store.rs",
         "start_unless",
         "look",
@@ -755,8 +853,8 @@ pub(super) const HANDED_WORK: &[(&str, &str, &str, &str)] = &[
         "src/pane/in_turn.rs",
         "run",
         "job",
-        "one tab's look at its repository, which it reads, and the answer it sends on a \
-         channel",
+        "a tab's look at its repository or the git worker's walk of a column's, which each \
+         reads, and the answer it sends on a channel",
     ),
     (
         "src/agent/tail/watch.rs",
@@ -783,6 +881,13 @@ pub(super) const HANDED_WORK: &[(&str, &str, &str, &str)] = &[
         "start_set",
         "wake",
         "sends one wake to the HUD collector's channel",
+    ),
+    (
+        "src/app/find_picker.rs",
+        "start_finder",
+        "look",
+        "walks the tree for `F`, or has a host do it and reads its answer, and sends the \
+         names it finds",
     ),
     (
         "src/app/pager_stream.rs",
@@ -820,7 +925,7 @@ pub(super) const HANDED_WORK: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "src/fs/disk_tree.rs",
-        "scan",
+        "scan_up_to",
         "tick",
         "runs on the caller's thread, not the walker: tells the disk tree's \
          pager the tree grew",
@@ -854,6 +959,18 @@ pub(super) const HANDED_WORK: &[(&str, &str, &str, &str)] = &[
     (
         "src/pane/jar/exit_watch.rs",
         "on",
+        "wake",
+        "a tab's `PaneWake` (`make_pane_wake`): sends one `Wake::Pane` to the loop",
+    ),
+    (
+        "src/pane/tabs/live_cwd.rs",
+        "look_for_cwd",
+        "wake",
+        "sends one `Wake::TabFolder` to the loop",
+    ),
+    (
+        "src/pane/jar/exit_watch.rs",
+        "on_all_of",
         "wake",
         "a tab's `PaneWake` (`make_pane_wake`): sends one `Wake::Pane` to the loop",
     ),
@@ -1513,7 +1630,7 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/fs/ops/arrive.rs",
-        "unpack_new",
+        "unpack_by",
         "a file put from the inventory, or what the graveyard restores, among the user's files",
     ),
     (
@@ -1583,7 +1700,12 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/git/claim.rs",
-        "claim",
+        "whole",
+        "a git worktree's lock file, among its admin files",
+    ),
+    (
+        "src/git/claim.rs",
+        "in_place",
         "a git worktree's lock file, among its admin files",
     ),
     (
@@ -1928,7 +2050,7 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/state/inventory.rs",
-        "move_to_graveyard",
+        "remove_pair",
         "one of spyc's own state files (history, marks, picks, graveyard…), which say where no program runs",
     ),
     (

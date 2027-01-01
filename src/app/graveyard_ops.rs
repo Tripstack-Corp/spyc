@@ -258,14 +258,15 @@ fn left_alone(path: &std::path::Path) -> Option<String> {
 /// isn't what was `seen` there. That is asked again before the removal: a large folder is
 /// long on its way to the graveyard.
 fn bury(path: &Path, seen: Option<&AsSeen>) -> Result<(), String> {
-    bury_by(path, seen, |path| Graveyard::write_entry(path).map(drop))
+    bury_by(path, seen, Graveyard::write_held)
 }
 
-/// [`bury`], where `keep` puts it in the graveyard.
-fn bury_by(
+/// [`bury`], where `keep` puts it in the graveyard. What that gives is held until the
+/// removal is over.
+fn bury_by<K>(
     path: &Path,
     seen: Option<&AsSeen>,
-    keep: impl FnOnce(&Path) -> std::io::Result<()>,
+    keep: impl FnOnce(&Path) -> std::io::Result<K>,
 ) -> Result<(), String> {
     let another = || seen.and_then(|seen| seen.another_at(path));
     // What was not done comes first, where a long path can't push it off the row.
@@ -276,13 +277,14 @@ fn bury_by(
     if let Some(why) = another() {
         return Err(not_removed(why));
     }
-    keep(path).map_err(|e| {
+    let _held = keep(path).map_err(|e| {
         let at = path.display();
         format!("{at}: graveyard archive failed: {e} — file NOT removed")
     })?;
     if let Some(why) = another() {
         return Err(not_removed(format!("{why}; a copy is in the graveyard")));
     }
+    crate::fs::ops::reached("graveyard.removes");
     crate::fs::ops::remove_tree(path).map_err(|e| half_done(path, &e))
 }
 
@@ -463,7 +465,8 @@ impl App {
                     self.state.refresh_listing();
                 }
                 Err(e) => {
-                    self.state.flash_error(by.failed(&e));
+                    let said = self.restore_in_sight(by.failed(&e), &e);
+                    self.state.flash_error(said);
                     // Another spyc may have taken the entry.
                     self.reload_graveyard_rows();
                 }
@@ -704,6 +707,39 @@ mod tests {
             assert_eq!(kept, usize::from(while_kept), "{said}");
             assert_eq!(said.contains("a copy is in the graveyard"), while_kept);
             assert!(said.starts_with("NOT removed: "), "{said}");
+        }
+    }
+
+    /// An `:undo`, here or in another spyc, as its removal goes on: it would take what is
+    /// still there for restored already, and give up the entry.
+    #[test]
+    fn an_undo_while_its_removal_goes_on_loses_nothing() {
+        for folder in [false, true] {
+            let tmp = tempdir().unwrap();
+            let at = tmp.path().join("y");
+            let file = if folder { at.join("in") } else { at.clone() };
+            if folder {
+                std::fs::create_dir(&at).unwrap();
+            }
+            std::fs::write(&file, "mine").unwrap();
+            // On a whole second, as what came out of an archive has it: a restore takes
+            // the file for one it brought.
+            let then = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+            let opened = std::fs::File::options().write(true).open(&file);
+            opened.unwrap().set_modified(then).unwrap();
+            crate::state::with_state_root(&tmp.path().join("state"), || {
+                let dest = tmp.path().to_path_buf();
+                crate::fs::ops::meanwhile("graveyard.removes", move || {
+                    let entry = Graveyard::load().entries.remove(0);
+                    let _ = Graveyard::take_back(&entry, &dest);
+                });
+                super::bury(&at, None).unwrap();
+                assert!(!at.exists());
+                let entries = Graveyard::load().entries;
+                assert_eq!(entries.len(), 1, "folder: {folder}");
+                Graveyard::take_back(&entries[0], tmp.path()).unwrap();
+            });
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), "mine");
         }
     }
 

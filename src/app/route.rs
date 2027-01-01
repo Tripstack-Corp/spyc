@@ -24,6 +24,7 @@ use crossterm::event::KeyEvent;
 
 use crate::ui::pager::Mount;
 
+use super::file_ops::still::TypedKey;
 use super::modal::{Modal, ModalSnapshot, active_modal};
 use super::state::Focus;
 use super::{App, Mode};
@@ -108,6 +109,9 @@ pub(super) struct RouteSnapshot {
     /// The open prompt draws as a centred pop-up over everything (a consent,
     /// `PromptKind::draws_as_popup`), not on the prompt row.
     pub prompt_is_popup: bool,
+    /// The open prompt is a question in front of a `!` command or its output,
+    /// and takes what is typed now ([`App::question_over_a_capture`]).
+    pub prompt_over_capture: bool,
     /// The authoritative focused region (`state.focus`, recomputed each loop
     /// top). Drives the overlay-pty arm (`Focus::Overlay`) and pane-focus
     /// (`Focus::Pane`); the `Pager`/`FileList` variants fall through to the
@@ -168,6 +172,11 @@ pub(super) struct RouteSnapshot {
 /// waits for the prompt to close. The modal pager is the one exception, as a
 /// full-frame modal: a prompt-row prompt raised under it waits until it
 /// closes, and only a consent, drawn as a pop-up over it, takes the keys.
+///
+/// A question over a `!` command, live or ended, takes them too once a frame
+/// has shown it (`prompt_over_capture`, #2780): the command could hold the
+/// screen for as long as it runs. What is typed before that is the command's,
+/// as is all that is typed once the question is answered.
 pub(super) const fn route_input(snap: RouteSnapshot, kind: InputKind) -> InputSink {
     // Modal layer — a single typed value (precedence decided by `active_modal`)
     // maps straight to its sink. Eats every input kind before the content layer.
@@ -176,7 +185,9 @@ pub(super) const fn route_input(snap: RouteSnapshot, kind: InputKind) -> InputSi
         Some(Modal::FindPicker) => return InputSink::FindPicker,
         // A live capture's menu is drawn over it, so the menu hears the keys
         // first; the ones it doesn't take reach the capture once it closes.
-        Some(Modal::Capture) if !snap.menu_open => return InputSink::Capture,
+        Some(Modal::Capture) if !snap.menu_open && !snap.prompt_over_capture => {
+            return InputSink::Capture;
+        }
         Some(Modal::OverlayDismiss)
             if !snap.is_prompting && !matches!(snap.pager_mount, Some(Mount::Overlay)) =>
         {
@@ -236,8 +247,9 @@ pub(super) const fn route_input(snap: RouteSnapshot, kind: InputKind) -> InputSi
     if let Some(mount) = snap.pager_mount {
         let bottom_typing = matches!(mount, Mount::TopPane) && bottom_owns && !is_meta;
         let escape_meta = matches!(mount, Mount::TopPane) && is_meta;
-        let prompt_over =
-            snap.is_prompting && (matches!(mount, Mount::TopPane) || snap.prompt_is_popup);
+        let prompt_over = snap.is_prompting
+            && (matches!(mount, Mount::TopPane) || snap.prompt_is_popup)
+            || snap.prompt_over_capture;
         if !(bottom_typing || escape_meta || prompt_over) {
             return InputSink::PagerKey;
         }
@@ -313,6 +325,7 @@ impl App {
             }),
             is_prompting: matches!(self.state.mode, Mode::Prompting(_)),
             prompt_is_popup: matches!(&self.state.mode, Mode::Prompting(p) if p.kind.draws_as_popup()),
+            prompt_over_capture: self.question_over_a_capture(self.view.last_keys.before),
             // The authoritative focus, recomputed at the loop top before this
             // read. Subsumes the old `has_top_overlay` + `pane_focused` reads.
             focus: self.state.active_project().focus,
@@ -336,6 +349,23 @@ impl App {
             ctrl_w_prefix: self.state.active_project().config.pane.ctrl_w_prefix,
         }
     }
+
+    /// Whether a `!` command, or the output of one that has ended, is in front.
+    pub(super) fn capture_is_in_front(&self) -> bool {
+        let pager = self.view.project().pager.as_ref();
+        self.runtime.pending_capture.is_some() || pager.is_some_and(|view| view.capture.is_some())
+    }
+
+    /// Whether the question up is over a `!` command and takes what is typed
+    /// now, `before` being the key typed before it: only once a frame has shown
+    /// it, so what was meant for the command answers nothing.
+    pub(super) fn question_over_a_capture(&self, before: Option<TypedKey>) -> bool {
+        let Mode::Prompting(prompt) = &self.state.mode else {
+            return false;
+        };
+        let handled = self.runtime.inputs_handled;
+        self.capture_is_in_front() && prompt.answered_by.takes_over_another(handled, before)
+    }
 }
 
 #[cfg(test)]
@@ -349,6 +379,7 @@ mod tests {
             modal: None,
             is_prompting: false,
             prompt_is_popup: false,
+            prompt_over_capture: false,
             focus: Focus::FileList,
             pager_mount: None,
             has_scroll_pager: false,
@@ -1093,7 +1124,7 @@ mod tests {
             Focus::Pager(Mount::LowerPane),
         ];
         let plain = key('x'); // non-meta printable
-        // Sweep each modal × focus × pager mount × every combination of the 7
+        // Sweep each modal × focus × pager mount × every combination of the 8
         // remaining boolean bits (a flat bit-decode beats a deep `for` pyramid:
         // bit `i` of `bits` drives the i-th field). `resolver_pending` is held
         // false on purpose: with a chord pending, EVERY key (incl. `x`) is meta
@@ -1103,11 +1134,12 @@ mod tests {
         for &modal in &modals {
             for &focus in &focuses {
                 for &pager_mount in &mounts {
-                    for bits in 0..(1u32 << 7) {
+                    for bits in 0..(1u32 << 8) {
                         let snap = RouteSnapshot {
                             modal,
                             is_prompting: on(bits, 0),
                             prompt_is_popup: on(bits, 6),
+                            prompt_over_capture: on(bits, 0) && on(bits, 7),
                             focus,
                             pager_mount,
                             has_scroll_pager: on(bits, 1),
@@ -1127,6 +1159,40 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    /// A question over a `!` command takes every key once it may, whether the
+    /// command runs or has left its output; until then the command has them.
+    #[test]
+    fn a_question_over_a_capture_takes_the_keys_once_it_may() {
+        let live = RouteSnapshot {
+            modal: Some(Modal::Capture),
+            is_prompting: true,
+            focus: Focus::Pager(Mount::Overlay),
+            pager_mount: Some(Mount::Overlay),
+            ..idle()
+        };
+        let ended = RouteSnapshot {
+            modal: None,
+            ..live
+        };
+        let menu = RouteSnapshot {
+            prompt_over_capture: true,
+            menu_open: true,
+            ..live
+        };
+        for k in [key('y'), ctrl('c'), ctrl('a'), ctrl('z')] {
+            assert_eq!(route_key(live, k), InputSink::Capture, "{k:?}");
+            assert_eq!(route_key(ended, k), InputSink::PagerKey, "{k:?}");
+            for snap in [live, ended] {
+                let may = RouteSnapshot {
+                    prompt_over_capture: true,
+                    ..snap
+                };
+                assert_eq!(route_key(may, k), InputSink::Prompt, "{k:?}");
+            }
+            assert_eq!(route_key(menu, k), InputSink::Menu, "{k:?}");
         }
     }
 

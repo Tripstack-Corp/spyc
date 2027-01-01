@@ -1,6 +1,16 @@
 //! An owned visible grid for a mouse drag; the live parser keeps consuming output.
 
+use super::PaneEngine;
 use super::engine::{CellStyle, MouseEncoding, MouseMode, TerminalScreen, Wide};
+
+/// The screen a pane left when its program went on without one.
+pub enum LeftScreen {
+    /// For [`PaneEngine::restore_snapshot`], a fraction of the engine's size.
+    Taken(Vec<u8>),
+    /// None can be taken in the middle of a sequence or of a character: the
+    /// engine itself, which goes on from there.
+    Live(Box<PaneEngine>),
+}
 
 const MAX_CELLS: usize = 262_144;
 const MAX_TEXT_BYTES: usize = 16 * 1024 * 1024;

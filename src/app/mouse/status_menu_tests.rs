@@ -5,9 +5,9 @@
 //! segment's menu, and anywhere else on the bar still opens the leader. Each
 //! case goes through `handle_mouse` and aims at the bar as the frame draws it.
 
-use super::MouseDragTarget;
 use super::menu_tests::{offers, right_click};
 use super::tests::{at, click, menu_in};
+use super::{DOUBLE_CLICK, MouseDragTarget};
 use crate::app::state::{Focus, ProjectId, Side, ZoomTarget};
 use crate::app::{App, Effect};
 use crate::pane::AgentActivity;
@@ -19,6 +19,7 @@ use ratatui::buffer::{Buffer, Cell};
 use ratatui::layout::Rect;
 use ratatui::style::Modifier;
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 const HEIGHT: u16 = 24;
 
@@ -852,15 +853,92 @@ fn esc_on_the_prefilled_line_closes_it_and_keeps_the_name() {
     });
 }
 
-/// A left click on the session segment opens the line its menu's `:name` row
+/// A left click at `point`, pressed and let go at `now`.
+fn click_at(app: &mut App, (col, row): (u16, u16), now: Instant) {
+    for kind in [MouseEventKind::Down, MouseEventKind::Up] {
+        app.handle_mouse_at(at(kind(MouseButton::Left), col, row), now);
+    }
+}
+
+/// Two clicks as quick as can be, the second made when the first was.
+fn quick_clicks(app: &mut App, [first, second]: [(u16, u16); 2]) {
+    app.view.last_chrome_click = None;
+    click(app, first);
+    let (_, then) = app.view.last_chrome_click.expect("the bar took the press");
+    click_at(app, second, then);
+}
+
+/// One click on the session segment does nothing, and nor does another one later:
+/// it is easy to hit by accident (#1680).
+#[test]
+fn a_click_on_the_session_segment_does_nothing() {
+    with_mouse(|base| {
+        let mut app = session_app(base);
+        let segment = on_bar(&mut app, SESSION);
+        let before = screen(&mut app);
+        click(&mut app, segment);
+        assert_eq!(command_line(&app), None, "a click opened the line");
+        assert_eq!(screen(&mut app), before);
+
+        let (_, first) = app.view.last_chrome_click.expect("the bar took the press");
+        let later = first + DOUBLE_CLICK + std::time::Duration::from_millis(1);
+        click_at(&mut app, segment, later);
+        assert_eq!(command_line(&app), None, "a later click opened the line");
+        assert_eq!(screen(&mut app), before);
+    });
+}
+
+/// Two quick clicks are a double-click of the name only when both are on it, and
+/// two more in the open line change nothing in it.
+#[test]
+fn only_two_clicks_on_the_name_itself_rename() {
+    with_mouse(|base| {
+        let mut app = session_app(base);
+        let name = on_bar(&mut app, SESSION);
+        let beside = on_bar(&mut app, "work");
+        for pair in [[beside, name], [name, beside]] {
+            quick_clicks(&mut app, pair);
+            assert_eq!(command_line(&app), None, "{pair:?}");
+        }
+
+        quick_clicks(&mut app, [name, name]);
+        assert!(command_line(&app).is_some(), "premise: it is open");
+        type_text(&mut app, "X");
+        quick_clicks(&mut app, [name, name]);
+        let held = format!("name {SESSION}X");
+        assert_eq!(command_line(&app), Some(as_typed(&held)));
+    });
+}
+
+/// A drag across the name copies it, as one across the rest of the bar does.
+#[test]
+fn a_drag_across_the_session_segment_copies_the_name() {
+    with_mouse(|base| {
+        let mut app = session_app(base);
+        let (x, y) = on_bar(&mut app, SESSION);
+        let end = x + u16::try_from(SESSION.len()).unwrap() - 1;
+        app.handle_mouse(at(MouseEventKind::Down(MouseButton::Left), x, y));
+        app.handle_mouse(at(MouseEventKind::Drag(MouseButton::Left), end, y));
+        let copied = app.handle_mouse(at(MouseEventKind::Up(MouseButton::Left), end, y));
+        assert!(
+            matches!(&copied[..], [Effect::CopyToClipboard { text, .. }] if text == SESSION),
+            "{copied:?}"
+        );
+    });
+}
+
+/// A double-click on the session segment opens the line its menu's `:name` row
 /// does, and `Enter` after an edit renames the session.
 #[test]
-fn a_click_on_the_session_segment_opens_the_name_line() {
+fn a_double_click_on_the_session_segment_opens_the_name_line() {
     with_mouse(|base| {
         let mut app = session_app(base);
         let segment = on_bar(&mut app, SESSION);
 
-        click(&mut app, segment);
+        quick_clicks(&mut app, [segment, segment]);
+
+        let drawn = screen(&mut app);
+        insta::assert_snapshot!(drawn.lines().last().unwrap().trim_end(), @"[I] :name SAFFRON_CUMIN_");
 
         assert_eq!(
             command_line(&app),

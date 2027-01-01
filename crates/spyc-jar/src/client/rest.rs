@@ -28,6 +28,18 @@ pub fn while_wanted(wanted: impl Fn() -> bool + 'static) -> Asking {
     Asking(WANTED.replace(Some(Rc::new(wanted))))
 }
 
+/// Where this thread's reads are wanted only for as long as something says so, they
+/// are while `too` does as well, until what this returns drops.
+#[must_use]
+pub fn while_wanted_too(too: impl Fn() -> bool + 'static) -> Asking {
+    let before = WANTED.with_borrow(Clone::clone);
+    let either = before
+        .clone()
+        .map(|wanted| -> Wanted { Rc::new(move || wanted() || too()) });
+    WANTED.set(either);
+    Asking(before)
+}
+
 /// Whether this thread was given a [`while_wanted`] to ask.
 #[must_use]
 pub fn may_be_unwanted() -> bool {

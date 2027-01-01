@@ -175,10 +175,28 @@ pub struct PageSpan {
 
 impl PageSpan {
     /// The row after the page's last, in a list of `len` rows.
-    const fn end(&self, len: usize) -> usize {
+    pub const fn end(&self, len: usize) -> usize {
         match self.next.0 {
             0 => len,
             next => next,
+        }
+    }
+
+    /// The row beside `was` on this page's side, where this page is the one
+    /// right after `was` or right before it, by the same cut: the first row
+    /// past it or the last before it. `None` for a page that wrapped round,
+    /// and between the first page and the last, which in a list of two pages
+    /// is a turn either way.
+    pub const fn beside(&self, was: &Self, len: usize) -> Option<usize> {
+        let after = was.end(len);
+        if (was.start == 0 && self.next.0 == 0) || (was.next.0 == 0 && self.start == 0) {
+            None
+        } else if self.start == after && after < len {
+            Some(after)
+        } else if self.end(len) == was.start && was.start > 0 {
+            Some(was.start - 1)
+        } else {
+            None
         }
     }
 

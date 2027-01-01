@@ -76,7 +76,7 @@ fn each_terminal_is_driven_by_its_own_answers() {
         let mut first = attach(&dirs, order[0]);
         use_it(&first);
         assert_eq!(kittys(&first), [kitty_first; 2], "{:?}", first.text());
-        first.type_keys(b"\x04");
+        first.type_keys(b"\x04\x04");
         assert!(first.exit().success());
 
         let mut second = attach(&dirs, order[1]);

@@ -311,7 +311,7 @@ fn the_quit_warning_for_unwritten_changes_names_ctrl_d_only_in_spycs_own_jar() {
         ));
         let flash = warned(&mut app, Some("ANISE"));
         assert!(
-            flash.contains("unwritten changes") && flash.contains("^d detaches"),
+            flash.contains("unwritten changes") && flash.contains("^d twice detaches"),
             "{flash}"
         );
     });

@@ -1,8 +1,9 @@
 //! Guard: one place decides whether a process runs (#1968),
 //! `crate::running`. `kill(pid, 0)` finds a zombie, which has ended, so a
 //! `test_kill_process(` anywhere else, in spyc, its tests or the jar crate,
-//! is a second judge that counts one as running. It reads code, not comments
-//! or strings.
+//! is a second judge that counts one as running. A group's
+//! (`test_kill_process_group(`) is asked for only in the files listed. It reads
+//! code, not comments or strings.
 //!
 //! A spyc has ended once its first thread has, and a program hasn't while
 //! another thread of it runs, so a judge of a pid must know which it has: the
@@ -17,12 +18,29 @@ use std::path::Path;
 /// The one file that asks.
 const ONE_PLACE: &str = "src/running.rs";
 
+/// The files that ask it of a group, whose processes one signal finds though
+/// all of them have ended, until they are reaped.
+const OF_A_GROUP: [&str; 3] = [
+    // Who holds the kitty flags, or has a paste: one counted as running until
+    // it is reaped keeps them that long.
+    "src/pane/kitty.rs",
+    // A look that listed none of the group: found, it is looked for again.
+    "src/proc_group/looks.rs",
+    // Waits for a killed group to go, and reads its members beside it.
+    "src/proc_group/zombie_tests.rs",
+];
+
 /// The lines of `src` that ask the kernel for a process.
 fn asks(src: &str) -> Vec<usize> {
+    lines_with(src, "test_kill_process(")
+}
+
+/// The lines of `src` whose code holds `call`.
+fn lines_with(src: &str, call: &str) -> Vec<usize> {
     code_only(src)
         .lines()
         .enumerate()
-        .filter(|(_, line)| line.contains("test_kill_process("))
+        .filter(|(_, line)| line.contains(call))
         .map(|(n, _)| n + 1)
         .collect()
 }
@@ -52,6 +70,23 @@ fn one_place_says_whether_a_process_runs() {
     assert!(
         one.is_some_and(|(_, src)| !asks(src).is_empty()),
         "{ONE_PLACE} doesn't ask, so the guard looks for the wrong call"
+    );
+}
+
+/// #2662: a group is asked for only in the files listed, each saying what a
+/// group that has ended and isn't reaped costs it.
+#[test]
+fn a_group_is_asked_for_only_where_an_ended_one_may_answer() {
+    let sources = rust_sources(Path::new(env!("CARGO_MANIFEST_DIR")));
+    let mut asking: Vec<&str> = (sources.iter())
+        .filter(|(_, src)| !lines_with(src, "test_kill_process_group(").is_empty())
+        .map(|(path, _)| path.as_str())
+        .collect();
+    asking.sort_unstable();
+    assert_eq!(
+        asking, OF_A_GROUP,
+        "a signal 0 finds a group nobody has reaped: list the file in `OF_A_GROUP` with what \
+         that costs it, or read the group's members"
     );
 }
 
@@ -94,6 +129,8 @@ const JUDGES: &[(&str, Whose)] = &[
     ("src/pane/jar/attach.rs", Whose::Spyc),
     // A tab's jar.
     ("src/pane/jar/confirmed.rs", Whose::Other),
+    // What a tab's program left running.
+    ("src/pane/jar/exit_watch.rs", Whose::Other),
     // A tab's jar.
     ("src/pane/jar/mod.rs", Whose::Other),
     // A tab's program, ended by a quit's signal.
@@ -128,9 +165,10 @@ const OF_A_SPYC: [&str; 3] = [
     "proc_group::start_of_spyc",
     "running::spyc_has_ended",
 ];
-const OF_ANY: [&str; 13] = [
+const OF_ANY: [&str; 14] = [
     "proc_group::saved",
     "proc_group::saved_exactly",
+    "proc_group::saved_program",
     "proc_group::saved_without_start",
     "proc_group::start_of",
     "proc_group::started_epoch_secs",

@@ -23,18 +23,18 @@ impl App {
     /// detach ([`Self::key_below_the_floor`]).
     pub(in crate::app) fn handle_input(&mut self, event: Event) -> Result<Vec<Effect>> {
         let below = self.frame_too_small();
-        let effects = match event {
-            Event::Key(key) if below => self.key_below_the_floor(key),
-            Event::Key(key) => self.handle_key(key),
+        let effects = self.disarming_detach(event, |app, event| match event {
+            Event::Key(key) if below => app.key_below_the_floor(key),
+            Event::Key(key) => app.handle_key(key),
             Event::Paste(_) if below => Ok(Vec::new()),
-            Event::Paste(text) => Ok(self.handle_paste(text)),
+            Event::Paste(text) => Ok(app.handle_paste(text)),
             Event::Mouse(_) if below => {
-                self.abandon_drag();
+                app.abandon_drag();
                 Ok(Vec::new())
             }
-            Event::Mouse(mouse) => Ok(self.handle_mouse(mouse)),
+            Event::Mouse(mouse) => Ok(app.handle_mouse(mouse)),
             _ => Ok(Vec::new()),
-        };
+        });
         // A prompt it opened is about the list the user sees now.
         self.state.note_asked_on();
         effects
@@ -45,12 +45,12 @@ impl App {
     /// as it is now.
     pub(in crate::app) fn give_held(&mut self, event: Event) -> Result<Vec<Effect>> {
         let below = self.frame_too_small();
-        let effects = match event {
-            Event::Key(key) if below => self.key_below_the_floor(key),
-            Event::Key(key) => self.dispatch_key(key),
-            Event::Paste(text) if !below => Ok(self.dispatch_paste(text)),
+        let effects = self.disarming_detach(event, |app, event| match event {
+            Event::Key(key) if below => app.key_below_the_floor(key),
+            Event::Key(key) => app.dispatch_key(key),
+            Event::Paste(text) if !below => Ok(app.dispatch_paste(text)),
             _ => Ok(Vec::new()),
-        };
+        });
         self.state.note_asked_on();
         effects
     }
@@ -76,6 +76,11 @@ impl App {
             self.state.resolver.cancel();
             return Ok(Vec::new());
         }
+        let by_leader = self.state.resolver.in_leader();
+        if !by_leader && detaches_outcome(&outcome) && self.asks_before_detach(key, None) {
+            self.state.resolver = trial;
+            return Ok(Vec::new());
+        }
         match outcome {
             ResolverOutcome::Action(Action::Detach) => {
                 self.state.resolver = trial;
@@ -96,13 +101,32 @@ impl App {
         }
     }
 
+    /// Whether `outcome`, of `key` alone, detaches and is a first press, which
+    /// only asks (`app/detach/asks_first.rs`).
+    pub(super) fn only_asks_to_detach(
+        &mut self,
+        outcome: &ResolverOutcome,
+        key: KeyEvent,
+        unseen: Option<crate::app::FlashMessage>,
+    ) -> bool {
+        let asks = detaches_outcome(outcome) && self.asks_before_detach(key, unseen);
+        if asks {
+            self.clear_chord_hint();
+        }
+        asks
+    }
+
     /// A key typed into a prompt below the floor. Nothing draws the prompt, a
     /// Lua script's "keep waiting?" among them, so it takes no key, but a key
     /// that detaches on its own (`^d`, or one bound to detach) passes through.
     fn detach_through_prompt(&mut self, key: KeyEvent) -> Result<Vec<Effect>> {
         let mut fresh = self.state.resolver.clone();
         fresh.cancel();
-        match fresh.feed(key, &self.state.active_project().user_keymap) {
+        let outcome = fresh.feed(key, &self.state.active_project().user_keymap);
+        if detaches_outcome(&outcome) && self.asks_before_detach(key, None) {
+            return Ok(Vec::new());
+        }
+        match outcome {
             ResolverOutcome::Action(Action::Detach) => {
                 self.dispatch_key_action(Action::Detach, key.code)
             }

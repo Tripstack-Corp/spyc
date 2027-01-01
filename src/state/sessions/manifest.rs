@@ -1762,13 +1762,13 @@ mod tests {
         );
     }
 
-    /// #1352's done-when, end to end on macOS, where launchd's start (pid 1)
-    /// can't be read: a session saved as launchd's pid runs while a session
-    /// jar going by its name holds its lock, unless that jar is this spyc's
-    /// own, and doesn't once the jar has gone.
+    /// #1352's done-when, end to end: a session saved as the pid of another
+    /// user's process (launchd's) runs while a session jar going by its name
+    /// holds its lock, unless that jar is this spyc's own, and doesn't once
+    /// the jar has gone.
     #[cfg(target_os = "macos")]
     #[test]
-    fn an_unreadable_start_time_runs_while_its_session_jar_holds_its_lock() {
+    fn another_users_pid_runs_while_its_session_jar_holds_its_lock() {
         use crate::pane::pty_host::{PtyHost, PtySpec};
         use std::time::Duration;
         let dir = crate::pane::jar::test_dir::TestDir::new("jms");
@@ -1825,9 +1825,9 @@ mod tests {
         m.pid = Some(1);
         m.process_started = Some(1);
         assert_eq!(
-            crate::proc_group::start_of(1),
-            crate::proc_group::Start::Unreadable,
-            "premise: launchd's start can't be read"
+            judged(1, m.process_started, m.process_exact.into()),
+            crate::proc_group::Saved::NotOurs,
+            "premise: launchd is another user's"
         );
         assert!(
             m.running_in(&sessions, None),

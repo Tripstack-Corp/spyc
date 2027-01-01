@@ -8,6 +8,7 @@ use spyc_jar::proto::JarSignal::{Kill, Stop, Terminate};
 use super::shells::pid_in;
 use super::*;
 use crate::pane::pty_host::take_asked;
+use crate::test_programs::cleans_up_when_asked;
 
 /// First in a line: job control as in a tab here, whose shell ignores a `SIGTERM`. This
 /// one catches it, which `a` doesn't inherit. Uncaught, macOS ends even a stopped one.
@@ -30,12 +31,12 @@ impl Line {
             ["shell", "a", "asked", "b"].map(|name| scene.dir.path().join(name));
         // Another line's, of a tab before.
         let _ = [&shell, &a, &asked].map(std::fs::remove_file);
+        let clean = format!("echo yes > {}", asked.display());
+        let start = format!("echo $$ > {}", a.display());
+        let cleans = cleans_up_when_asked("TERM", &clean, &start, scene.dir.path());
         let command = format!(
-            "{first}echo $$ > {}; sh -c 'trap \"echo yes > {}; exit 0\" TERM; echo $$ > {}; \
-             tail -f /dev/null & wait'; echo yes > {}",
+            "{first}echo $$ > {}; sh -c '{cleans}'; echo yes > {}",
             shell.display(),
-            asked.display(),
-            a.display(),
             b.display()
         );
         let effects = app.dispatch_command(&format!("tab @{} {command}", scene.name));

@@ -33,7 +33,7 @@ fn a_session_open_in_another_terminal_is_named_on_arrival() {
     let mut here = Attached::start(&dirs, &["attach"]);
     here.wait_drawn(OTHER);
     wait_said(&here, &line(NAME), &line(NAME));
-    here.type_keys(b"\x04");
+    here.type_keys(b"\x04\x04");
     assert!(here.exit().success(), "{:?}", here.text());
     let mut again = Attached::start(&dirs, &["attach", OTHER]);
     again.wait_drawn(OTHER);

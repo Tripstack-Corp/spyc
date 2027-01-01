@@ -37,6 +37,8 @@ pub mod exact;
 mod left_running;
 mod looks;
 #[cfg(target_os = "macos")]
+mod others_start;
+#[cfg(target_os = "macos")]
 pub mod own_args;
 pub mod stopping;
 pub mod table;
@@ -45,10 +47,14 @@ use crate::running::signalable;
 pub use crate::running::{Signalable, runs as alive};
 pub use exact::{Exact, same as exact_same};
 pub use left_running::left_running;
+#[cfg(target_os = "macos")]
+pub use others_start::terminal_device;
 #[cfg(test)]
 pub mod exact_tests;
 #[cfg(test)]
 mod look_again_tests;
+#[cfg(test)]
+pub mod other_user_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod unseen_tests;
 #[cfg(test)]
@@ -263,8 +269,8 @@ pub fn started_epoch_secs(pid: u32) -> Option<u64> {
 pub enum Start {
     /// No process has the pid.
     Gone,
-    /// A process has it, but its start time can't be read (#1352): macOS
-    /// reads none for a process this user may not inspect, as launchd's.
+    /// A process has it, but its start time can't be read (#1352), as where
+    /// Linux hides another user's (`hidepid`).
     Unreadable,
     /// It started then, in seconds since the epoch.
     At(u64),
@@ -338,14 +344,17 @@ fn start_from(read: Result<Raw, i32>) -> Read {
 #[cfg(target_os = "macos")]
 fn read_start(pid: u32) -> Result<Raw, i32> {
     let pid = i32::try_from(pid).map_err(|_| rustix::io::Errno::SRCH.raw_os_error())?;
-    let info = libproc::proc_pid::pidinfo::<libproc::bsd_info::BSDInfo>(pid, 0)
-        .map_err(|why| errno_in(&why))?;
-    let secs = info.pbi_start_tvsec;
+    let (secs, usecs) = match others_start::by_libproc(pid) {
+        Ok(info) => (info.pbi_start_tvsec, info.pbi_start_tvusec),
+        Err(errno) => match (errno, others_start::start_of(pid)) {
+            (errno, _) if errno != rustix::io::Errno::PERM.raw_os_error() => return Err(errno),
+            (_, others_start::Told::At(secs, usecs)) => (secs, usecs),
+            (_, others_start::Told::Gone) => return Err(rustix::io::Errno::SRCH.raw_os_error()),
+            (errno, others_start::Told::Unread) => return Err(errno),
+        },
+    };
     let start_us = (secs != 0)
-        .then(|| {
-            secs.checked_mul(1_000_000)?
-                .checked_add(info.pbi_start_tvusec)
-        })
+        .then(|| secs.checked_mul(1_000_000)?.checked_add(usecs))
         .flatten();
     Ok(Raw {
         secs: Some(secs),
@@ -438,10 +447,12 @@ fn shown_to(shown: Option<&(u32, String)>, pid: u32) -> Option<String> {
 }
 
 /// [`crate::running::signalable`], a process a test shows being judged by what
-/// it is shown as, its pid still there for a signal.
+/// it is shown as, its pid still there for a signal. Pid 1 is another user's
+/// here even in a container whose init runs as this user, or the tests that take
+/// it for one ([`other_user_tests`]) would check nothing there.
 #[cfg(all(test, target_os = "linux"))]
 fn signalable(pid: u32) -> Signalable {
-    if NOT_PERMITTED.get() == Some(pid) {
+    if pid == 1 || NOT_PERMITTED.get() == Some(pid) {
         return Signalable::NotPermitted;
     }
     match SHOWN_STAT.with_borrow(|s| shown_to(s.as_ref(), pid)) {
@@ -545,6 +556,9 @@ thread_local! {
     #[cfg(target_os = "linux")]
     pub static SHOWN_ONCE: std::cell::RefCell<Option<String>> =
         const { std::cell::RefCell::new(None) };
+    /// A process `libproc` tells this thread nothing of, as of another user's.
+    #[cfg(target_os = "macos")]
+    pub static ANOTHERS: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
     /// A test's failure to keep the boot's start, on this thread (#1697).
     pub static KEEP_FAILS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -585,6 +599,26 @@ pub fn saved_exactly(pid: u32, started: u64, exact: Exact) -> Saved {
         Signalable::Yes => judge_exactly(Signalable::Yes, read_of(pid), started, exact),
         other => judge(other, Start::Gone, started),
     }
+}
+
+/// What became of a tab's program, saved as `pid`: as [`saved_exactly`] says,
+/// but never [`Saved::NotOurs`]. A program may run as another user, as one
+/// behind `sudo` does, so a signal refused says nothing of whose the pid is
+/// now: its start does, and one that can't be read is [`Saved::Unconfirmed`].
+// SPYC-TRAP(another-users-program-runs): taken for ended, it is started twice.
+pub fn saved_program(pid: u32, started: u64, exact: Exact) -> Saved {
+    // Read before the signal: a program that ends between them has gone (#2533).
+    let read = read_of(pid);
+    program_as_read(signalable(pid), read, started, exact)
+}
+
+/// [`saved_program`], given what a signal answered and what was read before it.
+fn program_as_read(answered: Signalable, read: Read, started: u64, exact: Exact) -> Saved {
+    let there = match answered {
+        Signalable::Yes | Signalable::NotPermitted => Signalable::Yes,
+        Signalable::NoSuchProcess => Signalable::NoSuchProcess,
+    };
+    judge_exactly(there, read, started, exact)
 }
 
 /// [`saved`] for a process saved with no seconds, which a spyc that couldn't
@@ -801,13 +835,20 @@ impl Left {
     pub const fn named(&self) -> &[u32] {
         if self.tied { self.pids.as_slice() } else { &[] }
     }
+
+    /// Whether another user runs any of what may be named, as `sudo`'s root
+    /// does: this user's `kill` is refused there.
+    pub fn named_is_anothers(&self) -> bool {
+        let refused = |pid: &u32| signalable(*pid) == Signalable::NotPermitted;
+        self.named().iter().any(refused)
+    }
 }
 
 /// What still runs of a program that led its own session and group, saved as
 /// `pid` started at `started` (#1582): every process in that session or
-/// group, the program too while it is the one saved. Nothing when the pid is
-/// another process's now (a later one, another user's, or one whose start
-/// can't be read): a session or group id isn't reused while a process of
+/// group, the program too while it is the one saved, whichever user it runs as
+/// ([`saved_program`]), or may be, its start unread. Nothing when the pid is a
+/// later process's now: a session or group id isn't reused while a process of
 /// it lives, so once the program has gone its id still names what it left.
 /// Its id can also name a later group whose leader took the pid and exited:
 /// one from an earlier boot, or one that started before the program, isn't
@@ -833,7 +874,7 @@ pub fn left_of_exactly(pid: u32, started: u64, exact: Exact) -> Left {
     // gone, and what it left is looked for (#2533).
     let runs = signalable(pid);
     let gone = matches!(read.start, Start::Gone) || runs == Signalable::NoSuchProcess;
-    let judged = (!gone).then(|| judge_exactly(runs, read, started, exact));
+    let judged = (!gone).then(|| program_as_read(runs, read, started, exact));
     if judged.is_some_and(|j| !matches!(j, Saved::Ours | Saved::Unconfirmed)) {
         return Left::default();
     }
@@ -845,7 +886,7 @@ pub fn left_of_exactly(pid: u32, started: u64, exact: Exact) -> Left {
         boot_time()
     };
     let mut left = looks::running_under(pid, |p| left_by_exactly(boot, started, exact, read_of(p)));
-    // Alive and this user's, its start unread just now: the program, as far
+    // Alive, its start unread just now: the program, as far
     // as can be told, and never a reason to start beside it.
     if judged == Some(Saved::Unconfirmed) {
         left.push(pid);

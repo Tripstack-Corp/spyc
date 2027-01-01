@@ -248,7 +248,7 @@ fn checker_a_detach_soon_after() {
                 t.types(typed);
                 pause(wait);
                 let at = t.a.seen.lock().unwrap().len();
-                t.types("\x01k\x04");
+                t.types("\x01k d");
                 let Spyc { seen, child, .. } = &mut t.a;
                 let since = || super::starting_tab::drawn_since(seen, at);
                 let mut said = "";

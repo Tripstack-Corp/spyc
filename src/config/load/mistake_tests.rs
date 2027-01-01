@@ -149,3 +149,65 @@ fn a_mistake_in_a_list_of_the_users_own_leaves_the_repos_entries() {
     assert_eq!(cfg.bindings.len(), 1, "{:?}", cfg.warnings);
     assert_eq!(cfg.scan_patterns.len(), 1, "{:?}", cfg.warnings);
 }
+
+/// A colour spyc can't read is named once, with what it takes, and the default
+/// stays; one it reads is not named (#2793).
+#[test]
+fn a_colour_that_cant_be_read_is_named() {
+    let tmp = tempfile::tempdir().unwrap();
+    let body =
+        "[colors]\ndir = \"#12345g\"\nfile = \"#a€bc\"\nexec = \"bleu\"\nsymlink = \"red\"\n";
+    for cfg in as_either(tmp.path(), body) {
+        let said: Vec<_> = (cfg.warnings.iter())
+            .filter(|w| w.contains("[colors]"))
+            .collect();
+        let [said] = &said[..] else {
+            panic!("{:?}", cfg.warnings);
+        };
+        for part in ["rc.toml", "`dir`", "`file`", "`exec`", "#rrggbb"] {
+            assert!(said.contains(part), "{part}: {said}");
+        }
+        assert!(!said.contains("`symlink`"), "{said}");
+    }
+}
+
+/// A repo's keymap line that would run something on a keypress is left out,
+/// and said to be, with its key; one that only opens a prompt stays (#2793).
+#[test]
+fn a_repos_keymap_line_that_runs_something_is_said_to_be_left_out() {
+    let tmp = tempfile::tempdir().unwrap();
+    let body = "keymap = [\"map ^P unix ps\", \"map z lua mymacro\", \"map A command activity\"]\n";
+    let rc = write(tmp.path(), "rc.toml", body);
+    let cfg = Config::load_layered(None, &rc).unwrap();
+    let said: Vec<_> = (cfg.warnings.iter())
+        .filter(|w| w.contains("keymap"))
+        .collect();
+    let [said] = &said[..] else {
+        panic!("{:?}", cfg.warnings);
+    };
+    for part in ["rc.toml", "`^P`", "`z`", "`A`", "~/.spycrc.toml"] {
+        assert!(said.contains(part), "{part}: {said}");
+    }
+    assert!(cfg.bindings.is_empty(), "{:?}", cfg.bindings);
+    let users = write(tmp.path(), "users.toml", body);
+    let cfg = Config::load_layered(Some(&users), &tmp.path().join("none")).unwrap();
+    assert_eq!(cfg.bindings.len(), 3);
+    assert!(cfg.warnings.is_empty(), "{:?}", cfg.warnings);
+}
+
+/// A colour a repo's file has wrong costs only itself: the one the user's own
+/// file gives stays, as with any other setting (#2793).
+#[test]
+fn a_repos_colour_that_cant_be_read_leaves_the_users() {
+    let tmp = tempfile::tempdir().unwrap();
+    let users = write(tmp.path(), "users.toml", "[colors]\ndir = \"#112233\"\n");
+    let repos = write(
+        tmp.path(),
+        "rc.toml",
+        "[colors]\ndir = \"bleu\"\nfile = \"red\"\n",
+    );
+    let cfg = Config::load_layered(Some(&users), &repos).unwrap();
+    assert_eq!(cfg.colors.dir.as_deref(), Some("#112233"));
+    assert_eq!(cfg.colors.file.as_deref(), Some("red"));
+    assert_eq!(cfg.warnings.len(), 1, "{:?}", cfg.warnings);
+}

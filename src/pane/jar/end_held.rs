@@ -536,15 +536,18 @@ pub struct OwnLink {
     /// What asks the program to end: here only a shell itself in front is asked
     /// before the kill.
     asks: Asks,
+    /// The program is stopped: a shell that is asked goes on behind that.
+    stopped: bool,
 }
 
 impl OwnLink {
     /// The connection `signals` is, while no exit or loss has come over it.
-    pub fn of(signals: &super::Signals, asks: Asks) -> Option<Self> {
+    pub fn of(signals: &super::Signals, asks: Asks, stopped: bool) -> Option<Self> {
         let own = Self {
             link: Arc::clone(&signals.0),
             handed: false,
             asks,
+            stopped,
         };
         own.exit().is_none().then_some(own)
     }
@@ -640,10 +643,8 @@ impl OwnLink {
         // refuse the restart is behind it, and the jar has just answered on
         // this connection; only now does the hangup or the kill go.
         let hung_up = if hangs_up {
-            let went = (self.asks.given(Some(true)).iter())
-                .take_while(|signal| self.link.signal(**signal).is_ok())
-                .count();
-            if went == 0 {
+            let asks = self.asks.given_to(Some(true), self.stopped);
+            if self.link.signal_each(&asks).is_err() {
                 return Ok(false);
             }
             ending.told_to_end();

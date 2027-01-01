@@ -4,8 +4,8 @@ expression: out
 ---
 60 by 24
 ┌  #1 on the board of web  ──────────────────────────┐
-│ Enter whole post   x take off   / search   q back  │
-│                                                    │
+│ Enter whole post   x take off   / search   H help  │
+│ q back                                             │
 ├────────────────────────────────────────────────────┤
 │#1  2026-12-30 14:25  question  claude web:2        │
 │  asks: keep the old name?                          │
@@ -28,7 +28,7 @@ expression: out
 
 100 by 24
 ┌  #1 on the board of web  ──────────────────────────────────────────────────────────────┐
-│ Enter whole post   x take off   / search   q back                                      │
+│ Enter whole post   x take off   / search   H help   q back                             │
 ├────────────────────────────────────────────────────────────────────────────────────────┤
 │#1  2026-12-30 14:25  question  claude web:2                                            │
 │  asks: keep the old name?                                                              │
@@ -52,7 +52,7 @@ expression: out
 
 160 by 24
 ┌  #1 on the board of web  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
-│ Enter whole post   x take off   / search   q back                                                                                            │
+│ Enter whole post   x take off   / search   H help   q back                                                                                   │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
 │#1  2026-12-30 14:25  question  claude web:2                                                                                                  │
 │  asks: keep the old name?                                                                                                                    │
@@ -76,7 +76,7 @@ expression: out
 
 100 by 12
 ┌  #1 on the board of web  ──────────────────────────────────────────────────────────────┐
-│ Enter whole post   x take off   / search   q back                                      │
+│ Enter whole post   x take off   / search   H help   q back                             │
 ├────────────────────────────────────────────────────────────────────────────────────────┤
 │#1  2026-12-30 14:25  question  claude web:2                                            │
 │  asks: keep the old name?                                                              │

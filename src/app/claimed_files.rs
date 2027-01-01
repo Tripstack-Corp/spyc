@@ -39,7 +39,7 @@ use super::landing::spawn_worker;
 use super::state::{ProjectId, Side, find_repo_root};
 use super::{App, Effect, EntryKind, View, Wake};
 use crate::pane::TabEntry;
-use crate::state::scope_registry::{ScopeClaim, ScopeIntent};
+use crate::state::scope_registry::{ScopeClaim, ScopeIntent, alternatives, brackets_as_named};
 use crate::ui::status::truncate_middle;
 
 pub(super) use cell::ClaimCell;
@@ -58,7 +58,7 @@ const SHORT_TABS: usize = 2;
 
 /// Where a file is: its real path, and in a repository the git directory its
 /// worktrees share with the path inside the worktree.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) struct Place {
     real: PathBuf,
     /// The root of the checkout it is in.
@@ -132,6 +132,19 @@ impl Hash for Cover {
 }
 
 impl Cover {
+    /// Whether all it covers is under a path `inside` says yes to. A glob's
+    /// text is its folder's path, escaped, before its first glob character.
+    fn is_in(&self, inside: &dyn Fn(&Path) -> bool) -> bool {
+        match self {
+            Self::Checkout(root)
+            | Self::Glob {
+                root: Some(root), ..
+            } => inside(root),
+            Self::Under(place) => inside(&place.real),
+            Self::Glob { real, .. } => inside(Path::new(real.as_str())),
+        }
+    }
+
     fn has(&self, file: &Place) -> bool {
         let same_repo = |shared: &PathBuf| {
             let repo = file.repo.as_ref().filter(|(own, _)| own == shared);
@@ -201,17 +214,20 @@ fn before_glob(path: &Path) -> (PathBuf, PathBuf) {
 
 /// Read what a claim on `paths` covers, by an agent working in `cwd`. Nothing
 /// says whether a relative path starts there or at the checkout's root, so it
-/// is wherever [`bases`] finds it, which may be both.
+/// is wherever [`bases`] finds it, which may be both. Braces stand for the
+/// paths they make, as the registry reads them.
 fn covers(paths: &[String], cwd: &Path) -> Covers {
     let cwd = real(cwd);
     let root = find_repo_root(&cwd).unwrap_or_else(|| cwd.clone());
     let mut out = Covers::default();
-    for path in paths.iter().map(|path| path.trim()) {
-        if path.is_empty() {
-            continue;
-        }
+    let given = paths
+        .iter()
+        .map(|path| path.trim())
+        .filter(|p| !p.is_empty());
+    let given = given.flat_map(|path| alternatives(path).unwrap_or_else(|| vec![path.to_owned()]));
+    for path in given {
         let path = if path.starts_with("~/") {
-            crate::paths::expand(path)
+            crate::paths::expand(&path)
         } else {
             PathBuf::from(path)
         };
@@ -233,7 +249,13 @@ fn covers(paths: &[String], cwd: &Path) -> Covers {
                 add_new(&mut out.named, own.clone());
             }
             if is_glob {
-                own.extend(glob_cover(&Place::read(real(&base.join(&before))), &glob));
+                let dir = Place::read(real(&base.join(&before)));
+                own.extend(glob_cover(&dir, &glob));
+                // A folder of a web project is named `[id]`: the glob is read
+                // with its brackets as named too.
+                let as_named = glob.to_str().filter(|glob| glob.contains('['));
+                let as_named = as_named.map(brackets_as_named);
+                own.extend(as_named.and_then(|glob| glob_cover(&dir, Path::new(&glob))));
             }
             // The whole checkout holds what `cwd` would add, and is on no other
             // worktree, as a folder of it would be.
@@ -257,9 +279,10 @@ fn add_new(covers: &mut Vec<Cover>, more: Vec<Cover>) {
 }
 
 /// The directories, of a checkout's `root` and the agent's `cwd`, that `path`
-/// may start from: those it is in, else, for one still to be made, those its
-/// folder is in, else those that have `before`, its part before a glob. The
-/// root when neither has any.
+/// may start from: those it is in or, as a file still to be made, its folder is
+/// in, else those that have `before`, its part before a glob. The root when
+/// neither has any. A name the root has is still to be made under `cwd`, so
+/// both are covered (#2679).
 fn bases<'a>(path: &Path, before: &Path, root: &'a Path, cwd: &'a Path) -> Vec<&'a Path> {
     if path.is_absolute() || root == cwd {
         return vec![root];
@@ -269,14 +292,23 @@ fn bases<'a>(path: &Path, before: &Path, root: &'a Path, cwd: &'a Path) -> Vec<&
     };
     let is_glob = |name| !before_glob(Path::new(name)).1.as_os_str().is_empty();
     let to_make = path.file_name().is_some_and(|name| !is_glob(name));
-    let mut found = having(&|base| base.join(path).exists());
-    if found.is_empty() && to_make {
-        found = having(&|base| base.join(path).parent().is_some_and(Path::is_dir));
-    }
+    let mut found = having(&|base| {
+        let at = base.join(path);
+        at.exists() || to_make && at.parent().is_some_and(Path::is_dir)
+    });
     if found.is_empty() {
         found = having(&|base| base.join(before).exists());
     }
     if found.is_empty() { vec![root] } else { found }
+}
+
+/// Whether `glob` matches all there is under its folder: `*`, `**`, `**/*` or
+/// more `**` before the last (#2679).
+fn is_everything(glob: &Path) -> bool {
+    let parts: Vec<&std::ffi::OsStr> = glob.iter().collect();
+    parts.split_last().is_some_and(|(last, before)| {
+        (*last == "*" || *last == "**") && before.iter().all(|part| *part == "**")
+    })
 }
 
 /// What `glob` covers under `dir`. Every file of a checkout is the checkout.
@@ -285,8 +317,7 @@ fn glob_cover(dir: &Place, glob: &Path) -> Option<Cover> {
         let at = glob::Pattern::escape(at.to_str()?);
         glob::Pattern::new(Path::new(&at).join(glob).to_str()?).ok()
     };
-    let everything = ["*", "**", "**/*"].iter().any(|all| glob == Path::new(all));
-    if let Some(checkout) = dir.whole_checkout().filter(|_| everything) {
+    if let Some(checkout) = dir.whole_checkout().filter(|_| is_everything(glob)) {
         return Some(checkout);
     }
     let repo = dir.repo.as_ref();
@@ -323,9 +354,10 @@ impl Claimed {
     /// agent makes for all an earlier claim named, and more, covers what that
     /// did, so the name stays as the earlier one is released.
     fn new<'a>(claim: &ScopeClaim, known: impl IntoIterator<Item = &'a Self>) -> Self {
-        let named: HashSet<&String> = claim.paths.iter().collect();
+        let named: HashSet<&str> = claim.paths.iter().map(|p| p.trim()).collect();
         let renews = |old: &&Self| {
-            old.claim.owner == claim.owner && old.claim.paths.iter().all(|p| named.contains(p))
+            let mut paths = old.claim.paths.iter();
+            old.claim.owner == claim.owner && paths.all(|p| named.contains(p.trim()))
         };
         // The widest alone: all of them, each with what it took in turn, would
         // double with every claim of a burst.
@@ -378,6 +410,8 @@ pub(super) struct Claimer {
     since: u64,
     /// What it claimed in a directory.
     items: Vec<inside::Item>,
+    /// The ids of its claims on the entry.
+    ids: Vec<u64>,
 }
 
 /// Whether the agent in `entry`'s tab is the one that made `claim` from it, and
@@ -551,6 +585,30 @@ impl App {
             && files.elsewhere.iter().all(marks::Elsewhere::is_known)
     }
 
+    /// Drop each claim whose every path is in the worktree `tree`, which spyc
+    /// has just removed (#2818). Its paths are known by its look; one not read
+    /// yet stays. A dropped `merging` claim lets a waiting merge go on.
+    pub(super) fn drop_claims_in(&mut self, tree: &Path) {
+        let trees = [tree.to_path_buf(), real_name(tree)];
+        let inside = |at: &Path| trees.iter().any(|tree| at.starts_with(tree));
+        let claims = self.view.claimed_files.claims.iter();
+        let in_tree = |known: &&Claimed| {
+            let mut covers = known.covers.all.iter();
+            known.read && !known.covers.all.is_empty() && covers.all(|c| c.is_in(&inside))
+        };
+        let gone: HashSet<u64> = claims.filter(in_tree).map(|c| c.claim.id).collect();
+        if gone.is_empty() {
+            return;
+        }
+        self.state.scope_registry.retain(|c| !gone.contains(&c.id));
+        let n = gone.len();
+        let s = if n == 1 { "" } else { "s" };
+        let at = crate::paths::display_tilde(tree);
+        self.state.note_event(&format!(
+            "dropped {n} claim{s} in the removed worktree {at}"
+        ));
+    }
+
     /// The claims on the entry under the cursor.
     fn claims_on_it(&self) -> Vec<usize> {
         let files = &self.view.claimed_files;
@@ -593,8 +651,14 @@ impl App {
             };
             let says = |c: &Claimer| (c.intent == ScopeIntent::Merging.as_str(), c.since);
             match out.iter_mut().find(|c| c.pane == claimer.pane) {
-                Some(known) if says(&claimer) > says(known) => *known = claimer,
-                Some(_) => {}
+                Some(known) => {
+                    let mut ids = std::mem::take(&mut known.ids);
+                    ids.extend(&claimer.ids);
+                    if says(&claimer) > says(known) {
+                        *known = claimer;
+                    }
+                    known.ids = ids;
+                }
                 None => out.push(claimer),
             }
         }
@@ -641,6 +705,7 @@ impl App {
             intent: claim.intent.as_str(),
             since: claim.claimed_at_secs,
             items: Vec::new(),
+            ids: vec![claim.id],
         })
     }
 
@@ -724,6 +789,12 @@ mod tests {
                 ("s?c", "src/app/run.md", true),
                 ("src/app/[id]/page.tsx", "src/app/[id]/page.tsx", true),
                 ("src/app/[id]/page.tsx", "src/app/x/page.tsx", false),
+                ("src/app/[id]/*.tsx", "src/app/[id]/page.tsx", true),
+                ("src/app/[id]/*.tsx", "src/app/i/page.tsx", true),
+                ("src/{app,other}/run.rs", "src/app/run.rs", true),
+                ("src/{other,more}/run.rs", "src/app/run.rs", false),
+                ("src/app/{run,walk}.rs", "src/app/walk.rs", true),
+                ("src/{a{p,q}p,x}/run.rs", "src/app/run.rs", true),
                 (".", "src/app/run.rs", true),
                 ("src/[", "src/app/run.rs", false),
                 ("", "src/app/run.rs", false),
@@ -744,7 +815,7 @@ mod tests {
             assert!(covered("src/a.rs", &tree, &here));
             assert!(covered("src/*.rs", &tree, &here));
             assert!(covered(there.to_str().unwrap(), main, &here));
-            for whole in [".", "**", "*", tree.to_str().unwrap()] {
+            for whole in [".", "**", "*", "**/**", "**/**/*", tree.to_str().unwrap()] {
                 assert!(covered(whole, &tree, &there), "{whole}");
                 assert!(!covered(whole, &tree, &here), "{whole}");
             }
@@ -848,9 +919,12 @@ mod tests {
                 ("main.[ch]", "main.c", true),
                 ("main.[ch]", "web/main.c", true),
                 ("top.c", "top.c", true),
-                ("top.c", "web/top.c", false),
+                ("top.c", "web/top.c", true),
                 ("own.c", "web/own.c", true),
-                ("own.c", "own.c", false),
+                ("own.c", "own.c", true),
+                ("src/none.c", "src/none.c", true),
+                ("src/none.c", "web/src/none.c", true),
+                ("nowhere/none.c", "web/nowhere/none.c", false),
             ] {
                 assert_eq!(covered(path, &web, &main.join(file)), is, "{path} {file}");
             }
@@ -861,6 +935,40 @@ mod tests {
                 assert!(!covered(whole, &web, &there), "{whole}");
             }
         });
+    }
+
+    /// A claim takes what an earlier one covers only from its own agent's, so one
+    /// agent's claim never starts with what another's covers (#2679).
+    #[test]
+    fn a_claim_never_starts_with_another_agents_covers() {
+        let claim = |owner: &str, paths: &[&str]| ScopeClaim {
+            id: 1,
+            owner: owner.to_owned(),
+            owner_label: owner.to_owned(),
+            paths: paths.iter().map(|path| (*path).to_owned()).collect(),
+            intent: ScopeIntent::Editing,
+            pr: None,
+            note: None,
+            claimed_at_secs: 1,
+        };
+        let read = |owner: &str, covers: &str| Claimed {
+            claim: claim(owner, &["x"]),
+            asked: true,
+            read: true,
+            covers: Covers {
+                all: vec![Cover::Checkout(PathBuf::from(covers))],
+                ..Covers::default()
+            },
+        };
+        let known = [read("a", "/a"), read("b", "/b")];
+        for (owner, from) in [("a", Some("/a")), ("b", Some("/b")), ("c", None)] {
+            let new = Claimed::new(&claim(owner, &["x", "y"]), &known);
+            let want: Vec<Cover> = from
+                .map(|at| Cover::Checkout(at.into()))
+                .into_iter()
+                .collect();
+            assert_eq!(new.covers.all, want, "{owner}");
+        }
     }
 
     /// The quick look at a glob's ends says no only where the glob does.

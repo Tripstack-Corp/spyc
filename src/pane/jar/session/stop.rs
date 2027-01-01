@@ -32,13 +32,8 @@ pub(super) fn stop_running(
     place: &Place,
     socket: &Path,
 ) -> anyhow::Error {
-    let left = LeftJar {
-        socket: socket.to_path_buf(),
-        process: process_of(jar.id()),
-        program: None,
-        tokens: place.tokens.clone(),
-        asks: crate::pane::pty_host::Asks::ANY,
-    };
+    let process = process_of(jar.id());
+    let left = LeftJar::new(socket.to_path_buf(), process, None, place.tokens.clone());
     let ended = left.end_its_program(STOP_GRACE, || None);
     let stopped = stop_own(jar, name);
     match ended {

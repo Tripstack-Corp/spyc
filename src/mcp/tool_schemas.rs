@@ -149,7 +149,7 @@ pub fn tools() -> Value {
             },
             {
                 "name": "register_scope",
-                "description": concat!("Declare the files/globs YOU are about to touch and whether you're `editing` or about to be `merging` — the merge-coordination registry. Another agent can `list_scopes` to see your claim and `wait_for_scope_clear` before merging overlapping files, so concurrent agents queue instead of colliding. Call it before a merge with intent='merging' and your PR's file set; `release_scope` when done. Returns {claim_id, conflicting_merges:[...]} — a non-empty conflicting_merges means someone else is mid-merge on your files. Advisory: spyc never blocks a merge.", others_text!()),
+                "description": concat!("Declare the files/globs YOU are about to touch and whether you're `editing` or about to be `merging` — the merge-coordination registry. Another agent can `list_scopes` to see your claim and `wait_for_scope_clear` before merging overlapping files, so concurrent agents queue instead of colliding. Call it before a merge with intent='merging' and your PR's file set; `release_scope` when done. Returns {claim_id, conflicting_merges:[...]} — a non-empty conflicting_merges means someone else is mid-merge on your files. The same claim made again renews it (renewed: true, same claim_id, so no older one to release); not_patterns names a path read as no glob; still_holds names your other claims. Advisory: spyc never blocks a merge.", others_text!()),
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -243,7 +243,7 @@ pub fn tools() -> Value {
             },
             {
                 "name": "create_worktree",
-                "description": "Create a git worktree for the given branch (existing branch reused, else a NEW branch created off the repo's default/integration branch — pass `base` to override that start point). It lands in a sibling `<repo>.worktrees/<branch>/` dir, anchored on the MAIN repo even when called from inside a linked worktree. Returns {branch, path}. Pass `open:true` to also open it in column b and work there right away (otherwise navigate_to / open_worktree later). The repo is your project's: PROJECT_HOME's (a project with no home: its start dir's), else your own pane's for a project outside any repo — never the directory the user happens to be browsing. Errors if none is in a repo or the branch is already checked out elsewhere.",
+                "description": "Create a git worktree for the given branch (existing branch reused, else a NEW branch created off the repo's default/integration branch — pass `base` to override that start point). It lands in a sibling `<repo>.worktrees/<branch>/` dir, anchored on the MAIN repo even when called from inside a linked worktree. Returns {branch, path, commit}, `commit` being the one the worktree starts at. Pass `open:true` to also open it in column b and work there right away (otherwise navigate_to / open_worktree later). The repo is your project's: PROJECT_HOME's (a project with no home: its start dir's), else your own pane's for a project outside any repo — never the directory the user happens to be browsing. Errors if none is in a repo or the branch is already checked out elsewhere.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -253,7 +253,7 @@ pub fn tools() -> Value {
                         },
                         "base": {
                             "type": "string",
-                            "description": "Start point (branch/rev) for a NEW branch. Optional — defaults to the repo's default branch. One that names no commit is refused. Ignored when `branch` already exists."
+                            "description": "Start point (branch/rev) for a NEW branch. Optional — defaults to the repo's default branch. One that names no commit, or several (a short hash, a branch and a tag of one name), is refused. `HEAD` is PROJECT_HOME's, not your worktree's. An existing `branch` stays where it is."
                         },
                         "open": {
                             "type": "boolean",

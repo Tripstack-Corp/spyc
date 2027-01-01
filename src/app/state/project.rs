@@ -52,6 +52,8 @@ pub struct Project {
     /// (`App::settle_project_configs`). `None` for a config never read from
     /// files.
     pub config_key: Option<(PathBuf, PathBuf)>,
+    /// Its own config, which its disk hasn't given yet.
+    pub(in crate::app) config_owed: Option<crate::app::config::OwedConfig>,
     /// What `:setenv` set here, for every program the project starts.
     pub env: crate::envset::ProjectEnv,
     /// The remote hosts on its list (`app::remote_hosts`), by name.
@@ -88,6 +90,7 @@ impl Project {
             user_keymap,
             deferred_tabs: Vec::new(),
             config_key: None,
+            config_owed: None,
             env: crate::envset::ProjectEnv::default(),
             remote_hosts: Vec::new(),
         }

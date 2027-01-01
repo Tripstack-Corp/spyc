@@ -12,7 +12,9 @@ use super::state::{ProjectId, Side};
 use super::{App, Config, FlashKind, IgnoreMasks, Theme, UserKeymap};
 use crate::config::{AgentHudKnown, ConfigPlaces};
 
+mod owed;
 mod settle;
+pub(super) use owed::OwedConfig;
 pub(super) use settle::{ConfigReads, Look};
 
 /// What a reload read for each open project, the one in view last.
@@ -42,13 +44,14 @@ impl App {
     }
 
     /// Every open project's config as the files have it now, nothing of it in
-    /// force yet.
+    /// force yet, but for one whose disk hasn't answered.
     fn read_configs(&self) -> Reads {
         let files = crate::config::project_file::scan();
         let in_view = |p: &&super::state::Project| p.id == self.state.active;
         let others = self.state.open_projects().filter(|p| !in_view(p));
         others
             .chain(self.state.open_projects().filter(in_view))
+            .filter(|p| !p.waits_for_config())
             .map(|p| (p.id, read_config(p, &files)))
             .collect()
     }
@@ -80,6 +83,18 @@ impl App {
         // `init.lua` to re-register them (silent when there's no `init.lua` —
         // a configless `^R` shouldn't flash about Lua).
         self.reload_init_lua(false);
+        self.say_moved_hosts();
+    }
+
+    /// Say where the tabs on the hosts that the reads just put in force moved run,
+    /// beside what is said of the reads. One project's read moves a host for all,
+    /// so it may be the read of a project out of view, whose own flashes no one
+    /// sees.
+    fn say_moved_hosts(&mut self) {
+        let moved = std::mem::take(&mut self.view.config_reads.moved);
+        if !moved.is_empty() {
+            self.state.flash_info_too(moved.join("; "));
+        }
     }
 
     /// Take what was read for project `id`, out of view, as
@@ -145,6 +160,7 @@ impl App {
         let moved: Vec<ProjectId> = self
             .state
             .open_projects()
+            .filter(|p| !p.waits_for_config())
             .filter(|p| {
                 p.config_key
                     .as_ref()
@@ -187,6 +203,7 @@ impl App {
                 self.state.raise(flash);
             }
         }
+        self.say_moved_hosts();
         read
     }
 
@@ -267,7 +284,9 @@ impl App {
         let before = &self.state.active_project().config.remote.hosts;
         let changed = super::remote_hosts::changed_hosts(before, &new_config.remote.hosts);
         self.state.active_project_mut().config = new_config;
-        self.note_moved_hosts(changed);
+        let told = self.moved_hosts(changed);
+        self.view.config_reads.moved.extend(told);
+        self.start_tabs_named_now();
         if !(moved && same_masks) {
             let sides: Vec<_> = self.state.active_sides().collect();
             for side in sides {

@@ -74,7 +74,7 @@ alone, which are `~/.spycrc.toml` and those in `~/.config/spyc/projects/`:
   turned that off;
 - a [scan pattern](#quick-select-patterns--scanpatterns)'s `url`, unless it is a web page.
 
-spyc warns you when it leaves one out, but not for a key or `agent_hud`.
+spyc warns you when it leaves one out, but not for `agent_hud`.
 
 A repo's [startup tabs](#startup-tabs--pane-tabs) would run with no key pressed. So they open
 only once you approve that list. The rest of a repo's file counts, such as its colours, its
@@ -88,7 +88,7 @@ only once you approve that list. The rest of a repo's file counts, such as its c
   value of the wrong type, or a `[[scan.patterns]]` with no `regex` or one that doesn't work. The
   rest of the file applies. A `config:` message names the file and mostly the line too, such as
   `~/.spycrc.toml:12: keymap line skipped`. With more than three mistakes, it counts the others.
-  Only a colour spyc can't read is skipped without a word.
+  A colour spyc can't read is named and skipped too.
 - **A section written as a list**, such as `pane = ["claude", "bash"]`, costs you that section, and
   the message names the file and the line.
 - **A mistake in your startup tabs** costs you all the tabs in that file, so that `^a 2` never goes
@@ -326,7 +326,7 @@ A terminal doesn't say whether it took the text, and some have OSC 52 turned off
 tmux, put `set -g set-clipboard on` in its settings. If tmux runs on your side of an SSH
 connection, put `set -g allow-passthrough on` there too. OSC 52 takes about 56 KB of text. Over
 that, spyc doesn't send the text to your terminal, and says so. With `both`, it goes only to the
-clipboard of the machine spyc runs on, and spyc doesn't mention it.
+clipboard of the machine spyc runs on, and spyc says so.
 
 A picture you copy always goes to the clipboard of the machine spyc runs on.
 

@@ -22,6 +22,7 @@ use crate::state::inventory::Inventory;
 mod asks;
 pub mod copying;
 mod in_sight;
+mod look;
 mod moved;
 mod skips;
 pub mod still;
@@ -29,6 +30,9 @@ pub mod still;
 use asks::Count;
 pub(in crate::app) use asks::{Allowed, Asks, Replacing, with_yes, without_yes};
 use copying::{copied, copies_to, run_copy_in};
+pub(super) use in_sight::plain;
+pub use look::Look;
+use look::find_gone;
 use moved::Moves;
 pub use skips::Skips;
 
@@ -154,22 +158,6 @@ impl FileOp {
             Self::Allowed(yes) => yes.op.reads(),
             _ => None,
         }
-    }
-}
-
-/// What a look for a column's folder found.
-pub struct Look {
-    pub side: Side,
-    pub dir: PathBuf,
-    pub gone: bool,
-    /// The folder, for a column that had never shown it.
-    pub listing: Option<Listing>,
-}
-
-impl Look {
-    /// Whether it leaves the column as it is.
-    pub const fn found_nothing(&self) -> bool {
-        !self.gone && self.listing.is_none()
     }
 }
 
@@ -376,23 +364,21 @@ fn opened(open: FolderOpen) -> FileOutcome {
     }
 }
 
-/// Look for a column's folder, for a [`FileOp::FindGone`].
-fn find_gone(side: Side, dir: PathBuf, unread: bool) -> FileOutcome {
-    let gone = !crate::fs::folder_is_there(&dir);
-    let listing = (unread && !gone).then(|| read_listing(&dir).ok()).flatten();
-    FileOutcome::FoundGone(Look {
-        side,
-        dir,
-        gone,
-        listing,
-    })
-}
-
 /// Read a column's folder again for a [`FileOp::Relist`].
 fn relist(side: Side, dir: PathBuf, unless: Option<SystemTime>) -> FileOutcome {
     let same = unless.is_some() && crate::fs::listing::time_to_go_by(&dir) == unless;
     let read = (!same).then(|| read_listing(&dir));
     FileOutcome::Relisted { side, dir, read }
+}
+
+/// Add `text`, what the file at `path` holds, to a `payload` for the pane, under a line
+/// that names it.
+fn add_file(payload: &mut String, path: &Path, text: &str) {
+    if !payload.is_empty() {
+        payload.push('\n');
+    }
+    let name = spyc_jar::clean::seen(&path.to_string_lossy());
+    let _ = write!(payload, "[file: {name}]\n{text}");
 }
 
 pub fn run_file_op(op: FileOp) -> FileOutcome {
@@ -469,15 +455,7 @@ pub fn run_file_op(op: FileOp) -> FileOutcome {
                     if let Some(item) = inv.items().find(|i| &i.id == id) {
                         if let Some(bytes) = inv.read_content(id) {
                             if let Ok(text) = String::from_utf8(bytes) {
-                                if !payload.is_empty() {
-                                    payload.push('\n');
-                                }
-                                let _ = write!(
-                                    payload,
-                                    "[file: {}]\n{}",
-                                    item.orig_path.display(),
-                                    text
-                                );
+                                add_file(&mut payload, &item.orig_path, &text);
                                 count += 1;
                             } else {
                                 skipped += 1;
@@ -493,24 +471,15 @@ pub fn run_file_op(op: FileOp) -> FileOutcome {
                         skipped += 1;
                         continue;
                     };
-                    if !payload.is_empty() {
-                        payload.push('\n');
-                    }
-                    let _ = write!(payload, "[file: {}]\n{}", path.display(), contents);
+                    add_file(&mut payload, path, &contents);
                     count += 1;
                 }
             }
 
-            let mut buf = Vec::new();
-            if count > 0 {
-                // Send as bracketed paste so it arrives as a single block.
-                buf.reserve(payload.len() + 12);
-                buf.extend_from_slice(b"\x1b[200~");
-                buf.extend_from_slice(payload.as_bytes());
-                buf.extend_from_slice(b"\x1b[201~");
-            }
+            // Send as bracketed paste so it arrives as a single block.
+            let marked = || crate::pane::paste::bracketed_paste(&payload);
             FileOutcome::PipedContent {
-                payload: buf,
+                payload: (count > 0).then(marked).unwrap_or_default(),
                 count,
                 skipped,
             }
@@ -735,6 +704,9 @@ impl App {
         if count == 0 {
             self.state
                 .flash_error("no readable text files in selection");
+            return;
+        }
+        if self.files_would_answer() {
             return;
         }
         let msg = if skipped > 0 {
@@ -964,7 +936,10 @@ impl App {
         // The user waits on none of these, and one of a dead disk may never end.
         let cooks = !matches!(
             op,
-            FileOp::OpenFolder(_) | FileOp::FindGone { .. } | FileOp::Relist { .. }
+            FileOp::OpenFolder(_)
+                | FileOp::FindGone { .. }
+                | FileOp::Relist { .. }
+                | FileOp::RefreshListing { .. }
         );
         let cooking = match self.named_file_op(&op) {
             Some(what) => Some(self.start_file_work(what)),
@@ -1268,6 +1243,27 @@ mod tests {
         assert!(payload.starts_with(b"\x1b[200~"));
         assert!(payload.ends_with(b"\x1b[201~"));
         assert!(String::from_utf8_lossy(&payload).contains("[file: "));
+    }
+
+    /// What is in a file can't end the paste it is sent as, and its name goes with what
+    /// doesn't show in it escaped.
+    #[cfg(unix)]
+    #[test]
+    fn piped_content_is_one_paste_whatever_a_file_holds() {
+        let work = tempdir().unwrap();
+        let odd = write_file(work.path(), "a\u{1b}[201~\u{3}b", "one\u{1b}[201~two\n");
+        let out = run_file_op(FileOp::PipeContent {
+            use_inventory: false,
+            inventory_ids: Vec::new(),
+            paths: vec![odd],
+        });
+        let FileOutcome::PipedContent { payload, count, .. } = out else {
+            panic!("expected PipedContent");
+        };
+        assert_eq!(count, 1);
+        let sent = String::from_utf8(payload).unwrap();
+        assert_eq!(sent.find("\u{1b}[201~"), Some(sent.len() - 6), "{sent:?}");
+        assert!(sent.contains("a\\u{1b}[201~\\u{3}b]\nonetwo\n"), "{sent:?}");
     }
 
     #[test]

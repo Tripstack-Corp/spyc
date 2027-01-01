@@ -48,6 +48,21 @@ impl AppState {
         }
     }
 
+    /// A key clears the flash. It is given back when it is an error no frame has
+    /// shown yet, for a key whose own message would push it off unread.
+    pub fn clear_flash_for_key(&mut self) -> Option<FlashMessage> {
+        self.flash.take().filter(|f| f.is_error() && !f.drawn)
+    }
+
+    /// Show `flash`, which [`Self::clear_flash_for_key`] gave back. The frame
+    /// owed for the key shows it, so the next message takes its place.
+    pub fn show_unseen(&mut self, flash: FlashMessage) {
+        self.flash = Some(FlashMessage {
+            drawn: true,
+            ..flash
+        });
+    }
+
     /// A frame was written with the flash in it.
     pub const fn note_flash_drawn(&mut self) {
         if let Some(flash) = &mut self.flash {
@@ -90,6 +105,21 @@ impl AppState {
             EventKind::Error => FlashKind::Error,
         };
         self.raise(FlashMessage::new(origin.flashed(text), kind));
+    }
+
+    /// Flash `text` with what this pass has flashed already, after an error and
+    /// before anything else, and note it in the session's event log.
+    pub fn flash_info_too(&mut self, text: String) {
+        let origin = self.origin();
+        self.events.note(EventKind::Info, &text, &origin);
+        let fresh = |shown: &&mut FlashMessage| {
+            !shown.drawn && !matches!(shown.kind, FlashKind::Progress(_))
+        };
+        match self.flash.as_mut().filter(fresh) {
+            Some(shown) if shown.is_error() => shown.text = format!("{}; {text}", shown.text),
+            Some(shown) => shown.text = format!("{text}; {}", shown.text),
+            None => self.raise(FlashMessage::new(origin.flashed(text), FlashKind::Info)),
+        }
     }
 
     /// Whether the flash is an error. A notice that can wait for a key, rather

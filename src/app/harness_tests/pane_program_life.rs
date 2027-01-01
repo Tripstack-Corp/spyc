@@ -106,7 +106,7 @@ const MEANT: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "harness_tests/lines_of_several.rs",
-        "trap 'sleep 0.2; echo yes",
+        "\"sleep 0.2; echo yes",
         1,
         "the moment a program takes to clean up once its tab is closed: it lives until then",
     ),

@@ -137,10 +137,10 @@ fn a_detach_while_a_tabs_jar_starts_waits_for_it_and_goes_on_by_itself() {
             },
         );
     };
-    says(b"\x04", WAITS);
+    says(b"\x04\x04", WAITS);
     says(b"\x1b", "detach:stoppedwaiting");
     assert!(world.sessions().is_empty(), "a wait given up moved spyc");
-    says(b"\x04", WAITS);
+    says(b"\x04\x04", WAITS);
     a.type_keys(b"\x04");
     assert!(
         tabs_started(&world, pid) < TABS,

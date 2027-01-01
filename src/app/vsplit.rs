@@ -211,6 +211,17 @@ impl App {
     /// worktree the agent opened over it. The list is kept for `^s r`, unless it
     /// is an agent's in the place of the user's own, which then is.
     pub(super) fn close_second_commander(&mut self) {
+        let b = self.state.get_col(state::Side::Right);
+        let opening = b.and_then(|b| b.opening.as_ref());
+        let drops_keys = opening.is_some_and(state::folder::Opening::has_waiting);
+        self.close_b();
+        if drops_keys && let Some(closed) = &self.state.flash {
+            let said = format!("{}; {}", closed.text, state::folder::DROPPED);
+            self.state.flash_info(said);
+        }
+    }
+
+    fn close_b(&mut self) {
         let list = self.list_to_keep();
         // Any preview the user's own `b` covers closes first, so that the list
         // is the one closed last.

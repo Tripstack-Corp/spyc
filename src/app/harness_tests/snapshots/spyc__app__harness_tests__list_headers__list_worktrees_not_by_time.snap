@@ -1,18 +1,18 @@
 ---
 source: src/app/harness_tests/list_headers.rs
-expression: out
+expression: "frames.join(\"\\n\\n\")"
 ---
 60 by 24
 ┌  git worktrees — not by time  ─────────────────────┐
 │ Enter switch   s sort by time   0-9 type its number│
-│ j/k move   / search   q close                      │
+│ j/k move   / search   H help   q close             │
 ├────────────────────────────────────────────────────┤
-│  [1]  main        abc1234  2026-12-30 14:25   2d ag│
-│  [2]  docs/keys   abc1234  2026-12-30 14:25   1d ag│
-│  [3]  fix/menu    abc1234  2026-12-30 14:25   1h ag│
-│  [4]  feat/login  abc1234  2026-12-30 14:25   3m ag│
+│       branch      commit   updated                 │
+│  [1]  main        abc1234  2026-12-30 14:25   2d a…│
+│  [2]  docs/keys   abc1234  2026-12-30 14:25   1d a…│
+│  [3]  fix/menu    abc1234  2026-12-30 14:25   1h a…│
+│  [4]  feat/login  abc1234  2026-12-30 14:25   3m a…│
 │[EOF]                                               │
-│~                                                   │
 │~                                                   │
 │~                                                   │
 │~                                                   │
@@ -28,15 +28,15 @@ expression: out
 
 100 by 24
 ┌  git worktrees — not by time  ─────────────────────────────────────────────────────────┐
-│ Enter switch   s sort by time   0-9 type its number   j/k move   / search   q close    │
+│ Enter switch   s sort by time   0-9 type its number   j/k move   / search   H help     │
+│ q close                                                                                │
 ├────────────────────────────────────────────────────────────────────────────────────────┤
+│       branch      commit   updated                    folder                           │
 │  [1]  main        abc1234  2026-12-30 14:25   2d ago  /src/web (main worktree)         │
 │  [2]  docs/keys   abc1234  2026-12-30 14:25   1d ago  /src/web.worktrees/docs          │
 │  [3]  fix/menu    abc1234  2026-12-30 14:25   1h ago  /src/web.worktrees/menu          │
-│  [4]  feat/login  abc1234  2026-12-30 14:25   3m ago  /src/web.worktrees/login ← curren│
+│  [4]  feat/login  abc1234  2026-12-30 14:25   3m ago  /src/web.worktrees/login ← curre…│
 │[EOF]                                                                                   │
-│~                                                                                       │
-│~                                                                                       │
 │~                                                                                       │
 │~                                                                                       │
 │~                                                                                       │
@@ -52,14 +52,14 @@ expression: out
 
 160 by 24
 ┌  git worktrees — not by time  ───────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
-│ Enter switch   s sort by time   0-9 type its number   j/k move   / search   q close                                                          │
+│ Enter switch   s sort by time   0-9 type its number   j/k move   / search   H help   q close                                                 │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+│       branch      commit   updated                    folder                                                                                 │
 │  [1]  main        abc1234  2026-12-30 14:25   2d ago  /src/web (main worktree)                                                               │
 │  [2]  docs/keys   abc1234  2026-12-30 14:25   1d ago  /src/web.worktrees/docs                                                                │
 │  [3]  fix/menu    abc1234  2026-12-30 14:25   1h ago  /src/web.worktrees/menu                                                                │
 │  [4]  feat/login  abc1234  2026-12-30 14:25   3m ago  /src/web.worktrees/login ← current                                                     │
 │[EOF]                                                                                                                                         │
-│~                                                                                                                                             │
 │~                                                                                                                                             │
 │~                                                                                                                                             │
 │~                                                                                                                                             │
@@ -78,12 +78,12 @@ expression: out
 ┌  git worktrees — not by time  ─────────────────────────────────────────────────────────┐
 │ Enter switch   s sort by time   0-9 type its number   j/k move   / search   q close    │
 ├────────────────────────────────────────────────────────────────────────────────────────┤
+│       branch      commit   updated                    folder                           │
 │  [1]  main        abc1234  2026-12-30 14:25   2d ago  /src/web (main worktree)         │
 │  [2]  docs/keys   abc1234  2026-12-30 14:25   1d ago  /src/web.worktrees/docs          │
 │  [3]  fix/menu    abc1234  2026-12-30 14:25   1h ago  /src/web.worktrees/menu          │
-│  [4]  feat/login  abc1234  2026-12-30 14:25   3m ago  /src/web.worktrees/login ← curren│
+│  [4]  feat/login  abc1234  2026-12-30 14:25   3m ago  /src/web.worktrees/login ← curre…│
 │[EOF]                                                                                   │
-│~                                                                                       │
 │~                                                                                       │
 └─────────────────────────────────────────────────────────────────────────────────  All  ┘
 
@@ -92,6 +92,6 @@ expression: out
 │  [1]  main        abc1234  2026-12-30 14:25   2d ago  /src/web (main worktree)         │
 │  [2]  docs/keys   abc1234  2026-12-30 14:25   1d ago  /src/web.worktrees/docs          │
 │  [3]  fix/menu    abc1234  2026-12-30 14:25   1h ago  /src/web.worktrees/menu          │
-│  [4]  feat/login  abc1234  2026-12-30 14:25   3m ago  /src/web.worktrees/login ← curren│
+│  [4]  feat/login  abc1234  2026-12-30 14:25   3m ago  /src/web.worktrees/login ← curre…│
 │[EOF]                                                                                   │
 └─────────────────────────────────────────────────────────────────────────────────  All  ┘

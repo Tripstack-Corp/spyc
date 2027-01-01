@@ -1305,16 +1305,26 @@ const TEST_ONLY: [(&str, &str); 14] = [
     ("src/pane/kitty.rs", "BETWEEN_READS"),
 ];
 
+/// Whether `line` is a gate no shipping build passes: one
+/// `guard_support::cfg_is_test` takes, or the one that has spyc-jar's own
+/// tests and spyc's reach an item.
+fn gates_to_tests(line: &str) -> bool {
+    let line = line.trim();
+    line.starts_with("#[cfg(")
+        && (crate::guard_support::cfg_is_test(line)
+            || line == r#"#[cfg(any(test, feature = "test-support"))]"#)
+}
+
 /// Each line of `src` that an item or block gated to tests holds: the item
-/// after a `#[cfg(…)]` that names `test` (other attributes passed over),
-/// one line, or when it opens a brace, every line through the one closing it.
+/// after a [`gates_to_tests`] gate (other attributes passed over), one line, or when it opens a brace, every line through the one closing it.
 fn test_gated(src: &str) -> Vec<bool> {
     let code = crate::guard_support::code_only(src);
     let lines: Vec<&str> = code.lines().collect();
     let mut gated = vec![false; lines.len()];
-    for (i, line) in lines.iter().enumerate() {
-        let t = line.trim();
-        if !(t.starts_with("#[cfg(") && t.contains("test") && !t.contains("not(")) {
+    // `code_only` blanks the feature's name: a gate is read as it is written,
+    // where the code has one.
+    for (i, (line, written)) in lines.iter().zip(src.lines()).enumerate() {
+        if !(line.trim().starts_with("#[cfg(") && gates_to_tests(written)) {
             continue;
         }
         let mut k = i + 1;
@@ -1333,6 +1343,28 @@ fn test_gated(src: &str) -> Vec<bool> {
         }
     }
     gated
+}
+
+/// #1928: a gate that names `test` beside anything a shipping build has isn't
+/// a test gate.
+#[test]
+fn only_a_gate_no_shipping_build_passes_is_a_test_gate() {
+    let gates = |cfg: &str| test_gated(&format!("#[cfg({cfg})]\nstate: u8,\n"))[1];
+    for cfg in [
+        "test",
+        "all(test, unix)",
+        r#"any(test, feature = "test-support")"#,
+    ] {
+        assert!(gates(cfg), "{cfg} is a test gate");
+    }
+    for cfg in [
+        "any(test, unix)",
+        "not(test)",
+        r#"any(test, feature = "differ")"#,
+        r#"feature = "latest""#,
+    ] {
+        assert!(!gates(cfg), "{cfg} lets a shipping build through");
+    }
 }
 
 /// Whether `line` names `name` as a whole identifier.

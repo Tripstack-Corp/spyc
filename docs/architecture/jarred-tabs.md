@@ -18,6 +18,8 @@ for one that can't answer the store entry its process runs): the
 owner ruled that a running tab is never moved back on its own, and that
 `:upgrade` and `spyc attach` ask before an older install, no by default
 (#1439). The same version from other sources is still an upgrade.
+Only tabs' jars are asked: the jar of a background task or a `!` command is
+short-lived and keeps the build it started with (#2068).
 No other jar is asked while one that may run the new binary hasn't answered.
 Each look asks the jar what it runs first, and confirms after an upgrade that it
 runs this build: the entry by name, or a copy with its bytes beside the jar's
@@ -258,6 +260,20 @@ decides what a build does by its version (`src/version_guard.rs`).
   `a_program_whose_first_thread_has_ended_runs_while_another_does`.
   Such a tab is left `detached`, and `^a R` on it tries the
   take-back again once the jar answers.
+  <!-- SPYC-TRAP: another-users-program-runs -->
+  A jar or a spyc is never another user's process, but a tab's program can be:
+  one whose command is `sudo …` is root's from its first moment. `EPERM` says
+  only that a process is there, so for a program its start decides whose the pid
+  is now (`proc_group::saved_program`, `jar::program_runs`), and one that can't
+  be read may be the program's. Taken for ended, `^a R` and `spyc -r` started a
+  second beside it. Linux shows the start in `/proc`, unless `hidepid` hides
+  it. On macOS `libproc` refuses it and `sysctl` tells it
+  (`proc_group/others_start.rs`), so a pid that a system process took since
+  holds no tab. Its terminal is read there too: unread, each key typed at a
+  `sudo` tab would be asked about at `^d` and refuse `:detach`. A group whose
+  every process is another user's refuses a signal too, and is there. Guarded by
+  `a_tab_whose_program_runs_as_another_user_is_not_started_twice` and
+  `a_tab_whose_programs_pid_another_users_process_took_starts`.
   <!-- SPYC-TRAP: spyc-ends-with-its-first-thread -->
   A spyc is judged the other way: its first thread runs its loop and ends only
   with the process, so for a pid saved or named as a spyc's, a `Z` first
@@ -357,9 +373,8 @@ decides what a build does by its version (`src/version_guard.rs`).
   `a_start_that_stops_before_its_look_never_reads_as_ended`; the kept program by
   `a_restart_refused_beside_a_survivor_starts_once_it_has_gone`,
   `a_tab_restored_beside_a_survivor_starts_once_it_has_gone`,
-  `a_tab_restored_from_a_mid_start_save_beside_a_survivor_never_restarts`,
-  `a_restore_of_such_a_save_starts_nothing_beside_the_program_it_names` and
-  `a_tab_left_to_its_running_jar_never_restarts_by_its_saves_program`.
+  `a_tab_restored_from_a_mid_start_save_beside_a_survivor_never_restarts` and
+  `a_restore_of_such_a_save_starts_nothing_beside_the_program_it_names`.
   A start that failed before it looked (its worker panicked) saw nothing end
   and started nothing, so its stand-in keeps what the start had to look for (`PtyHost::keep_earlier`, #2494): the program,
   which the next start and a save then name, or, where nothing named one, that
@@ -509,6 +524,10 @@ decides what a build does by its version (`src/version_guard.rs`).
   its jar dies, `^a R` and `:hooks on!` look at the jar as it is, not at
   the label, and refuse while what the program left outlives it (D8).
   Guarded by `r_hooks_and_x_on_a_detached_tab_whose_jar_died_act_on_the_jar_not_its_label`.
+  One left so beside a program that outlived its jar has a thread wait for the end
+  of all that runs of it (`ExitWatch::on_all_of`), and reads `not started` then
+  (#2815). It starts by `^a R` alone, which looks for that program once more, and a
+  save of it is what it was. Where the kernel can't watch, it stays `detached`.
   Every start in the place of a program whose end wasn't seen looks for
   what it left as it starts, on the start's worker, whatever reached it
   (`^a R`'s `y`, `:hooks on!`, the token path or the tab's own

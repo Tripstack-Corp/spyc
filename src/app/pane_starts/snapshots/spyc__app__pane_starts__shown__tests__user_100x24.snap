@@ -1,0 +1,28 @@
+---
+source: src/app/pane_starts/shown_tests.rs
+expression: terminal.backend()
+---
+"       ▄▄▄██▄   Can't reach shop.                                                                   "
+"    ▄████████   ssh would ask you something, and spyc never asks.                                   "
+"  ▄███████▀▀    ssh says: me@shop.example.com: Permission denied (publickey).                       "
+"████▀▀▀▀        Your program there is left alone; it may still be running.                          "
+"                Log in to shop with ssh in a terminal, or unlock your key. Then press ^a R.         "
+"                                                                                                    "
+"                ✗ logging in with ssh  1.0 s                                                        "
+"                It waits for you.                                                                   "
+"                                                                                                    "
+"                ^a R tries again. ^a x ends its program there, if it can, and closes the tab.       "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "

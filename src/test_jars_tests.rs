@@ -3,7 +3,7 @@
 //! for still runs, as `ps` says, and never when `ps` can't say.
 
 use crate::fork_lock::Fork;
-use crate::test_jars::{ended_or_gone, live_in_group};
+use crate::test_jars::{end_jars_in, ended_or_gone, live_in_group};
 use rustix::process::{Pid, Signal, kill_process_group};
 use std::os::unix::process::CommandExt;
 
@@ -63,6 +63,76 @@ fn a_refusal_for_a_group_with_a_live_member_fails_the_test() {
     assert!(
         refused.is_err(),
         "a refused kill of a live group counted as the group gone"
+    );
+}
+
+/// A jar in `dir` that says its program, `pid`, has ended, and names no process
+/// of its own: it answers one lookup.
+fn a_jar_whose_program_has_ended(dir: &std::path::Path, pid: u32) -> std::thread::JoinHandle<()> {
+    use spyc_jar::proto::{Msg, VERSION, read_msg, write_msg};
+    let listener = std::os::unix::net::UnixListener::bind(dir.join("a.sock")).expect("a socket");
+    std::thread::spawn(move || {
+        let (mut conn, _) = listener.accept().expect("a lookup");
+        assert!(matches!(read_msg(&mut conn), Ok(Some(Msg::Hello { .. }))));
+        let welcome = Msg::Welcome {
+            version: VERSION,
+            child_pid: pid,
+            head: 0,
+            base: 0,
+            rows: 24,
+            cols: 80,
+        };
+        write_msg(&mut conn, &welcome).expect("the welcome");
+        assert!(matches!(read_msg(&mut conn), Ok(Some(Msg::Describe))));
+        let fields = [("program_pid", pid.to_string()), ("exit", "0".into())]
+            .map(|(key, value)| (key.to_string(), value))
+            .to_vec();
+        write_msg(&mut conn, &Msg::Description { fields }).expect("the description");
+    })
+}
+
+/// A jar keeps the pid of a program that has ended, which is anyone's from then
+/// on: a process that has it now isn't the test's to end.
+#[test]
+fn a_process_with_the_pid_of_a_program_that_ended_is_left_alone() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let (mut anothers, pid) = sleeper();
+    let jar = a_jar_whose_program_has_ended(dir.path(), anothers.id());
+    end_jars_in(dir.path());
+    // The first signal to reach it is the one it ends by.
+    let _ = kill_process_group(pid, Signal::TERM);
+    let ended = anothers.wait().expect("the sleeper is reaped");
+    jar.join().expect("premise: the jar was asked");
+    assert_eq!(
+        std::os::unix::process::ExitStatusExt::signal(&ended),
+        Some(Signal::TERM.as_raw()),
+        "another's process was ended for a program that had gone"
+    );
+}
+
+/// What an ended program left in its group goes with its jar all the same.
+#[test]
+fn what_an_ended_program_left_goes_with_its_jar() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let mut program = std::process::Command::new("sh")
+        .args(["-c", "sleep 600 </dev/null >/dev/null 2>&1 &"])
+        .process_group(0)
+        .fork_spawn()
+        .expect("sh starts");
+    let pid = program.id();
+    program.wait().expect("it ends");
+    let left = crate::proc_group::group_pids(pid);
+    assert!(
+        left.iter().any(|p| crate::running::runs(*p)),
+        "premise: it left a job: {left:?}"
+    );
+    let jar = a_jar_whose_program_has_ended(dir.path(), pid);
+    end_jars_in(dir.path());
+    jar.join().expect("premise: the jar was asked");
+    crate::patience::until(
+        "the job to end",
+        std::time::Duration::from_millis(10),
+        crate::proc_group::zombie_tests::killed_group_gone(pid),
     );
 }
 

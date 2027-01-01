@@ -67,6 +67,18 @@ pub struct Unwritten {
     unnoted: HashSet<PathBuf>,
 }
 
+impl Unwritten {
+    /// Those the last question named, while it is asked again.
+    pub(in crate::app) fn take_named(&mut self) -> Vec<UnwrittenArchive> {
+        std::mem::take(&mut self.named)
+    }
+
+    /// The question was asked again: these are what it named at first.
+    pub(in crate::app) fn put_back_named(&mut self, named: Vec<UnwrittenArchive>) {
+        self.named = named;
+    }
+}
+
 /// The changes in an archive's list, and the files that were still being copied in
 /// as it was written.
 type Listed = (Vec<Change>, Vec<PathBuf>);

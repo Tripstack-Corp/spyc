@@ -320,7 +320,7 @@ impl App {
         tabs.tabs().get(idx)?.info.copy_of.as_ref()?;
         let beside = self.earlier_of(idx).shown_ended().err()?;
         let what = match beside.program {
-            Some(program) if crate::pane::jar::runs(program) => {
+            Some(program) if crate::pane::jar::program_runs(program) => {
                 format!("the original's program still runs (pid {})", program.pid)
             }
             // Its pid may be another's by now, so nothing is named.

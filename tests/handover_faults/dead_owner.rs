@@ -75,7 +75,7 @@ fn a_restore_takes_back_jars_whose_named_owner_has_died() {
     let killed = a.pid();
     let jars: Vec<PathBuf> = before.jars.keys().cloned().collect();
     let fifo = world.pause_fifo();
-    a.type_keys(b"\x04");
+    a.type_keys(b"\x04\x04");
     a.killed_at(&world, point);
     let saved = world.saved();
     let pick = saved
@@ -142,7 +142,7 @@ fn a_pick_made_once_the_handing_spyc_died_restores_the_session_whole() {
     let (mut a, n) = plain(&world, spyc, ("ha", "alpha"), Runs::Tabs, None);
     let before = running(&world, &[(a.pid(), n)]);
     every_tab_started(&world, &a);
-    a.type_keys(b"\x04");
+    a.type_keys(b"\x04\x04");
     let gate = hold(&go, "the ^d worker stands before the session's jar starts");
     let name = world
         .saved()
@@ -221,7 +221,7 @@ fn dead_with_no_word() -> (World, Wordless, Before, String) {
     let (mut a, name, _) = super::saved_since::running(&world);
     let before = running(&world, &[(a.pid(), TABS)]);
     every_tab_started(&world, &a);
-    a.type_keys(b"\x04");
+    a.type_keys(b"\x04\x04");
     a.killed_at(&world, point);
     assert!(
         (world.saved().iter()).any(|m| m.name == name && m.pid.is_none() && m.jars.len() == TABS),

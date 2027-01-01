@@ -162,7 +162,7 @@ project's agents, with why each needs you and what it last posted, and `Space h`
 hosts. From the pane, press `^a` before `Space`.
 
 spyc saves your session as you go. Quit with `Q` twice, and `spyc -r` later brings back the
-projects, tabs and conversations. `^d` detaches: spyc runs on without your terminal, and
+projects, tabs and conversations. `^d` twice detaches: spyc runs on without your terminal, and
 `spyc attach` comes back. `spyc attach -d` takes a session that is open in another terminal.
 
 See [Projects and sessions](docs/features/projects.md).
@@ -216,7 +216,7 @@ See [Configuring spyc](CONFIGURATION.md).
 - **`:activity`**: a small see-through window over your files. It shows how often spyc draws the
   screen and how long that takes, its memory, its work on git and files, and which of its tools the
   agents call. `conn:2 bound:1` means that two agents are connected and one of them has a tab. The
-  screen has to be 82 columns wide. `:activity solid` shows it with a background, and
+  screen has to be about 82 columns wide: on a narrower one spyc says how wide. `:activity solid` shows it with a background, and
   `:activity transparent` without one. `:activity dump` lists each agent's connection, its tab and
   its calls.
 - **`:dump-scrollback`**: writes the active tab's scrollback to `spyc-scrollback.txt` in spyc's

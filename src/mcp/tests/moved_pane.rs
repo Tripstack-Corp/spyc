@@ -327,11 +327,27 @@ fn an_initialize_whose_pane_moves_as_it_is_bound_is_answered_not_run() {
     assert!(!heard_any(&heard, "ListScopes"), "the call ran: {heard:?}");
 }
 
+/// How far a round of the race below has come: its pane's move starts from
+/// one of these, by the round. By a clock from the round's start alone, a busy
+/// machine made every move before the first `initialize` was read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reached {
+    /// The connection is about to be made.
+    Start,
+    /// The loop was asked to bind the `initialize`.
+    Bind,
+    /// The client has the `initialize`'s answer.
+    Accepted,
+    /// The loop runs the call after it.
+    Call,
+}
+
 /// #2107: an `initialize` racing its pane's move, round after round, the
 /// move made on the stand-in loop's side of a lock as the real loop makes it
-/// between two commands. A refused `initialize` closes its connection and
-/// nothing after it runs; an accepted one's next call gets one answer, its
-/// run's or "not run", never a close without one.
+/// between two commands, a little after a step the round reaches. A refused
+/// `initialize` closes its connection and nothing after it runs; an accepted
+/// one's next call gets one answer, its run's or "not run", never a close
+/// without one.
 #[test]
 fn an_initialize_racing_its_panes_move_never_runs_a_refused_call_nor_closes_an_accepted_one() {
     let mut tally: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
@@ -339,25 +355,51 @@ fn an_initialize_racing_its_panes_move_never_runs_a_refused_call_nor_closes_an_a
         let pane: &'static str = Box::leak(format!("moved-2107-race-{round}").into_boxed_str());
         let _back = ComesBack(pane);
         let live = std::sync::Arc::new(std::sync::Mutex::new(true));
+        let from = [
+            Reached::Start,
+            Reached::Bind,
+            Reached::Accepted,
+            Reached::Call,
+        ][usize::try_from(round % 4).expect("below 4")];
+        let (reached, steps) = mpsc::channel();
         let on_bind = {
             let live = std::sync::Arc::clone(&live);
+            let reached = reached.clone();
             move || {
+                let _ = reached.send(Reached::Bind);
                 let live = *live.lock().expect("the stand-in's lock");
                 json!({"pane": live, "project": PROJECT})
             }
         };
-        let (tx, seen) = a_loop_binding(on_bind, || {});
-        let delay = Duration::from_micros((round % 60) * 15);
-        let mover = {
+        let on_call = {
+            let reached = reached.clone();
+            move || {
+                let _ = reached.send(Reached::Call);
+            }
+        };
+        let (tx, seen) = a_loop_binding(on_bind, on_call);
+        let delay = Duration::from_micros((round / 4 % 60) * 15);
+        let mut mover = Some({
             let live = std::sync::Arc::clone(&live);
             std::thread::spawn(move || {
+                // Every sender gone, the round has ended without it.
+                let _ = steps.iter().find(|step| *step == from);
                 std::thread::sleep(delay);
                 let mut live = live.lock().expect("the stand-in's lock");
                 *live = false;
                 crate::mcp::panes_moved([pane.to_string()]);
                 drop(live);
             })
-        };
+        });
+        let _ = reached.send(Reached::Start);
+        // Over before the connection is made, so some are always refused, as
+        // those that move once they have the answer never are.
+        if from == Reached::Start
+            && delay.is_zero()
+            && let Some(mover) = mover.take()
+        {
+            mover.join().expect("the mover");
+        }
         let (mut client, answer) = Client::initialized_as(pane, tx);
         if answer["error"]["code"] == NOT_RUN {
             assert_eq!(
@@ -377,6 +419,7 @@ fn an_initialize_racing_its_panes_move_never_runs_a_refused_call_nor_closes_an_a
             *tally.entry("refused").or_default() += 1;
         } else {
             assert!(answer["result"].is_object(), "round {round}: {answer}");
+            let _ = reached.send(Reached::Accepted);
             // A send fails once the server has closed the connection.
             let next = send_message(&mut client.writer, &list_scopes(2).to_string())
                 .ok()
@@ -399,7 +442,10 @@ fn an_initialize_racing_its_panes_move_never_runs_a_refused_call_nor_closes_an_a
                 *tally.entry("accepted, ran").or_default() += 1;
             }
         }
-        mover.join().expect("the mover");
+        drop((client, reached));
+        if let Some(mover) = mover {
+            mover.join().expect("the mover");
+        }
     }
     eprintln!("race tally {tally:?}");
     assert!(

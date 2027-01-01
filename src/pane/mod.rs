@@ -43,6 +43,7 @@ mod held_queue;
 pub use held_queue::LOOKED_AT;
 pub mod in_hand;
 mod in_turn;
+pub use in_turn::InTurn;
 pub mod jar;
 mod kitty;
 pub mod launch;
@@ -56,6 +57,7 @@ mod runs_input;
 mod scroll;
 mod send;
 mod silent_shell;
+mod take_host;
 pub mod unread;
 mod who_asked;
 
@@ -69,6 +71,7 @@ mod who_asked;
 /// engine is a change to this line and the impls under it — not to a
 /// signature anywhere else.
 pub type PaneEngine = engine_ghostty::GhosttyEngine;
+pub use snapshot::LeftScreen;
 
 /// The screen type that engine exposes, spelled once so call sites do not
 /// repeat the projection.
@@ -320,18 +323,6 @@ impl Pane {
     /// flag mid-stream, defeating the worker-side CAS coalescer.
     pub fn clear_wake(&self) {
         self.wake_pending.store(false, Ordering::Release);
-    }
-
-    /// Stop the parser worker and return the underlying `PtyHost`
-    /// with the byte-event receiver restored. Used by the
-    /// pane → background-task demotion path: after this call, a
-    /// `BackgroundTask` can take the host and drain raw bytes from
-    /// the receiver as before.
-    pub fn take_host(mut self) -> PtyHost {
-        if let Some(rx) = self.worker.stop_and_reclaim_rx() {
-            self.host.event_rx = Some(rx);
-        }
-        self.host
     }
 
     /// The loop's drain (`App::drain_pane_output`): whether the parser

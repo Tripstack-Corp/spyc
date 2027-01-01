@@ -304,7 +304,7 @@ fn a_detach_goes_on_once_the_program_was_seen_to_end() {
     let program = families(&world)[0];
     signal_group(program.0, Signal::HUP).expect("hang up on the program");
     eventually("the program ends", || gone(program), || a.tail());
-    a.type_keys(b"\x04");
+    a.type_keys(b"\x04\x04");
     assert!(a.exit().success(), "the ^d failed: {}", a.tail());
     eventually(
         "the session's jar runs",

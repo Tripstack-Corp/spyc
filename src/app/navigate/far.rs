@@ -6,6 +6,7 @@
 //! names a file here that is there, that file opens as any here does. Else the
 //! host is asked (`remote::files`) and its file is shown (`far_shown`), by the
 //! host's name. A file here is never opened for having the same path.
+//! At `J` a folder there is gone into, as one here is.
 //!
 //! It is an opening of the list's like any other (`opening`), so the read is
 //! on a worker, the prompt row says what it waits for and `Esc` gives it up.
@@ -21,15 +22,16 @@ use std::sync::{Arc, Weak};
 
 use anyhow::{Result, anyhow, bail};
 
-use super::{After, Bases, FarFile, Seek, Want};
+use super::{After, Bases, FarFile, FarOpen, Seek, Want};
 use crate::app::App;
 use crate::app::pager_handler::FarLook;
 use crate::app::state::typed::unexpandable;
 use crate::config::remote_map::PathMap;
+use crate::pane::jar::remote::FarTab;
 use crate::pane::jar::remote::folder::{FarFolder, whole_there};
 use crate::pane::pathref::{PathRef, every_path_ref, named_refs};
 use crate::remote::files::{self, Answer, Ask, Tell};
-use crate::remote::ssh;
+use crate::remote::{Link, far_path, ssh};
 use crate::shell::PanePath;
 
 /// What is looked for.
@@ -37,8 +39,9 @@ use crate::shell::PanePath;
 pub(in crate::app) enum Sought {
     /// The newest path in what the tab printed.
     Newest(Vec<String>),
-    /// This one, as it was picked or typed.
-    This(String),
+    /// This one, as it was picked or typed: the names it may have, the first to
+    /// try first.
+    This(Vec<String>),
 }
 
 /// Where a [`FarSeek`] leads.
@@ -116,6 +119,8 @@ pub(in crate::app) struct FarSeek {
     map: PathMap,
     sought: Sought,
     bases: Bases,
+    /// Whether a folder there is gone into, as for a path typed at `J`.
+    goes_in: bool,
     look: FarLook,
     wanted: Weak<()>,
     tell: Tell,
@@ -123,6 +128,7 @@ pub(in crate::app) struct FarSeek {
 
 /// What a list's opening keeps of a [`FarSeek`].
 pub(in crate::app) struct FarWant {
+    pub host: String,
     /// What is opening, as the user is told of it.
     pub shown: String,
     /// The read, and the building of the view, end once nobody holds this.
@@ -130,8 +136,9 @@ pub(in crate::app) struct FarWant {
 }
 
 impl FarWant {
-    pub(super) const fn new(shown: String, wanted: Arc<()>) -> Self {
+    pub(super) const fn new(host: String, shown: String, wanted: Arc<()>) -> Self {
         Self {
+            host,
             shown,
             _wanted: wanted,
         }
@@ -144,6 +151,8 @@ pub(in crate::app) enum Leads {
     Here(PathRef),
     /// To this file there.
     There(PathRef, Answer),
+    /// Into this folder there.
+    Into(PathRef),
 }
 
 /// `host:path`, with its line if it has one.
@@ -187,6 +196,10 @@ impl FarSeek {
                 line: at.line,
             })
         };
+        if let Some(folder) = self.exact_folder(&link, &refs)? {
+            let to = Leads::Into(folder);
+            return Ok(Led { to, passed: None });
+        }
         // A file before anything else, there as well: a shell's prompt names
         // the folder it is in, and a command `/dev/null`.
         let file_here = (refs.iter().enumerate())
@@ -229,7 +242,26 @@ impl FarSeek {
             let to = Leads::Here(folder);
             return Ok(Led { to, passed });
         }
+        if let Answer::Folder(at) = answer
+            && self.goes_in
+        {
+            let to = Leads::Into(refs[at].clone());
+            return Ok(Led { to, passed: None });
+        }
         Err(self.nothing_opens(&refs, skipped.as_ref(), &answer))
+    }
+
+    /// The folder there that is named by all that was typed at `J`, so that `a:12`
+    /// isn't taken for line 12 of a file `a` beside it.
+    fn exact_folder(&self, link: &Link, refs: &[PathRef]) -> Result<Option<PathRef>> {
+        let [all, _, ..] = refs else { return Ok(None) };
+        if !self.goes_in {
+            return Ok(None);
+        }
+        let (host, path) = (&self.host, [all.path.as_path()]);
+        let ask = Ask::WhatIsThere;
+        let reply = files::ask(link, host, &path, ask, &self.wanted, &self.tell)?;
+        Ok(matches!(reply.answer, Answer::Folder(_)).then(|| all.clone()))
     }
 
     /// Why none of `refs` opens, with `answer` what is at the first there.
@@ -272,8 +304,9 @@ impl FarSeek {
         let whole = |raw: &str| whole_there(raw, home, || folder.as_ref().ok().cloned());
         let lines = match &self.sought {
             Sought::Newest(lines) => lines,
-            Sought::This(text) => {
-                let refs = named_refs(text, whole);
+            Sought::This(names) => {
+                let refs = names.iter().flat_map(|name| named_refs(name, whole));
+                let refs: Vec<_> = refs.collect();
                 if refs.iter().any(|at| !files::askable(&at.path)) {
                     bail!(unshown(host));
                 }
@@ -354,6 +387,12 @@ impl FarSeek {
                 let named = named(&*at.path);
                 FarPlace::There(FarFile::picture(named, bytes, &self.look, passed))
             }
+            Leads::Into(at) => FarPlace::Into(Box::new(FarOpen::folder(
+                self.host,
+                at.path,
+                self.look,
+                self.wanted,
+            ))),
             Leads::There(..) => bail!("{} sent no file", self.host),
         })
     }
@@ -363,7 +402,7 @@ impl FarSeek {
     pub(in crate::app) fn offer(&self, here: impl Fn(&Path) -> String) -> Option<String> {
         Some(match self.look_for(Ask::WhatIsThere).ok()?.to {
             Leads::Here(at) => here(&at.path),
-            Leads::There(at, _) => shown_at(&self.host, &at),
+            Leads::There(at, _) | Leads::Into(at) => shown_at(&self.host, &at),
         })
     }
 }
@@ -377,6 +416,8 @@ pub(in crate::app) enum FarPlace {
         passed: Option<String>,
     },
     There(FarFile),
+    /// A folder there, to be listed.
+    Into(Box<FarOpen>),
 }
 
 impl App {
@@ -418,6 +459,7 @@ impl App {
             host,
             folder,
             sought,
+            goes_in: false,
             // Only a file here goes by them, whose path is whole.
             bases: self.printed_bases(PathBuf::new()),
             look,
@@ -436,7 +478,8 @@ impl App {
         let host = &seek.host;
         let shown = match &seek.sought {
             Sought::Newest(_) => format!("the path the pane printed, on {host}"),
-            Sought::This(path) => {
+            Sought::This(names) => {
+                let path = names.last().map_or("", String::as_str);
                 format!(
                     "{} on {host}",
                     spyc_jar::clean::shown_path(path, spyc_jar::client::SHOWN_AT_MOST)
@@ -445,7 +488,7 @@ impl App {
         };
         Want {
             after,
-            far: Some(FarWant::new(shown, wanted)),
+            far: Some(FarWant::new(host.clone(), shown, wanted)),
             ..Want::new(PathBuf::new(), Seek::Far(Box::new(seek)), err_prefix)
         }
     }
@@ -490,34 +533,89 @@ impl App {
             return Err(format!("jump: {why}"));
         }
         let folder = folder.unwrap_or(FarFolder::Home);
-        let seek = self.far_seek_on(host.to_string(), folder, Sought::This(path.to_string()));
+        let sought = Sought::This(vec![path.to_string()]);
+        let mut seek = self.far_seek_on(host.to_string(), folder, sought);
+        seek.0.goes_in = true;
         Ok(Some(Self::far_want(seek, After::Stay, "jump")))
     }
 
-    /// `paths`, this machine's, as the active tab's program has them: as they
-    /// are in a tab of this machine's, and through its host's `map` in one on
-    /// another. The error says which has no name there.
+    /// `paths` as the active tab's program has them. This machine's are as they
+    /// are in a tab of this machine's, and go through its host's `map` in one on
+    /// another. A list's on a host are its own there in a tab on that host, else
+    /// `host:/path` as `yf` copies them. No `map` is asked for those: the file is
+    /// the one there, and its copy here may be another. The error says which
+    /// can't be typed: none of them is then.
     pub(in crate::app) fn as_the_tab_has(
         &self,
         paths: Vec<PanePath>,
     ) -> Result<Vec<PanePath>, String> {
-        let Some(host) = self.active_far_host() else {
-            return Ok(paths);
+        let tabs = self.runtime.project().pane_tabs.as_ref();
+        let tab = tabs.and_then(|tabs| tabs.active_info().far.as_ref());
+        let map = tab.map(|tab| (&tab.host, self.far_map(&tab.host)));
+        let of = paths.len();
+        let named = |p: PanePath| {
+            let path = if let Some((host, there)) = far_path::split(&p.path) {
+                self.far_as_the_tab_has(tab, host, there)?
+            } else if !crate::shell::typeable(&p.path) {
+                return Err(not_typed(&crate::paths::display_tilde(&p.path), of));
+            } else if let Some((host, map)) = &map {
+                let there = map.to_remote(&p.path).ok_or_else(|| {
+                    format!(
+                        "not typed: this tab is on {host}, and no `map` in [remote.hosts.{host}] \
+                         says where {} is there",
+                        crate::paths::display_tilde(&p.path)
+                    )
+                });
+                there?.into()
+            } else {
+                p.path
+            };
+            let is_dir = p.is_dir;
+            Ok(PanePath { path, is_dir })
         };
-        let map = self.far_map(host);
-        let there = |p: PanePath| match map.to_remote(&p.path) {
-            Some(path) => Ok(PanePath {
-                path: path.into(),
-                is_dir: p.is_dir,
-            }),
-            None => Err(format!(
-                "not typed: this tab is on {host}, and no `map` in [remote.hosts.{host}] says \
-                 where {} is there",
-                crate::paths::display_tilde(&p.path)
-            )),
-        };
-        paths.into_iter().map(there).collect()
+        paths.into_iter().map(named).collect()
     }
+
+    /// [`Self::as_the_tab_has`] for `there`, a path on `host`. The names are the
+    /// host's own: one that holds a control character would act on the terminal
+    /// it is typed into, whatever its quotes.
+    fn far_as_the_tab_has(
+        &self,
+        tab: Option<&FarTab>,
+        host: &str,
+        there: PathBuf,
+    ) -> Result<PathBuf, String> {
+        let named = format!("{host}:{}", there.display());
+        if !files::askable(&there) {
+            return Err(not_typed(&named, 1));
+        }
+        let on_it = tab.is_some_and(|tab| self.is_on(tab, host));
+        Ok(if on_it { there } else { named.into() })
+    }
+
+    /// Whether `tab` is on the machine that `host` stands for: they have one
+    /// address for `ssh`, whatever they are called.
+    fn is_on(&self, tab: &FarTab, host: &str) -> bool {
+        let at = tab.reached_at().or_else(|| self.alias_of(&tab.host));
+        match (at, self.alias_of(host)) {
+            (Some(at), Some(alias)) => at == alias,
+            _ => tab.host == host,
+        }
+    }
+}
+
+/// Why `path` isn't typed, nor the others of the `of` it was picked with: a part of
+/// what was picked could pass for all of it.
+fn not_typed(path: &str, of: usize) -> String {
+    // Escaped first, or a line break in the name shows as a space, or not at all.
+    let seen = spyc_jar::clean::seen(path);
+    let shown = spyc_jar::clean::shown_path(&seen, spyc_jar::client::SHOWN_AT_MOST);
+    let none = if of > 1 {
+        format!("none of the {of} paths was typed")
+    } else {
+        "not typed".into()
+    };
+    format!("{none}: {shown} holds characters that don't show or aren't text")
 }
 
 #[cfg(test)]

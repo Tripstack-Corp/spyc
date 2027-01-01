@@ -8,14 +8,23 @@
 //! stream outlives the walk to answer the fold keys: `zr` / `zm` open or
 //! close a level, `zR` / `zM` all of them, and `za` the directory at the top
 //! of the view. A relayout keeps the row at the top of the view there.
+//!
+//! The tree of a folder on another host (#2182) comes whole from the host
+//! ([`crate::remote::far_tell`]): until then the view says how many files it has
+//! counted. The view gone, the stream goes, and with it the count there.
 
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError, mpsc};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError, Weak, mpsc};
+
+use anyhow::Result;
 
 use super::App;
+use super::effect::Effect;
+use super::navigate::{shown_on, sizes_there};
 use super::pager_stream::{DrainOutcome, PagerStream, PagerStreamCmd, PagerStreamMount, RenderCtx};
 use crate::fs::disk_tree::{DiskTree, Folds, Row, RowKind, Usage};
-use crate::ui::pager::PagerView;
+use crate::remote::far_tell::{self, Question, Sizes, What};
+use crate::ui::pager::{OnHost, PagerView};
 
 /// Levels open when the tree first shows.
 const FIRST_DEPTH: usize = 2;
@@ -25,6 +34,10 @@ const FIRST_DEPTH: usize = 2;
 enum Landed {
     Listing(Vec<String>),
     Grew,
+    /// The tree isn't of all there is, as the listing's lines say.
+    Cut,
+    /// There is no tree, for this.
+    Failed(String),
 }
 
 /// The tree in a pager, laid out again as the walk adds to it or a fold key
@@ -39,6 +52,8 @@ pub struct DiskTreeStream {
     rows: Vec<Row>,
     label: String,
     done: bool,
+    /// A host counts for as long as this is held. `None` for a folder here.
+    wanted: Option<Arc<()>>,
 }
 
 /// What sits at the top of the view, to find again after a relayout.
@@ -137,6 +152,8 @@ impl PagerStream for DiskTreeStream {
                     grew = true;
                 }
                 Ok(Landed::Grew) => grew = true,
+                Ok(Landed::Cut) => self.label.push_str(" (cut short)"),
+                Ok(Landed::Failed(why)) => return DrainOutcome::CloseInfo(why),
                 Err(mpsc::TryRecvError::Empty) => break,
                 Err(mpsc::TryRecvError::Disconnected) => {
                     ended = !self.done;
@@ -163,6 +180,11 @@ impl PagerStream for DiskTreeStream {
         view: &mut PagerView,
         ctx: &RenderCtx,
     ) -> bool {
+        // A host's tree comes whole: no fold is of anything until then.
+        let waits = self.wanted.is_some() && self.listing.is_empty();
+        if waits && !matches!(cmd, PagerStreamCmd::Rerender) {
+            return false;
+        }
         let deepest = self
             .tree
             .lock()
@@ -196,6 +218,15 @@ impl PagerStream for DiskTreeStream {
 }
 
 impl App {
+    /// Show the tree of sizes that `effect` is for, here or on a host.
+    pub(super) fn open_tree(&mut self, effect: Effect) {
+        match effect {
+            Effect::OpenDiskTree { root } => self.open_disk_tree(root),
+            Effect::OpenFarTree { host, path } => self.open_far_tree(host, &path),
+            _ => {}
+        }
+    }
+
     /// Walk `root` off-thread and show the tree of sizes beneath it.
     pub(super) fn open_disk_tree(&mut self, root: PathBuf) {
         let label = crate::paths::display_tilde(&root);
@@ -224,11 +255,94 @@ impl App {
                     rows: Vec::new(),
                     label,
                     done: false,
+                    wanted: None,
                 })
             },
         );
         if started && let Some(view) = self.view.project_mut().pager.as_mut() {
             view.show_line_numbers = false;
+        }
+    }
+
+    /// Have `host` count what is in its folder `path`, and show the tree of sizes.
+    pub(super) fn open_far_tree(&mut self, host: String, path: &Path) {
+        self.fill_far_tree(host, path, sizes_there);
+    }
+
+    /// [`Self::open_far_tree`], with the sizes that `ask` gets of the host.
+    pub(super) fn fill_far_tree<A>(&mut self, host: String, path: &Path, ask: A)
+    where
+        A: FnOnce(&str, &Path, &Weak<()>, &mut dyn FnMut(u64)) -> Result<Sizes> + Send + 'static,
+    {
+        let label = shown_on(&host, path);
+        let empty = DiskTree::new(PathBuf::new(), label.clone());
+        let tree = Arc::new(Mutex::new(empty));
+        let title =
+            crate::ui::disk_tree::title(&label, Usage::default(), 0, Some(FIRST_DEPTH), false);
+        let on = OnHost {
+            production: self.is_production(&host),
+            host: host.clone(),
+            path: path.to_path_buf(),
+        };
+        let wanted = Arc::new(());
+        let still = Arc::downgrade(&wanted);
+        let (counted, there, named) = (Arc::clone(&tree), path.to_path_buf(), label.clone());
+        let started = self.spawn_pager_stream(
+            PagerStreamMount::Overlay {
+                title,
+                line_count_hint: None,
+            },
+            move |tx: crate::fs::WakingSender<Landed>| {
+                let counted = || counted.lock().unwrap_or_else(PoisonError::into_inner);
+                let mut hear = |files| {
+                    counted().count_so_far(files);
+                    let _ = tx.send(Landed::Grew);
+                };
+                let sizes = ask(&host, &there, &still, &mut hear);
+                let failed = |why: String| {
+                    let _ = tx.send(Landed::Failed(why));
+                };
+                let sizes = match sizes {
+                    Ok(sizes) => sizes,
+                    Err(why) => return failed(format!("{why:#}")),
+                };
+                let notes = sizes.notes();
+                let name = there.file_name().unwrap_or_default().to_owned();
+                let question = Question {
+                    what: What::Sizes,
+                    folder: there.parent().unwrap_or(&there).to_path_buf(),
+                    names: vec![name],
+                };
+                let mut listing = far_tell::lines(&host, &question, vec![sizes.row]);
+                let Some(whole) = DiskTree::of_parts(named, sizes.unreadable, sizes.parts) else {
+                    return failed(format!(
+                        "{host} sent sizes that can't be, so nothing is shown"
+                    ));
+                };
+                *counted() = whole;
+                if !notes.is_empty() {
+                    let _ = tx.send(Landed::Cut);
+                }
+                listing.extend(notes);
+                let _ = tx.send(Landed::Listing(listing));
+            },
+            move |id, rx| {
+                Box::new(DiskTreeStream {
+                    id,
+                    rx,
+                    listing: Vec::new(),
+                    tree,
+                    folds: Folds::new(FIRST_DEPTH),
+                    rows: Vec::new(),
+                    label,
+                    done: false,
+                    wanted: Some(wanted),
+                })
+            },
+        );
+        if started && let Some(view) = self.view.project_mut().pager.as_mut() {
+            view.show_line_numbers = false;
+            view.far = Some(on);
         }
     }
 }

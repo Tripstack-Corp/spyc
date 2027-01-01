@@ -219,13 +219,14 @@ impl App {
             // how its program ended.
             if !held.is_empty() {
                 used += self.push_held_spans(&mut spans, held, area, used);
-            } else if active_shown {
-                used += self.push_production_tag(&mut spans, room);
-                let room = width.saturating_sub(used);
-                if let Some(place) = place_span(tabs, &styles, room, tag_len, &tasks) {
-                    used += crate::ui::display_width(place.content.as_ref());
-                    spans.push(place);
+            } else if active_shown
+                && let Some(place) = {
+                    let room = width.saturating_sub(used);
+                    place_span(tabs, &styles, room, tag_len, &tasks)
                 }
+            {
+                used += crate::ui::display_width(place.content.as_ref());
+                spans.push(place);
             }
         }
 
@@ -289,29 +290,6 @@ impl App {
                 (format!(" [{}{glyph}]", task.id), tone)
             })
             .collect()
-    }
-
-    /// Push the whole words for a production host the active tab is on, where
-    /// `room` columns hold them; the tab's own mark is there without. The columns
-    /// they take.
-    fn push_production_tag(
-        &self,
-        spans: &mut Vec<ratatui::text::Span<'static>>,
-        room: usize,
-    ) -> usize {
-        let Some(host) = self.active_production_host() else {
-            return 0;
-        };
-        let tag = format!(" PRODUCTION host {host} ");
-        let width = crate::ui::display_width(&tag);
-        if width > room {
-            return 0;
-        }
-        spans.push(ratatui::text::Span::styled(
-            tag,
-            self.view.theme.production(),
-        ));
-        width
     }
 
     /// Push `held`, what the divider says of the lines the active tab holds,
@@ -386,13 +364,13 @@ impl App {
         // colour, plus the active tab's label stays uppercased (shape
         // cue independent of colour).
         let rule = if self.active_production_host().is_some() {
-            // The pane's only frame: red whatever else it would say, which the tags
-            // and the cursor say too.
-            let red = Style::default().fg(self.view.theme.diff_del_fg);
+            // The pane's only frame: in the mark's colour whatever else it would
+            // say, which the tags and the cursor say too.
+            let marked = Style::default().fg(self.view.theme.symlink);
             if self.state.pane_focused() || is_scrolling {
-                red.add_modifier(Modifier::BOLD)
+                marked.add_modifier(Modifier::BOLD)
             } else {
-                red
+                marked
             }
         } else if is_scrolling {
             Style::default()
@@ -449,7 +427,6 @@ impl App {
             let is_active = i == tabs.active_index();
             let seen = in_view == Some(i);
             let sep = "─";
-            let production = self.is_on_production(entry);
             let mark = if cell.marked {
                 super::super::mouse::tab_hit::PRODUCTION
             } else {
@@ -512,11 +489,6 @@ impl App {
                 styles.unseen
             } else {
                 styles.inactive
-            };
-            let style = if production {
-                style.fg(self.view.theme.diff_del_fg)
-            } else {
-                style
             };
             spans.push(Span::styled(bracket, style));
             if let Some(dot) = dot {
@@ -725,12 +697,12 @@ impl App {
         // Nor does a host's name say that nothing can be changed there.
         let far_tag = || {
             let (host, _) = crate::remote::far_path::split(&col.listing.dir)?;
-            let mark = if self.is_production(host) {
-                "PRODUCTION host, "
+            let read_only = "read only";
+            Some(if self.is_production(host) {
+                format!("{} {read_only}", crate::ui::theme::PROD)
             } else {
-                ""
-            };
-            Some(format!("{mark}read only"))
+                read_only.to_owned()
+            })
         };
         let archive_tag = archive_tag.or_else(far_tag);
         let claimed = self.claimed_field().filter(|_| claimed);

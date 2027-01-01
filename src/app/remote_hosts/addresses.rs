@@ -1,32 +1,38 @@
-//! The address beside each host in `Space h` and `:remote list`.
+//! The address beside each host in `Space h` and `:remote list`: the name it was
+//! given by and its IP address.
 //!
-//! A connected host's is its connection's own (`Standing::Connected`). For any
-//! other, `ssh` is asked where it would go (`remote::address`), on a worker for each
-//! host, once while a list of hosts is in view: with none in view nothing is asked,
-//! and what was heard is forgotten. The list is drawn without waiting for one. An
-//! address goes nowhere but to those rows.
+//! The name is the one in `user@host`, or else the one `ssh` says it goes by
+//! (`remote::address`), and stays the same as the host connects. A connected host's IP
+//! address is its connection's own (`Standing::Connected`), and any other's is where
+//! `ssh` would go. `ssh` is asked on a worker for each host, once while a list of hosts
+//! is in view: with none in view nothing is asked, and what was heard is forgotten. The
+//! list is drawn without waiting for one. An address, and a name `ssh` gave, goes
+//! nowhere but to those rows.
 
 use std::collections::{HashMap, HashSet};
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Instant;
 
 use super::super::landing::{Landing, spawn_worker};
 use super::super::{App, Wake};
+use crate::remote::address::{self, At};
 use crate::remote::{Standing, ssh};
-use crate::ui::pager::PickerKind;
+use crate::ui::pager::{PagerView, PickerKind};
+use crate::ui::remote_hosts::Address;
 
 /// Where `ssh` would go for an alias, or `None`; it may block.
-pub(in crate::app) type Ask = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
+pub(in crate::app) type Ask = Arc<dyn Fn(&str) -> Option<At> + Send + Sync>;
 
 /// How many hosts are asked about at once.
 const AT_ONCE: usize = 8;
 
 /// What is known of the hosts in view, by `ssh` alias.
 pub(in crate::app) struct Addresses {
-    landed: Landing<(String, Option<String>)>,
+    landed: Landing<(String, Option<At>)>,
     /// The aliases a worker is out for.
     out: HashSet<String>,
-    heard: HashMap<String, Option<String>>,
+    heard: HashMap<String, Option<At>>,
     pub(in crate::app) ask: Ask,
 }
 
@@ -54,10 +60,10 @@ fn asks() -> Ask {
 }
 
 impl App {
-    /// Whether the picker, or the list `:remote list` shows, is in view.
+    /// Whether the picker, or the list `:remote list` shows, is in view or under its
+    /// help.
     fn hosts_in_view(&self) -> bool {
-        let view = self.active_pager_ref();
-        view.is_some_and(|v| v.picker == Some(PickerKind::Hosts) || v.remote_hosts.is_some())
+        self.is_open_under(|v| v.picker == Some(PickerKind::Hosts) || v.remote_hosts.is_some())
     }
 
     /// Take the addresses that have landed, and have those not known yet asked for,
@@ -75,10 +81,17 @@ impl App {
         let any = !landed.is_empty();
         self.runtime.pickers.hosts.addresses.heard.extend(landed);
         for host in self.known_hosts() {
-            let stands = ssh::hosts().standing(&host);
-            if !matches!(stands, Some(Standing::Connected(_, Some(_))))
-                && let Some(alias) = self.noted_alias(&host)
-            {
+            let alias = match ssh::hosts().standing(&host) {
+                // Its alias and its connection say all there is.
+                Some(Standing::Connected { alias, at, .. })
+                    if at.is_some() && address::host_in(&alias).is_some() =>
+                {
+                    None
+                }
+                Some(Standing::Connected { alias, .. }) => Some(alias),
+                _ => self.noted_alias(&host),
+            };
+            if let Some(alias) = alias {
                 self.asks_address(alias);
             }
         }
@@ -112,29 +125,57 @@ impl App {
         named.get(host).or_else(added).cloned()
     }
 
-    /// Where `ssh` said it would go for `host`, unless that is only its name again.
-    pub(super) fn heard_address(&self, host: &str) -> Option<String> {
+    /// What `host`'s row has for its address. A connected host goes by the alias of its
+    /// `connection`, to the IP address that has, if known.
+    pub(super) fn address_of(
+        &self,
+        host: &str,
+        connection: Option<(String, Option<IpAddr>)>,
+    ) -> Address {
+        let (alias, connected) = match connection {
+            Some((alias, at)) => (Some(alias), Some(at)),
+            None => (self.noted_alias(host), None),
+        };
         let heard = &self.runtime.pickers.hosts.addresses.heard;
-        let at = heard.get(&self.noted_alias(host)?)?.clone();
-        at.filter(|at| at != host)
+        let heard = alias.as_ref().and_then(|alias| heard.get(alias)?.clone());
+        let At { name, ip } = heard.unwrap_or_default();
+        let name = alias.as_deref().and_then(address::name_in).or(name);
+        let ip = match connected {
+            // Where a name was found is no word on where its connection went.
+            Some(at) if name.is_some() => at,
+            Some(at) => at.or(ip),
+            None => ip,
+        };
+        let ip = ip.map_or_default(|ip| ip.to_string());
+        match name {
+            Some(shown) => Address { shown, ip },
+            None => Address {
+                shown: ip,
+                ip: String::new(),
+            },
+        }
     }
 
-    /// Draw the list `:remote list` shows again, if it is in view, with the addresses
-    /// that came in after it. Whether that changed it.
+    /// Draw the list `:remote list` shows again, if it is in view or under its help,
+    /// with the addresses that came in after it. Whether that changed it.
     pub(super) fn redraw_host_list(&mut self) -> bool {
-        let Some(view) = self.view.project().pager.as_ref() else {
+        let is_the_list = |v: &PagerView| v.remote_hosts.is_some() && v.picker.is_none();
+        let shown = self.view.project().pager.as_ref();
+        let mut views = std::iter::successors(shown, |view| view.covered.as_deref());
+        let Some(view) = views.find(|view| is_the_list(view)) else {
             return false;
         };
-        let Some(old) = view.remote_hosts.as_ref().filter(|_| view.picker.is_none()) else {
-            return false;
-        };
-        let (board, _) = self.hosts_board(Some(old), Instant::now());
-        let lines = board.lines(self.hosts_room(view), &self.view.theme);
-        if view.lines == lines {
+        let old = view.remote_hosts.as_ref();
+        let (board, _) = self.hosts_board(old, Instant::now());
+        let room = self.hosts_room(view);
+        let lines = board.lines(room, &self.view.theme);
+        let names = board.column_names(room);
+        if view.lines == lines && view.column_names == names {
             return false;
         }
-        if let Some(view) = self.view.project_mut().pager.as_mut() {
+        if let Some(view) = self.view.project_mut().view_that(is_the_list) {
             view.lines = lines.into();
+            view.column_names = names;
             view.remote_hosts = Some(board);
             view.find_matches_again();
             view.clamp_state_to_lines();

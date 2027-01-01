@@ -36,16 +36,31 @@ impl Commander {
         if self.is_far() {
             return None;
         }
+        // Not read yet: as the session it came from had it.
+        if let Some(saved) = self.to_show.as_ref().filter(|_| self.unread) {
+            let mut picks = Picks::new();
+            for pick in &saved.picks {
+                picks.insert(pick);
+            }
+            let saved = SavedColumn {
+                picks: Vec::new(),
+                ..saved.clone()
+            };
+            return Some((saved, picks));
+        }
         self.shows()
     }
 
     /// [`Self::draft`], of a column on another host too.
     pub(in crate::app) fn shows(&self) -> Option<(SavedColumn, Picks)> {
-        let cursor = (self.view == View::Dir)
-            .then(|| self.rows.get(self.cursor.index))
-            .flatten()
-            .and_then(|row| row.path.file_name())
-            .map(std::path::PathBuf::from);
+        let under = if self.view == View::Dir {
+            self.rows.get(self.cursor.index).map(|row| &row.path)
+        } else {
+            let place = self.list_place.as_ref();
+            let here = place.filter(|place| place.dir == self.listing.dir);
+            here.and_then(|place| place.on.as_ref())
+        };
+        let cursor = (under.and_then(|path| path.file_name())).map(std::path::PathBuf::from);
         let saved = SavedColumn {
             cursor,
             picks: Vec::new(),
@@ -69,6 +84,26 @@ impl AppState {
     /// column.
     pub fn draft_column(&self, side: Side) -> Option<(SavedColumn, Picks)> {
         self.get_col(side)?.draft()
+    }
+
+    /// Have column `side` name `dir`, whose disk hasn't answered, with what it
+    /// is `to_show` once a worker has read it.
+    pub(in crate::app) fn leave_unread(
+        &mut self,
+        side: Side,
+        dir: &std::path::Path,
+        to_show: Option<SavedColumn>,
+    ) {
+        self.drop_opening(side);
+        let unread = Commander::unread_at(dir, &self.active_project().config);
+        let col = self.col_mut(side);
+        *col = Commander {
+            to_show,
+            // Nothing drawn of the list it was is taken for this one's.
+            list_generation: col.list_generation + 1,
+            ..unread
+        };
+        self.rebuild_rows_for(side);
     }
 
     /// Put back what column `side` showed in its directory, once it is there

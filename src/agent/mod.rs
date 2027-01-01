@@ -271,11 +271,10 @@ pub trait AgentProfile: Sync {
         lines.len()
     }
 
-    /// Whether text put in now lands in the message being typed, as far as
-    /// `lines`, its screen, tells. Default: yes, for an agent whose questions
-    /// [`Self::detection_rules`] know or that asks none.
-    fn takes_text(&self, _lines: &[String]) -> bool {
-        true
+    /// Whether its input box is surely on a screen of `lines`, so that text put
+    /// in now lands in the message being typed. Default: no box is known.
+    fn box_shown(&self, _lines: &[String]) -> bool {
+        false
     }
 
     /// The numbers of the images named in the message being typed, `[Image #N]`,
@@ -439,6 +438,9 @@ pub struct CodexProfile;
 impl AgentProfile for CodexProfile {
     fn output_len(&self, lines: &[String]) -> usize {
         chrome::codex_output_len(lines)
+    }
+    fn box_shown(&self, lines: &[String]) -> bool {
+        chrome::codex_composer_shown(lines)
     }
     fn detection_rules(&self) -> &'static [DetectionRule] {
         codex_approval::RULES
@@ -820,6 +822,9 @@ impl AgentProfile for AgyProfile {
     }
     fn output_len(&self, lines: &[String]) -> usize {
         chrome::agy_output_len(lines)
+    }
+    fn box_shown(&self, lines: &[String]) -> bool {
+        chrome::agy_composer_shown(lines)
     }
 
     /// Shift+Up / Shift+Down, verified by hand in agy's default `native terminal

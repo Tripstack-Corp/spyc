@@ -37,6 +37,12 @@ impl Pane {
         kitty_route(flags, self.kitty_owner, front, group_alive).0 == KittyRoute::Kitty
     }
 
+    /// Whether the program would now get `^[` as the lone byte `Esc` is.
+    pub fn gets_esc_for_ctrl_bracket(&self) -> bool {
+        let waits = self.would_hold_a_key() || self.kitty_answer_pending();
+        !waits && !self.keys_go_by_kitty()
+    }
+
     /// After output: a program that just pushed kitty keyboard flags owns them,
     /// and with none in force nobody does. A tab taken back has the owner its
     /// jar names instead ([`Self::take_kitty_answer`]).
@@ -80,6 +86,11 @@ impl Pane {
     pub fn kitty_owner_pending(&mut self) -> bool {
         self.settle_kitty_answer();
         self.kitty_answer_pending()
+    }
+
+    /// Have `group` be the one that pushed the flags in force.
+    pub const fn flags_pushed_by(&mut self, group: u32) {
+        self.kitty_owner = Some(group);
     }
 
     /// Whether a taken-back tab's keys wait on its jar's answer: one awaited,

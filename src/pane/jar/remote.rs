@@ -23,15 +23,14 @@
 //! the tab's agent has one of its own on its host ([`tools`]).
 
 use std::ffi::OsString;
-use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Instant;
 
 use spyc_jar::client::{Client, Refusal};
-use spyc_jar::proto::{Msg, reason};
+use spyc_jar::proto::Msg;
 
-use super::take::{self, Holder};
+use super::take;
 use super::{Jarred, Lost, Place, WRITE_STALL, Watch, far_name, link, place, quit_ended, tokens};
 use crate::handover_fault::{self, Point};
 use crate::pane::pty_host::PtyHost;
@@ -47,9 +46,11 @@ mod forwards;
 mod images;
 pub mod kept;
 pub mod mark;
+mod not_taken;
 mod pace;
 mod saved;
 mod tools;
+pub mod words;
 
 use back::passing;
 pub use doubt::{Doubt, PROGRAM_NOT_TOLD, held_for_its_prompt};
@@ -82,6 +83,8 @@ pub struct FarTab {
     /// On what a closed tab leaves to end: the login of its host, which goes on
     /// for that end when the tab's own start gives it up.
     login: Option<Arc<Wanting<'static>>>,
+    /// The same tab as its project closed, which is open again.
+    closing: Option<Arc<Mutex<FarJar>>>,
     /// What its agent reaches spyc by.
     tools: tools::Tools,
 }
@@ -140,6 +143,11 @@ pub struct FarJar {
     passed_on: bool,
     /// Its closed project is open again: the end of it stops ([`end`]).
     reopened: bool,
+    /// Its last start failed as nothing named its host: why it is made again
+    /// once something does.
+    unnamed: Option<Why>,
+    /// It was made again for that already.
+    tried_named: bool,
 }
 
 impl FarJar {
@@ -151,6 +159,11 @@ impl FarJar {
     /// Whether its host can't be reached for the start under way.
     pub const fn away(&self) -> bool {
         self.away
+    }
+
+    /// Whether it waits for its host to be named, with nothing of it running.
+    pub const fn waits_for_a_name(&self) -> bool {
+        self.unnamed.is_some() && !self.may_run()
     }
 
     /// Whether that is because the user disconnected its host.
@@ -189,6 +202,7 @@ impl FarTab {
             jar: Arc::default(),
             made: Arc::default(),
             login: None,
+            closing: None,
             tools: tools::Tools::default(),
         }
     }
@@ -278,6 +292,12 @@ impl FarTab {
         };
         drop(jar);
         ssh::hosts().known_as(&self.host, &at)
+    }
+
+    /// Whether its program may run on the machine at `alias`.
+    pub fn runs_at(&self, alias: &str) -> bool {
+        let jar = self.lock();
+        jar.may_run() && jar.reached_at == alias
     }
 
     /// At a quit, leave what this closed tab may run to the next spyc, its host
@@ -537,14 +557,14 @@ impl FarStart<'_> {
                 }
                 Ok(next) => next,
                 Err(Unsettled::Fails(e)) => return Err(e),
+                Err(Unsettled::Held) => {
+                    self.asks_again(&mut said, not_taken::STILL_HELD);
+                    pace.wait_held(self.watch)?;
+                    Next::Ask
+                }
                 Err(Unsettled::Unknown(why) | Unsettled::Unheard(why)) => {
-                    self.say(
-                        &mut said,
-                        format!(
-                            "Its program may still run on {}: {why}. Asking {} again…",
-                            self.tab.host, self.tab.host
-                        ),
-                    );
+                    self.steps().is_unheard();
+                    self.asks_again(&mut said, &why);
                     pace.wait(self.watch)?;
                     Next::Ask
                 }
@@ -570,6 +590,8 @@ enum Unsettled {
     Unknown(String),
     /// So may it, the host itself not answering.
     Unheard(String),
+    /// It runs, and its jar still has a connection of this spyc's from before.
+    Held,
 }
 
 impl From<anyhow::Error> for Unsettled {
@@ -601,12 +623,15 @@ impl Reached<'_> {
         let env = far_env(self.tools().as_deref(), &tab.id);
         let input = self.start_bytes(&name, &socket, token, (cwd, said.as_deref()), &env);
         crate::pause::at("remote.start-named");
+        let steps = self.start.steps();
+        let starts = steps.begin("starting its jar", None);
         match far_jar::start(&self.link, &self.at, &name, &input) {
             Began::Ready(instance) => {
                 let mut jar = tab.lock();
                 jar.instance = instance;
                 jar.heard = true;
                 drop(jar);
+                starts.done();
                 crate::pause::at("remote.started");
                 self.take_far_jar(true)
             }
@@ -678,8 +703,15 @@ impl Reached<'_> {
     /// for it.
     fn ask_host(&self, own: bool) -> Result<Next, Unsettled> {
         let jar = self.start.tab.jar();
+        let steps = self.start.steps();
+        let asked = steps.begin("asking for this tab's jar", None);
         let word = far_jar::ask(&self.link, &self.at, jar.name(), &jar.socket)
             .map_err(|e| Unsettled::Unheard(e.to_string()))?;
+        match &word {
+            Word::Runs(_) => asked.found("it runs"),
+            Word::Gone => asked.found("it has gone"),
+            _ => asked.done(),
+        }
         match word {
             Word::Unknown(why) => Err(Unsettled::Unknown(shown(&why))),
             Word::Left(pid) => Ok(self.in_doubt(Doubt::Left(pid), jar.asked_about)),
@@ -730,6 +762,7 @@ impl Reached<'_> {
                 // SPYC-TRAP(remote-gone-on-evidence): the host's word, and
                 // only it, lets the jar and its token go.
                 self.start.tab.forget_far_jar(&self.start.place);
+                steps.is_free();
                 let ran = word == Word::Gone;
                 if !own && let Some(left) = self.start.instead_of_starting(ran) {
                     return Ok(Next::Done(Box::new(left)));
@@ -784,12 +817,17 @@ impl Reached<'_> {
         let _asking = self.start.watch.map(Watch::reads_while_wanted);
         let token_of = forwards::token_of(&self.start.place, &tab.host, &jar.socket);
         let Some(token) = tokens::load(&self.start.place, &token_of) else {
+            if tab.close_saw_it_go(&jar.socket) {
+                return Err(Unsettled::Unknown("its jar there is on its way out".into()));
+            }
             return Ok(self.done(&format!(
                 "This spyc keeps no token for this tab's jar on {}, so it can't take its program \
                  back, and nothing was started.\n^a x closes this tab.",
                 tab.host
             )));
         };
+        let steps = self.start.steps();
+        let takes = steps.begin("connecting to its jar", None);
         self.forward(&forward, &jar.socket)
             .map_err(Unsettled::Unknown)?;
         let tools = if own { self.tools_open() } else { self.tools() };
@@ -798,8 +836,15 @@ impl Reached<'_> {
         let (mut client, welcome) =
             match place::connect_owner_asking(place, &forward, &token, waits) {
                 Ok(answered) => answered,
-                Err(e) => return self.not_taken(&e, &forward),
+                Err(e) => {
+                    if e.is::<Refusal>() {
+                        takes.done();
+                    }
+                    return self.not_taken(&e, &forward);
+                }
             };
+        steps.is_free();
+        takes.done();
         let reason = self.start.reason;
         if matches!(reason, Why::Restored | Why::OnlyBack)
             && jar.signal_restarts
@@ -810,10 +855,12 @@ impl Reached<'_> {
         }
         let exit = |c: &mut Client| quit_ended::exit_of(c, 0).map_err(|e| self.unanswered(&e));
         let ended_away = reason == Why::LeftEnded && !own && exit(&mut client)?.is_some();
+        let reads = steps.begin("reading its screen", None);
         let jarred = self
             .connected(client, welcome, &forward, own, ended_away)
             .and_then(|jarred| Self::names_tools(tools, &jarred).map(|()| jarred))
             .map_err(|e| self.unanswered(&e))?;
+        reads.done();
         tab.lock().signal_restarts = false;
         tab.far_start_made(&jarred);
         Ok(Next::Done(Box::new(jarred)))
@@ -866,66 +913,6 @@ impl Reached<'_> {
         })
     }
 
-    /// Why the jar didn't take this spyc as its owner, `e` its answer or that
-    /// there was none.
-    fn not_taken(&self, e: &anyhow::Error, forward: &Path) -> Result<Next, Unsettled> {
-        let host = &self.start.tab.host;
-        if back::hello_cut_short(e) {
-            return Err(Unsettled::Unheard(
-                "the link stood still as its jar there was asked".into(),
-            ));
-        }
-        if let Some(refusal) = e.downcast_ref::<Refusal>() {
-            if refusal.reason != reason::OWNER_PRESENT {
-                return Ok(self.done(&format!(
-                    "This tab's jar on {host} refused this spyc ({}), so its program was neither \
-                     taken back nor started again, and may run on there.\n^a x ends it, if the \
-                     jar lets it, and closes this tab.",
-                    shown(&refusal.why)
-                )));
-            }
-            let holder = take::holder_far(forward);
-            if holder == Some(Holder::Unnamed) && self.taken_meanwhile() {
-                return Ok(self.done(&format!(
-                    "A terminal (spyc attach) has this tab's program on {host}, so it wasn't \
-                     taken back.\n^a x closes this tab."
-                )));
-            }
-            if matches!(holder, Some(Holder::Other(_))) {
-                if self.start.reason == Why::Found {
-                    self.start.tab.is_anothers();
-                }
-                return Ok(self.done(&format!(
-                    "Another spyc has this tab's program on {host}, so it was neither taken back \
-                     nor started again.\n^a x closes this tab."
-                )));
-            }
-            return Err(Unsettled::Unknown(
-                "an earlier connection to its jar there hasn't closed yet".into(),
-            ));
-        }
-        if let Some(met) = spyc_jar::client::met_in(e) {
-            return Ok(self.done(&link::met_screen(met)));
-        }
-        let mut trouble = format!("its jar there can't be reached through ssh ({e:#})");
-        // Taken here and closed with no answer, as when sshd won't forward.
-        if super::end_held::closed_unanswered(e) {
-            let _ = write!(
-                trouble,
-                ": does {host}'s sshd allow forwarding (AllowTcpForwarding, \
-                 AllowStreamLocalForwarding)?"
-            );
-        }
-        self.start.tab.lock().trouble.clone_from(&trouble);
-        Err(Unsettled::Unknown(trouble))
-    }
-
-    fn unanswered(&self, e: &anyhow::Error) -> Unsettled {
-        let trouble = format!("its jar there stopped answering ({e:#})");
-        self.start.tab.lock().trouble.clone_from(&trouble);
-        Unsettled::Unheard(trouble)
-    }
-
     /// End the program in the tab's jar there, as its owner, and ask after it.
     fn end_far_program(&self) -> Result<Next, Unsettled> {
         mark::takes_a_far_start(Some(&self.start.place))?;
@@ -942,8 +929,11 @@ impl Reached<'_> {
         }
         let mut host = PtyHost::around_jar(*jarred, self.start.size)?;
         self.start.tab.lock().ended_from_here = true;
+        let steps = self.start.steps();
+        let ends = steps.begin("ending its program there", None);
         host.end_unless_restarted(end::END_GRACE);
         host.close_jar_and_wait(Instant::now() + WRITE_STALL);
+        ends.done();
         Ok(Next::Ask)
     }
 

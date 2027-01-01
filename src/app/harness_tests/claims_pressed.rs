@@ -226,7 +226,10 @@ fn a_claim_renewed_without_end_never_blinks() {
                 t.app.settle_claimed_files();
                 assert!(named_now(t).is_some(), "both held, {n}");
             }
-            release(t, held);
+            // The same paths again renew the claim there and keep its id.
+            if next != held {
+                release(t, held);
+            }
             held = next;
             t.app.settle_claimed_files();
             assert!(named_now(t).is_some(), "renewed {n}");

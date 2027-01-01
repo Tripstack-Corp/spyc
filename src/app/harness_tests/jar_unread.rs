@@ -588,6 +588,28 @@ fn a_detach_asks_for_a_line_typed_behind_what_was_there_before() {
     });
 }
 
+/// The terminal of a program that runs as another user, as one behind `sudo`
+/// does, is read as this user's is: taken for unread, every key typed there
+/// would be asked about at `^d`, and refuse a move.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_empty_terminal_of_another_users_program_holds_nothing() {
+    use crate::proc_group::ANOTHERS;
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        silent_tab(&mut app, dir.path(), "raw -echo");
+        let host = &super::jar_start::tabs(&mut app).active().host;
+        let own = host.input_look();
+        ANOTHERS.set(host.process_id());
+        let anothers = host.input_look();
+        ANOTHERS.set(None);
+        end(&mut app);
+        assert!(!own.may_hold(), "premise: nothing waits there: {own:?}");
+        assert!(!anothers.may_hold(), "{anothers:?}");
+    });
+}
+
 /// A background task's program is asked about as a tab's is.
 #[test]
 fn a_detach_names_a_task_that_hasnt_read_its_paste() {

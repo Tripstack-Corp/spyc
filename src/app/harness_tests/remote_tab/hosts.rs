@@ -10,15 +10,32 @@ use super::*;
 
 /// Go round the loop until `host`'s row in `:remote list` says `words`.
 fn row_says(app: &mut App, host: &str, words: &str) {
-    let mut patience = crate::patience::Patience::new(format!("{host}'s row to say {words:?}"));
+    row_is(app, host, words, |_, row| row.contains(words));
+}
+
+/// How many tabs of this project the list says are on `host`.
+fn row_counts(app: &mut App, host: &str, tabs: &str) {
+    row_is(app, host, tabs, |view, row| cell(view, row, "tabs") == tabs);
+}
+
+/// What `row` of the list in `view` has in the column called `name`.
+fn cell(view: &PagerView, row: &str, name: &str) -> String {
+    let names = view.column_names.as_ref();
+    names.map_or_default(|n| n.cell(row, name))
+}
+
+fn row_is(app: &mut App, host: &str, what: &str, is: impl Fn(&PagerView, &str) -> bool) {
+    let mut patience = crate::patience::Patience::new(format!("{host}'s row to say {what:?}"));
     loop {
         turn(app);
         app.apply_remote_outcomes();
         app.clear_pager();
         app.dispatch_command("remote list");
         let row = row(app, host);
+        let view = app.view.project().pager.as_ref().expect("the list");
+        let done = is(view, &row);
         app.clear_pager();
-        if row.contains(words) {
+        if done {
             return;
         }
         patience.tick(|| format!("it says {row:?}, and spyc {:?}", app.flash_text()));
@@ -75,7 +92,7 @@ fn a_disconnected_host_stays_so_until_the_user_connects_it() {
         let mut app = scene.app();
         let pid = scene.tab(&mut app);
         row_says(&mut app, "rt-cut", "connected");
-        row_says(&mut app, "rt-cut", "1 tab");
+        row_counts(&mut app, "rt-cut", "1");
         // Where its connection goes, as the ssh of this machine says.
         row_says(&mut app, "rt-cut", "127.0.0.1");
 
@@ -158,18 +175,73 @@ fn a_new_tab_connects_a_disconnected_host() {
 /// Go round the loop, the picker settled each time, until a line of it says
 /// `words`: that line.
 fn picker_says(app: &mut App, words: &str) -> String {
-    let mut patience = crate::patience::Patience::new(format!("the picker to say {words:?}"));
+    picker_is(app, words, |_, line| line.contains(words))
+}
+
+/// The hosts' row that has `count` in the column called `name`.
+fn picker_counts(app: &mut App, name: &str, count: &str) -> String {
+    picker_is(app, name, |view, line| cell(view, line, name) == count)
+}
+
+fn picker_is(app: &mut App, what: &str, is: impl Fn(&PagerView, &str) -> bool) -> String {
+    let mut patience = crate::patience::Patience::new(format!("the picker to say {what:?}"));
     loop {
         turn(app);
         app.settle_remote_programs();
         app.redraw_hosts();
         let pager = app.view.project().pager.as_ref().expect("the picker");
         let lines: Vec<String> = pager.lines.iter().map(ToString::to_string).collect();
-        if let Some(line) = lines.iter().find(|l| l.contains(words)) {
+        if let Some(line) = lines.iter().find(|l| is(pager, l)) {
             return line.clone();
         }
         patience.tick(|| format!("it says {lines:?}"));
         std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// A real host given by a name shows it before its connection and over it, as
+/// `user@host` and as a short name of the user's `ssh` configuration, the IP address
+/// in brackets the one its connection goes to.
+#[test]
+fn a_hosts_name_is_shown_before_its_connection_and_over_it() {
+    let me = std::process::Command::new("id").arg("-un").fork_output();
+    let me = String::from_utf8(me.expect("id").stdout).expect("a user's name");
+    let me = me.trim();
+    for (host, user, name) in [
+        ("rt-by-user", Some(me), "spyc-test-remote"),
+        ("rt-by-short", None, "localhost"),
+    ] {
+        let Some(scene) = Scene::new(host) else {
+            return;
+        };
+        scene.run(|scene| {
+            let mut way = scene.way(None, &["-o", "HostName=localhost"]);
+            way.alias = user.map_or_else(|| way.alias.clone(), |me| format!("{me}@{}", way.alias));
+            let mut app = scene.app_as_noted();
+            (app.state.active_project_mut().config.remote.hosts)
+                .insert(host.into(), way.alias.clone());
+            app.view.term_size = (140, 30);
+            let ssh = way.ssh.clone();
+            app.runtime.pickers.hosts.addresses.ask = Arc::new(move |alias| {
+                // Not where the host is, so the two are told apart.
+                let found = |_: &str| vec![std::net::Ipv4Addr::new(192, 0, 2, 7).into()];
+                crate::remote::address::asked(&ssh, alias, Duration::from_secs(60), found)
+            });
+            crate::remote::ssh::hosts().note_way(host, way);
+            leader(&mut app, 'h');
+            let says = |app: &mut App, ip: &str, state: &str| {
+                let address = format!("{name} ({ip})");
+                eventually(&format!("{address}, {state}"), || {
+                    super::super::process_cwd::stay_in_the_crate(app);
+                    super::super::claude_home::tick(app, &mut RunCtx::for_test());
+                    let row = row(app, host);
+                    row.contains(&format!(" {address} ")) && row.contains(state)
+                });
+            };
+            says(&mut app, "192.0.2.7", " not connected");
+            connects(host);
+            says(&mut app, "127.0.0.1", "  connected");
+        });
     }
 }
 
@@ -178,18 +250,8 @@ fn picker_says(app: &mut App, words: &str) -> String {
 /// counted, and `Enter` goes to that tab.
 #[test]
 fn a_program_no_tab_has_is_opened_in_one() {
-    // The host lists every jar in its runtime directory, so it has one of its own:
-    // the default is this user's, whose jars are no test's to look at.
-    let runtime = short_dir();
-    let set = [(
-        "XDG_RUNTIME_DIR",
-        runtime.path().to_str().expect("its path"),
-    )];
-    let setup = Setup {
-        far_env: &set,
-        ..Setup::default()
-    };
-    let Some(scene) = Scene::set_up("rt-more", &setup) else {
+    // The host lists every jar in its runtime directory, the test's own.
+    let Some(scene) = Scene::new("rt-more") else {
         return;
     };
     scene.run(|scene| {
@@ -197,12 +259,6 @@ fn a_program_no_tab_has_is_opened_in_one() {
         let pid = scene.tab(&mut first);
         first.settle_jar_info();
         let (_, at) = crate::remote::ssh::hosts().connected("rt-more").unwrap();
-        let own = runtime.path().to_str().unwrap();
-        assert!(
-            at.sockets.contains(own),
-            "premise: {} isn't the test's",
-            at.sockets
-        );
         // What a jar is told lands a moment later, and a severed link drops it.
         let jars = PathBuf::from(&at.sockets);
         eventually("the jar to have been told its tab's name", || {
@@ -219,7 +275,7 @@ fn a_program_no_tab_has_is_opened_in_one() {
 
         let mut app = scene.app();
         leader(&mut app, 'h');
-        let row = picker_says(&mut app, "1 more running");
+        let row = picker_counts(&mut app, "other programs", "1");
         assert!(row.contains("rt-more"), "{row}");
         enter(&mut app);
         let row = picker_says(&mut app, "no tab has it");
@@ -235,14 +291,15 @@ fn a_program_no_tab_has_is_opened_in_one() {
         shows(&mut app, "typed after");
 
         leader_from_pane(&mut app, 'h');
-        picker_says(&mut app, "1 tab");
+        picker_counts(&mut app, "tabs", "1");
         enter(&mut app);
         picker_says(&mut app, "in a tab here");
         // Back on the hosts, whose row counts what the host has now said.
         app.handle_key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE))
             .expect("q");
-        let row = picker_says(&mut app, "1 tab");
-        assert!(!row.contains("more running"), "{row}");
+        let row = picker_counts(&mut app, "tabs", "1");
+        let view = app.view.project().pager.as_ref().expect("the picker");
+        assert_eq!(cell(view, &row, "other programs"), "0", "{row}");
         enter(&mut app);
         picker_says(&mut app, "in a tab here");
         enter(&mut app);

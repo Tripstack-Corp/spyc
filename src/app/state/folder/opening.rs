@@ -8,6 +8,7 @@
 //! dropped, and what waited in it goes with it.
 
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -174,6 +175,9 @@ pub(in crate::app) const DROPPED: &str = "what was asked for while it opened was
 /// What the openings of folders keep between them.
 #[derive(Default)]
 pub(in crate::app) struct Folders {
+    /// The projects' folders that are links, and what each names
+    /// (`AppState::real_dir`).
+    pub real: HashMap<PathBuf, PathBuf>,
     /// How many have begun: the last one's number.
     pub asked: u64,
     pub typed_ahead: Option<TypedAhead>,

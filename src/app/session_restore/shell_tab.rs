@@ -151,7 +151,7 @@ pub(super) fn unstarted_unclaimed(host: &str, tab: &SavedTab) -> String {
     };
     let earlier = Earlier::of_saved(tab);
     let runs = match earlier {
-        Earlier::Ran { program, .. } if crate::pane::jar::runs(program) => "still runs",
+        Earlier::Ran { program, .. } if crate::pane::jar::program_runs(program) => "still runs",
         _ => "may still run",
     };
     let restart = if matches!(earlier, Earlier::Unknown { .. }) {

@@ -10,9 +10,12 @@
 //! change where it isn't.
 //!
 //! The pages of a list are cut by the width of its names, so the cell cuts them
-//! anew. A page turned brings or takes it only where the new page then still
-//! meets the one the user was on, else names between the two would be on
-//! neither: the list stays as it is until the next change.
+//! anew. A page turned brings or takes it. Where the page that then holds the
+//! cursor wouldn't meet the one the user was on, names between the two would
+//! be on neither, so a turn to the next page or the one before goes to the page
+//! of the new cut beside the old one, the cursor moved into it (#2738). A turn
+//! that wraps round to the other end of the list leaves the cell as it is
+//! until the next change.
 
 use std::path::PathBuf;
 

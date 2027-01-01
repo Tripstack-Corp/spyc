@@ -54,7 +54,8 @@ impl Loop {
 
 /// The project in view as a launch in its folder leaves it.
 fn launched(t: &mut Three) -> Loop {
-    let (reads, config, _) = crate::app::bootstrap::read_at_launch(&t.x_home);
+    let crate::app::bootstrap::launch::LaunchRead { reads, config, .. } =
+        crate::app::bootstrap::read_at_launch(&t.x_home);
     t.app.view.config_reads = reads;
     t.app.state.active_project_mut().config = config;
     t.app.state.flash = None;

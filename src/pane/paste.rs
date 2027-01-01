@@ -5,20 +5,31 @@ pub const fn mode(on: bool) -> &'static [u8] {
     if on { b"\x1b[?2004h" } else { b"\x1b[?2004l" }
 }
 
+/// What a marked paste begins and ends with, of one length.
+const START: &str = "\x1b[200~";
+const END: &str = "\x1b[201~";
+
 /// Wrap `text` in bracketed-paste markers so the receiving child app (claude,
 /// an editor, …) sees it as one paste block rather than line-by-line.
 ///
-/// Any bracketed-paste markers already inside `text` are stripped first: a
+/// Any bracketed-paste markers already inside `text` are left out: a
 /// paste containing a literal `\x1b[201~` would otherwise close the block
 /// early, and the child would interpret the tail as keystrokes/commands
 /// (paste injection — the reason terminals sanitize paste content too).
 pub fn bracketed_paste(text: &str) -> Vec<u8> {
-    let cleaned = text.replace("\u{1b}[200~", "").replace("\u{1b}[201~", "");
-    let mut buf = Vec::with_capacity(cleaned.len() + 12);
-    buf.extend_from_slice(b"\x1b[200~");
-    buf.extend_from_slice(cleaned.as_bytes());
-    buf.extend_from_slice(b"\x1b[201~");
-    buf
+    let mut buf = String::with_capacity(text.len() + START.len() + END.len());
+    buf.push_str(START);
+    // Looked for in what is kept, not in `text`: with one mark out, what was
+    // around it can be another.
+    for part in text.split_inclusive('~') {
+        buf.push_str(part);
+        let kept = &buf[START.len()..];
+        if kept.ends_with(START) || kept.ends_with(END) {
+            buf.truncate(buf.len() - END.len());
+        }
+    }
+    buf.push_str(END);
+    buf.into_bytes()
 }
 
 /// Encode a paste for a pane child. Wrap in bracketed-paste markers only when
@@ -77,5 +88,25 @@ mod tests {
         let s = String::from_utf8(out).unwrap();
         assert_eq!(s.matches("\x1b[200~").count(), 1);
         assert_eq!(s.matches("\x1b[201~").count(), 1);
+    }
+
+    /// Nor may what is left of one mark, once another is taken out of it, be one.
+    #[test]
+    fn a_mark_within_a_mark_leaves_none() {
+        let (on, off) = ("\x1b[200~", "\x1b[201~");
+        for text in [
+            format!("a\x1b[20{off}1~b"),
+            format!("a\x1b[20{on}1~b"),
+            format!("a\x1b[2{off}01~b{off}"),
+            format!("a\x1b\x1b[20{off}1~[201~b"),
+            format!("a\x1b[20\x1b[20{off}1~1~b"),
+        ] {
+            assert_eq!(bracketed_paste(&text), b"\x1b[200~ab\x1b[201~", "{text:?}");
+        }
+        // One cut short is no mark.
+        assert_eq!(
+            bracketed_paste("a~\x1b[201"),
+            b"\x1b[200~a~\x1b[201\x1b[201~"
+        );
     }
 }

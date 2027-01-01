@@ -74,7 +74,8 @@ where
 
 /// What `read` finds at the root `tool`'s `args` name, or why it can't say, in
 /// `limit` at most. Finding the root is within it too: that opens repositories,
-/// and one may be on a disk that doesn't answer.
+/// and one may be on a disk that doesn't answer. Such a root keeps a few of
+/// `tool`'s threads at most ([`super::late_reads`]).
 pub(super) fn read_at_root<T, F>(
     limit: std::time::Duration,
     tool: &str,
@@ -87,7 +88,12 @@ where
     F: FnOnce(PathBuf) -> Result<T, String> + Send + 'static,
 {
     let (name, args, ctx_path) = (tool.to_string(), args.clone(), ctx_path.to_path_buf());
+    // With no `root` named, the root goes by the user's folder.
+    let named = args["root"].as_str().filter(|root| !root.is_empty());
+    let at = named.map_or_else(|| read_cwd_from_context(&ctx_path), PathBuf::from);
+    let (call, reading) = super::late_reads::begin(tool, &at)?;
     let find_and_read = move || {
+        let _reading = reading;
         let root = effective_root(&args, &ctx_path)?;
         if name.starts_with("search_")
             && let Some(why) = mount_refusal(&root, &ctx_path, &name)
@@ -96,8 +102,70 @@ where
         }
         read(root)
     };
-    call_with_timeout(limit, find_and_read)
-        .unwrap_or_else(|why| Err(format!("{tool} timed out: {why}")))
+    call_with_timeout(limit, find_and_read).unwrap_or_else(|why| {
+        call.gave_up();
+        Err(format!("{tool} timed out: {why}"))
+    })
+}
+
+/// `get_file_content`'s answer to `args`: the text of the file they name, or
+/// why there is none, in `limit` at most, as for the other read tools.
+pub(super) fn file_content(
+    limit: std::time::Duration,
+    args: &Value,
+    ctx_path: &Path,
+) -> Result<String, String> {
+    if args["path"].as_str().unwrap_or("").is_empty() {
+        return Err("missing required parameter: path".into());
+    }
+    let (asked, ctx) = (args.clone(), ctx_path.to_path_buf());
+    read_at_root(limit, "get_file_content", args, ctx_path, move |root| {
+        content_at(root, &asked, &ctx)
+    })
+}
+
+/// [`file_content`] with its root found: relative paths go by the effective
+/// root (the focused commander's worktree root / project_home / cwd, or the
+/// agent's explicit `root` override), the same scope `search_paths` /
+/// `search_content` use, so that their repo-relative results can be read back.
+fn content_at(root: PathBuf, args: &Value, ctx_path: &Path) -> Result<String, String> {
+    let path_str = args["path"].as_str().unwrap_or("");
+    let resolved = if Path::new(path_str).is_absolute() {
+        PathBuf::from(path_str)
+    } else {
+        root.join(path_str)
+    };
+    // A member of a mounted archive, before `canonicalize` gets a chance
+    // to fail on it: the mount root is a *file*, so every path beneath it
+    // is ENOTDIR on disk. Scoped to `root` like every other read — the
+    // check lands on the container, which is a real file.
+    //
+    // The cwd fallback is where an agent reading "the file I'm looking
+    // at" points a relative path, so it only applies when the agent did
+    // NOT name a root. With an explicit root the agent has said which
+    // worktree it means, and answering from the user's cwd instead
+    // returns a different file than the one it asked for.
+    let member = read_member_content(&resolved, ctx_path, &root).or_else(|| {
+        if args.get("root").is_some() {
+            return None;
+        }
+        let alt = read_cwd_from_context(ctx_path).join(path_str);
+        (!Path::new(path_str).is_absolute() && alt != resolved)
+            .then(|| read_member_content(&alt, ctx_path, &root))
+            .flatten()
+    });
+    if let Some(result) = member {
+        return result;
+    }
+    // Canonicalize to resolve symlinks and ".." components, then verify
+    // the path is under the search root to prevent directory traversal.
+    let canonical =
+        std::fs::canonicalize(&resolved).map_err(|e| format!("{}: {e}", resolved.display()))?;
+    let canonical_root = std::fs::canonicalize(&root).map_err(|e| format!("root: {e}"))?;
+    if !canonical.starts_with(&canonical_root) {
+        return Err("path is outside the project root".into());
+    }
+    read_file_content(&canonical)
 }
 
 /// Why a call that would change something isn't run where only the context
@@ -284,7 +352,16 @@ fn bind(tx: &std::sync::mpsc::Sender<McpRequest>, meta: &Value, caller: &mut Cal
         return;
     }
     caller.named = pane_id.map(String::from);
-    bind_to(tx, pane_id, cwd.map(PathBuf::from), caller, "initialize");
+    let cwd = cwd.map(PathBuf::from);
+    // A tab says which project it is in with no look at its folder's disk.
+    if pane_id.is_some() && cwd.is_some() {
+        bind_to(tx, pane_id, None, caller, "initialize");
+        if caller.pane_id.is_some() {
+            caller.cwd = cwd;
+            return;
+        }
+    }
+    bind_to(tx, pane_id, cwd, caller, "initialize");
 }
 
 /// Ask the loop which pane and project `pane_id`, else `cwd`, else the
@@ -299,7 +376,8 @@ fn bind_to(
 ) {
     let command = McpCommand::Bind {
         pane_id: pane_id.map(String::from),
-        cwd: cwd.clone(),
+        // Here and not on the loop: its disk may not answer (#2675).
+        cwd: (cwd.as_ref()).map(|at| std::fs::canonicalize(at).unwrap_or_else(|_| at.clone())),
     };
     let Some(bound) = ask(tx, command) else {
         mcp_log(&format!("{why}: the loop didn't answer the bind"));
@@ -588,70 +666,10 @@ fn handle_tools_call(
     };
     match name {
         "get_spyc_context" => get_spyc_context(w, id, ctx_path, cmd_tx, caller),
-        "get_file_content" => {
-            // Read-only — handled inline, no command channel needed.
-            let path_str = args["path"].as_str().unwrap_or("");
-            if path_str.is_empty() {
-                return send_tool_error(w, id, "missing required parameter: path");
-            }
-            // Resolve relative paths against the effective root (the focused
-            // commander's worktree root / project_home / cwd, or the agent's
-            // explicit `root` override) — the same scope `search_paths` /
-            // `search_content` use, so their repo-relative results can be read
-            // back. (Was cwd-scoped, which broke that round-trip whenever cwd
-            // differed from the search root.)
-            let root = match effective_root(args, ctx_path) {
-                Ok(r) => r,
-                Err(e) => return send_tool_error(w, id, &e),
-            };
-            let resolved = if Path::new(path_str).is_absolute() {
-                PathBuf::from(path_str)
-            } else {
-                root.join(path_str)
-            };
-            // A member of a mounted archive, before `canonicalize` gets a chance
-            // to fail on it: the mount root is a *file*, so every path beneath it
-            // is ENOTDIR on disk. Scoped to `root` like every other read — the
-            // check lands on the container, which is a real file.
-            //
-            // The cwd fallback is where an agent reading "the file I'm looking
-            // at" points a relative path, so it only applies when the agent did
-            // NOT name a root. With an explicit root the agent has said which
-            // worktree it means, and answering from the user's cwd instead
-            // returns a different file than the one it asked for.
-            let member = read_member_content(&resolved, ctx_path, &root).or_else(|| {
-                if args.get("root").is_some() {
-                    return None;
-                }
-                let alt = read_cwd_from_context(ctx_path).join(path_str);
-                (!Path::new(path_str).is_absolute() && alt != resolved)
-                    .then(|| read_member_content(&alt, ctx_path, &root))
-                    .flatten()
-            });
-            if let Some(result) = member {
-                return match result {
-                    Ok(content) => send_file_bytes(w, id, &content),
-                    Err(e) => send_tool_error(w, id, &e),
-                };
-            }
-            // Canonicalize to resolve symlinks and ".." components, then verify
-            // the path is under the search root to prevent directory traversal.
-            let canonical = match std::fs::canonicalize(&resolved) {
-                Ok(p) => p,
-                Err(e) => return send_tool_error(w, id, &format!("{}: {e}", resolved.display())),
-            };
-            let canonical_root = match std::fs::canonicalize(&root) {
-                Ok(p) => p,
-                Err(e) => return send_tool_error(w, id, &format!("root: {e}")),
-            };
-            if !canonical.starts_with(&canonical_root) {
-                return send_tool_error(w, id, "path is outside the project root");
-            }
-            match read_file_content(&canonical) {
-                Ok(content) => send_file_bytes(w, id, &content),
-                Err(e) => send_tool_error(w, id, &e),
-            }
-        }
+        "get_file_content" => match file_content(READ_TOOL_TIMEOUT, args, ctx_path) {
+            Ok(content) => send_file_bytes(w, id, &content),
+            Err(e) => send_tool_error(w, id, &e),
+        },
         "search_paths" => {
             let query = args["query"].as_str().unwrap_or("").to_string();
             let limit = args["limit"].as_u64().map_or(100, |n| n.min(1000) as usize);
@@ -846,10 +864,35 @@ fn ask_the_loop(
         return Ok(());
     }
     let (reply_tx, reply_rx) = std::sync::mpsc::channel();
+    let later = what_may_come_later(&command);
     if tx.send(caller.request(command, reply_tx)).is_err() {
         return send_tool_error(w, id, NOT_RUNNING);
     }
-    send_answer(w, id, reply_rx.recv_timeout(budget).ok(), budget)
+    let answer = reply_rx.recv_timeout(budget).ok();
+    send_answer(w, id, answer, budget, later)
+}
+
+/// What `command` may still do once its call has had no answer in time: spyc
+/// goes on with it, and a disk that is slow to answer can take longer.
+const fn what_may_come_later(command: &McpCommand) -> Option<&'static str> {
+    match command {
+        McpCommand::NavigateTo { .. } => Some(
+            "the folder may still open, and the column goes there when it does; \
+             get_spyc_context says where it is",
+        ),
+        McpCommand::OpenWorktree { .. } => Some(
+            "the worktree may still open in column b; get_spyc_context says where the user's \
+             column is",
+        ),
+        McpCommand::CreateWorktree { open: true, .. } => Some(
+            "the worktree may still be made and opened in column b; list_worktrees says whether \
+             it is there",
+        ),
+        McpCommand::CreateWorktree { .. } => {
+            Some("the worktree may still be made; list_worktrees says whether it is there")
+        }
+        _ => None,
+    }
 }
 
 /// Tell the live spyc which tool was called, so the `A` overlay can tally
@@ -911,6 +954,43 @@ fn with_caller(context: String, about: Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What an agent hears of `command` when no answer came in time.
+    fn overdue(command: McpCommand) -> String {
+        let (tx, _loop) = std::sync::mpsc::channel();
+        let (mut out, caller) = (Vec::new(), Caller::default());
+        let budget = std::time::Duration::from_millis(1);
+        ask_the_loop(&mut out, &Value::from(1), command, budget, &tx, &caller).unwrap();
+        frames(&out)[0].to_string()
+    }
+
+    /// #2676: a folder that is slow to open may still open once the call has
+    /// run out, and the agent is told so. A call that moves nothing says no more
+    /// than that it had no answer.
+    #[test]
+    fn an_agent_whose_folder_is_slow_is_told_it_may_still_open() {
+        let path = || "/slow".to_string();
+        let made = |open| McpCommand::CreateWorktree {
+            branch: "b".into(),
+            base: None,
+            open,
+            pane_id: None,
+            cwd: None,
+        };
+        for (command, says) in [
+            (McpCommand::NavigateTo { path: path() }, "may still open"),
+            (McpCommand::OpenWorktree { path: path() }, "may still open"),
+            (made(true), "may still be made and opened"),
+            (made(false), "may still be made"),
+        ] {
+            let what = format!("{command:?}");
+            let said = overdue(command);
+            assert!(said.contains("did not respond"), "{what}: {said}");
+            assert!(said.contains(says), "{what}: {said}");
+        }
+        let said = overdue(McpCommand::ClearPicks);
+        assert!(!said.contains("may still"), "{said}");
+    }
 
     /// Text spyc didn't write: a C1 CSI, a right-to-left override, a
     /// zero-width space and an ESC.

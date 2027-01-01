@@ -56,7 +56,7 @@ alias = "shop-prod-1"
 production = true
 ```
 
-spyc marks a production host in red wherever a tab on it shows, and asks before it closes or
+spyc marks a production host with a `▲` wherever a tab on it shows, and asks before it closes or
 restarts a tab there or disconnects the host
 ([details](../features/pane.md#production-hosts)). It is `false` when you leave it out. If
 two of your own files name the host, the later one says all of it, the mark too. A host you

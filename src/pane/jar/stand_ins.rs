@@ -10,7 +10,9 @@ use super::{EXIT_UNKNOWN, Jarred, Lost, Watch, as_screen, link, take};
 /// restored tab's jar, which a session saved meanwhile still records. The
 /// [`Watch`] is what its worker sees it through.
 pub fn starting_watched(note: &str, socket: Option<&Path>, size: (u16, u16)) -> (Jarred, Watch) {
-    link::stand_in(as_screen(note).as_bytes(), socket, None, size)
+    let (jarred, watch) = link::stand_in(as_screen(note).as_bytes(), socket, None, size);
+    watch.steps().say(note);
+    (jarred, watch)
 }
 
 /// A tab with no program here: `why` on its screen, the tab ended as `lost`

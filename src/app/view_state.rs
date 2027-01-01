@@ -218,6 +218,9 @@ pub(super) struct ProjectView {
     /// The context file is stale and should be rewritten (debounced +
     /// typing-burst-guarded).
     pub(super) context_dirty: bool,
+    /// The focused column's picks when the loop last looked: they change with no key
+    /// too, as work on them starts or fails.
+    pub(super) picks_seen: (usize, u64),
 }
 
 impl ProjectView {
@@ -257,6 +260,7 @@ impl ProjectView {
             context_path,
             last_context: None,
             context_dirty,
+            picks_seen: (0, 0),
         }
     }
 
@@ -301,7 +305,10 @@ impl ProjectView {
     }
 
     /// The first view that `is_it`, wherever it is kept, under a help too.
-    fn view_that(&mut self, is_it: impl Fn(&PagerView) -> bool) -> Option<&mut PagerView> {
+    pub(super) fn view_that(
+        &mut self,
+        is_it: impl Fn(&PagerView) -> bool,
+    ) -> Option<&mut PagerView> {
         self.views_mut().find_map(|view| {
             if is_it(view) {
                 Some(view)
@@ -375,6 +382,9 @@ pub struct ViewState {
     /// terminal: what of them the loop has yet to take was typed before it,
     /// and is dropped (`proc::typed`).
     pub(super) typed_before_program: u64,
+    /// The column where a folder the user asked for failed to open, and which
+    /// input is for the rows it kept (`navigate/failed.rs`).
+    pub(super) failed_open: Option<super::navigate::FailedOpen>,
     /// Per-file scroll memory for the pager (loaded once at startup;
     /// see [`super::state::pager_positions`]).
     pub(super) pager_positions: crate::state::pager_positions::PagerPositions,
@@ -470,6 +480,12 @@ pub struct ViewState {
     /// ([`super::cooking`]), advanced by `settle_cooking`; `None` while
     /// nothing has cooked past its grace.
     pub(super) cooking_frame: Option<u64>,
+    /// How the start of the tab in view goes, drawn in its pane; `None` while
+    /// it isn't starting, or has only begun (`settle_start_steps`).
+    pub(super) start_steps: Option<crate::ui::start_steps::StartSteps>,
+    /// How far spyc's own program is on its way to a host, while something waits
+    /// for it there (`remote_hosts::on_its_way`).
+    pub(super) spyc_on_its_way: Option<String>,
     /// Active spice-heat border-pulse flash (the visual bell), or `None`.
     /// Started by `settle_agent_activity` on a Blocked/Done transition when
     /// `[notify].visual` is set (on by default); advanced + cleared by
@@ -569,10 +585,10 @@ pub struct ViewState {
     /// A charwise selection over one of the single-line chrome surfaces (the status
     /// bar, the pane divider/tab line) — the row and an unordered column pair.
     pub(super) chrome_selection: Option<mouse::ChromeSelection>,
-    /// The last press on a chrome row: which row, and when. The whole state a
+    /// The last press on a chrome row: what it was on, and when. The whole state a
     /// double-click needs — see [`mouse::is_double_click`]. Not reset on release,
     /// because the second press of the pair arrives after one.
-    pub(super) last_chrome_click: Option<(u16, std::time::Instant)>,
+    pub(super) last_chrome_click: Option<(mouse::ChromePress, std::time::Instant)>,
     /// The last press on a file row: its column, its path and when. A path, not
     /// a row index, so a row that a refresh or a `chdir` put in the clicked
     /// one's place starts a fresh click.
@@ -753,6 +769,7 @@ impl ViewState {
             pager_was_open: false,
             input_went_to_pager: false,
             typed_before_program: 0,
+            failed_open: None,
             scroll_source_override: None,
             pager_positions: crate::state::pager_positions::PagerPositions::load(),
             theme,
@@ -791,6 +808,8 @@ impl ViewState {
             started_at: std::time::Instant::now(),
             agent_anim_frame: 0,
             cooking_frame: None,
+            start_steps: None,
+            spyc_on_its_way: None,
             visual_bell: None,
             hud_pid: std::process::id(),
             hud_term: std::env::var("TERM").unwrap_or_else(|_| "?".to_string()),

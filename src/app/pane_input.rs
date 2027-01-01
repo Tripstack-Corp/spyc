@@ -1,6 +1,9 @@
 //! Pane input execution and tracking of input accepted by the writer queue,
 //! key releases for a program that asked for them (#1176) and lines sent to a
-//! program held as they are (#2635, `held_lines`).
+//! program held as they are (#2635, `held_lines`). What spyc types for the user
+//! is kept from a question here, as it is about to go (`asks`).
+
+pub(super) mod asks;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -22,6 +25,9 @@ impl App {
             return self.send_held_lines();
         }
         let target = self.in_front_or_not(target);
+        if self.input_would_answer(&target, &input) {
+            return;
+        }
         let result = match &target {
             PaneTarget::Active => self.runtime.project_mut().pane_tabs.as_mut().map(|tabs| {
                 if let PaneInput::ConfirmedPipe { tab_id, .. } = &input

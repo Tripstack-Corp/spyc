@@ -64,6 +64,20 @@ pub(in crate::app) fn matches_in(body: impl FnOnce()) -> usize {
     MATCHES.get() - before
 }
 
+#[cfg(test)]
+thread_local! {
+    static OUTSIDER_LOOKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How often `body` looks at a claimed file for a glob from outside any
+/// repository.
+#[cfg(test)]
+pub(super) fn outsider_looks_in(body: impl FnOnce()) -> usize {
+    let before = OUTSIDER_LOOKS.get();
+    body();
+    OUTSIDER_LOOKS.get() - before
+}
+
 /// A glob, with what all it matches starts and ends with. That a path doesn't
 /// is seen for far less than a match costs.
 pub(super) struct Glob<'a> {
@@ -404,6 +418,9 @@ pub(super) struct Claims<'a> {
     within: Option<Within<'a>>,
     /// Whether a glob starts outside any checkout.
     globs_outside: bool,
+    /// What [`Self::with_outsiders`] found by each folder, so links to one
+    /// folder look at the claimed files once (#2738).
+    outsiders: HashMap<Place, Option<Who<'a>>>,
 }
 
 impl<'a> Claims<'a> {
@@ -429,6 +446,7 @@ impl<'a> Claims<'a> {
             covering: Covering::new(&covers),
             whose,
             within: None,
+            outsiders: HashMap::new(),
             globs_outside: covers
                 .iter()
                 .any(|cover| matches!(cover, Cover::Glob { root: None, .. })),
@@ -471,7 +489,14 @@ impl<'a> Claims<'a> {
         if repo.is_none() || !self.globs_outside {
             return who;
         }
-        self.with_outsiders(at, who)
+        let outsiders = if let Some(known) = self.outsiders.get(at).copied() {
+            known
+        } else {
+            let found = self.with_outsiders(at, None);
+            self.outsiders.insert(at.clone(), found);
+            found
+        };
+        both(who, outsiders)
     }
 
     /// `who` and, for each file under `at` that a claim names in another
@@ -479,6 +504,8 @@ impl<'a> Claims<'a> {
     /// it by its real path.
     fn with_outsiders(&mut self, at: &Place, mut who: Option<Who<'a>>) -> Option<Who<'a>> {
         for &(_, cover) in &*Rc::clone(&self.named) {
+            #[cfg(test)]
+            OUTSIDER_LOOKS.set(OUTSIDER_LOOKS.get() + 1);
             if who == Some(Who::Several) {
                 break;
             }

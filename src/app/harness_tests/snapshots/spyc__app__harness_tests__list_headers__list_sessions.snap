@@ -5,8 +5,9 @@ expression: out
 60 by 24
 ┌  sessions  ────────────────────────────────────────┐
 │ Enter restore   1-9 by number   n new session      │
-│ j/k move   q close                                 │
+│ j/k move   H help   q close                        │
 ├────────────────────────────────────────────────────┤
+│       session                saved          project│
 │  [n]  new session                                  │
 │  [1]  SAFFRON_CUMIN          2 hours ago    /src/we│
 │b                                                   │
@@ -23,18 +24,17 @@ expression: out
 │~                                                   │
 │~                                                   │
 │~                                                   │
-│~                                                   │
 └─────────────────────────────────────────────  All  ┘
 
 100 by 24
 ┌  sessions  ────────────────────────────────────────────────────────────────────────────┐
-│ Enter restore   1-9 by number   n new session   j/k move   q close                     │
+│ Enter restore   1-9 by number   n new session   j/k move   H help   q close            │
 ├────────────────────────────────────────────────────────────────────────────────────────┤
+│       session                saved          project                                    │
 │  [n]  new session                                                                      │
 │  [1]  SAFFRON_CUMIN          2 hours ago    /src/web                                   │
 │  [2]  GINGER_CLOVE           1 day ago      /src/api                                   │
 │[EOF]                                                                                   │
-│~                                                                                       │
 │~                                                                                       │
 │~                                                                                       │
 │~                                                                                       │
@@ -52,8 +52,9 @@ expression: out
 
 160 by 24
 ┌  sessions  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
-│ Enter restore   1-9 by number   n new session   j/k move   q close                                                                           │
+│ Enter restore   1-9 by number   n new session   j/k move   H help   q close                                                                  │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+│       session                saved          project                                                                                          │
 │  [n]  new session                                                                                                                            │
 │  [1]  SAFFRON_CUMIN          2 hours ago    /src/web                                                                                         │
 │  [2]  GINGER_CLOVE           1 day ago      /src/api                                                                                         │
@@ -71,18 +72,17 @@ expression: out
 │~                                                                                                                                             │
 │~                                                                                                                                             │
 │~                                                                                                                                             │
-│~                                                                                                                                             │
 └───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────  All  ┘
 
 100 by 12
 ┌  sessions  ────────────────────────────────────────────────────────────────────────────┐
-│ Enter restore   1-9 by number   n new session   j/k move   q close                     │
+│ Enter restore   1-9 by number   n new session   j/k move   H help   q close            │
 ├────────────────────────────────────────────────────────────────────────────────────────┤
+│       session                saved          project                                    │
 │  [n]  new session                                                                      │
 │  [1]  SAFFRON_CUMIN          2 hours ago    /src/web                                   │
 │  [2]  GINGER_CLOVE           1 day ago      /src/api                                   │
 │[EOF]                                                                                   │
-│~                                                                                       │
 │~                                                                                       │
 │~                                                                                       │
 └─────────────────────────────────────────────────────────────────────────────────  All  ┘

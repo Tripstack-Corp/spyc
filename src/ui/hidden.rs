@@ -300,18 +300,41 @@ pub fn row_width(spans: &[Span<'static>]) -> usize {
 }
 
 /// `text` in the pieces a row can be cut between, each with its place: its
-/// grapheme clusters, and the characters of one that has marks in it, so a run
-/// of them isn't one piece wider than any row.
+/// grapheme clusters, and in one that has marks in it each of them and what
+/// they part, as [`cells`] has it, so a run of them isn't one piece wider than
+/// any row and an emoji beside one stays whole.
 pub fn pieces(text: &str) -> impl Iterator<Item = (usize, &str)> {
     text.grapheme_indices(true).flat_map(|(at, cluster)| {
-        let marked = suspect(cluster) && !hidden(cluster).is_empty();
-        let whole = (!marked).then_some((at, cluster));
-        let each = cluster
-            .char_indices()
-            .filter(move |_| marked)
-            .map(move |(i, c)| (at + i, &cluster[i..i + c.len_utf8()]));
-        whole.into_iter().chain(each)
+        let marks = if suspect(cluster) {
+            hidden(cluster)
+        } else {
+            Vec::new()
+        };
+        let whole = marks.is_empty().then_some((at, cluster));
+        let parted = parted(cluster, &marks).into_iter();
+        let parted = parted.map(move |(i, piece)| (at + i, piece));
+        whole.into_iter().chain(parted)
     })
+}
+
+/// `cluster` parted at its `marks`, some of its characters by index: each of
+/// them, and the grapheme clusters between, with their places. Nothing with no
+/// marks.
+fn parted<'a>(cluster: &'a str, marks: &[usize]) -> Vec<(usize, &'a str)> {
+    let mut out = Vec::new();
+    let mut from = 0;
+    let chars = cluster.char_indices().enumerate();
+    for (_, (i, c)) in chars.filter(|(n, _)| marks.contains(n)) {
+        let plain = cluster[from..i].grapheme_indices(true);
+        out.extend(plain.map(|(p, seen)| (from + p, seen)));
+        from = i + c.len_utf8();
+        out.push((i, &cluster[i..from]));
+    }
+    if !marks.is_empty() {
+        let plain = cluster[from..].grapheme_indices(true);
+        out.extend(plain.map(|(p, seen)| (from + p, seen)));
+    }
+    out
 }
 
 /// `cluster`, one grapheme cluster, as the cells it is drawn in: each one's

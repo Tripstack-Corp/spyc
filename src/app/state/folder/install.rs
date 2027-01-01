@@ -72,6 +72,8 @@ impl AppState {
         // only as far down as it is watched. One anywhere else in the
         // repository, or before the column came to it, went unheard.
         let missed = self.misses_beneath(side) || !dir.starts_with(&self.col(side).listing.dir);
+        let to_show = self.col_mut(side).to_show.take();
+        let to_show = to_show.filter(|_| self.col(side).listing.dir == dir);
         let focused = self.focused_side() == side;
         if focused && !self.col(side).unread && self.col(side).listing.dir != dir {
             self.active_project_mut().prev_dir = Some(self.col(side).listing.dir.clone());
@@ -98,6 +100,9 @@ impl AppState {
         self.col_mut(side).cursor = Cursor::new();
         self.col_mut(side).view = View::Dir;
         self.rebuild_rows_for(side);
+        if let Some(saved) = to_show {
+            self.restore_column(side, &saved);
+        }
         dir
     }
 

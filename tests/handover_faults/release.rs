@@ -19,7 +19,7 @@ pub fn giver_and_asker(
         .fork_output();
     let (mut b, _) = plain(world, spyc, ("hb", "beta"), Runs::Tabs, fault);
     let theirs = running(world, &[(b.pid(), TABS)]);
-    b.type_keys(b"\x04");
+    b.type_keys(b"\x04\x04");
     assert!(b.exit().success(), "the ^d failed: {}", b.tail());
     eventually(
         "the session's jar runs",

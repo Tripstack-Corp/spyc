@@ -1,0 +1,14 @@
+---
+source: src/app/pane_starts/shown_tests.rs
+expression: terminal.backend()
+---
+"Taking this tab's program back from its jar on    "
+"shop…                                             "
+"▸ sending spyc, 40.3 MB before compression  8 s   "
+"▰▰▰▰▰▰▰▰▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱                          "
+"13.2 of 40.3 MB sent · Last answer 0 s ago        "
+"spyc goes on asking for as long as the tab is     "
+"open. ^a R ends its program there and starts it   "
+"again. ^a x ends its program there, if it can, and"
+"closes the tab. The copy goes on through ^a R, and"
+"for the host's other tabs.                        "

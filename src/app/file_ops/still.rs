@@ -256,7 +256,7 @@ impl OnceStill {
 
     /// Whether the hands were still before the loop's `handled`th input. `before` is the key
     /// typed before it.
-    fn were_still(&self, handled: u64, before: Option<TypedKey>) -> bool {
+    pub fn were_still(&self, handled: u64, before: Option<TypedKey>) -> bool {
         let over = self.over.filter(|(_, sent)| handled > *sent);
         let from = answered_from(self.first_frame, before);
         over.zip(from).is_some_and(|((seen, _), from)| seen >= from)

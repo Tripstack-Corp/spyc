@@ -202,6 +202,27 @@ fn a_tab_told_to_stop_as_it_starts_says_what_its_program_does() {
     });
 }
 
+/// `^a x` on a stopped tab ends all that stands still in it, what its program
+/// started too.
+#[test]
+fn a_stopped_tab_closed_leaves_none_of_it() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let (first, _) = tab_noting_its_pid(&mut app, dir.path(), &marks(dir.path()));
+        let _ends = Ends(vec![first]);
+        ctrl_z(&mut app);
+        eventually("the program to stop", || stopped(program(first)));
+        app.close_active_tab_now();
+        assert!(app.closes().wait().is_empty(), "its end wasn't seen");
+        let group = u32::try_from(first).unwrap();
+        eventually(
+            "its group to end",
+            crate::proc_group::zombie_tests::killed_group_gone(group),
+        );
+    });
+}
+
 /// A stopped program that is killed: its tab says it ended, not that it sleeps.
 #[test]
 fn a_stopped_tab_whose_program_is_killed_isnt_shown_asleep() {
@@ -211,6 +232,7 @@ fn a_stopped_tab_whose_program_is_killed_isnt_shown_asleep() {
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
         let program_run = marks(dir.path());
         let (first, _) = tab_noting_its_pid(&mut app, dir.path(), &program_run);
+        let _ends = Ends(vec![first]);
         ctrl_z(&mut app);
         eventually("the program to stop", || stopped(program(first)));
         rustix::process::kill_process(program(first), rustix::process::Signal::KILL).unwrap();

@@ -2,7 +2,8 @@
 //! session saves them and a restore takes them back. A capture's jar keeps its
 //! output until a spyc reads it, so after a crash `spyc -r` reopens each as a
 //! background task, its jar taken back on a worker (`app::capture_starts`) and
-//! its output replayed from the oldest byte the jar holds. Its program is never
+//! its output replayed from the oldest byte the jar holds, or, where it was a tab
+//! once, from the jar's snapshot of its screen. Its program is never
 //! started again: a jar that's gone ends the task saying so. A restore of a
 //! session another spyc still runs takes none: they're that spyc's.
 //!
@@ -162,8 +163,13 @@ impl App {
         {
             task.jar_start = Some(start);
             task.status = TaskStatus::Running;
-            // Its jar gives its output again from the oldest byte it holds.
+            // Its jar gives its output again, from the snapshot it has of the
+            // screen, which lands with it, or from the oldest byte it holds.
             task.buffer.clear();
+            self.runtime.background_tasks.screens.remove(&id);
+            if let Some(was) = self.runtime.background_tasks.was_tabs.get_mut(&id) {
+                was.output_comes_again();
+            }
             task.finished_at = None;
             task.why = None;
             self.state.flash_info(format!("task #{id}: taking it back"));

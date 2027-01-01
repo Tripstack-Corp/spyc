@@ -296,7 +296,7 @@ fn a_panic_in_the_sessions_own_jar_is_a_crash_not_a_quit() {
     let world = World::new();
     CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
     let (mut a, before) = plain_with(&world, false, &[("SPYC_PANIC_AT", "tui.command")]);
-    a.type_keys(b"\x04");
+    a.type_keys(b"\x04\x04");
     assert!(a.exit().success(), "the ^d failed: {}", a.tail());
     eventually(
         "the session's jar runs its spyc",
@@ -352,7 +352,7 @@ fn a_restore_on_a_loaded_machine_takes_back_jars_slow_to_answer() {
     let world = World::new();
     CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
     let (mut a, before) = plain_with(&world, false, &[("SPYC_PANIC_AT", "tui.command")]);
-    a.type_keys(b"\x04");
+    a.type_keys(b"\x04\x04");
     assert!(a.exit().success(), "the ^d failed: {}", a.tail());
     eventually(
         "the session's jar runs its spyc",
@@ -811,7 +811,7 @@ fn a_restart_that_panics_on_its_worker_leaves_no_second_copy() {
 /// session's spyc's pid, and what ran before.
 fn attached_session(world: &World, vars: &[(&str, &str)]) -> (Spyc, i32, Before) {
     let (mut a, before) = plain_with(world, false, vars);
-    a.type_keys(b"\x04");
+    a.type_keys(b"\x04\x04");
     assert!(a.exit().success(), "the ^d failed: {}", a.tail());
     eventually(
         "the session's jar runs its spyc",

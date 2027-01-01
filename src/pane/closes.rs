@@ -42,6 +42,8 @@ struct State {
     leaving: Option<Instant>,
     /// What each closed tab on another host may run there, the last by its id.
     far: Vec<FarTab>,
+    /// Those of it whose project is open again, for the tab put back.
+    reopened: Vec<FarTab>,
     /// What the last wait was given for other hosts.
     #[cfg(test)]
     bound: Option<FarBound>,
@@ -193,8 +195,20 @@ impl Closes {
         let mut state = self.0.lock();
         let at = state.far.iter().position(|f| f.id == id)?;
         let far = state.far.swap_remove(at);
+        state.reopened.retain(|f| f.id != far.id);
+        state.reopened.push(far.clone());
         drop(state);
         far.reopens().then_some(far)
+    }
+
+    /// `tab`, put back as its closed project is open again, told of the close
+    /// that may still see its last program end.
+    pub fn put_back(&self, tab: FarTab) -> FarTab {
+        let mut state = self.0.lock();
+        let Some(at) = state.reopened.iter().position(|f| f.id == tab.id) else {
+            return tab;
+        };
+        tab.closed_as(&state.reopened.swap_remove(at))
     }
 
     /// End the program of `closed`, which `what` names, on a thread of its

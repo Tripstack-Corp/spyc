@@ -182,57 +182,8 @@ impl std::ops::Deref for TestDir {
 
 impl Drop for TestDir {
     fn drop(&mut self) {
-        use crate::test_jars::{ended_or_gone, signal_program};
-        use rustix::process::{Pid, Signal, kill_process, kill_process_group};
-        for socket in sockets(self.path()) {
-            let Ok(said) = spyc_jar::client::describe(&socket) else {
-                continue;
-            };
-            let pid = |key: &str| {
-                said.iter()
-                    .find(|(k, _)| k == key)
-                    .and_then(|(_, v)| v.parse().ok())
-                    .and_then(Pid::from_raw)
-            };
-            // The program first: a jar ended first would leave it a moment
-            // to outlive its terminal. By its pid as well as its group, and
-            // the jar's group with the jar: a program its `pty-child` hasn't
-            // yet made lead a group is in the jar's (#2201).
-            if let Some(program) = pid("program_pid") {
-                signal_program(program, Signal::CONT);
-                signal_program(program, Signal::KILL);
-            }
-            if let Some(jar) = pid("pid") {
-                ended_or_gone(kill_process(jar, Signal::CONT), "the jar", jar);
-                ended_or_gone(
-                    kill_process_group(jar, Signal::KILL),
-                    "the jar's group",
-                    jar,
-                );
-                ended_or_gone(kill_process(jar, Signal::KILL), "the jar", jar);
-            }
-        }
+        crate::test_jars::end_jars_in(self.path());
     }
-}
-
-/// Every socket under `dir`, however deep.
-fn sockets(dir: &Path) -> Vec<PathBuf> {
-    use std::os::unix::fs::FileTypeExt;
-    let mut found = Vec::new();
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return found;
-    };
-    for entry in entries.flatten() {
-        let Ok(kind) = entry.file_type() else {
-            continue;
-        };
-        if kind.is_dir() {
-            found.extend(sockets(&entry.path()));
-        } else if kind.is_socket() {
-            found.push(entry.path());
-        }
-    }
-    found
 }
 
 #[cfg(test)]

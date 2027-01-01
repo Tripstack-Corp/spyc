@@ -4,10 +4,11 @@
 //! The column's folder is a path no local operation can reach
 //! (`crate::remote::far_path`), so a leak fails. The screens here are what the
 //! user meets instead: a key, a `:` command, a binding or an effect that would
-//! write, run a program, pick a file or give its path away is refused with one
-//! sentence that names the host. Each is decided for every [`Action`] and
-//! every command by name, so a new one doesn't pass for want of a thought: one in
-//! neither list is refused, and fails `each_key_is_decided` or
+//! write, run a program or pick a file is refused with one sentence that names the
+//! host. A path is copied, and typed into a tab, as `host:/path`, never as one that
+//! could be here; a tab on that host gets it as it is there. Each is decided for
+//! every [`Action`] and every command by name, so a new one doesn't pass for want of
+//! a thought: one in neither list is refused, and fails `each_key_is_decided` or
 //! `each_command_is_decided`.
 //!
 //! What needs a folder here, the process, a saved session, a tab a script opens,
@@ -129,6 +130,11 @@ pub fn refusal(dir: &Path, what: &str) -> Option<String> {
     }
     let host = far_path::split(dir).map_or("another host", |(host, _)| host);
     let host = spyc_jar::clean::seen(host);
+    if what == CONTENTS {
+        return Some(format!(
+            "can't {what} from {host} to a pane: ^a s types its path"
+        ));
+    }
     Some(format!(
         "can't {what} on {host}: spyc only looks at files there"
     ))
@@ -144,10 +150,11 @@ const COPY: &str = "copy or yank files";
 const PICK: &str = "pick files";
 const RUN: &str = "run a command";
 const GIT: &str = "use git";
-const CLIPBOARD: &str = "copy a path";
 const INVENTORY: &str = "use the inventory or the graveyard";
 const HARPOON: &str = "pin files with harpoon";
 const SAVE: &str = "save a file";
+/// Of a file there, which would have to be read for it.
+const CONTENTS: &str = "send a file's contents";
 
 /// What a column on another host doesn't do, in words that follow "can't".
 /// `None` for what it does, and for what isn't about its folder. One that
@@ -176,7 +183,6 @@ const fn words(action: &Action) -> &'static str {
         | A::JumpNextPick
         | A::JumpPrevPick => PICK,
         A::ToggleInventoryView | A::EmptyInventory | A::OpenGraveyardView => INVENTORY,
-        A::YankPaths | A::YankDir => CLIPBOARD,
         A::ExecuteEntry
         | A::ShellCapturedPrompt
         | A::ShellForegroundPrompt
@@ -184,12 +190,9 @@ const fn words(action: &Action) -> &'static str {
         | A::MakeMenu => RUN,
         A::EditInPane => "edit files",
         A::DisplayInPane | A::VsplitToggle => "open a file beside a pane",
-        A::LongList => "make a long listing",
-        A::FileType => "tell a file's type",
-        A::FindFile => "find files",
         A::HarpoonAppend | A::HarpoonRemove => HARPOON,
         A::Project(_) | A::SetStartDirHere => "have a project's home",
-        A::PaneSendSelection | A::PanePipeContent => "send a file to a pane",
+        A::PanePipeContent => CONTENTS,
         A::PaneScrollSave => SAVE,
         A::GitDiff
         | A::GitDiffCached
@@ -224,6 +227,9 @@ const fn works(action: &Action) -> bool {
         | A::EnterOrDisplay
         | A::EnterOrEdit
         | A::Climb
+        // The host tells of its files (`navigate::far_told`).
+        | A::LongList
+        | A::FileType
         | A::ToggleMask(_)
         | A::LimitPrompt
         | A::SearchPrompt
@@ -242,10 +248,17 @@ const fn works(action: &Action) -> bool {
         | A::HarpoonOpenMenu
         | A::GotoFile
         | A::GotoFileLine
+        // The host looks for the names, by `spyc` there.
+        | A::FindFile
         | A::QuickSelectOpen
         | A::OpenSecondCommander
         | A::CloseSecondCommander
         | A::VsplitReopen
+        // The path with its host.
+        | A::YankPaths
+        | A::YankDir
+        // The path, as the tab has it.
+        | A::PaneSendSelection
         // About spyc, its panes and what they printed.
         | A::CommandPrompt
         | A::YankPrompt
@@ -334,8 +347,8 @@ pub const fn binding_refused(bound: &BoundAction) -> Option<&'static str> {
     match bound {
         BoundAction::UnixCmd(_) => Some(RUN),
         BoundAction::PatternPick(_) => Some(PICK),
-        BoundAction::Prompt(_) => Some("send a file to a pane"),
         BoundAction::Plain(_)
+        | BoundAction::Prompt(_)
         | BoundAction::Jump(_)
         | BoundAction::ToggleMaskFixed(_)
         | BoundAction::Command(_)
@@ -346,17 +359,14 @@ pub const fn binding_refused(bound: &BoundAction) -> Option<&'static str> {
 
 /// The `:` commands that would act on the column's folder, and what each would
 /// do. `!` and `;` are refused where they are read.
-const COMMANDS_REFUSED: [(&str, &str); 13] = [
+const COMMANDS_REFUSED: [(&str, &str); 10] = [
     ("archive", "open an archive"),
     ("chmod", "change permissions"),
     ("diff", GIT),
     ("exec", RUN),
-    ("filetype", "tell a file's type"),
     ("graveyard", INVENTORY),
     ("grep", "search in files"),
-    ("longlist", "make a long listing"),
     ("make", RUN),
-    ("prompt", "send a file to a pane"),
     ("undo", "bring files back"),
     ("why-git", GIT),
     ("!", RUN),
@@ -364,7 +374,7 @@ const COMMANDS_REFUSED: [(&str, &str); 13] = [
 
 /// The `:` commands that work there. `:project` and `:startdir` refuse a folder
 /// there themselves (`AppState::resolve_dir_arg`), as they take one here too.
-const COMMANDS_THAT_WORK: [&str; 52] = [
+const COMMANDS_THAT_WORK: [&str; 55] = [
     "about",
     "activity",
     "agent",
@@ -380,11 +390,13 @@ const COMMANDS_THAT_WORK: [&str; 52] = [
     "dump-scrollback",
     "events",
     "fg",
+    "filetype",
     "hints",
     "hooks",
     "images",
     "limit",
     "log",
+    "longlist",
     "lua",
     "marks",
     "mouse",
@@ -395,6 +407,7 @@ const COMMANDS_THAT_WORK: [&str; 52] = [
     "pane-to-task",
     "pause",
     "project",
+    "prompt",
     "q",
     "quit",
     "remote",
@@ -475,12 +488,14 @@ mod tests {
         assert!(refused(&home).is_some());
     }
 
-    /// What an archive refuses for its files not being on disk, a host does too.
+    /// What an archive refuses for its files not being on disk, a host does too, but
+    /// for `F`: a host looks for the names itself.
     #[test]
     fn what_an_archive_refuses_a_host_does() {
         use strum::IntoEnumIterator as _;
         for action in Action::iter() {
-            if super::super::archive::refusal(&action).is_some() {
+            let finds = matches!(action, Action::FindFile);
+            if super::super::archive::refusal(&action).is_some() && !finds {
                 assert!(refused(&action).is_some(), "{action:?}");
             }
         }

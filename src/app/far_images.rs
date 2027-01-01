@@ -18,13 +18,12 @@ use crossterm::event::{KeyCode, KeyEvent};
 
 use super::effect::{PaneInput, PaneTarget};
 use super::landing::spawn_worker;
+use super::pane_input::asks::question_in;
 use super::paste_capture::{PasteSnapshot, should_capture};
 use super::remote_host::Work;
 use super::state::ProjectId;
 use super::{App, Effect, Wake};
-use crate::agent::detect_rules::scan;
 use crate::clipboard::ClipboardImage;
-use crate::pane::AgentActivity;
 use crate::pane::jar::remote::{FarTab, GivenUp};
 use crate::remote::images::MOST;
 use crate::ui::format_size;
@@ -186,25 +185,14 @@ impl App {
         self.runtime.tab_of_pane(tab)?.1.info.far.clone()
     }
 
-    /// Why no path is pasted into `tab` now. An agent that asks something, by its
-    /// report or by its screen, could take one for the answer, and to a program
-    /// that takes no marked paste it is so many keys (`p` and `y` allow a command
-    /// in Codex).
+    /// Why no path is pasted into `tab` now. An agent that asks something could take
+    /// one for the answer, and to a program that takes no marked paste it is so many
+    /// keys (`p` and `y` allow a command in Codex).
     fn takes_no_path(&self, tab: &str) -> Option<&'static str> {
         let entry = self.runtime.tab_of_pane(tab)?.1;
-        let blocked = |said| said == Some(AgentActivity::Blocked);
-        let on_screen = || {
-            let rules = entry.info.named_agent().detection_rules();
-            scan(&entry.pane.visible_lines(), rules).map(|(state, _)| state)
-        };
-        if blocked(entry.info.said_activity()) || blocked(on_screen()) {
-            return Some(
-                "the agent asks something, and a path could answer it. Answer it, then press \
-                 the key again",
-            );
-        }
-        (entry.pane.known_paste_mode() == Some(false))
-            .then_some("the agent takes no paste now. Press the key again once it does")
+        question_in(entry).or_else(|| {
+            (entry.pane.known_paste_mode() == Some(false)).then_some("the agent takes no paste now")
+        })
     }
 
     /// Say that an image didn't get to its agent, and why.
@@ -218,8 +206,9 @@ impl App {
 
     /// Say that an image isn't given to its agent, `why` being its own doing.
     fn image_not_pasted(&mut self, why: &str) {
-        self.state
-            .flash_error(format!("the image wasn't pasted: {why}"));
+        self.state.flash_error(format!(
+            "the image wasn't pasted: {why}. Press the key again later"
+        ));
     }
 
     /// `work`, on a worker.

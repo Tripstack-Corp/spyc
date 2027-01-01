@@ -11,6 +11,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::pane::pathref::picked_names;
 use crate::shell;
 
 use super::file_ops::PagerDest;
@@ -18,9 +19,11 @@ use super::state::folder::{After, Bases, Seek, Want};
 use super::{ActivateIntent, App, Effect, EntryKind, View};
 
 mod answers;
+mod failed;
 mod far;
 mod far_folder;
 mod far_shown;
+mod far_told;
 mod gone;
 mod opening;
 mod project;
@@ -29,9 +32,11 @@ mod relist;
 mod second;
 mod visits;
 pub(super) use answers::{Asked, FolderAnswer};
+pub(super) use failed::FailedOpen;
 pub(super) use far::{FarPlace, FarSeek, FarWant, Sought};
 pub(super) use far_folder::{FarOpen, FarOpened};
 pub(super) use far_shown::FarFile;
+pub(super) use far_told::{disconnected, shown_on, sizes_there, standing};
 pub(super) use reads::ReadOut;
 pub(super) use relist::{Relist, Reread};
 pub(super) use second::{
@@ -143,17 +148,20 @@ impl App {
     }
 
     /// Show in the list a path picked from the pane (`^a u`, its uppercase
-    /// open), `raw` as the pane printed it.
+    /// open), `raw` as the pane printed it, with any `?` or `!` after it.
     pub fn jump_to_pane_path(&mut self, raw: &str) {
-        if self.opens_far(Sought::This(raw.into()), After::Stay, "") {
+        let names = picked_names(raw);
+        let there = names.iter().copied().map(str::to_owned).collect();
+        if self.opens_far(Sought::This(there), After::Stay, "") {
             return;
         }
         let tab_cwd = self.runtime.project().pane_tabs.as_ref().map_or_else(
             || self.state.cur().local_dir().to_path_buf(),
             |t| t.active_info().cwd.clone(),
         );
-        let path = crate::paths::expand_tilde(raw);
-        let seek = Seek::Named(path.clone(), self.printed_bases(tab_cwd));
+        let names: Vec<_> = (names.into_iter().map(crate::paths::expand_tilde)).collect();
+        let path = names.last().cloned().unwrap_or_default();
+        let seek = Seek::Named(names, self.printed_bases(tab_cwd));
         // The reason names the path.
         self.open_from_pane(Want::new(path, seek, ""));
     }

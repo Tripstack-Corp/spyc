@@ -23,7 +23,7 @@ fn drawn(dirs: &Dirs, args: &[&str]) -> Attached {
 type Leave = fn(&Dirs, &Jar, &Attached);
 
 const WAYS: [(&str, Leave); 10] = [
-    ("^d", |_, _, term| term.type_keys(b"\x04")),
+    ("^d", |_, _, term| term.type_keys(b"\x04\x04")),
     ("^\\", |_, _, term| term.type_keys(b"\x1c")),
     (":detach", |_, _, term| term.type_keys(b":detach\r")),
     (":q", |_, _, term| term.type_keys(b":q\r")),

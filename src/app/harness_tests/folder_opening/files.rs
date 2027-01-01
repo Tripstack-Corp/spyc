@@ -497,3 +497,31 @@ fn keys_typed_as_an_extracted_member_opens_are_its_views() {
         assert!(!on.app.state.should_quit);
     });
 }
+
+/// `gb` on a file whose repository doesn't answer leaves the loop free: the
+/// blame is made on a worker, and comes once the disk has.
+#[test]
+fn a_blame_leaves_the_loop_free() {
+    use crate::app::state::Side;
+    use crate::git::test_support::run_git;
+    with_loop(|on| {
+        let here = on.here.clone();
+        run_git(&here, &["init", "-q", "--initial-branch=main"]);
+        run_git(&here, &["add", "z.txt"]);
+        run_git(&here, &["commit", "-q", "-m", "z"]);
+        on.app.state.update_repo_root(Side::Left, &here);
+        let info = on.app.state.compute_git_info_fast(Side::Left);
+        on.app.state.cur_mut().git.info = info;
+        on.on(&z(on));
+        let slow = ReadWatch::holding_looks(&here);
+        on.keys("gb");
+        slow.until_held();
+        assert_eq!(slow.reads_on_this_thread(), 0);
+        assert!(pager(on).is_none(), "an empty view");
+        slow.let_go();
+        crate::patience::until("the blame", Duration::from_millis(5), || {
+            on.app.drain_pending_git_view();
+            title(on).contains("git blame")
+        });
+    });
+}

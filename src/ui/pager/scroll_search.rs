@@ -92,26 +92,9 @@ fn whole_clusters(
     text: &str,
     places: impl Iterator<Item = (usize, usize)>,
 ) -> impl Iterator<Item = (usize, usize)> {
-    use unicode_segmentation::GraphemeCursor;
     // In a line of ASCII, which has no `\n`, each character is a cluster.
     let ascii = text.is_ascii();
-    // The edge of the cluster byte `at` is in, before it or `after`: a look at
-    // the characters near it, not a walk of the line, which can be megabytes.
-    let edge = move |at: usize, after: bool| {
-        let mut cursor = GraphemeCursor::new(at, text.len(), true);
-        if cursor.is_boundary(text, 0).unwrap_or(true) {
-            return at;
-        }
-        let found = if after {
-            cursor.next_boundary(text, 0)
-        } else {
-            cursor.prev_boundary(text, 0)
-        };
-        found
-            .ok()
-            .flatten()
-            .unwrap_or(if after { text.len() } else { 0 })
-    };
+    let edge = move |at, after| cluster_edge(text, at, after);
     let mut until = 0;
     places.filter_map(move |place| {
         if ascii {
@@ -123,6 +106,23 @@ fn whole_clusters(
             (from, to)
         })
     })
+}
+
+/// The edge of the cluster of `text` that byte `at`, where a character starts,
+/// is in: the one before it or `after`, or `at` if it is an edge. It looks at
+/// the characters near it and doesn't walk the line, which can be megabytes.
+pub(super) fn cluster_edge(text: &str, at: usize, after: bool) -> usize {
+    let mut cursor = unicode_segmentation::GraphemeCursor::new(at, text.len(), true);
+    if cursor.is_boundary(text, 0).unwrap_or(true) {
+        return at;
+    }
+    let found = if after {
+        cursor.next_boundary(text, 0)
+    } else {
+        cursor.prev_boundary(text, 0)
+    };
+    let end = if after { text.len() } else { 0 };
+    found.ok().flatten().unwrap_or(end)
 }
 
 /// The bytes of `plain` that `len` bytes at each place of `found` in `lower`,
@@ -549,12 +549,23 @@ impl PagerView {
         found
     }
 
+    /// The place a new search looks from: the start of the top row, but for a
+    /// backward one the end of the top line, whose hits are all in view, unless
+    /// that line is taller than the viewport and read a part at a time.
+    pub(super) fn search_begins(&self, viewport_height: u16) -> (usize, usize) {
+        let (line, byte) = self.top_place();
+        if self.search_is_backward() && !self.top_line_is_tall(viewport_height) {
+            return (line, usize::MAX);
+        }
+        (line, byte)
+    }
+
     /// Go to the hit a new search lands on, relative to the current scroll and
     /// honouring the search's direction (rather than always snapping to the top
     /// of the file). There is one at least.
     pub(super) fn go_to_the_first_hit(&mut self, viewport_height: u16) {
         self.has_gone_to_a_hit();
-        let from = self.top_place();
+        let from = self.search_begins(viewport_height);
         let Search::Active {
             matches,
             cursor,

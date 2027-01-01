@@ -142,8 +142,8 @@ fn in_its_own_jar(session: &Manifest) -> anyhow::Result<Running> {
     super::super::shutdown::free_ended(&this_users_sessions(), name);
     let exe = crate::paths::installed_spyc()?;
     let cwd = (session.active().map(|p| p.anchor().to_path_buf()))
-        .filter(|dir| dir.is_dir())
-        .map_or_else(std::env::current_dir, Ok)
+        .filter(|dir| crate::paths::is_there_within(crate::paths::QUICK, dir))
+        .map_or_else(crate::paths::start_dir, Ok)
         .context("this directory")?;
     let argv = crate::app::detach::taken_argv(&exe, session.id);
     let size = crossterm::terminal::size().map_or((24, 80), |(cols, rows)| (rows, cols));

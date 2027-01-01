@@ -2406,7 +2406,7 @@ fn sent_a_lookup_out_of_time(
         .expect("the question");
     let held = pause.reached(at);
     let control = raw_lookup(socket);
-    let closed = (&control).read(&mut [0u8; 1]);
+    let closed = upgrade::read_to_its_close(&control);
     assert!(
         matches!(closed, Ok(0)),
         "premise: the jar closes the later lookup unasked: {closed:?}"
@@ -2441,7 +2441,7 @@ fn a_lookup_that_wont_read_outlives_a_later_one(socket: &std::path::Path) -> boo
         s.spawn(|| {
             let _ = (&flooder).write_all(&flood);
         });
-        let closed = (&control).read(&mut [0u8; 1]);
+        let closed = upgrade::read_to_its_close(&control);
         assert!(
             matches!(closed, Ok(0)),
             "premise: the jar closes the later lookup unasked: {closed:?}"
@@ -2727,42 +2727,6 @@ fn a_window_must_fit_inside_the_ring() {
     );
 }
 
-/// A program that ends while nobody is there keeps its exit for the hold,
-/// counted from the exit, not from when its owner left.
-#[test]
-fn an_exit_with_nobody_there_is_kept_from_the_exit() {
-    let mut jar = Jar::start(
-        &["--linger-ms", "2000"],
-        &sh("sleep 3; echo RESULT=42; exit 7"),
-    );
-    let owner = jar.connect(Role::Owner);
-    owner.send(&Msg::Replay { from: 0 }).expect("replay");
-    // spyc crashes; the program ends three seconds later.
-    drop(owner);
-    let mut ended = false;
-    eventually("the exit, or the jar's end", || {
-        ended = jar.process.try_wait().ok().flatten().is_some();
-        ended || spyc_jar::client::describe(&jar.socket).is_ok_and(|f| field(&f, "exit") == "7")
-    });
-    assert!(!ended, "the jar ended as its program did");
-    let mut back = answered(&jar, Role::Owner, TOKEN).expect("a new owner");
-    back.send(&Msg::Replay { from: 0 }).expect("replay");
-    let seen = read_until(&mut back, true, |s| {
-        s.frames.iter().any(|f| matches!(f, Msg::Exited { .. }))
-    });
-    assert!(
-        seen.contains("RESULT=42"),
-        "the last of the output is there"
-    );
-    assert!(
-        seen.frames
-            .iter()
-            .any(|f| matches!(f, Msg::Exited { code: 7, .. })),
-        "{:?}",
-        seen.frames
-    );
-}
-
 // An exit says which signal ended it, a reader that falls behind is told what
 // it missed, input is never written to a file, and a frame too big to send is
 // refused before it is sent.
@@ -2978,3 +2942,6 @@ mod drops;
 
 #[path = "jar_process/slot.rs"]
 mod slot;
+
+#[path = "jar_process/exit_hold.rs"]
+mod exit_hold;

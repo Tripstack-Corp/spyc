@@ -152,7 +152,7 @@ fn an_upgrade_right_after_a_close_ends_the_closed_tabs_program_and_names_it() {
     copy_program(env!("CARGO_BIN_EXE_spyc"), &installed).unwrap();
     copy_program(env!("CARGO_BIN_EXE_spyc-jar"), bin.join("spyc-jar")).unwrap();
     let (mut a, before, tabs) = two_deaf_tabs(&world, &installed);
-    a.type_keys(b"\x04");
+    a.type_keys(b"\x04\x04");
     assert!(a.exit().success(), "the ^d failed: {}", a.tail());
     eventually(
         "the session's jar runs",
@@ -228,7 +228,7 @@ impl Waiting {
         let slow = bin.join("spyc-jar.new");
         write_program(&slow, test_programs::gated_jar(Some(&asked), &go, jar)).unwrap();
         std::fs::rename(&slow, bin.join("spyc-jar")).unwrap();
-        a.type_keys(b"\x04");
+        a.type_keys(b"\x04\x04");
         assert!(a.exit().success(), "the ^d failed: {}", a.tail());
         eventually(
             "the session's spyc asks the slow spyc-jar its build",
@@ -311,7 +311,7 @@ fn a_detach_right_after_a_close_ends_the_closed_tabs_program_and_names_it() {
     let (mut a, before, tabs) = two_deaf_tabs(&world, spyc);
     asks_to_close(1, |k| a.type_keys(k), || a.text());
     let stopped = Stopped::stop(answered_pid(&tabs[0], "pid"));
-    a.type_keys(b"y\x01k\x04");
+    a.type_keys(b"y\x01k\x04\x04");
     assert!(a.exit().success(), "the ^d failed: {}", a.tail());
     drop(stopped);
     eventually(
@@ -360,7 +360,7 @@ fn a_detach_ends_a_capture_killed_while_its_jar_started() {
         .find(|s| !tabs.contains(s))
         .expect("the capture's jar");
     // `q` closes the pager, where `^d` scrolls.
-    a.type_keys(b"\x1b[92;5uq\x04");
+    a.type_keys(b"\x1b[92;5uq\x04\x04");
     eventually(
         "spyc leaves, or says that it waits for the capture",
         || !alive(a.pid()) || noted(&world).contains("a closed capture's start to end"),

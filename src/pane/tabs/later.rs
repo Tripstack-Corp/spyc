@@ -5,7 +5,8 @@ use super::{AgentActivity, ReportedStatus, TabInfo};
 use crate::agent::status_hook::StatusHookEvent;
 use crate::agent::turn_facts::Followed;
 use crate::agent::waiting::says_something_new;
-use crate::pane::engine::ProgramEvent;
+use crate::pane::engine::{ProgramEvent, ProgramState};
+use crate::state::sessions::AgentKind;
 
 /// Which of an agent's states the user has put off, by a count of what the
 /// agent has had to say: each new state, and each request or finish that
@@ -94,10 +95,35 @@ impl TabInfo {
         }
     }
 
-    /// Keep what the tab's program said about itself (OSC 7501).
+    /// Keep what the tab's program said about itself (OSC 7501). Claude Code
+    /// runs no hook when it is interrupted, but says that it is idle. A record
+    /// older than the live report says nothing of that report's turn.
     pub fn program_said(&mut self, event: &ProgramEvent) {
         if self.program.apply(event) {
             self.later.heard();
+        }
+        let ProgramEvent::Status(said) = event else {
+            return;
+        };
+        if self.agent().kind() != AgentKind::Claude {
+            return;
+        }
+        let now = self.program.activity();
+        let Some(own) = self.own_report_mut() else {
+            match now {
+                Some(AgentActivity::Idle | AgentActivity::Done) => self.esc.said_over(),
+                Some(AgentActivity::Working) if self.turn_open => self.esc.report_ran_out(),
+                _ => {}
+            }
+            return;
+        };
+        if own.status == AgentActivity::Working {
+            match now {
+                Some(AgentActivity::Idle) => own.said_idle |= said.state == ProgramState::Idle,
+                // Any other word is newer than the report too, and shows.
+                Some(AgentActivity::Working) => own.said_idle = false,
+                _ => {}
+            }
         }
     }
 }
@@ -105,7 +131,7 @@ impl TabInfo {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pane::engine::{ProgramState, ProgramStatus};
+    use crate::pane::engine::ProgramStatus;
 
     /// A program that says its error again hasn't failed again; one that went
     /// back to work between has, though no walk saw it work.

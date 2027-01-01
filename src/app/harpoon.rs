@@ -16,9 +16,14 @@ use std::path::{Path, PathBuf};
 
 use crossterm::event::{KeyCode, KeyEvent};
 
+use super::state::Side;
 use super::state::folder::{Seek, Want};
 use super::{App, Effect, HarpoonMenu, Prompt, PromptKind};
 use crate::state::Harpoon;
+
+/// What is said of a slot that doesn't open begins with this, and by it an
+/// opening is known for a slot's.
+pub(super) const HARPOON: &str = "harpoon";
 
 /// The menu state [`decide_harpoon_menu_key`] reads. `Copy` so tests construct
 /// one inline.
@@ -176,8 +181,9 @@ impl App {
 
     /// `H<digit>` — jump to slot N: open the file's folder with the cursor on
     /// it, or the slot itself when it is a folder. The user picks the verb
-    /// (Enter, V, ^a s) afterwards. A slot that is gone from disk is said to
-    /// be, and stays in the list (the user might be mid-rebase).
+    /// (Enter, V, ^a s) afterwards. A slot that is gone, from disk or from its
+    /// archive, is said to be, and stays in the list (the user might be
+    /// mid-rebase). In an archive its folder opens all the same.
     pub fn harpoon_jump(&mut self, slot: u8) -> Vec<Effect> {
         let Some(h) = self.state.cur().harpoon.as_ref() else {
             self.state
@@ -198,7 +204,7 @@ impl App {
             return self
                 .ask_for_folder(Want {
                     on_ok,
-                    ..Want::new(target, Seek::Lists, "harpoon")
+                    ..Want::new(target, Seek::Lists, HARPOON)
                 })
                 .map(Effect::FileOp)
                 .into_iter()
@@ -221,8 +227,38 @@ impl App {
             path,
             focus,
             on_ok,
-            err_prefix: "harpoon chdir",
+            err_prefix: HARPOON,
         }]
+    }
+
+    /// What to say if `want` is a slot's and the list of its archive that `side`
+    /// shows now has no such file. An archive inside another is opened by
+    /// itself: until then what is in it isn't known.
+    pub(super) fn slot_not_in_its_archive(&self, side: Side, want: &Want) -> Option<String> {
+        let slot = want.focus.as_ref().filter(|_| want.err_prefix == HARPOON)?;
+        let (mount, _) = self.state.mounts.resolve(slot)?;
+        let listing = &self.state.col(side).listing;
+        if listing.truncated || listing.entries.iter().any(|entry| entry.path == *slot) {
+            return None;
+        }
+        let named = |path: &Path| {
+            let name = path.file_name().unwrap_or(path.as_os_str());
+            name.to_string_lossy().into_owned()
+        };
+        let mut above = (slot.ancestors().skip(1)).take_while(|at| *at != mount.archive());
+        let unopened = above.find(|at| {
+            let member = mount.member_at(at);
+            member.is_some_and(|member| !mount.index.is_dir(member.inner()))
+                && crate::archive::looks_mountable(&named(at))
+        });
+        let name = named(slot);
+        Some(unopened.map_or_else(
+            || format!("{HARPOON}: gone — {name}"),
+            |at| {
+                let archive = named(at);
+                format!("{HARPOON}: {name} is in {archive}, which isn't open: open that first")
+            },
+        ))
     }
 
     /// `Hh` / `gh` — open the harpoon menu overlay. The menu

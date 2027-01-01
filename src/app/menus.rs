@@ -30,7 +30,6 @@ use anyhow::Result;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::Rect;
 
-use super::mouse::chord_hit::head::HeadLine;
 use super::mouse::chord_hit::{ChordHintLayout, entry_across};
 use super::pager_handler::pager_menu;
 use super::state::archive::read_only_refusal;
@@ -177,12 +176,9 @@ impl App {
         let mut rows = self.menu_rows(target);
         let mut head = Vec::new();
         if matches!(target, Target::Entry(_)) {
-            let claims = self.claim_head();
-            head = claims.lines;
-            if !head.is_empty() {
-                head.push(HeadLine::Rule);
-            }
-            rows.splice(0..0, claims.rows);
+            let (lines, lead) = self.claim_head().for_menu();
+            head = lines;
+            rows.splice(0..0, lead);
             // What the staging watches saw since the loop last looked counts.
             self.note_staging_edits();
             rows.extend(self.archive_rows());
@@ -365,7 +361,7 @@ impl App {
     }
 
     /// What the `:` line holds to rename the session, as its menu's `:name`
-    /// row and a click on its segment open it: `name` and the session's
+    /// row and a double-click on its segment open it: `name` and the session's
     /// name, or `name ` alone with none.
     pub(super) fn session_name_line(&self) -> String {
         format!(
@@ -670,7 +666,7 @@ impl App {
     }
 
     /// The open menu as the frame draws it.
-    fn menu_drawn(&self) -> Option<ChordHintLayout> {
+    pub(super) fn menu_drawn(&self) -> Option<ChordHintLayout> {
         let (cols, rows) = self.view.term_size;
         let frame = Rect::new(0, 0, cols, rows);
         self.chord_hint_drawn(&self.frame_layout(frame), frame)

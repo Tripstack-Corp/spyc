@@ -1,0 +1,14 @@
+---
+source: src/app/pane_starts/shown_tests.rs
+expression: terminal.backend()
+---
+"The link to shop dropped, and spyc can't reach it."
+"Nothing answered in time. Is the VPN or the       "
+"network down?                                     "
+"ssh says: connect to host shop.example.com port   "
+"22: Operation timed out                           "
+"Your program there is left alone; it may still be "
+"running.                                          "
+"✗ logging in with ssh  30.0 s                     "
+"Next try in 13 s                                  "
+"spyc goes on asking for as long as the tab is…    "

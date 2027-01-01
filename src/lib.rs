@@ -73,6 +73,8 @@ mod test_jars;
 #[cfg(test)]
 mod test_jars_tests;
 #[cfg(test)]
+mod test_noted;
+#[cfg(test)]
 mod test_programs;
 mod threads;
 mod ui;
@@ -158,8 +160,9 @@ struct Cli {
     mcp: bool,
 
     /// Report this pane's agent activity to the running spyc and exit. Invoked
-    /// by the Claude hooks spyc installs; reads `SPYC_MCP_SOCK` + `SPYC_PANE_ID`
-    /// from the environment. One of: working | blocked | idle | done.
+    /// by the status hooks spyc installs for each agent; reads `SPYC_MCP_SOCK` +
+    /// `SPYC_PANE_ID` from the environment. One of: working | blocked | idle |
+    /// waiting | done.
     #[arg(long, value_name = "STATE")]
     report_status: Option<String>,
 
@@ -248,6 +251,15 @@ struct Cli {
     /// (`remote::far_list`).
     #[arg(long, hide = true, value_name = "HEX")]
     far_list: Option<String>,
+
+    /// The same, to say the names below a folder (`remote::far_find`).
+    #[arg(long, hide = true, value_name = "HEX")]
+    far_find: Option<String>,
+
+    /// What it runs here to have files told of: what of them, and the mark its
+    /// question begins after (`remote::far_tell`).
+    #[arg(long, hide = true, num_args = 2, value_names = ["WHAT", "MARK"])]
+    far_tell: Option<Vec<String>>,
 
     /// Disable the embedded Lua engine for this session — no worker thread, and
     /// `map KEY lua` / init.lua won't run. The startup equivalent of `:lua off`.
@@ -344,7 +356,7 @@ fn run_setup_command(cli: &Cli) -> Option<Result<()>> {
             let cwd_file = cwd_file_target(
                 cli,
                 std::env::var_os(CWD_FILE_ENV).as_deref(),
-                &std::env::current_dir().unwrap_or_default(),
+                &paths::start_dir().unwrap_or_default(),
             );
             return Some(pane::jar::attach::run(
                 name.as_deref(),
@@ -572,10 +584,16 @@ pub fn run() -> Result<()> {
 
     let cli = Cli::parse_from(args);
 
-    // Ahead of the state directory, which it neither reads nor closes to
-    // others: it changes nothing on the host it runs on.
+    // Ahead of the state directory, which they neither read nor close to
+    // others: they change nothing on the host they run on.
     if let Some(path) = cli.far_list.as_deref() {
         return remote::far_list::print(path);
+    }
+    if let Some(folder) = cli.far_find.as_deref() {
+        return remote::far_find::print(folder);
+    }
+    if let Some(words) = cli.far_tell.as_deref() {
+        return remote::far_tell::print(words);
     }
 
     // Before anything reads or writes spyc's state: a state directory, or a
@@ -631,8 +649,8 @@ pub fn run() -> Result<()> {
     // Install the version-line merge driver for a repo whose .gitattributes
     // names it (idempotent, best-effort), so a Cargo.toml version-line conflict
     // resolves on rebase. No-op anywhere else, or when already configured.
-    if let Ok(cwd) = std::env::current_dir() {
-        let _ = merge_driver::ensure_installed(&cwd);
+    if let Ok(cwd) = paths::start_dir() {
+        merge_driver::install_beside_start(cwd);
     }
     if let Some(p) = debug_log::init(cli.debug) {
         crate::stderr_capture::say(format_args!("spyc: debug log → {p}"));
@@ -660,7 +678,7 @@ pub fn run() -> Result<()> {
     let cwd_file = cwd_file_target(
         &cli,
         std::env::var_os(CWD_FILE_ENV).as_deref(),
-        &std::env::current_dir().unwrap_or_default(),
+        &paths::start_dir().unwrap_or_default(),
     );
     let (mut terminal, own_jar, probe) = take_terminal()?;
     if let Some(jar) = &own_jar {
@@ -725,7 +743,7 @@ fn finish(app: &mut App, terminal: &mut Tui, result: Result<()>) -> Result<()> {
         terminal::restore_screen(terminal)
     } else if let Some((said, typed)) = &taken {
         terminal::taken::leave(said, *typed);
-        Ok(())
+        Ok(true)
     } else {
         restore_terminal(terminal)
     };
@@ -736,9 +754,16 @@ fn finish(app: &mut App, terminal: &mut Tui, result: Result<()>) -> Result<()> {
         app.end_remote_hosts();
         return result;
     }
-    if let Some(handover) = app.take_handover() {
+    let handover = app.take_handover();
+    // What is said from here could wait without end on a terminal that doesn't
+    // read. An upgrade in place hands it on all the same.
+    let unread = matches!(restore, Ok(false)) && !handover.as_ref().is_some_and(|h| h.in_place);
+    if unread {
+        stderr_capture::without_terminal();
+    }
+    if let Some(handover) = handover {
         mcp::stop_status_trace();
-        if taken.is_none() {
+        if taken.is_none() && !unread {
             let _ = stderr_capture::finish();
         }
         fs::ops::end_running();
@@ -757,7 +782,7 @@ fn finish(app: &mut App, terminal: &mut Tui, result: Result<()>) -> Result<()> {
     mcp::stop_status_trace();
     // A print that fails panics: a terminal gone since the restore must not
     // turn a quit into a crash.
-    if let Some(path) = stderr_capture::finish() {
+    if !unread && let Some(path) = stderr_capture::finish() {
         let _ = writeln!(
             std::io::stderr(),
             "spyc: stderr from this run \u{2192} {}",
@@ -773,11 +798,11 @@ fn finish(app: &mut App, terminal: &mut Tui, result: Result<()>) -> Result<()> {
 
 /// What came of putting the terminal back. One that has gone gets no more
 /// prints: ratatui's own, as the `Tui` drops, would panic.
-fn put_back(restore: Result<()>) -> Result<()> {
+fn put_back(restore: Result<bool>) -> Result<()> {
     if restore.is_err() {
         stderr_capture::without_terminal();
     }
-    restore
+    restore.map(|_| ())
 }
 
 /// The end of a run whose terminal was lost, a closed window or a dropped SSH
@@ -861,9 +886,9 @@ mod version_flag_tests {
 }
 
 #[cfg(test)]
-mod cwd_file_option_tests {
-    //! `--cwd-file` and `$SPYC_CWD_FILE` (#63), parsed as `spyc` parses its
-    //! command line. The variable is handed in, never read from the process.
+mod command_line_tests {
+    //! What `spyc --help` says, and `--cwd-file` and `$SPYC_CWD_FILE` (#63), parsed as
+    //! `spyc` parses its command line. The variable is handed in, never read from the process.
 
     use super::{Cli, cwd_file_target};
     use clap::Parser as _;
@@ -911,6 +936,31 @@ mod cwd_file_option_tests {
             target(&["spyc"], Some("env/cwd")),
             Some(Path::new(LAUNCH).join("env/cwd"))
         );
+    }
+
+    /// `spyc --help` lists every state `--report-status` takes.
+    #[test]
+    fn the_help_names_every_state_a_hook_can_report() {
+        use crate::pane::AgentActivity as State;
+        use clap::CommandFactory as _;
+        let help = Cli::command().render_long_help().to_string();
+        let (_, said) = help
+            .split_once("--report-status <STATE>")
+            .expect("the flag");
+        let (said, _) = said.split_once("\n\n").expect("the end of its text");
+        for state in [
+            State::Working,
+            State::Blocked,
+            State::Idle,
+            State::Done,
+            State::Waiting,
+            State::Error,
+            State::Unknown,
+        ] {
+            let name = state.name();
+            let takes = State::reportable(name).is_some();
+            assert_eq!(said.contains(name), takes, "{name}: {said}");
+        }
     }
 
     /// `spyc --help` names the flag and the variable behind it.

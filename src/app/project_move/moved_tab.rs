@@ -100,7 +100,7 @@ impl App {
         };
         let away = entry.may_run_unseen_on().map(str::to_string);
         let why = if let Some(host) = &away {
-            &format!("it has no link to {host}; ^d, then spyc attach, takes it back")
+            &format!("it has no link to {host}; :detach, then spyc attach, takes it back")
         } else if let Some(bytes) = undelivered {
             &never_went("it", bytes)
         } else if entry.waits_for_its_host() {

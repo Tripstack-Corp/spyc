@@ -433,3 +433,35 @@ fn a_snapshot_lost_on_the_way_goes_once_the_link_shows_it_carries_it() {
     assert!(sent > 0, "no snapshot once the link carried one at once");
     tab.jar.vanish();
 }
+
+/// After a while the same one goes again, once: lost again, it is waited for
+/// anew (#2860).
+#[test]
+fn a_snapshot_lost_on_the_way_goes_once_more_after_a_while() {
+    lost_on_the_way("later-link");
+    for lost_again in [true, false] {
+        carried::a_while_later("later-link");
+        let (jar, host) = host_in_far_jar_on(0, "later-link");
+        let mut tab = Copied::around(jar, host, Some(FAR_RING));
+        tab.fills_scrollback();
+        let reads = lost_again.then(|| tab.jar.hold());
+        tab.ticks_due("the snapshot that was lost");
+        if reads.is_some() {
+            let sink = tab.host.snapshot_sink().expect("a jar's host has one");
+            let queued = sink.0.out.queued();
+            drop(sink);
+            assert!(queued > 0, "the snapshot isn't tried again after a while");
+            tab.jar_vanishes();
+            let (jar, host) = host_in_far_jar_on(0, "later-link");
+            tab = Copied::around(jar, host, Some(FAR_RING));
+            tab.fills_scrollback();
+            tab.ticks_due("the snapshot lost twice");
+            let sent = tab.sent_before_resize((30, 100));
+            assert_eq!(sent, 0, "{sent} bytes sent again at once");
+        } else {
+            let sent = tab.sent_before_resize((30, 100));
+            assert!(sent > 0, "no snapshot after another while");
+        }
+        tab.jar.vanish();
+    }
+}

@@ -14,8 +14,8 @@
 //! reordered, so ratatui's last frame stays what the terminal was sent.
 //!
 //! [`drain`] waits for the writer, where spyc writes to its terminal some
-//! other way: the probe at a start, a foreground program, the way out. A
-//! terminal that attaches is never waited for (`app::proc::attached`, #2212).
+//! other way: the probe at a start, a foreground program. The way out waits for
+//! it for a bounded time ([`drained_within`], #2860). A terminal that attaches is never waited for (`app::proc::attached`, #2212).
 //! A panic that ends spyc puts the terminal back through the writer too
 //! ([`last`]). A signal's handler can't wait for it as they do: it has the last
 //! word (`spyc_jar::last_word`), after which the writer writes nothing.

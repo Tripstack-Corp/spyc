@@ -26,7 +26,7 @@
 
 use std::time::Duration;
 
-use super::jar::{JarFacts, JarProcess, runs};
+use super::jar::{JarFacts, JarProcess, program_runs, runs};
 use super::pty_host::PtyHost;
 
 /// Input that a terminal holds, all of it unread, with no writer made to wait:
@@ -78,8 +78,9 @@ pub struct Feeder {
 
 impl Look {
     pub(super) fn at(facts: JarFacts) -> Self {
-        let ended = |process: Option<JarProcess>| process.is_some_and(|p| !runs(p));
-        if ended(facts.program()) || ended(facts.process) {
+        if facts.program().is_some_and(|p| !program_runs(p))
+            || facts.process.is_some_and(|jar| !runs(jar))
+        {
             return Self::Over;
         }
         Self::At {
@@ -218,8 +219,7 @@ fn terminal_named(pid: u32) -> Option<(String, u64)> {
 /// The path of `pid`'s terminal, a PTY, and its device number.
 #[cfg(target_os = "macos")]
 fn terminal_named(pid: u32) -> Option<(String, u64)> {
-    use libproc::{bsd_info::BSDInfo, proc_pid::pidinfo};
-    let device = pidinfo::<BSDInfo>(i32::try_from(pid).ok()?, 0).ok()?.e_tdev;
+    let device = crate::proc_group::terminal_device(pid)?;
     let path = format!("/dev/ttys{:03}", device & 0xff_ffff);
     Some((path, u64::from(device)))
 }

@@ -63,12 +63,16 @@ pub fn check(state_dir: &Path) -> HealthReport {
 /// never match it against `<uuid>.json` and would delete every live
 /// entry as an "orphan".
 ///
-/// **Opens nothing.** Pairing is decided from filenames, and a corrupt
-/// metadata file is detected from the size `read_dir` already reports. This
-/// used to `read_to_string` + `serde_json::from_str` *every* `<stem>.json` on
-/// every launch to prove it parsed, which cost 526ms of the 550ms this
-/// function took on a 5000-entry graveyard — 5000 file opens, on the
-/// synchronous startup path.
+/// Another spyc may be writing a pair, whose payload comes first: one that was written
+/// less than [`LEFT_FOR`] ago, is held, or whose other half is there by now, stays. So
+/// does the temporary file that either is written to first.
+///
+/// **Opens nothing but an old payload with no metadata.** Pairing is decided from
+/// filenames, and a corrupt metadata file is detected from the size `read_dir`
+/// already reports. This used to `read_to_string` + `serde_json::from_str`
+/// *every* `<stem>.json` on every launch to prove it parsed, which cost 526ms
+/// of the 550ms this function took on a 5000-entry graveyard — 5000 file opens,
+/// on the synchronous startup path.
 ///
 /// That validation was guarding a state that cannot occur: both writers
 /// ([`crate::state::graveyard::Graveyard::write_entry_as`] and
@@ -102,6 +106,7 @@ fn check_paired_dir(
     let mut payload_stems = std::collections::HashSet::new();
     let mut payload_files: Vec<(String, PathBuf)> = Vec::new();
     let mut corrupt_json = 0usize;
+    let mut unfinished = 0usize;
     let mut total_bytes = 0u64;
 
     for entry in entries {
@@ -127,20 +132,29 @@ fn check_paired_dir(
             .find_map(|suf| name.strip_suffix(&format!(".{suf}")))
         {
             payload_stems.insert(stem.to_string());
-            payload_files.push((stem.to_string(), path));
+            if is_old(&entry) {
+                payload_files.push((stem.to_string(), path));
+            }
         } else if let Some(stem) = moved_aside_stem(name, payload_suffixes) {
             // A payload refused and moved aside keeps its metadata, which
             // says what it was and where it goes back to.
             payload_stems.insert(stem.to_string());
+        } else if is_temporary(name) && is_old(&entry) {
+            let _ = crate::state::private::remove(&path);
+            unfinished += 1;
         }
         // else: ignore unexpected files
     }
 
-    let mut removed = corrupt_json;
+    let mut removed = corrupt_json + unfinished;
 
     // Orphaned .json (no matching payload) — already skipped by load,
     // clean them up.
     for stem in jsons.difference(&payload_stems) {
+        let there = |suf| crate::state::private::look(&dir.join(format!("{stem}.{suf}"))).is_ok();
+        if payload_suffixes.iter().any(there) {
+            continue;
+        }
         let path = dir.join(format!("{stem}.json"));
         let _ = crate::state::private::remove(&path);
         removed += 1;
@@ -149,7 +163,11 @@ fn check_paired_dir(
     // Orphaned payloads (no matching .json) — interrupted writes, or
     // entries whose metadata was already lost. Reclaim the disk.
     for (stem, path) in &payload_files {
-        if !jsons.contains(stem) {
+        // The lock first: its writer lets go once the `.json` is there.
+        if !jsons.contains(stem)
+            && !is_held(path)
+            && crate::state::private::look(&dir.join(format!("{stem}.json"))).is_err()
+        {
             let _ = crate::state::private::remove(path);
             removed += 1;
         }
@@ -166,6 +184,27 @@ fn check_paired_dir(
     }
 
     (removed, total_bytes)
+}
+
+/// Whether `name` is one `state::private` writes to before the file has its own.
+fn is_temporary(name: &str) -> bool {
+    let before = name.strip_suffix(".tmp");
+    before.is_some_and(|before| before.starts_with('.'))
+}
+
+/// How long ago a file was last written before it can be what a killed spyc left. A lock
+/// alone doesn't say: spyc 3.0 takes none, a disk may have none, and either goes on to
+/// remove the user's file for an archive that isn't there.
+const LEFT_FOR: std::time::Duration = std::time::Duration::from_hours(24);
+
+fn is_old(entry: &crate::state::private::Listed) -> bool {
+    entry.modified().elapsed().is_ok_and(|age| age >= LEFT_FOR)
+}
+
+/// Whether a spyc that is writing the payload at `path` has it locked.
+fn is_held(path: &Path) -> bool {
+    use crate::state::private::{is_held, open_member};
+    open_member(path).is_ok_and(|file| is_held(&file))
 }
 
 /// The stem of `name` when it is a payload `state::private` moved aside:
@@ -346,9 +385,39 @@ mod tests {
         std::fs::create_dir_all(&inv).unwrap();
         // .dat without .json
         std::fs::write(inv.join("abc123.dat"), b"orphan").unwrap();
+        age(&inv.join("abc123.dat"));
         let report = check(tmp.path());
         assert_eq!(report.cleaned, 1);
         assert!(!inv.join("abc123.dat").exists());
+    }
+
+    /// Two days ago, for a file `at` that nothing writes any more.
+    fn age(at: &Path) {
+        let then = std::time::SystemTime::now() - std::time::Duration::from_hours(48);
+        let file = std::fs::File::options().write(true).open(at).unwrap();
+        file.set_modified(then).unwrap();
+    }
+
+    /// An older spyc beside this one may be writing it, and holds no lock: 3.0 went on,
+    /// wrote the `.json` and removed what the archive no longer had.
+    #[test]
+    fn what_was_written_a_moment_ago_stays_and_an_old_leftover_goes() {
+        for name in [
+            "graveyard/a.tar.zst",
+            "graveyard/.a.json.7.0.tmp",
+            "inventory/a.dat",
+            "inventory/.a.dat.7.0.tmp",
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let at = tmp.path().join(name);
+            std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+            std::fs::write(&at, b"a part").unwrap();
+            assert_eq!(check(tmp.path()).cleaned, 0, "{name}");
+            assert!(at.exists(), "{name}");
+            age(&at);
+            assert_eq!(check(tmp.path()).cleaned, 1, "{name}");
+            assert!(!at.exists(), "{name}");
+        }
     }
 
     #[test]
@@ -493,6 +562,7 @@ mod tests {
         let grave = tmp.path().join("graveyard");
         std::fs::create_dir_all(&grave).unwrap();
         std::fs::write(grave.join("lonely.tar.zst"), b"\x28\xb5\x2f\xfd").unwrap();
+        age(&grave.join("lonely.tar.zst"));
         let report = check(tmp.path());
         assert_eq!(report.cleaned, 1);
         assert!(!grave.join("lonely.tar.zst").exists());

@@ -190,7 +190,6 @@ pub fn run_inventory_op(op: InventoryOp) -> InventoryOutcome {
             apart,
         } => {
             let mut put = Vec::new();
-            let mut removed = Vec::new();
             let mut first_err: Option<NotPut> = None;
             let mut lost = 0;
             let mut refused = None;
@@ -204,7 +203,6 @@ pub fn run_inventory_op(op: InventoryOp) -> InventoryOutcome {
                         lost += usize::from(file.refused.is_some());
                         refused = refused.or(file.refused);
                         put.push(file.at);
-                        removed.push(id.clone());
                     }
                     Err(e) => {
                         if first_err.is_none() {
@@ -212,9 +210,6 @@ pub fn run_inventory_op(op: InventoryOp) -> InventoryOutcome {
                         }
                     }
                 }
-            }
-            for id in &removed {
-                inv.remove_by_id(id);
             }
             InventoryOutcome::Put {
                 count: put.len(),

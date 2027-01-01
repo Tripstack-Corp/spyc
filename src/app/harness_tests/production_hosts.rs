@@ -11,6 +11,7 @@ use super::projects_open::leader;
 use super::*;
 use crate::pane::AgentActivity;
 use crate::pane::jar::remote::FarTab;
+use crate::ui::theme::PROD;
 
 /// `web` open, the user's own file naming `box`, a production host, and `lab`.
 fn with_marked(test: impl FnOnce(&mut Many)) {
@@ -175,22 +176,20 @@ fn asked(t: &mut Many) -> Option<String> {
     Some(said)
 }
 
-/// The tab, its pane's frame and the host's row say so by a word, at any width
-/// a terminal has, in the theme's red; a tab on another host says nothing.
+/// The tab has a mark, its pane's frame is in the theme's red and the host's row
+/// says so by a word, at any width a terminal has; a tab on another host says nothing.
 #[test]
 fn a_production_hosts_tab_frame_and_row_are_marked() {
     with_marked(|t| {
         on_host(t, 0, "lab");
         for width in [160, 80, 40] {
             let (line, ..) = divider(t, width);
-            assert!(!line.contains("PROD"), "{line:?}");
+            assert!(!line.contains(PROD), "{line:?}");
         }
         on_host(t, 0, "box");
         for width in [160, 80, 40] {
             let (line, buf, y) = divider(t, width);
-            // The tab's own, and the frame's where it has room.
-            let marks = 1 + usize::from(width > 40);
-            assert_eq!(line.matches("PROD").count(), marks, "{line:?}");
+            assert_eq!(line.matches(PROD).count(), 1, "{line:?}");
             let at = |part: &str| {
                 let bytes = line
                     .find(part)
@@ -198,10 +197,21 @@ fn a_production_hosts_tab_frame_and_row_are_marked() {
                 u16::try_from(line[..bytes].chars().count()).unwrap()
             };
             let theme = &t.app.view.theme;
-            assert_eq!(buf[(at("PROD"), y)].bg, theme.delete_warning, "{line:?}");
-            assert_eq!(buf[(at("─"), y)].fg, theme.diff_del_fg, "{line:?}");
+            assert_eq!(buf[(at(PROD), y)].fg, theme.symlink, "{line:?}");
+            assert_eq!(buf[(at("─"), y)].fg, theme.symlink, "{line:?}");
+            // Red says that something is wrong, and nothing is.
+            let red = [theme.diff_del_fg, theme.delete_warning];
+            let shown = (0..width).map(|x| &buf[(x, y)]);
+            assert!(
+                !shown
+                    .clone()
+                    .any(|c| red.contains(&c.fg) || red.contains(&c.bg)),
+                "{line:?}"
+            );
         }
-        assert!(divider(t, 160).0.contains("PRODUCTION host box"));
+        let (line, ..) = divider(t, 160);
+        assert!(!line.contains("PRODUCTION"), "{line:?}");
+        assert!(line.contains("@box"), "the label names the host: {line:?}");
         assert!(row(t, "box").contains("production"));
         assert!(!row(t, "lab").contains("production"));
         // Another tab in front: the frame is its own, the tab still marked.
@@ -214,13 +224,13 @@ fn a_production_hosts_tab_frame_and_row_are_marked() {
             .unwrap()
             .switch_to(0);
         let (line, buf, y) = divider(t, 160);
-        assert_eq!(line.matches("PROD").count(), 1, "{line:?}");
+        assert_eq!(line.matches(PROD).count(), 1, "{line:?}");
         let theme = &t.app.view.theme;
-        assert_ne!(buf[(0, y)].fg, theme.diff_del_fg);
+        assert_ne!(buf[(0, y)].fg, theme.symlink);
     });
 }
 
-/// With no colour the word is there, and stands out from what is beside it.
+/// With no colour the mark is there, and stands out from what is beside it.
 #[test]
 fn the_mark_shows_with_no_colour() {
     with_marked(|t| {
@@ -230,7 +240,7 @@ fn the_mark_shows_with_no_colour() {
             none: true,
         });
         let (line, buf, y) = divider(t, 80);
-        let bytes = line.find("PROD").unwrap_or_else(|| panic!("{line:?}"));
+        let bytes = line.find(PROD).unwrap_or_else(|| panic!("{line:?}"));
         let x = u16::try_from(line[..bytes].chars().count()).unwrap();
         assert!(
             buf[(x, y)].modifier.contains(Modifier::REVERSED),
@@ -423,7 +433,7 @@ fn leaving_names_no_host_whose_programs_have_ended() {
 
 /// With more tabs than have room for the word, the one in front keeps it.
 #[test]
-fn the_tab_in_front_has_its_word_among_many() {
+fn the_tab_in_front_has_its_mark_among_many() {
     with_marked(|t| {
         for _ in 0..5 {
             on_host(t, 0, "box");
@@ -432,14 +442,14 @@ fn the_tab_in_front_has_its_word_among_many() {
             let tabs = t.app.runtime.project_mut().pane_tabs.as_mut().unwrap();
             tabs.switch_to(front);
             let (line, ..) = divider(t, 40);
-            let word = format!("PROD[{}]", front + 1);
-            assert!(line.contains(&word), "{line:?}");
+            let mark = format!("{PROD}[{}]", front + 1);
+            assert!(line.contains(&mark), "{line:?}");
             assert!(line.contains("[1]") && line.contains("[5]"), "{line:?}");
         }
     });
 }
 
-/// With no room for its word beside every other tab's number, those furthest from
+/// With no room for its mark beside every other tab's number, those furthest from
 /// it go. What is drawn is what a click lands on.
 #[test]
 fn the_tab_in_front_stays_in_a_bar_too_narrow_for_all() {
@@ -451,7 +461,7 @@ fn the_tab_in_front_stays_in_a_bar_too_narrow_for_all() {
             let tabs = t.app.runtime.project_mut().pane_tabs.as_mut().unwrap();
             tabs.switch_to(front);
             let (line, ..) = divider(t, 40);
-            let at = line.find(&format!("PROD[{}]", front + 1));
+            let at = line.find(&format!("{PROD}[{}]", front + 1));
             let at = at.unwrap_or_else(|| panic!("{front}: {line:?}"));
             for tab in 1..=8 {
                 let shown = line.contains(&format!("[{tab}]"));
@@ -508,14 +518,17 @@ fn a_host_renamed_in_the_file_keeps_its_open_tabs_marked() {
             t.app.reload_config();
             let named = &t.app.state.active_project().config.remote.hosts;
             assert!(!named.contains_key("box"), "premise: {rc:?} is read");
-            assert!(divider(t, 160).0.contains("PROD["), "{rc:?}");
+            assert!(divider(t, 160).0.contains(&format!("{PROD}[")), "{rc:?}");
             t.app.close_active_tab();
             let said = asked(t).expect("a question");
             assert!(said.contains("production host box"), "{rc:?}: {said}");
         }
         std::fs::write(users_file(t), "[remote.hosts]\nbox = \"box.example\"\n").unwrap();
         t.app.reload_config();
-        assert!(!divider(t, 160).0.contains("PROD["), "it can't be cleared");
+        assert!(
+            !divider(t, 160).0.contains(&format!("{PROD}[")),
+            "it can't be cleared"
+        );
     });
 }
 
@@ -531,12 +544,18 @@ fn a_host_another_spyc_forgot_keeps_its_open_tabs_marked() {
         assert!(forgot, "premise");
         t.app.dispatch_command("remote list");
         t.app.clear_pager();
-        assert!(divider(t, 160).0.contains("PROD["));
+        assert!(divider(t, 160).0.contains(&format!("{PROD}[")));
         says(t, "remote add gpu gpu.example");
-        assert!(divider(t, 160).0.contains("PROD["), "adding it cleared it");
+        assert!(
+            divider(t, 160).0.contains(&format!("{PROD}[")),
+            "adding it cleared it"
+        );
         let said = says(t, "remote production gpu off");
         assert!(said.contains("no longer a production host"), "{said}");
-        assert!(!divider(t, 160).0.contains("PROD["), "it can't be cleared");
+        assert!(
+            !divider(t, 160).0.contains(&format!("{PROD}[")),
+            "it can't be cleared"
+        );
     });
 }
 
@@ -557,7 +576,10 @@ fn a_host_added_again_on_a_failing_disk_keeps_its_mark() {
             t.app.read_added_hosts();
             with_writes_left(writes, || says(t, "remote add gpu gpu.example"));
             t.app.read_added_hosts();
-            assert!(divider(t, 160).0.contains("PROD["), "{writes} written");
+            assert!(
+                divider(t, 160).0.contains(&format!("{PROD}[")),
+                "{writes} written"
+            );
         });
     }
 }
@@ -580,8 +602,11 @@ fn an_agent_on_a_production_host_is_marked_on_the_board() {
                 let row = rows.iter().find(|row| row.contains(name));
                 row.unwrap_or_else(|| panic!("no {name} at {width}: {rows:#?}"))
             };
-            assert!(of("ops").contains("PROD "), "{width}: {rows:#?}");
-            assert!(!of("sh@lab").contains("PROD"), "{width}: {rows:#?}");
+            assert!(
+                of("ops").contains(&format!("{PROD} ")),
+                "{width}: {rows:#?}"
+            );
+            assert!(!of("sh@lab").contains(PROD), "{width}: {rows:#?}");
             for row in &rows {
                 let fits = crate::ui::display_width(row) <= usize::from(width);
                 assert!(fits, "{width}: {row:?}");

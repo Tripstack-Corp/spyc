@@ -599,7 +599,8 @@ impl App {
     }
 
     /// `H` / F1: the help for the focused pager, over what it covers so that
-    /// Esc/q gives that back.
+    /// Esc/q gives that back. A list has one of its own, and `H` there turns to the
+    /// pager's keys and back.
     fn show_pager_help(&mut self) {
         use crate::ui::pager::{
             Mount, SCROLLBACK_HELP_TITLE, build_pager_help, build_scrollback_help,
@@ -627,7 +628,19 @@ impl App {
             let slot = &mut self.view.project_mut().scroll_pager;
             *slot = Some(help.over(covered(slot)));
         } else {
-            let help = build_pager_help(theme);
+            let list = self.view.project().pager.as_ref().and_then(|view| {
+                if view.help_of.is_some() {
+                    return None;
+                }
+                let under_help = view.covered.as_deref().filter(|_| view.is_help());
+                under_help.unwrap_or(view).list_keys
+            });
+            let (width, height) = self.view.term_size;
+            let area = ratatui::layout::Rect::new(0, 0, width, height);
+            let help = list.map_or_else(
+                || build_pager_help(theme),
+                |keys| PagerView::list_help(keys, area, theme),
+            );
             let slot = &mut self.view.project_mut().pager;
             *slot = Some(help.over(covered(slot)));
         }

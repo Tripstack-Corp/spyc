@@ -358,7 +358,8 @@ fn a_box_over_wide_names_has_its_whole_edge() {
 }
 
 /// A tab that closes or moves with the menu open: the border has the key that
-/// goes to the agent now, and none once its tab has closed.
+/// goes to the agent now, and once its tab has closed, the agent no longer
+/// (#2679).
 #[test]
 fn the_borders_key_follows_its_tab() {
     pointed(|t| {
@@ -371,11 +372,8 @@ fn the_borders_key_follows_its_tab() {
         t.agent(0);
         t.close(0, 0);
         let gone = popup(t);
-        assert!(gone[0].contains("claimed: claude "), "{gone:?}");
-        let at = drawn_at(&mut t.app, "claude · ?");
-        click(&mut t.app, at);
-        let flash = t.app.state.flash.as_ref().map(|f| f.text.clone());
-        assert_eq!(flash.as_deref(), Some("that tab has closed"));
+        assert!(!gone.is_empty(), "the menu stays: {gone:?}");
+        assert!(!gone[0].contains("claimed"), "{gone:?}");
     });
 }
 

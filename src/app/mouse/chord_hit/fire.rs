@@ -55,6 +55,7 @@ impl App {
             }
             CommandRow::Edit(line) => return self.open_command_line_holding(line),
             CommandRow::Agent(pane) => return self.go_to_claimer(&pane),
+            CommandRow::DropClaims { name, ids } => return self.ask_to_drop_claims(&name, ids),
         };
         let label = if label.is_empty() { unlabelled } else { label };
         self.name_the_key(key, label, &name, None);

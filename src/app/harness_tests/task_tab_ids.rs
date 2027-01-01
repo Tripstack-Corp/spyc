@@ -2,9 +2,12 @@
 //! started in (#2786): the program's environment names it, so what its agent
 //! reports, claims and asks still lands there.
 
-use super::agent_readiness::agent_app;
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+use super::agent_readiness::{agent_app, question_report};
 use super::jar_start::{eventually, short_dir};
 use super::*;
+use crate::app::{PaneInput, PaneTarget};
 use crate::mcp_cmd::{McpCommand, McpResponse};
 use crate::pane::{AgentActivity, TabInfo};
 
@@ -73,6 +76,27 @@ fn a_tab_that_was_a_task_for_a_while_gets_its_agents_reports_and_claims() {
         // Closed, it holds no claim, as any tab.
         app.close_active_tab_now();
         assert_eq!(app.state.scope_registry.len(), 0);
+    });
+}
+
+/// A codex question ends with its own answer, never at an Enter, after its
+/// tab was a task for a while too.
+#[test]
+fn a_codex_question_waits_through_a_tabs_time_as_a_task() {
+    let tmp = short_dir();
+    crate::state::with_state_root(tmp.path(), || {
+        let mut app = agent_app(&tmp, tmp.path(), "codex");
+        question_report(&mut app, "codex-question-start", "PreToolUse", "call-1");
+        app.demote_pane_to_task();
+        let now = app.view.started_at;
+        app.settle_agent_activity(now, &mut RunCtx::for_test());
+        app.promote_task_to_pane(None);
+        let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+        app.execute_pane_input(PaneTarget::Active, PaneInput::Key(enter), None, None);
+        app.settle_agent_activity(now, &mut RunCtx::for_test());
+        assert_eq!(info(&app).activity, AgentActivity::Blocked);
+        question_report(&mut app, "codex-question-end", "PostToolUse", "call-1");
+        assert_eq!(info(&app).activity, AgentActivity::Working);
     });
 }
 

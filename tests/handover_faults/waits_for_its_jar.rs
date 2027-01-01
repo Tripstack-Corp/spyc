@@ -77,7 +77,7 @@ fn a_tab_restored_as_a_quits_jar_goes_starts_once() {
     let mut r = restored_as(&world, &name);
     shows(WAITS, || squeezed(&r.text()));
     to_files(&r.seen, |keys| r.type_keys(keys));
-    r.type_keys(b"\x04");
+    r.type_keys(b"\x04\x04");
     shows("detach(Escstops):waitingforthetab", || squeezed(&r.text()));
     r.type_keys(b"\x1b");
     shows("detach:stoppedwaiting", || squeezed(&r.text()));
@@ -208,7 +208,7 @@ fn in_its_own_jar(world: &World, a: &mut Spyc) -> (PathBuf, i32) {
         !tabs.is_empty() && tabs.iter().all(|t| t["program_state"] == "running")
     };
     eventually("every tab is saved as running", settled, || a.tail());
-    a.type_keys(b"\x04");
+    a.type_keys(b"\x04\x04");
     assert!(a.exit().success(), "the ^d failed: {}", a.tail());
     eventually(
         "the session's own jar runs its spyc",
@@ -265,7 +265,7 @@ fn a_copy_made_without_a_claim_says_the_same_after_a_ctrl_d_and_an_upgrade() {
 
     to_files(&copy.seen, |keys| copy.type_keys(keys));
     let looked = looks(&world).len();
-    copy.type_keys(b"\x04");
+    copy.type_keys(b"\x04\x04");
     assert!(copy.exit().success(), "the ^d failed: {}", copy.tail());
     eventually(
         "the copy's own jar runs its spyc",

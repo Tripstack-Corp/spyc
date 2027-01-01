@@ -285,6 +285,7 @@ impl App {
 
     /// `bytes` typed into the active tab, which shows no program, go nowhere:
     /// said, and counted where a program of the tab's may still run on its host.
+    /// The pane has the keyboard, so the way out named is the pane's.
     pub(super) fn typed_into_an_ended_tab(&mut self, bytes: usize) {
         let Some(host) = self.away_host() else {
             self.state.flash_info(self.exited_hint());
@@ -294,7 +295,7 @@ impl App {
             tabs.active().host.note_lost_input(bytes);
         }
         self.state.flash_info(format!(
-            "not sent: no link to {host}; ^d, then `spyc attach`"
+            "not sent: no link to {host}; ^a Space d, then `spyc attach`"
         ));
     }
 
@@ -403,7 +404,7 @@ impl App {
         if !runs_a_command(tab) {
             far = far.runs_no_command();
         }
-        let far = self.far_tab(far);
+        let far = self.closes().put_back(self.far_tab(far));
         let nothing_there = !far.jar().may_run() && !far.start_kept();
         info.far = Some(far);
         if !saved.is_whole() {

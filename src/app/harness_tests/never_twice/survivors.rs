@@ -305,17 +305,32 @@ fn left_of(program: crate::state::sessions::JarProcess) -> crate::proc_group::Le
     crate::proc_group::left_of_exactly(program.pid, program.started, program.exact)
 }
 
-/// Wait until `program`'s group, killed, has gone: no process is in it, so
-/// none can join it again. A look finding nothing left isn't that. macOS
-/// signals the members it listed, so a child one was forking lives on, and
-/// a look that lists only the parent, then reads it as ended, misses it too.
+/// Wait until `program`'s group, killed, has gone. A look finding nothing left
+/// isn't that. macOS signals the members it listed, so a child one was forking
+/// lives on, and a look that lists only the parent, then reads it as ended,
+/// misses it too.
 fn group_has_gone(program: crate::state::sessions::JarProcess) {
-    let group = rustix::process::Pid::from_raw(i32::try_from(program.pid).unwrap()).unwrap();
-    eventually("the program's group to have gone", || {
-        rustix::process::test_kill_process_group(group) == Err(rustix::io::Errno::SRCH)
-    });
+    let gone = crate::proc_group::zombie_tests::killed_group_gone(program.pid);
+    eventually("the program's group to have gone", gone);
     let left = left_of(program);
     assert!(left.is_empty(), "premise: nothing of it runs: {left:?}");
+}
+
+/// #2662: a killed group whose processes nobody has reaped has gone. Here the
+/// test itself is the parent that doesn't reap, as a container with no init
+/// is for an orphan.
+#[test]
+fn a_group_nobody_has_reaped_has_gone() {
+    use std::os::unix::process::CommandExt as _;
+    let mut leader = std::process::Command::new("sleep")
+        .arg("60")
+        .process_group(0)
+        .fork_spawn()
+        .expect("a group's leader starts");
+    let program = crate::pane::jar::process_of(leader.id()).expect("premise: its start reads");
+    leader.kill().expect("kill it");
+    group_has_gone(program);
+    leader.wait().expect("reap it");
 }
 
 /// `^a R` starts the tab, its `program`'s group gone; that copy's group is
@@ -595,5 +610,61 @@ fn an_unconfirmed_restart_as_its_jar_goes_never_says_the_jar_holds_the_program()
         app.refuses_restart_beside_its_jar(0);
         let said = app.flash_text().unwrap_or_default();
         assert!(!said.contains("in its jar"), "{said}");
+    });
+}
+
+/// The tab restored `detached`, once `end` has ended what kept it from
+/// starting: its label and its text say that `^a R` starts it now, with no key
+/// pressed, and nothing starts by itself (#2815).
+fn says_it_can_start(app: &mut App, dir: &Path, end: impl FnOnce()) {
+    let before = starts(dir);
+    let mut resting = crate::app::harness_tests::stays_old::Resting::new(app);
+    resting.until_shown("── detached");
+    end();
+    resting.until_shown("── not started");
+    assert!(!resting.shown.contains("── detached"), "{}", resting.shown);
+    for _ in 0..10 {
+        resting.step();
+    }
+    let said = held_text(app).replace('\n', "");
+    assert!(said.contains("^a R starts this tab"), "{said}");
+    assert!(!said.contains("ran on"), "what it said before: {said}");
+    assert_eq!(starts(dir), before, "it started by itself: {said}");
+}
+
+#[test]
+fn a_restored_tabs_label_follows_the_end_of_its_program() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let program = hup_ignoring(dir.path());
+        let (first, saved) = outlived_its_spyc_and_jar(&mut app, dir.path(), &program);
+        let _ends = Ends(vec![first]);
+        restored(&mut app, dir.path(), &saved, 1);
+        says_it_can_start(&mut app, dir.path(), || end_it(first));
+        let again = saved_now(&mut app);
+        assert_eq!(again.jar_program, saved.jar_program, "what a save names");
+        assert_eq!(again.jar_process, saved.jar_process, "what a save names");
+        starts_one_copy(&mut app, dir.path(), first);
+    });
+}
+
+/// What is left can be the program's children, each of which has to end.
+#[test]
+fn a_restored_tabs_label_follows_the_end_of_what_its_program_left() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let family = crate::test_programs::outlives_its_terminal_with_a_family(dir.path());
+        let (first, saved) = outlived_its_spyc_and_jar(&mut app, dir.path(), &family);
+        end_it(first);
+        restored(&mut app, dir.path(), &saved, 1);
+        let program = saved.jar_program.unwrap();
+        says_it_can_start(&mut app, dir.path(), || {
+            let group = rustix::process::Pid::from_raw(first).unwrap();
+            let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
+            group_has_gone(program);
+        });
+        starts_once_its_group_has_gone(&mut app, dir.path(), program);
     });
 }

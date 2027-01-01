@@ -112,11 +112,8 @@ impl App {
     }
 
     /// `Y` in the image overlay: copy what's *behind* the image — a diagram's
-    /// mermaid source, or a file's path.
+    /// mermaid source, or a file's path, one on another host with its host.
     fn yank_image_source(&mut self) {
-        if self.refused_for_a_far_picture("copy a path") {
-            return;
-        }
         let Some((text, label)) = self.view.image_view.as_ref().map(|iv| iv.origin.yankable())
         else {
             return;
@@ -295,12 +292,12 @@ mod tests {
 
         let mut app = App::test_app(dir.path().into());
         app.view.image_view = Some(far_picture());
-        for c in ['Y', 'o'] {
-            let effects = app.handle_image_view_key(KeyEvent::from(KeyCode::Char(c)));
-            assert!(effects.is_empty(), "{c} ran {effects:?}");
-            let flash = app.view.image_view.as_mut().unwrap().flash.take();
-            let said = flash.unwrap_or_default();
-            assert!(said.starts_with("this file is on box"), "{c}: {said}");
-        }
+        let effects = app.handle_image_view_key(KeyEvent::from(KeyCode::Char('o')));
+        assert!(effects.is_empty(), "o ran {effects:?}");
+        let view = app.view.image_view.as_ref().unwrap();
+        let said = view.flash.clone().unwrap_or_default();
+        assert!(said.starts_with("this file is on box"), "{said}");
+        let copied = ("box:/srv/$(reboot).sh".to_string(), "path");
+        assert_eq!(view.origin.yankable(), copied);
     }
 }

@@ -2,6 +2,8 @@
 //! the far side is, where its directories are, whether its store holds this
 //! build, and the push of it when not.
 //!
+//! A host is ready with its `spyc-jar`: `spyc` follows (`super::behind`).
+//!
 //! 1. One round trip asks `uname -sm`, `id -u` and the variables spyc's
 //!    directories come from. The far runtime directory follows the local
 //!    rule (`pane::jar::place::socket_dirs`); the far state directory is
@@ -14,10 +16,10 @@
 //!    refused when one is a link or isn't the far user's own; and both
 //!    files must be the user's own, not links and not writable by others,
 //!    in directories others can't write, and of this build's SHA-256
-//!    (`sha256sum`, `shasum -a 256` or `openssl`), or they are replaced
-//!    unrun. Then `spyc-jar build-info` must say the target's build.
+//!    (`sha256sum`, `shasum -a 256` or `openssl`), or the one that isn't is
+//!    replaced unrun. Then `spyc-jar build-info` must say the target's build.
 //! 3. When it doesn't, the directories are made this user's alone to write,
-//!    and each file goes as the local store writes one: a temporary name,
+//!    and `spyc-jar` goes as the local store writes one: a temporary name,
 //!    its size checked, `0555`, a wait until it is on the disk
 //!    ([`ON_DISK`]), a rename, which replaces a link or another user's file
 //!    in its place; a trap takes the temporary file away on any failure, a cut link's included, unless the far shell is
@@ -31,10 +33,12 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
+use crate::pane::jar::steps::Doing;
 use crate::pane::jar::{far_name, place};
 
+use super::behind;
 use super::ssh::{Hosts, Master, Ran, Ssh};
 use super::standing::Connecting;
 use super::{Failure, Source, Target};
@@ -160,7 +164,16 @@ fn connect_noted(
     sources: &(dyn Fn(Target) -> Result<Sources, Failure> + Sync),
 ) -> Result<Ready, Failure> {
     let master = hosts.master(ssh, name, alias)?;
+    hosts.logged_in(name);
+    let Some((turn, waited)) = master.turn_to_ready() else {
+        return Err(super::given_up::unwanted());
+    };
+    if waited && let Some((_, ready)) = hosts.connected(name).filter(|(link, _)| master.has(link)) {
+        return Ok(ready);
+    }
+    let awaited = hosts.while_awaited(name);
     let readied = ready_host(&master, ssh, sources, &hosts.builds);
+    drop(awaited);
     if matches!(readied, Err(Failure::Lost { .. })) && !master.alive() {
         hosts.forget_master(name, &master);
     }
@@ -172,13 +185,14 @@ fn connect_noted(
             "{name} came to stand for another address while it connected"
         )));
     }
+    drop(turn);
     readied
 }
 
 /// Ready the host through `master`: the bootstrap, then the push when its
 /// store lacks this build.
 fn ready_host(
-    master: &Master,
+    master: &Arc<Master>,
     ssh: &Ssh,
     sources: &(dyn Fn(Target) -> Result<Sources, Failure> + Sync),
     builds: &Builds,
@@ -187,8 +201,12 @@ fn ready_host(
     let target = Target::from_uname(&far.uname).ok_or_else(|| Failure::NoBuild {
         uname: far.uname.clone(),
     })?;
+    let reads = master
+        .steps
+        .begin("reading this build's programs here", None);
     let sources = sources(target);
     let build = builds.of(target, sources.as_ref())?;
+    reads.done_here();
     let jar_sha256 = build.jar_sha256;
     let store = format!("{}/jar-bin", far.state);
     let wanted = Wanted {
@@ -219,20 +237,70 @@ fn ready_host(
         here: far.here.clone(),
         pushed,
     };
-    // Anything else there, this build's files that don't run included, is
-    // replaced: `found` has refused a store spyc can't trust.
-    if found(master, ssh, &wanted, "looking for spyc's build")? == Found::Build(build.says) {
+    let looked = found(master, ssh, &wanted, "looking for spyc's build")?;
+    let there = looked.says() == Some(&build.says);
+    if there && matches!(looked, Found::Build(_)) {
+        master.behind.is_there();
         return Ok(readied(false));
     }
-    let sources = sources?;
-    push(master, ssh, &wanted, "spyc-jar", &sources.jar)?;
-    push(master, ssh, &wanted, "spyc", &sources.spyc)?;
-    match found(master, ssh, &wanted, "checking spyc's build")? {
-        Found::Build(build) if build == sources.build => Ok(readied(true)),
-        Found::Build((commit, built)) => Err(Failure::NotThisBuild {
-            entry,
-            said: format!("{commit} {built}"),
-        }),
+    let sources = match sources {
+        Ok(sources) => sources,
+        // A tab needs no more than the jar.
+        Err(why) if there => {
+            master.behind.never(why.to_string());
+            return Ok(readied(false));
+        }
+        Err(why) => return Err(why),
+    };
+    // Anything else there, this build's files that don't run included, is
+    // replaced: `found` has refused a store spyc can't trust.
+    if !there {
+        push(master, ssh, &wanted, "spyc-jar", &sources.jar)?;
+    }
+    let follows = match looked {
+        Found::Build(_) => Ok(None),
+        _ => behind::begin(master, ssh, &wanted, &sources.spyc),
+    };
+    let checked = || check(master, ssh, &wanted, &sources.build);
+    // A host with room for one session has none for a copy beside a tab's start, so
+    // `spyc` goes first there.
+    match (follows, checked()) {
+        (Ok(None), checked) => checked?,
+        (Ok(Some(copy)), Ok(())) => {
+            behind::follow(Arc::clone(master), ssh.clone(), copy, sources.spyc);
+        }
+        (Ok(Some(copy)), Err(Failure::Ended { .. } | Failure::Lost { .. })) if master.alive() => {
+            if let Err(why) = behind::first(master, ssh, copy, &sources.spyc) {
+                master.behind.never(why.to_string());
+            }
+            checked()?;
+        }
+        (Ok(Some(_)), Err(why)) => return Err(why),
+        (Err(_), _) => {
+            push(master, ssh, &wanted, "spyc", &sources.spyc)?;
+            checked()?;
+            master.behind.is_there();
+        }
+    }
+    Ok(readied(true))
+}
+
+/// Whether the host holds `build` now, as it says itself.
+fn check(
+    master: &Master,
+    ssh: &Ssh,
+    wanted: &Wanted,
+    build: &(String, String),
+) -> Result<(), Failure> {
+    let entry = wanted.entry.clone();
+    match found(master, ssh, wanted, "checking spyc's build")? {
+        Found::Build(says) | Found::JarAlone(says) if says == *build => Ok(()),
+        Found::Build((commit, built)) | Found::JarAlone((commit, built)) => {
+            Err(Failure::NotThisBuild {
+                entry,
+                said: format!("{commit} {built}"),
+            })
+        }
         Found::CantRun(said) => Err(Failure::CantRun { entry, said }),
         Found::Untrusted => Err(Failure::NotThisBuild {
             entry,
@@ -246,12 +314,13 @@ fn ready_host(
 
 /// Where this build goes on the far side: spyc's state directory, its store
 /// and the entry, and the SHA-256 each of the entry's two files must have.
-struct Wanted {
-    state: String,
-    store: String,
-    entry: String,
-    jar_sha256: String,
-    spyc_sha256: String,
+#[derive(Clone)]
+pub(super) struct Wanted {
+    pub(super) state: String,
+    pub(super) store: String,
+    pub(super) entry: String,
+    pub(super) jar_sha256: String,
+    pub(super) spyc_sha256: String,
 }
 
 /// What the far side is, asked: one line of each answer. A variable spyc's
@@ -356,9 +425,12 @@ const FAR_VARIABLES: [&str; 4] = ["XDG_RUNTIME_DIR", "TMPDIR", "XDG_STATE_HOME",
 
 /// Ask the far side what it is ([`PROBE`]), and read its answer.
 fn probe(master: &Master, ssh: &Ssh) -> Result<Far, Failure> {
-    let ran = master.run_far(ssh, &probe_script(), None, "asking what it is")?;
+    let step = "asking what it is";
+    let asked = master.steps.begin(step, None);
+    let ran = master.run_far(ssh, &probe_script(), None, step)?;
+    asked.answered();
     match ran.code {
-        Some(0) => Far::parse(&ran.out),
+        Some(0) => Far::parse(&ran.out).inspect(|far| asked.found(&*far.uname)),
         Some(8) => Err(line_break(&ran.out)),
         _ => Err(Failure::Other(format!(
             "the far side didn't say what it is ({})",
@@ -444,10 +516,10 @@ const fn hidden(c: char) -> bool {
 /// What an entry on the far side holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Found {
-    /// Not both binaries.
+    /// No `spyc-jar`.
     Absent,
-    /// Both, but not both this build's (by their SHA-256), or one is a link,
-    /// isn't this user's or others can write it, or the entry or a directory
+    /// One that isn't this build's (by its SHA-256), is a link, isn't this
+    /// user's or others can write, or the entry or a directory
     /// above it up to spyc's state directory is one others can write: never
     /// run, and replaced.
     Untrusted,
@@ -456,8 +528,20 @@ enum Found {
     NoHash,
     /// Both this build's, and `spyc-jar build-info` said this.
     Build((String, String)),
-    /// Both this build's, and `spyc-jar build-info` failed, saying this.
+    /// A `spyc-jar` that is, which said this, with no `spyc` beside it that is.
+    JarAlone((String, String)),
+    /// `spyc-jar` is this build's, and its `build-info` failed, saying this.
     CantRun(String),
+}
+
+impl Found {
+    /// What the `spyc-jar` there, this build's, says that it is.
+    const fn says(&self) -> Option<&(String, String)> {
+        match self {
+            Self::Build(says) | Self::JarAlone(says) => Some(says),
+            _ => None,
+        }
+    }
 }
 
 /// The far side's `ck`, given one of spyc's directories: when it exists,
@@ -472,7 +556,7 @@ pub(super) const CHECK_DIR: &str = "ck() { ck_n=\"${2:-$1}\"; test -L \"$1\" && 
 
 /// The far side's `fk`, given a file of an entry: one that is a link,
 /// isn't this user's or others can write sets `x`.
-const CHECK_FILE: &str = "fk() { test -L \"$1\" && { x=lax; return 0; }; \
+pub(super) const CHECK_FILE: &str = "fk() { test -L \"$1\" && { x=lax; return 0; }; \
     set -- \"$1\" $(ls -ldn \"$1\"); test \"$4\" = \"$u\" || x=lax; \
     case \"$2\" in ?????w*|????????w*) x=lax;; esac; }";
 
@@ -485,8 +569,9 @@ const HASHER: &str = "if command -v sha256sum >/dev/null 2>&1; then H=sha256sum;
     else echo nohash; exit 0; fi";
 
 /// The script asking what the entry spyc wants holds. Nothing in it runs
-/// until the directories and both files pass the local store's rules and
-/// both files hash as this build's.
+/// until the directories and `spyc-jar` pass the local store's rules and
+/// that hashes as this build's. A `spyc` that isn't there, or doesn't, is said
+/// first (`nospyc`).
 fn found_script(wanted: &Wanted) -> String {
     let Wanted {
         state,
@@ -499,12 +584,29 @@ fn found_script(wanted: &Wanted) -> String {
         "u=$(id -u) || exit 3; x=; {HASHER}; {CHECK_DIR}; {CHECK_FILE}; \
          ck \"{state}\"; ck \"{store}\"; ck \"{entry}\"; e=\"{entry}\"; \
          test -d \"$e\" && cd \"$e\" || {{ echo absent; exit 0; }}; ck . \"$e\"; \
-         {{ test -e ./spyc-jar || test -L ./spyc-jar; }} \
-         && {{ test -e ./spyc || test -L ./spyc; }} || {{ echo absent; exit 0; }}; \
-         fk ./spyc-jar; fk ./spyc; test -z \"$x\" || {{ echo untrusted; exit 0; }}; \
-         set -- $($H ./spyc-jar) -; a=$1; set -- $($H ./spyc) -; \
-         test \"$a\" = {jar_sha256} && test \"$1\" = {spyc_sha256} || {{ echo untrusted; exit 0; }}; \
+         {{ test -e ./spyc-jar || test -L ./spyc-jar; }} || {{ echo absent; exit 0; }}; \
+         fk ./spyc-jar; test -z \"$x\" || {{ echo untrusted; exit 0; }}; \
+         set -- $($H ./spyc-jar) -; test \"$1\" = {jar_sha256} || {{ echo untrusted; exit 0; }}; \
+         {{ test -e ./spyc && fk ./spyc && test -z \"$x\" && set -- $($H ./spyc) - \
+         && test \"$1\" = {spyc_sha256}; }} || echo nospyc; \
          ./spyc-jar build-info 2>&1; echo \"rc=$?\""
+    )
+}
+
+/// The start of a script that puts a file in the entry spyc wants, which is there:
+/// `$e`, once its directories pass the local store's rules.
+pub(super) fn entry_checked(wanted: &Wanted) -> String {
+    let Wanted {
+        state,
+        store,
+        entry,
+        ..
+    } = wanted;
+    format!(
+        "umask 077; u=$(id -u) || exit 3; x=; {HASHER}; {CHECK_DIR}; \
+         s=\"{state}\"; r=\"{store}\"; e=\"{entry}\"; ck \"$s\"; ck \"$r\"; ck \"$e\"; \
+         test -z \"$x\" || {{ echo \"others can write $e\"; exit 7; }}; \
+         test -d \"$e\" || {{ echo \"$e has gone\"; exit 7; }}"
     )
 }
 
@@ -546,6 +648,12 @@ pub(super) fn in_its_entry(jar: &str, sha256: &str) -> Result<String, Failure> {
 
 /// [`found_script`]'s answer read.
 fn parse_found(said: &str) -> Found {
+    if let Some(rest) = said.strip_prefix("nospyc\n") {
+        return match parse_found(rest) {
+            Found::Build(says) => Found::JarAlone(says),
+            found => found,
+        };
+    }
     let lines: Vec<&str> = said.lines().collect();
     match lines.first().copied() {
         Some("absent") => return Found::Absent,
@@ -578,8 +686,18 @@ fn found(
     wanted: &Wanted,
     step: &'static str,
 ) -> Result<Found, Failure> {
+    let build = wanted.entry.rsplit('/').next().unwrap_or_default();
+    let looks = master.steps.begin(format!("{step} {build}"), None);
     let ran = master.run_far(ssh, &found_script(wanted), None, step)?;
-    read_found(&ran, &wanted.entry)
+    looks.answered();
+    read_found(&ran, &wanted.entry).inspect(|found| {
+        looks.found(match found {
+            Found::Build(_) => "there",
+            Found::JarAlone(_) => "there, but for spyc itself",
+            Found::Absent => "not there",
+            Found::Untrusted | Found::NoHash | Found::CantRun(_) => "can't be used",
+        });
+    })
 }
 
 /// [`found_script`]'s answer about `entry`, by its status: 7 is a
@@ -623,7 +741,7 @@ const SWEEP: &str = "{ TZ=AAA0 touch -t \"$(TZ=AAA1 date +%Y%m%d%H%M.%S)\" \"$q\
 /// It waits for that file alone where the far `sync` takes one, as GNU's, busybox's and
 /// FreeBSD's do. One that refuses it is run plain, for all the host's disks, and one that
 /// takes no notice of it, as macOS's, does that by itself.
-const ON_DISK: &str = "sync \"$t\" 2>/dev/null || sync";
+pub(super) const ON_DISK: &str = "sync \"$t\" 2>/dev/null || sync";
 
 /// The script placing `name` in the entry spyc wants from its standard
 /// input, `size` bytes. spyc's directories pass [`CHECK_DIR`] before and
@@ -656,6 +774,15 @@ fn push_script(wanted: &Wanted, name: &str, size: u64) -> String {
     )
 }
 
+/// The step that sends `name`, of `size` bytes: they are counted as `ssh` reads
+/// them, before it compresses what it sends.
+pub(super) fn sending(name: &str, size: u64) -> String {
+    format!(
+        "sending {name}, {:.1} MB before compression",
+        size as f64 / 1e6
+    )
+}
+
 /// Place `source` in the entry spyc wants as `name`.
 fn push(
     master: &Master,
@@ -665,13 +792,18 @@ fn push(
     source: &Source,
 ) -> Result<(), Failure> {
     let (file, size) = source.whole()?;
+    // `ssh` reads the same open file, so this one stands where that has read to.
+    let copy =
+        (file.try_clone()).map(|reads| (master.steps).begin_copy(sending(name, size), reads, size));
     let ran = master.run_far(
         ssh,
         &push_script(wanted, name, size),
         Some(file),
         "sending spyc's build",
     )?;
-    read_push(&ran, name, size, &wanted.store)
+    read_push(&ran, name, size, &wanted.store)?;
+    copy.into_iter().for_each(Doing::done);
+    Ok(())
 }
 
 /// [`push_script`]'s answer, by its status: 4 and 5 are a store that can't

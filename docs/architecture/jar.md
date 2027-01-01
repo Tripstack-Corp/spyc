@@ -224,9 +224,9 @@ from a thread of its own, polling, so a program that reads nothing holds up
 nobody. The review that found this (finding 4) wedged the spike's jar three
 ways: a silent owner kept its lease while its program printed, a reader that
 stopped reading froze a release, and a paste into a program that read nothing
-blocked its owner's connection. Each is a test in `tests/jar_process.rs`:
-`a_silent_owner_loses_the_lease_while_its_program_prints`,
-`a_stalled_reader_does_not_freeze_a_release` and
+blocked its owner's connection. Version 1 has no release (#1809). The other two
+are tests in `tests/jar_process.rs`:
+`a_silent_owner_loses_the_lease_while_its_program_prints` and
 `a_paste_the_program_never_reads_does_not_block_its_owner`.
 
 <!-- SPYC-TRAP: jar-no-sigpipe -->
@@ -457,7 +457,6 @@ time.
   lease has gone is sent no exit, which the next owner is sent (#1939). A
   debug build's pause point `owner-closed` holds the reader just after the
   end, for
-  `a_successor_is_welcomed_once_the_released_owners_connection_ends` and
   `a_detached_owner_is_gone_once_its_connection_ends`.
 <!-- SPYC-TRAP: owner-read-to-its-end -->
 - **An owner's last frames are its own** (#1602, #1827, the owner's rulings

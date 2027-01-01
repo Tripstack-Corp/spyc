@@ -191,7 +191,12 @@ fn a_far_side_with_openssl_alone_checks_the_entry() {
         Found::Build(("commit".into(), "built".into()))
     );
     wanted.spyc_sha256 = "0".repeat(64);
-    assert_eq!(found(&wanted), Found::Untrusted, "another spyc");
+    let alone = Found::JarAlone(("commit".into(), "built".into()));
+    assert_eq!(found(&wanted), alone, "another spyc");
+    std::fs::remove_file(entry.join("spyc")).expect("take spyc away");
+    assert_eq!(found(&wanted), alone, "no spyc");
+    wanted.jar_sha256 = "0".repeat(64);
+    assert_eq!(found(&wanted), Found::Untrusted, "another jar");
 }
 
 /// How a push's script ends in [`push_in`].

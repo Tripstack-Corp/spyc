@@ -1,0 +1,15 @@
+❯ /rename pear-garden
+  ⎿  Session renamed to:
+     pear-garden
+
+    ◐ medium · /effort
+─── ↑ 23 more  pear-g… ─
+  line 24 of it\
+  line 25 of it\
+  line 26 of it\
+  line 27 of it\
+  line 28 of it\
+  line 29 of it\
+  line 30 of it
+────────────────────────
+  ⏸ manual mode on

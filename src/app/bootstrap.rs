@@ -2,6 +2,8 @@
 //! initial Model / `Runtime` / `ViewState`, wires the resolver and session
 //! restore, and arms MCP.
 
+pub(in crate::app) mod launch;
+
 use std::path::PathBuf;
 
 use crate::config::Config;
@@ -51,8 +53,30 @@ impl App {
         cli_color: crate::config::ColorMode,
         colour: &crate::ui::color_depth::Hints,
     ) -> Self {
-        let (cwd, start_error) = launch_dir();
-        let (config_reads, config, load_note) = read_at_launch(&cwd);
+        let mut app = Self::start_app(launch_dir(), resume, restores_own, cli_color, colour);
+        app.note_started_from();
+        // Offer to refresh the Claude skill when spyc's embedded copy has moved
+        // past what's installed. Only ever for an already-installed skill (see
+        // `skill::startup_offer`), and never over the resume picker — that one
+        // owns the screen, and the offer is not urgent.
+        if !resume && !restores_own {
+            app.maybe_offer_skill_update();
+        }
+        app
+    }
+
+    /// [`Self::new`] in the directory `cwd`, with what to say of it, but for
+    /// what is the process's own.
+    pub(super) fn start_app(
+        (cwd, start_error): (PathBuf, Option<String>),
+        resume: bool,
+        restores_own: bool,
+        cli_color: crate::config::ColorMode,
+        colour: &crate::ui::color_depth::Hints,
+    ) -> Self {
+        // On a disk that doesn't answer, the defaults, and `late` brings the rest.
+        let (read, late) = launch::begin(&cwd);
+        let (config, load_note) = (read.config, read.note);
         let user_keymap = UserKeymap::from_bindings(config.bindings.clone());
         let theme = Theme::default().with_overrides(&config.colors);
         // Resolve the render colour depth: `--color` (cli_color) > `[layout]
@@ -133,6 +157,7 @@ impl App {
             removals_asked: 0,
             graveyard: Vec::new(),
             scope_registry: Vec::new(),
+            claim_ids_given: 0,
             codex_recovery: std::collections::HashMap::new(),
             board_posts: crate::agent::board_posts::Posts::default(),
             put_waits: None,
@@ -164,7 +189,7 @@ impl App {
         };
         let start_dir = app_state.active_project().start_dir.clone();
         let context_path = crate::context::process_context_path(&start_dir, active);
-        sweep_orphan_artifacts(&start_dir);
+        sweep_orphan_artifacts();
         // Command channel for writable MCP actions (Claude → main loop).
         let (mcp_cmd_tx, mcp_cmd_rx) = std::sync::mpsc::channel();
         // Start the MCP Unix socket server so `spyc --mcp` (spawned by
@@ -173,25 +198,8 @@ impl App {
             crate::mcp::start_socket_server(context_path.clone(), &start_dir, mcp_cmd_tx.clone())
                 .inspect_err(|e| spyc_debug!("MCP socket server failed to start: {e}"))
                 .is_ok();
-        // Background git-status worker. Owns the in-process gix
-        // status read (status::repo_status) on cache miss so the chdir
-        // UI returns immediately. Lives for the lifetime of the
-        // process; the OS reaps the thread on exit. Both channel ends
-        // live on the Runtime (`runtime.git_worker.requests` sender,
-        // `runtime.git_worker.results` receiver); the Model holds no channel —
-        // it records desired requests in `state.git_cache.pending_git_requests`,
-        // which the run loop flushes to the worker via `flush_git_requests`.
-        // See `state::GitWorkerRequest` / `state::GitWorkerResult`.
-        let (git_req_tx, git_req_rx) = std::sync::mpsc::channel::<state::GitWorkerRequest>();
-        let (git_res_tx, git_res_rx) = std::sync::mpsc::channel::<state::GitWorkerResult>();
-        std::thread::spawn(move || {
-            for answer in git_req_rx.iter().filter_map(super::git_state::answer) {
-                let _ = git_res_tx.send(answer);
-            }
-        });
-        // The worker thread is up.
+        let git_worker = start_git_worker();
         app_state.git_worker_available = true;
-        let git_worker = GitWorker::wired(git_res_rx, git_req_tx);
         let mut app = Self {
             state: app_state,
             // Write context once on startup so claude sees initial state
@@ -201,30 +209,19 @@ impl App {
             runtime: Runtime::new(git_worker, Some(mcp_cmd_rx), active),
         };
         app.runtime.mcp.far_tools = mcp_running.then_some(mcp_cmd_tx);
-        app.view.config_reads = config_reads;
+        app.view.config_reads = read.reads;
+        if let Some(real) = read.real {
+            app.state.note_real_dir(&start_dir, real);
+        }
         app.view.local_tz = jiff::tz::TimeZone::system();
         app.state.rebuild_rows();
-        // Resolve + cache the repo root at startup so the first git read
-        // (and the FSEvent exclude filter) have it before the user navigates.
-        let initial_cwd = app.state.col(state::Side::Left).listing.dir.clone();
-        app.state.update_repo_root(state::Side::Left, &initial_cwd);
-        // Re-key the seeded harpoon to the resolved worktree root (the seed
-        // above used PROJECT_HOME, which differs when launched in a subdir of
-        // the repo) so the first `Ha` lands in the right per-worktree list.
-        app.reconcile_harpoon();
-        // Now that the worker is wired and the repo root is cached,
-        // kick off the first git read in the background. The branch
-        // string is computed sync via gix (compute_git_info_fast ->
-        // discovery::head_branch) so it's available on the first paint;
-        // only the per-file markers and dirty flag wait for the worker.
-        app.state.col_mut(state::Side::Left).git.info =
-            app.state.compute_git_info_fast(state::Side::Left);
-        app.state.queue_status_walk(state::Side::Left);
-        // The bootstrap cache-miss queued a request into the Model's
-        // outbox (git_worker_available is now true); flush it onto the
-        // worker channel so the first per-file markers land as early as
-        // they did when the send was inline.
-        app.flush_git_requests();
+        let opens_tabs = !(resume || restores_own);
+        let has_config = late.is_none();
+        if let Some(late) = late {
+            app.wait_for_launch_read(&start_dir, late, (cli_color, colour.clone()), opens_tabs);
+        } else {
+            app.look_at_first_repo();
+        }
         app.flash_launch_config(load_note);
         // Surface any health check warnings so the user knows state
         // was repaired. Overrides the config load note if both exist.
@@ -237,29 +234,52 @@ impl App {
         // the startup path. See that call site.
 
         // The jar binary store copies and checks its entry off the loop,
-        // before a pane's jar needs it.
+        // before a pane's jar needs it. Once a process, so no test's.
+        #[cfg(not(test))]
         let _ = crate::pane::jar::place::start_store();
 
         // Startup pane tabs (`[pane] tabs` / `[[pane.tab]]`): the declared
         // fleet at launch, or the consent prompt a project-local list needs
         // first (`startup_tabs`). Precedence: restore > an approved project
         // list > the user's list > single-tab-on-demand.
-        app.start_startup_tabs(resume || restores_own);
-        app.note_started_from();
+        // A start still without its config opens them once it has it.
+        if has_config || !opens_tabs {
+            app.start_startup_tabs(!opens_tabs);
+        }
         app.runtime.sessions_dir = Some(sessions_dir);
         app.runtime.handover_state.name_hold = Some(name_hold);
 
         if resume {
             app.show_session_picker();
         }
-        // Offer to refresh the Claude skill when spyc's embedded copy has moved
-        // past what's installed. Only ever for an already-installed skill (see
-        // `skill::startup_offer`), and never over the resume picker — that one
-        // owns the screen, and the offer is not urgent.
-        if !resume && !restores_own {
-            app.maybe_offer_skill_update();
-        }
         app
+    }
+
+    /// Look up the repository of the launch folder, whose disk answers, before
+    /// the first paint, and have the worker walk it. The column's own read of
+    /// the folder looks it up on a disk that doesn't answer.
+    fn look_at_first_repo(&mut self) {
+        // Resolve + cache the repo root at startup so the first git read
+        // (and the FSEvent exclude filter) have it before the user navigates.
+        let initial_cwd = self.state.col(state::Side::Left).listing.dir.clone();
+        self.state.update_repo_root(state::Side::Left, &initial_cwd);
+        // Re-key the harpoon seeded from PROJECT_HOME, which differs from the
+        // worktree root when launched in a subdir of the repo, so the first
+        // `Ha` lands in the right per-worktree list.
+        self.reconcile_harpoon();
+        // Now that the worker is wired and the repo root is cached,
+        // kick off the first git read in the background. The branch
+        // string is computed sync via gix (compute_git_info_fast ->
+        // discovery::head_branch) so it's available on the first paint;
+        // only the per-file markers and dirty flag wait for the worker.
+        self.state.col_mut(state::Side::Left).git.info =
+            self.state.compute_git_info_fast(state::Side::Left);
+        self.state.queue_status_walk(state::Side::Left);
+        // The bootstrap cache-miss queued a request into the Model's
+        // outbox (git_worker_available is now true); flush it onto the
+        // worker channel so the first per-file markers land as early as
+        // they did when the send was inline.
+        self.flush_git_requests();
     }
 
     /// Say how the launch's config loaded, or its non-fatal problems (e.g. a
@@ -294,16 +314,14 @@ impl App {
 /// Both reap only entries whose owning PID is *definitely* dead (never a live
 /// owner's, never a git-tracked config, preserving any non-spyc config), so
 /// this is safe to run before spyc writes its own. Clean exits still
-/// self-clean via `run_teardown`; this stops orphans piling up.
-fn sweep_orphan_artifacts(start_dir: &std::path::Path) {
+/// self-clean via `run_teardown`; this stops orphans piling up. `launch::begin`
+/// sweeps the launch folder.
+fn sweep_orphan_artifacts() {
     let our_pid = std::process::id();
-    // The launch dir is swept for the in-tree markers spyc wrote before
-    // #523 moved the context into the state dir.
-    let state_swept = crate::state::state_root().map_or(0, |dir| {
+    let swept = crate::state::state_root().map_or(0, |dir| {
         crate::context::sweep_orphan_context_files(&dir, our_pid)
             + crate::mcp::sweep_orphan_root_markers(&dir, our_pid)
     });
-    let swept = crate::context::sweep_orphan_context_files(start_dir, our_pid) + state_swept;
     if swept > 0 {
         spyc_debug!("startup: reaped {swept} orphaned spyc artifact(s)");
     }
@@ -346,7 +364,7 @@ fn first_column(
 /// The directory spyc starts in: its own, or `$HOME` when that can't be read,
 /// with what to say of it.
 fn launch_dir() -> (PathBuf, Option<String>) {
-    if let Ok(dir) = std::env::current_dir() {
+    if let Ok(dir) = crate::paths::start_dir() {
         return (dir, None);
     }
     let home = std::env::var("HOME").map_or_else(|_| PathBuf::from("/tmp"), PathBuf::from);
@@ -357,10 +375,16 @@ fn launch_dir() -> (PathBuf, Option<String>) {
 
 /// [`launch_config`], and what the loop is to know of the files it read, as
 /// they were before that: an edit under the read is still one to read.
-pub(super) fn read_at_launch(cwd: &std::path::Path) -> (ConfigReads, Config, Option<String>) {
+pub(super) fn read_at_launch(cwd: &std::path::Path) -> launch::LaunchRead {
+    let real = crate::fs::real_path(cwd).ok();
     let reads = ConfigReads::at_launch(cwd);
     let (config, note) = launch_config(cwd);
-    (reads, config, note)
+    launch::LaunchRead {
+        reads,
+        config,
+        note,
+        real,
+    }
 }
 
 /// The launch project's config, read at `cwd` as for any project, with the
@@ -403,6 +427,26 @@ pub(super) fn initial_pane(
         agent_hud: state::agent_hud::AgentHudState::new(claude_home, agy_home),
         ..Default::default()
     }
+}
+
+/// Background git-status worker, with a thread for each repository
+/// (`git_state::walks`). Owns the in-process gix
+/// status read (status::repo_status) on cache miss so the chdir
+/// UI returns immediately. Lives for the lifetime of the
+/// process; the OS reaps the thread on exit. Both channel ends
+/// live on the Runtime (`runtime.git_worker.requests` sender,
+/// `runtime.git_worker.results` receiver); the Model holds no channel —
+/// it records desired requests in `state.git_cache.pending_git_requests`,
+/// which the run loop flushes to the worker via `flush_git_requests`.
+/// See `state::GitWorkerRequest` / `state::GitWorkerResult`.
+fn start_git_worker() -> GitWorker {
+    let (git_req_tx, git_req_rx) = std::sync::mpsc::channel::<state::GitWorkerRequest>();
+    let (git_res_tx, git_res_rx) = std::sync::mpsc::channel::<state::GitWorkerResult>();
+    std::thread::spawn(move || {
+        let answer = super::git_state::answer;
+        super::git_state::walks::answer_each(&git_req_rx, &git_res_tx, answer);
+    });
+    GitWorker::wired(git_res_rx, git_req_tx)
 }
 
 /// The name a spyc starts with, before any jar of its own names it: none a

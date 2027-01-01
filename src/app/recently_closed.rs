@@ -7,12 +7,19 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use super::landing::{Landing, spawn_worker};
 use super::pane_starts::ClosedStart;
 use super::state::{ProjectId, RECENTLY_CLOSED, newest_per_anchor};
 use super::{App, Wake};
-use crate::state::sessions::{ClosedProject, Manifest, SavedProject};
+use crate::state::sessions::{ClosedProject, Manifest};
+
+mod looks;
+
+/// How long the switcher's rows wait for the disks: one that hasn't answered by
+/// then has its row all the same, which says so.
+const QUICK: Duration = Duration::from_millis(300);
 
 /// What spyc keeps of closed projects beside the Model.
 #[derive(Default)]
@@ -23,6 +30,19 @@ pub(super) struct Closed {
     pub(super) rows: Landing<ClosedRows>,
     /// By tab id, the starts of their tabs (`as_its_starts_left_it`).
     pub(super) starts: BTreeMap<String, ClosedStart>,
+    looks: looks::Looks,
+    /// Those the switcher lists whose disk hasn't answered.
+    silent: Vec<ProjectId>,
+}
+
+/// Whether the switcher lists a closed project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Listed {
+    Yes,
+    /// Its disk hasn't said whether it can be opened.
+    Silent,
+    /// It is open here, or has no directory left to open at.
+    No,
 }
 
 /// What one read of the saved sessions found for a switcher.
@@ -32,7 +52,7 @@ pub(super) struct ClosedRows {
     /// The project the switcher opened in.
     project: ProjectId,
     /// The rows, or why the read stopped.
-    rows: Result<Vec<ClosedProject>, String>,
+    rows: Result<Vec<(ClosedProject, Listed)>, String>,
 }
 
 /// The closed projects to list, newest first: `own`, this spyc's, and from
@@ -42,17 +62,15 @@ pub(super) struct ClosedRows {
 /// and its closed ones to reopen itself, so its file adds none, and no
 /// project anchored or started where one of its open ones is is listed. A
 /// file naming no pid, as 2.2 wrote them, can't say whether its spyc has
-/// quit, so it adds none either. Nor is a project open here listed
-/// (`taken`), or one with no directory left to open at (`can_open`). Each
-/// anchor's newest is kept before those are dropped, and no more than
-/// [`RECENTLY_CLOSED`].
+/// quit, so it adds none either. `look` says of each in turn whether it is
+/// listed, asked of as many at once as there is room for. Each anchor's newest
+/// is kept before any is dropped, and no more than [`RECENTLY_CLOSED`].
 pub(super) fn recently_closed(
     own: &[ClosedProject],
     saved: &[(Manifest, bool)],
     own_id: Option<u64>,
-    taken: impl Fn(&SavedProject) -> bool,
-    can_open: impl Fn(&SavedProject) -> bool,
-) -> Vec<ClosedProject> {
+    look: impl Fn(&[ClosedProject]) -> Vec<Listed>,
+) -> Vec<(ClosedProject, Listed)> {
     let mut candidates = own.to_vec();
     let mut elsewhere: Vec<(&Path, &Path)> = Vec::new();
     for (manifest, running) in saved.iter().filter(|(m, _)| Some(m.id) != own_id) {
@@ -74,14 +92,26 @@ pub(super) fn recently_closed(
         }));
         candidates.extend_from_slice(&manifest.closed_projects);
     }
-    let mut rows = newest_per_anchor(candidates);
-    rows.retain(|closed| {
+    let mut candidates = newest_per_anchor(candidates);
+    candidates.retain(|closed| {
         let (anchor, start) = (closed.project.anchor(), closed.project.start_dir.as_path());
         !elsewhere.iter().any(|(a, s)| *a == anchor || *s == start)
-            && !taken(&closed.project)
-            && can_open(&closed.project)
     });
-    rows.truncate(RECENTLY_CLOSED);
+    let mut candidates = candidates.into_iter();
+    let mut rows = Vec::new();
+    while rows.len() < RECENTLY_CLOSED {
+        let room = RECENTLY_CLOSED - rows.len();
+        let next: Vec<ClosedProject> = candidates.by_ref().take(room).collect();
+        if next.is_empty() {
+            break;
+        }
+        let listed = look(&next);
+        rows.extend(
+            next.into_iter()
+                .zip(listed)
+                .filter(|(_, l)| *l != Listed::No),
+        );
+    }
     rows
 }
 
@@ -109,6 +139,7 @@ impl App {
         let own = self.state.closed_projects.clone();
         let own_id = self.state.session_id;
         let open = self.open_dirs();
+        let looks = self.runtime.closed.looks.clone();
         let dir = crate::state::sessions::sessions_dir();
         let results = self
             .runtime
@@ -127,13 +158,25 @@ impl App {
                     (manifest, running)
                 })
                 .collect();
-            let rows = recently_closed(
-                &own,
-                &saved,
-                own_id,
-                |saved| super::projects::opened_in(&open, saved),
-                |saved| super::session_restore::opens_at(saved).is_some(),
-            );
+            let look = |next: &[ClosedProject]| {
+                let begun: Vec<_> = next.iter().map(|c| looks.begin(&c.project)).collect();
+                let until = Instant::now() + QUICK;
+                let listed = |(closed, look): (&ClosedProject, &looks::Look)| {
+                    let found = look.by(until);
+                    let dirs = found.as_ref().map_or_else(
+                        || super::projects::named_dirs(&closed.project),
+                        |found| found.dirs.clone(),
+                    );
+                    match found {
+                        _ if super::projects::opened_in(&open, &dirs) => Listed::No,
+                        Some(found) if found.opens => Listed::Yes,
+                        Some(_) => Listed::No,
+                        None => Listed::Silent,
+                    }
+                };
+                next.iter().zip(&begun).map(listed).collect()
+            };
+            let rows = recently_closed(&own, &saved, own_id, look);
             ClosedRows {
                 seq,
                 project,
@@ -145,6 +188,16 @@ impl App {
             project,
             rows: Err(why),
         });
+    }
+
+    /// What the switcher says of when `closed` closed, and of a disk that
+    /// hasn't answered.
+    pub(super) fn closed_marker(&self, closed: &ClosedProject, now: u64) -> String {
+        let ago = closed_ago(closed.closed_secs, now);
+        if self.runtime.closed.silent.contains(&closed.project.id) {
+            return format!("{ago}, no answer from its disk");
+        }
+        ago
     }
 
     /// Add the rows read for the switcher opened last to it, while it is
@@ -161,7 +214,12 @@ impl App {
             return false;
         }
         match found.rows {
-            Ok(rows) => !rows.is_empty() && self.show_closed_rows(rows),
+            Ok(rows) => {
+                let silent = rows.iter().filter(|(_, listed)| *listed == Listed::Silent);
+                self.runtime.closed.silent = silent.map(|(closed, _)| closed.project.id).collect();
+                let rows: Vec<_> = rows.into_iter().map(|(closed, _)| closed).collect();
+                !rows.is_empty() && self.show_closed_rows(rows)
+            }
             Err(why) => {
                 self.state.flash_error(format!("closed projects: {why}"));
                 true
@@ -173,7 +231,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::sessions::parse_manifest;
+    use crate::state::sessions::{SavedProject, parse_manifest};
     use crate::ui::pager::list_keys::ListKeys;
     use serde_json::json;
     use std::path::PathBuf;
@@ -205,10 +263,24 @@ mod tests {
         .expect("a session")
     }
 
-    fn listed(rows: &[ClosedProject]) -> Vec<(PathBuf, u64)> {
+    fn listed(rows: &[(ClosedProject, Listed)]) -> Vec<(PathBuf, u64)> {
         rows.iter()
-            .map(|c| (c.project.anchor().to_path_buf(), c.closed_secs))
+            .map(|(c, _)| (c.project.anchor().to_path_buf(), c.closed_secs))
             .collect()
+    }
+
+    /// A look that lists each that `lists`.
+    fn each(lists: impl Fn(&SavedProject) -> bool) -> impl Fn(&[ClosedProject]) -> Vec<Listed> {
+        move |next| {
+            let listed = |c: &ClosedProject| {
+                if lists(&c.project) {
+                    Listed::Yes
+                } else {
+                    Listed::No
+                }
+            };
+            next.iter().map(listed).collect()
+        }
     }
 
     fn pairs(rows: &[(&str, u64)]) -> Vec<(PathBuf, u64)> {
@@ -216,7 +288,7 @@ mod tests {
     }
 
     fn list(own: &[ClosedProject], saved: &[(Manifest, bool)]) -> Vec<(PathBuf, u64)> {
-        listed(&recently_closed(own, saved, Some(1), |_| false, |_| true))
+        listed(&recently_closed(own, saved, Some(1), each(|_| true)))
     }
 
     /// This spyc's closed projects, an earlier spyc's open ones as closed when
@@ -280,8 +352,7 @@ mod tests {
             &own,
             &saved,
             Some(1),
-            |p| p.start_dir == Path::new("/s"),
-            |_| true,
+            each(|p| p.start_dir != Path::new("/s")),
         );
         assert_eq!(listed(&rows), pairs(&[("/b", 30)]));
     }
@@ -299,7 +370,7 @@ mod tests {
         app.runtime.closed.rows.land(ClosedRows {
             seq,
             project,
-            rows: Ok(vec![closed("/a", 1)]),
+            rows: Ok(vec![(closed("/a", 1), Listed::Yes)]),
         });
     }
 
@@ -385,8 +456,11 @@ mod tests {
             &own,
             &[],
             None,
-            |p| p.anchor() == Path::new("/open"),
-            |p| p.anchor() != Path::new("/gone"),
+            each(|p| {
+                !["/open", "/gone"]
+                    .iter()
+                    .any(|dir| p.anchor() == Path::new(dir))
+            }),
         );
         assert_eq!(
             listed(&rows),

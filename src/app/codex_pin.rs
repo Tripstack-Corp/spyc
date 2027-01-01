@@ -369,13 +369,25 @@ impl App {
     /// unclaimed sessions onto unpinned codex tabs ([`whose`]).
     /// Every project's tabs are one pool: a session one project's tab holds is
     /// claimed for all of them.
-    /// Returns `false`: a pin doesn't change the rendered frame, so it never
-    /// forces a redraw. Called from the pre-recv scan.
+    /// Returns whether the tab in view names another conversation for it.
+    /// Called from the pre-recv scan.
     pub(crate) fn apply_codex_session_pins(&mut self) -> bool {
+        let shown = self.conversation_shown();
         self.note_codex_runs();
-        let Some(look) = self.runtime.codex_pin_pending.latest() else {
-            return false;
-        };
+        if let Some(look) = self.runtime.codex_pin_pending.latest() {
+            self.pin_codex_sessions(look);
+        }
+        shown != self.conversation_shown()
+    }
+
+    /// The conversation the tab in view names, on the status line and in the
+    /// agent strip.
+    fn conversation_shown(&self) -> Option<String> {
+        let tabs = self.runtime.project().pane_tabs.as_ref()?;
+        tabs.active_info().pinned_session_id().map(str::to_owned)
+    }
+
+    fn pin_codex_sessions(&mut self, look: Look) {
         let (mut snapshots, starts_hold) = (look.homes, look.starts_hold);
         self.runtime.codexes.scanning = false;
         // jar_adopt's codex_moved test counts these.
@@ -453,7 +465,6 @@ impl App {
         for home in learned {
             self.wire_codex_home(&home);
         }
-        false
     }
 }
 

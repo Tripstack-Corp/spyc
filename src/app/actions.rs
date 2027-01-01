@@ -418,14 +418,7 @@ impl App {
                 });
             }
 
-            Action::ToggleActivity => {
-                self.view.show_activity = !self.view.show_activity;
-                self.state.flash_info(if self.view.show_activity {
-                    "activity monitor on"
-                } else {
-                    "activity monitor off"
-                });
-            }
+            Action::ToggleActivity => self.toggle_activity(),
 
             Action::Redraw => self.redraw(),
             Action::Quit | Action::Detach => self.leave(matches!(action, Action::Detach)),
@@ -462,6 +455,7 @@ impl App {
                 let want = self.typed_want("~", Seek::Folder, "chdir");
                 self.ask_as_typed(want)
             }
+            Action::LongList | Action::FileType => return self.told_there(action),
             // In dir view, `p` (Drop) means "put inventory to cwd".
             Action::Drop if self.state.cur().view == View::Dir => self.put_inventory_to_cwd(),
             // yp — yank visible pane output to system clipboard: emit a

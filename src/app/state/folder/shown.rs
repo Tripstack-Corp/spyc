@@ -14,6 +14,7 @@ use std::path::PathBuf;
 use super::{DROPPED, Opening};
 use crate::app::RowData;
 use crate::app::View;
+use crate::app::state::commander::ListPlace;
 use crate::app::state::{AppState, Commander, Focus, GitCache, GitState, Side};
 use crate::fs::Listing;
 use crate::fs::listing::SortMode;
@@ -42,6 +43,7 @@ struct List {
     listing: Listing,
     rows: Vec<RowData>,
     cursor: Cursor,
+    left_at: Option<ListPlace>,
     picks: Picks,
     masks: IgnoreMasks,
     temp_filter: Option<String>,
@@ -112,6 +114,7 @@ impl List {
             listing: col.listing.clone(),
             rows: col.rows.clone(),
             cursor: col.cursor,
+            left_at: col.list_place.clone(),
             picks: col.picks.clone(),
             masks: col.masks.clone(),
             temp_filter: col.temp_filter.clone(),
@@ -128,6 +131,7 @@ impl List {
         swap(&mut self.listing, &mut col.listing);
         swap(&mut self.rows, &mut col.rows);
         swap(&mut self.cursor, &mut col.cursor);
+        swap(&mut self.left_at, &mut col.list_place);
         swap(&mut self.picks, &mut col.picks);
         swap(&mut self.masks, &mut col.masks);
         swap(&mut self.temp_filter, &mut col.temp_filter);
@@ -386,6 +390,7 @@ impl AppState {
         let to = if end.view != began.view {
             col.view = end.view;
             col.cursor = end.cursor;
+            col.list_place.clone_from(&end.left_at);
             ended_at
         } else if ended_at != began.at {
             ended_at

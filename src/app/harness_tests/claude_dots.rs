@@ -21,8 +21,10 @@ use crate::pane::AgentActivity;
 use AgentActivity::{Blocked, Done, Idle, Waiting, Working};
 
 mod check;
+mod no_file;
 mod own_call;
 mod refute;
+mod still_waits;
 mod subagents_ask;
 
 /// What names a line of the file: a turn's prompt, a call's start and result,
@@ -123,9 +125,17 @@ impl Desk {
     }
 
     fn hook_line(&mut self, tab: usize, line: &str) -> AgentActivity {
+        let response = self.report(tab, line);
+        assert!(matches!(response, McpResponse::Ok { .. }), "{response:?}");
+        self.follow();
+        self.dot(tab)
+    }
+
+    /// What spyc answers a hook's report for the tab.
+    fn report(&mut self, tab: usize, line: &str) -> McpResponse {
         let payload = read_payload(line.as_bytes()).expect("a payload");
         let configured = configured_state(&self.settings, line);
-        let response = self.app.execute_mcp_command(McpCommand::ReportStatus {
+        self.app.execute_mcp_command(McpCommand::ReportStatus {
             pane_id: Some(self.tapes[tab].pane.clone()),
             pane: None,
             status: crate::mcp::effective_report_state(&configured, &payload).into(),
@@ -135,10 +145,7 @@ impl Desk {
             claude_home: Some(self.tapes[tab].home.clone()),
             claude_credential: None,
             hook_event: StatusHookEvent::from_payload(&payload),
-        });
-        assert!(matches!(response, McpResponse::Ok { .. }), "{response:?}");
-        self.follow();
-        self.dot(tab)
+        })
     }
 
     /// Claude Code writes the tab's file as far as its next line with `mark`.
@@ -198,9 +205,13 @@ impl Desk {
 
     /// The user presses `code` in the pane of the tab in view.
     fn press(&mut self, code: KeyCode) -> AgentActivity {
+        self.press_with(KeyModifiers::NONE, code)
+    }
+
+    fn press_with(&mut self, modifiers: KeyModifiers, code: KeyCode) -> AgentActivity {
         self.app.execute_pane_input(
             PaneTarget::Active,
-            PaneInput::Key(KeyEvent::new(code, KeyModifiers::NONE)),
+            PaneInput::Key(KeyEvent::new(code, modifiers)),
             None,
             None,
         );

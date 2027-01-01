@@ -41,6 +41,9 @@ pub(in crate::app) struct ConfigReads {
     waits: Option<(Look, Instant)>,
     /// What the last reload read, or the launch, and each project opened since.
     pub(super) read: Option<Look>,
+    /// Where the tabs on the hosts a read moved run, still to be said
+    /// ([`App::say_moved_hosts`]).
+    pub(super) moved: Vec<String>,
 }
 
 fn found_at(path: &Path) -> Found {
@@ -58,6 +61,11 @@ fn found_at(path: &Path) -> Found {
 }
 
 impl Look {
+    /// No file looked at.
+    pub(in crate::app) const fn nothing() -> Self {
+        Self(Vec::new())
+    }
+
     /// `paths` and the user's own files for projects, `files`, as they are.
     fn at(mut paths: Vec<PathBuf>, files: Vec<Entry>) -> Self {
         paths.extend(files.into_iter().map(|file| file.path));
@@ -88,6 +96,14 @@ impl ConfigReads {
         Self {
             waits: None,
             read: Some(Look::at(paths, files)),
+            moved: Vec::new(),
+        }
+    }
+
+    /// Take the files that a start read late, unless a reload has read since.
+    pub(in crate::app) fn begin_with(&mut self, launched: Self) {
+        if self.read.is_none() {
+            self.read = launched.read;
         }
     }
 
@@ -122,7 +138,9 @@ impl ConfigReads {
 
 impl App {
     pub(super) fn look_at_config(&self) -> Look {
-        let mut paths = self.candidate_config_paths();
+        let answered = self.state.open_projects();
+        let answered = answered.filter(|p| !p.waits_for_config());
+        let mut paths = super::config_paths_of(answered.map(|p| (p.start_dir.clone(), p.label())));
         let sources = self.state.open_projects().flat_map(|p| &p.config.sources);
         paths.extend(sources.cloned());
         // A project's file of the user's that has gone since is no longer listed.

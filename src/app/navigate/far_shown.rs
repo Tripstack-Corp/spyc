@@ -4,7 +4,7 @@
 //! (`child_io`) and are in memory from then on, so nothing is left of them when
 //! the picture closes, at a quit or after a crash.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Weak;
 
 use anyhow::Result;
@@ -21,6 +21,13 @@ use crate::ui::pager::OnHost;
 pub(in crate::app) enum FarFile {
     Page(Box<FarPage>),
     Picture(Box<FarPicture>),
+    /// What the host told of its files.
+    Listing(Box<PagerView>),
+    /// What it told of one, in a line.
+    Word {
+        of: PathBuf,
+        said: String,
+    },
 }
 
 /// One for the pager, to show at `line`.
@@ -74,6 +81,8 @@ impl FarFile {
         match self {
             Self::Page(page) => Path::new(&page.view.title),
             Self::Picture(picture) => &picture.on.path,
+            Self::Listing(view) => Path::new(&view.title),
+            Self::Word { of, .. } => of,
         }
     }
 }
@@ -88,7 +97,14 @@ impl App {
         here: bool,
         typed: &mut Vec<Event>,
     ) -> Vec<Effect> {
-        self.leave_scrollback(here);
+        // They are asked for from the list alone.
+        if !matches!(file, FarFile::Listing(_) | FarFile::Word { .. }) {
+            self.leave_scrollback(here);
+        }
+        if let FarFile::Word { said, .. } = file {
+            self.state.flash_info(said);
+            return Vec::new();
+        }
         if !here || self.keys_go_to() != InputSink::Resolver {
             self.say_not_opened(file.name());
             return Vec::new();
@@ -102,6 +118,11 @@ impl App {
                 }
                 return vec![self.showing_far(*picture)];
             }
+            FarFile::Listing(view) => {
+                self.set_pager(*view);
+                return Vec::new();
+            }
+            FarFile::Word { .. } => return Vec::new(),
         };
         let FarPage {
             mut view,

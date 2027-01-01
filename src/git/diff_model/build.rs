@@ -41,11 +41,20 @@ impl WorkItem {
         repo.keeps_back(self.key()) || source.is_some_and(|source| repo.keeps_back(source))
     }
 
-    /// The destination/own path used to sort and path-filter the plan.
+    /// The destination/own path used to sort the plan.
     pub fn key(&self) -> &str {
         match self {
             Self::Rename { dest, .. } | Self::Path { path: dest } => dest,
         }
+    }
+
+    /// Whether `paths` asks for it: a rename by either of its names (#2790).
+    pub fn selected(&self, paths: &[String]) -> bool {
+        let source = match self {
+            Self::Rename { source, .. } => Some(source),
+            Self::Path { .. } => None,
+        };
+        path_selected(self.key(), paths) || source.is_some_and(|s| path_selected(s, paths))
     }
 }
 
@@ -67,12 +76,9 @@ pub fn collect_worktree_plan(repo: &Opened) -> anyhow::Result<Vec<WorkItem>> {
     // with `repo_status` via `crate::git::status::make_status_platform`.
     let platform = crate::git::status::make_status_platform(repo, UntrackedFiles::Files)?;
 
-    // Rename pairs override the per-path treatment of their endpoints, so we
-    // remember which paths are consumed by a rename and skip emitting a plain
-    // Path item for them.
-    let mut renames: Vec<WorkItem> = Vec::new();
-    let mut consumed: BTreeSet<String> = BTreeSet::new();
+    let mut renames: Vec<(String, String, bool)> = Vec::new();
     let mut plain: BTreeSet<String> = BTreeSet::new();
+    let mut untracked: BTreeSet<String> = BTreeSet::new();
 
     for item in platform.into_iter(None).context(WALKING)? {
         let item = item.context(WALKING)?;
@@ -86,9 +92,7 @@ pub fn collect_worktree_plan(repo: &Opened) -> anyhow::Result<Vec<WorkItem>> {
                 } => {
                     let source = source_location.to_str_lossy().into_owned();
                     let dest = location.to_str_lossy().into_owned();
-                    consumed.insert(source.clone());
-                    consumed.insert(dest.clone());
-                    renames.push(WorkItem::Rename { source, dest, copy });
+                    renames.push((source, dest, copy));
                 }
                 ChangeRef::Addition { location, .. }
                 | ChangeRef::Deletion { location, .. }
@@ -121,7 +125,7 @@ pub fn collect_worktree_plan(repo: &Opened) -> anyhow::Result<Vec<WorkItem>> {
                     if dir_entry.status == gix::dir::entry::Status::Untracked
                         && dir_entry.disk_kind != Some(gix::dir::entry::Kind::Directory)
                     {
-                        plain.insert(dir_entry.rela_path.to_str_lossy().into_owned());
+                        untracked.insert(dir_entry.rela_path.to_str_lossy().into_owned());
                     }
                 }
             },
@@ -129,12 +133,22 @@ pub fn collect_worktree_plan(repo: &Opened) -> anyhow::Result<Vec<WorkItem>> {
     }
 
     plain.extend(repo.moved_submodules());
-    let mut out = renames;
-    for p in plain {
-        if !consumed.contains(&p) {
-            out.push(WorkItem::Path { path: p });
+    let mut out = Vec::new();
+    for (source, dest, copy) in renames {
+        if untracked.contains(&source) {
+            // A new file has the old name: against the working tree that name
+            // is changed, and the new one is an addition, as git pairs them
+            // once the new file is staged.
+            plain.insert(dest);
+        } else {
+            // The pair stands for both of its paths.
+            plain.remove(&source);
+            plain.remove(&dest);
+            out.push(WorkItem::Rename { source, dest, copy });
         }
     }
+    plain.append(&mut untracked);
+    out.extend(plain.into_iter().map(|path| WorkItem::Path { path }));
     Ok(out)
 }
 
@@ -570,7 +584,7 @@ pub enum OwnedIndexChange {
 }
 
 impl OwnedIndexChange {
-    /// The destination/own path used to sort and path-filter staged changes.
+    /// The destination/own path used to sort staged changes.
     pub fn path(&self) -> &str {
         match self {
             Self::Addition { path, .. }
@@ -578,6 +592,16 @@ impl OwnedIndexChange {
             | Self::Modification { path, .. } => path,
             Self::Rewrite { dest_path, .. } => dest_path,
         }
+    }
+
+    /// Whether `paths` asks for it: a rename or copy by either of its names
+    /// (#2790).
+    pub fn selected(&self, paths: &[String]) -> bool {
+        let source = match self {
+            Self::Rewrite { source_path, .. } => Some(source_path),
+            _ => None,
+        };
+        path_selected(self.path(), paths) || source.is_some_and(|s| path_selected(s, paths))
     }
 }
 

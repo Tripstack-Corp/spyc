@@ -115,8 +115,8 @@ pub(super) struct Latest {
 /// One `^d`'s handover, from its ask to the handover once its session jar
 /// is bound: what it carries across the names it tries and the starts it
 /// waits on; whether a `:detach`'s session jar starts; which archives'
-/// unwritten changes may go with this spyc, however it ends; and the closes
-/// spyc waits for before it goes.
+/// unwritten changes may go with this spyc, however it ends, and which claims
+/// do; and the closes spyc waits for before it goes.
 #[derive(Default)]
 pub(super) struct HandoverState {
     /// `^d` in a plain spyc, for the loop to save the session and start its
@@ -125,9 +125,14 @@ pub(super) struct HandoverState {
     /// The user let the `:upgrade` now pending drop an archive's unwritten
     /// changes (`detach::Leaving`).
     pub(super) drop_unwritten: bool,
+    /// What the question about leaving that is up, or the last one, was asked
+    /// over (`App::settle_leave_question`).
+    pub(super) asked_over: Option<super::detach::AskedOver>,
     /// The archives whose unwritten changes the person was asked about and
     /// let go, by a quit or `spyc shutdown` too.
     pub(super) unwritten: super::archive::Unwritten,
+    /// The claims of the restores here, which go as this spyc quits.
+    pub(super) kept_claims: Vec<crate::state::sessions::claim::Kept>,
     /// `^d`'s session jar is starting on a worker (`App::prepare_handover`).
     pub(super) starting: bool,
     /// A `:detach project` or `:detach tab`'s session jar is starting on a
@@ -165,6 +170,8 @@ pub(super) struct HandoverState {
     pub(super) start_wait: super::detach::StartWait,
     /// What the user did since, and the `^d` or `:upgrade` its end began.
     pub(super) at_work: super::detach::AtWork,
+    /// The second `^d` the first asked for.
+    pub(super) ask: super::detach::DetachAsk,
     /// The `^d` that waits for a program to read its input.
     pub(super) read_wait: super::detach::ReadWait,
     /// `:upgrade`'s look at the installed spyc.
@@ -427,6 +434,8 @@ pub(super) struct Runtime {
     /// `Wake::SessionsJudged`; `apply_sessions_judged` drains it every
     /// pre-recv scan.
     pub(super) sessions_judged: super::session_picker::Judging,
+    /// What waits for a disk that may not answer.
+    pub(super) disks: Disks,
     /// The handover lock of the session a `:detach` moves out, by its saved
     /// id, held until its jars are let go (`state::handover_lock`).
     pub(super) handover_lock: Option<(u64, std::fs::File)>,
@@ -456,7 +465,7 @@ pub(super) struct Runtime {
     /// Recaps of tabs seen again after finishing out of view (`Effect::AwayRecap`),
     /// woken by `Message::Wake(Wake::AwayRecap)` and drained by `apply_away_recaps`.
     pub(super) away_recaps: super::away_recap::AwayRecaps,
-    /// What the agent board and the remote hosts have learnt off the loop.
+    /// What the agent board, the remote hosts and `W l` have learnt off the loop.
     pub(super) pickers: Pickers,
     /// What each scope claim covers and where each open column is
     /// (`app::claimed_files`), woken by `Wake::ClaimLooks` and drained by
@@ -558,8 +567,6 @@ pub(super) struct Runtime {
     /// `settle_shell_agents`.
     pub(super) shell_looks: super::shell_agents::Looks,
     pub(super) closed: super::recently_closed::Closed,
-    /// `W l`'s worktrees, read and dated off the loop (`worktree_list`).
-    pub(super) worktree_rows: super::worktree_picker::RowReads,
     /// The make menu's Makefile reads.
     pub(super) makefile_reads: super::make_menu::MakefileReads,
     pub(super) copies: super::clipboard::CopyWork,
@@ -642,13 +649,30 @@ pub(super) struct Pastes {
     pub(super) far_images: Landing<super::far_images::ImageLanded>,
 }
 
-/// What two pickers have learnt off the loop.
+/// What three pickers have learnt off the loop.
 #[derive(Default)]
 pub(super) struct Pickers {
     /// What the agent board looks up off the loop, and the boards on disk.
     pub(super) boards: super::agent_board::Boards,
     /// What the remote hosts' picker knows (`Space h`).
     pub(super) hosts: super::remote_hosts::Known,
+    /// `W l`'s worktrees, read and dated off the loop (`worktree_list`).
+    pub(super) worktree_rows: super::worktree_picker::RowReads,
+}
+
+/// What waits for a disk that may not answer (#2675).
+#[derive(Default)]
+pub(super) struct Disks {
+    /// The restore that waits for one, and where the looks at a session's
+    /// folders land before waking the loop with `Wake::SessionsJudged`;
+    /// `apply_places_looked` drains them every pre-recv scan.
+    pub(super) restores: super::session_restore::waiting::Restores,
+    /// The start that went on without its folder's config, and where that
+    /// lands before waking the loop with `Wake::Launch`; `apply_launch_read`
+    /// drains it every pre-recv scan.
+    pub(super) launch: super::bootstrap::launch::Launch,
+    /// The repositories a `:why-git` still reads.
+    pub(super) git_reports: super::commands::GitReports,
 }
 
 impl Runtime {
@@ -708,6 +732,7 @@ impl Runtime {
             wiring: super::wiring::WiringWork::default(),
             skill_work: Landing::default(),
             sessions_judged: super::session_picker::Judging::default(),
+            disks: Disks::default(),
             handover_lock: None,
             image_results: Landing::default(),
             watch_notes: Landing::default(),
@@ -748,7 +773,6 @@ impl Runtime {
             shell_looks: super::shell_agents::Looks::default(),
             closed: super::recently_closed::Closed::default(),
             makefile_reads: super::make_menu::MakefileReads::default(),
-            worktree_rows: super::worktree_picker::RowReads::default(),
             copies: super::clipboard::CopyWork::default(),
             listing_refresh: ListingRefresh::default(),
             inventory_results: Landing::default(),

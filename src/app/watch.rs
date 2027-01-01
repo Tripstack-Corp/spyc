@@ -23,6 +23,9 @@
 //! large tree takes a while, so the worker says when it listens
 //! ([`WatchNote::Listening`]) and what changed until then is looked for
 //! (`App::settle_unwatched`).
+//!
+//! On Linux a folder removed and made again has no watch, so the worker looks
+//! again as a listing comes or goes ([`above`]).
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
@@ -36,12 +39,16 @@ use super::state::WatchReach;
 use super::{App, Message, RunCtx, Wake};
 use crate::fs::WakingSender;
 
+mod above;
 mod budget;
 #[cfg(test)]
 mod budget_tests;
 #[cfg(test)]
 mod marks_tests;
+#[cfg(test)]
+mod remade_tests;
 
+use above::{Above, Heard};
 use budget::Growth;
 
 /// True for a pure read/open watcher event — one that never changes a file's
@@ -122,6 +129,9 @@ pub enum WatchCommand {
     /// Count the trees watched recursively again, as they grew under their
     /// watches or a watch was refused. The watcher's own, never the loop's.
     Recount,
+    /// Watch the listings afresh, as one of them has come or gone. The
+    /// watcher's own too.
+    LookAgain,
 }
 
 impl App {
@@ -296,14 +306,24 @@ pub fn spawn_watch_worker(
     // prior Ok-only drain contract). Its own sender to the worker is weak: the
     // worker ends when the loop's drops, and the watcher with it.
     let watcher_tx = gather(msg_tx.clone(), || std::thread::sleep(GATHER_FOR));
-    let recount: Weak<Sender<WatchCommand>> = Arc::downgrade(&cmd_tx);
+    let worker: Weak<Sender<WatchCommand>> = Arc::downgrade(&cmd_tx);
     let heard = Arc::clone(&growth);
+    let places = Arc::new(Above::default());
+    let above = Arc::clone(&places);
     let to_loop = watcher_tx.clone();
     let hear = move |res: notify::Result<notify::Event>| {
-        if heard.saw_growth(&res)
-            && let Some(tx) = recount.upgrade()
-        {
-            let _ = tx.send(WatchCommand::Recount);
+        let ask = |what| {
+            if let Some(tx) = worker.upgrade() {
+                let _ = tx.send(what);
+            }
+        };
+        match res.as_ref().map(|ev| above.hear(ev)) {
+            Ok(Heard::Beside) => return,
+            Ok(Heard::Look) => ask(WatchCommand::LookAgain),
+            _ => {}
+        }
+        if heard.saw_growth(&res) {
+            ask(WatchCommand::Recount);
         }
         if let Ok(ev) = res
             && !is_readonly_access(ev.kind)
@@ -316,15 +336,19 @@ pub fn spawn_watch_worker(
 
     // Config files are watched via their *parent* directories, not the files,
     // because editors that replace-on-save (vim, VS Code, nvim) remove the old
-    // inode before creating the new one. Non-recursive; small set.
+    // inode before creating the new one. Non-recursive; small set. The worker
+    // watches them, as it does the rest: one may be on a disk that doesn't
+    // answer.
     let mut slots = Slots {
         bound: budget::bound(),
         growth,
+        follows: above::needed(),
+        places,
         ..Slots::default()
     };
-    slots.sync_config(&mut watcher, config_parents);
 
     std::thread::spawn(move || {
+        slots.sync_config(&mut watcher, config_parents);
         let mut told = false;
         let mut last = WatchReach::default();
         // Owned by the worker: the dirs the watcher currently holds. The main
@@ -360,7 +384,12 @@ pub fn spawn_watch_worker(
                         let _ = to_loop.send(Message::FsEvent(read_again(unheard)));
                     }
                 }
+                WatchCommand::LookAgain => {
+                    let unheard = slots.look_again(&mut watcher);
+                    let _ = to_loop.send(Message::FsEvent(read_again(unheard)));
+                }
             }
+            slots.tell_above();
             if let Some(number) = listing {
                 let listed = slots.listed.clone();
                 let _ = notes.send(WatchNote::Listening { number, listed });
@@ -438,6 +467,13 @@ struct Slots {
     listing_right: Option<Held>,
     git_right: Option<Held>,
     preview: Option<Held>,
+    /// The folders above each listing that tell of it, two for each, where a
+    /// watch doesn't follow the listing's path ([`above`]).
+    aboves: [Option<Held>; 4],
+    /// Whether those are needed.
+    follows: bool,
+    /// What the watcher's thread is told of them.
+    places: Arc<Above>,
     /// The listings on screen, watched or not.
     listed: Vec<PathBuf>,
     /// The file the preview slot is for, whose dir it holds only where the
@@ -474,6 +510,10 @@ impl Slots {
             .flatten()
             .map(Path::to_path_buf)
             .collect();
+        // First, so that a listing made again as it is watched is told of: the
+        // walk of a large tree takes a while.
+        self.sync_above(w);
+        self.tell_above();
         // Recursive: catches changes anywhere below the listing dir so git
         // status markers update on the parent directory row when a file is
         // added/modified in a subdirectory (e.g. touching `docs/foo.md` while
@@ -740,7 +780,7 @@ impl Slots {
             if self.covers(new) {
                 continue;
             }
-            if new.is_dir() {
+            if crate::fs::folder_is_there(new) {
                 w.watch(new, RecursiveMode::NonRecursive);
             } else {
                 self.config_missing.push(new.clone());
@@ -758,6 +798,7 @@ impl Slots {
             &self.preview,
         ]
         .into_iter()
+        .chain(&self.aboves)
         .flatten()
         .filter(move |held| held.mode == mode)
         .map(|held| held.dir.as_path())
@@ -839,6 +880,22 @@ mod tests {
             listed: vec![tmp.path().to_path_buf()],
         };
         assert!(said.iter().any(|note| note == listed));
+    }
+
+    /// The folders of the config files are watched from the start, one of which
+    /// may be on a disk that doesn't answer: the loop doesn't wait for it.
+    #[test]
+    fn a_dead_config_folder_holds_the_worker_and_not_the_start() {
+        let tmp = tempfile::tempdir().unwrap();
+        let slow = crate::fs::read_watch::ReadWatch::holding_looks(tmp.path());
+        let (heard, _events) = std::sync::mpsc::channel();
+        let (say, _said) = std::sync::mpsc::channel();
+        let notes = super::WakingSender::new(say, std::sync::Arc::new(|| {}));
+        let parents = vec![tmp.path().to_path_buf()];
+        let worker = super::spawn_watch_worker(&heard, parents, notes).expect("a watcher");
+        slow.until_held();
+        assert_eq!(slow.reads_on_this_thread(), 0);
+        drop(worker);
     }
 
     /// The first event reaches the loop at once, and those that come while it

@@ -214,12 +214,11 @@ impl App {
     /// drain lands it: its pager's title and text once mounted. `None` when
     /// none was started, or it landed as a flash instead of a pager.
     pub(crate) fn land_git_view(&mut self) -> Option<(String, String)> {
-        use std::time::{Duration, Instant};
         self.runtime.project().pending_git_view.as_ref()?;
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut patience = crate::patience::Patience::new("the git view");
         while !self.drain_pending_git_view() {
-            assert!(Instant::now() < deadline, "the git view never landed");
-            std::thread::sleep(Duration::from_millis(5));
+            patience.tick(|| "not landed".to_string());
+            std::thread::sleep(std::time::Duration::from_millis(5));
         }
         let pager = self.view.project().pager.as_ref()?;
         let text = pager
@@ -246,6 +245,7 @@ impl App {
             closed: Vec::new(),
             new: NewProject::read(dir, dir, &places),
             saved: None,
+            places: super::session_restore::places::Places::default(),
         });
     }
 
@@ -476,6 +476,9 @@ impl App {
             .projects
             .remove(0);
         let id = project.id;
+        if let Ok(real) = std::fs::canonicalize(home) {
+            self.state.note_real_dir(home, real);
+        }
         self.state.projects.push(project);
         self.runtime
             .projects
@@ -518,6 +521,7 @@ impl App {
     pub(crate) fn land_worktree_rows(&mut self) -> bool {
         let landed = self
             .runtime
+            .pickers
             .worktree_rows
             .results
             .wait(std::time::Duration::from_secs(5));
@@ -548,4 +552,9 @@ impl App {
             tabs.tabs().last().expect("a tab").info.id.clone()
         })
     }
+}
+
+/// How long the loop would wait for a timer armed for `at`.
+pub(super) fn wait_for(at: std::time::Instant) -> std::time::Duration {
+    at.saturating_duration_since(std::time::Instant::now())
 }

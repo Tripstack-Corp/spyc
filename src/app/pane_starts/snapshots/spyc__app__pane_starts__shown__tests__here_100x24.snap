@@ -1,0 +1,28 @@
+---
+source: src/app/pane_starts/shown_tests.rs
+expression: terminal.backend()
+---
+"       ▄▄▄██▄   Its jar is still held by the spyc this session came from (pid 4242); taking it back "
+"    ▄████████   once that lets it go.                                                               "
+"  ▄███████▀▀                                                                                        "
+"████▀▀▀▀        ▸ still held by spyc 4242  2 s of at most 10 s                                      "
+"                ▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▰▰▰▰                                                            "
+"                Last answer 0 s ago                                                                 "
+"                                                                                                    "
+"                ^a R starts the tab again. ^a x closes it.                                          "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "

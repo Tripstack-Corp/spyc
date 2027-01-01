@@ -12,7 +12,8 @@
 //! made until the user asks for it.
 
 use std::collections::HashMap;
-use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use super::ssh::Hosts;
@@ -29,6 +30,28 @@ const MOST: Duration = Duration::from_secs(30);
 pub(super) struct Away {
     state: Mutex<State>,
     changed: Condvar,
+    /// Who is told as a host logs spyc in ([`Hosts::tell_of_login`]).
+    told: Mutex<Vec<Told>>,
+}
+
+/// One who is told as host `name` logs spyc in.
+struct Told {
+    id: u64,
+    name: String,
+    tell: Arc<dyn Fn() + Send + Sync>,
+}
+
+/// Until it drops, its [`Told`] is told.
+pub struct Telling<'a> {
+    away: &'a Away,
+    id: u64,
+}
+
+impl Drop for Telling<'_> {
+    fn drop(&mut self) {
+        let mut told = (self.away.told.lock()).unwrap_or_else(PoisonError::into_inner);
+        told.retain(|t| t.id != self.id);
+    }
 }
 
 #[derive(Default)]
@@ -290,6 +313,43 @@ impl Drop for Trying<'_> {
 }
 
 impl Hosts {
+    /// Have `tell` called each time host `name` logs spyc in, until what this
+    /// returns drops: it answers from then on, though spyc's programs may still have
+    /// to go there.
+    pub fn tell_of_login(
+        &self,
+        name: &str,
+        tell: impl Fn() + Send + Sync + 'static,
+    ) -> Telling<'_> {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let told = Told {
+            id,
+            name: name.into(),
+            tell: Arc::new(tell),
+        };
+        let away = &self.away;
+        (away.told.lock().unwrap_or_else(PoisonError::into_inner)).push(told);
+        Telling { away, id }
+    }
+
+    /// Host `name` has logged spyc in.
+    pub(super) fn logged_in(&self, name: &str) {
+        let told = (self.away.told.lock()).unwrap_or_else(PoisonError::into_inner);
+        let tell: Vec<_> = (told.iter().filter(|t| t.name == name))
+            .map(|t| Arc::clone(&t.tell))
+            .collect();
+        drop(told);
+        for tell in tell {
+            tell();
+        }
+    }
+
+    /// Whether a connect of host `name` is under way, up to spyc's programs there.
+    pub fn is_tried(&self, name: &str) -> bool {
+        self.away.look(name).connecting
+    }
+
     /// Host `name` as it stands, else as the next try at it goes, made here or
     /// by another who waits: at its time, and never while another is under way.
     /// A failure is given once to each who waits, `told` being how many it has

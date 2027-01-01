@@ -80,7 +80,7 @@ fn a_terminal_closed_just_as_spyc_quits_doesnt_hold_it() {
 #[test]
 fn a_terminal_closed_just_after_a_detach_is_no_crash() {
     let _turn = Turn::take();
-    let (world, mut a, _) = closed_at("detach.says", TABS, b"\x04", |_| {});
+    let (world, mut a, _) = closed_at("detach.says", TABS, b"\x04\x04", |_| {});
     ended_without_a_crash(&world, &mut a);
 }
 
@@ -97,7 +97,7 @@ fn a_terminal_closed_as_a_detach_puts_it_back_still_hands_the_session_over() {
     a.wait_drawn("alpha-files.txt");
     let pid = a.spyc_pid();
     let before = running(&world, &[(pid, TABS)]);
-    a.type_keys(b"\x04");
+    a.type_keys(b"\x04\x04");
     let gate = hold(&fifo, "spyc has left its loop for the ^d");
     a.close_terminal();
     drop(gate);

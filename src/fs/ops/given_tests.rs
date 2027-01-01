@@ -651,6 +651,41 @@ mod on_a_mac {
         }
     }
 
+    /// Where its place has the longest path, it is unpacked further up, and has nothing of
+    /// what the folders there give.
+    #[test]
+    fn what_is_restored_by_way_of_a_folder_above_has_what_its_own_gives() {
+        let sets: [&[&str]; 2] = [&[], &["staff allow read,file_inherit,directory_inherit"]];
+        for given in sets {
+            let tmp = tempdir().unwrap();
+            let _let_go = LetGo(tmp.path().to_path_buf());
+            let dest = deep(tmp.path(), LONGEST - "/sub/b.txt".len());
+            let top = tmp.path().canonicalize().unwrap();
+            for above in dest.ancestors().skip(1) {
+                if !above.starts_with(&top) {
+                    break;
+                }
+                let entry = "everyone allow write,file_inherit,directory_inherit";
+                give(above, &[entry]);
+            }
+            give(&dest, given);
+            let mut tar = tar::Builder::new(Vec::new());
+            let mut header = tar::Header::new_gnu();
+            header.set_size(0);
+            header.set_mode(0o644);
+            tar.append_data(&mut header, "sub/b.txt", &b""[..]).unwrap();
+            let tar = tar.into_inner().unwrap();
+            assert!(unpack_new(&tar[..], "sub", &dest).is_err(), "premise");
+            unpack_where_it_fits(|| Ok(&tar[..]), "sub", &dest).unwrap();
+            fs::create_dir(dest.join("own")).unwrap();
+            fs::write(dest.join("own/b.txt"), "").unwrap();
+            for (one, plain) in [("sub", "own"), ("sub/b.txt", "own/b.txt")] {
+                let (new, plain) = (has(&dest.join(one)).0, has(&dest.join(plain)).0);
+                assert_eq!(new, plain, "{given:?}, {one}");
+            }
+        }
+    }
+
     /// What the folder gives the file is not in force in the one it is made in, which
     /// stays closed to everyone else.
     #[test]

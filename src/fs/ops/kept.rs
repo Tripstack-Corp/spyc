@@ -280,6 +280,10 @@ mod macos {
             return;
         };
         let Some(gives) = Acl::of_folder(&folder) else {
+            // `made` may be in another folder, which gave it one.
+            if let Some(none) = Acl::of(&made).and_then(|_| Acl::empty()) {
+                none.set(&made);
+            }
             return;
         };
         let Some(mut acl) = Acl::removable().or_else(Acl::empty) else {

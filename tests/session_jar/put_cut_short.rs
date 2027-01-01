@@ -82,7 +82,7 @@ fn a_put_cut_short_leaves_no_part_and_keeps_the_item() {
     }
 }
 
-const MANY: usize = 60;
+pub const MANY: usize = 60;
 
 fn small(n: usize) -> String {
     format!("number {n} of them\n").repeat(500)
@@ -138,6 +138,12 @@ fn undone(dirs: &Dirs, thing: &Path, many: bool, len: u64) {
     assert_eq!(names(&dirs.project), [name]);
     assert!(is_whole(thing, many, len));
     spyc.quit_spyc();
+}
+
+/// A folder [`thing`] made that has gone is all in the graveyard.
+pub fn removed_whole(dirs: &Dirs, folder: &Path) {
+    assert!(!folder.exists(), "premise");
+    undone(dirs, folder, true, 0);
 }
 
 /// A spyc that ends in the middle of an undo leaves all of the thing or, with it

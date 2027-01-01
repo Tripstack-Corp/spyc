@@ -17,7 +17,7 @@ are about a tab in a jar on this machine.
 | # | State | The tab shows | What makes it so |
 |---|---|---|---|
 | 1 | Kept, unopened | no tab; session info (`Space s`) names it | `SavedTab::unopened`, held as a `DeferredTab` |
-| 2 | Not started | `not started` and why | a stand-in ended as `Lost::Unstarted`: held for its prompt (`held_for_its_prompt`), held by a copy of its session (`copy_of`), or its start ran nothing |
+| 2 | Not started | `not started` and why | a stand-in ended as `Lost::Unstarted`: held for its prompt (`held_for_its_prompt`), held by a copy of its session (`copy_of`), restored beside a survivor that has ended since (`free_to_start`), or its start ran nothing |
 | 3 | Starting | "Starting this tab's jar…", and `[input held]` once something is typed | `Pane::starting`, no jar named |
 | 4 | Running | its agent's dot | a jar that answers, no exit |
 | 5 | Not answering | `[not answering]` | 4, and `PtyHost::jar_silent` |
@@ -28,7 +28,7 @@ are about a tab in a jar on this machine.
 | 10 | Ended, its exit not known | `exit unknown` | `Earlier::Ended`: the jar couldn't learn the exit, or the tab came back ended: from a handover, as its save has it, or, a command's, from a crash (`came_back_ended`) |
 | 11 | Refused, its program named | the label of its jar (13 or 14) and the `kill` that ends what runs | `JarFacts::looks_for` or `Forget::left_to_end` names the program |
 | 12 | Refused, nothing named | the label of its jar and that it can't be restarted | `Earlier::Unknown`, or a restart in the place of 3 |
-| 13 | Detached | `detached` and why | `Lost::Held`: the jar runs, and this spyc isn't its owner |
+| 13 | Detached | `detached` and why | `Lost::Held`: the jar runs, and this spyc isn't its owner; or a restore found the program running without its jar, and becomes 2 once that has ended |
 | 14 | Lost | `jar lost`, `jar unreachable` | `Lost::Gone`: the jar ended, the program's end unseen. `Lost::Unreached`: nothing shows whether the jar ended |
 | 15 | Closing | no tab | `Closes` counts it until its program has ended |
 | 16 | Handed over | spyc is leaving | `HandoverState::held`, then `released` |
@@ -126,7 +126,7 @@ which process it was.
 | # | Saved as | `spyc -r` after a quit or a crash | After a handover |
 |---|---|---|---|
 | 1 | `unopened` | tried again | tried again |
-| 2 | `ended`; a copy's with `copy_of` | held again; one that ran nothing starts | held again; one that ran nothing comes back ended (10) |
+| 2 | `ended`; a copy's with `copy_of`; as 11 for one put beside a survivor | held again; one that ran nothing starts | held again; one that ran nothing comes back ended (10) |
 | 3 | `starting`. A quit then saves what the start began: `told_to_end` with its program, or `ended`, naming nothing. Where it began nothing after a program that spyc had told to end and that has gone, that one stays named, `told_to_end` | after a quit, starts. After a crash, [as its mark says](#a-tab-saved-as-it-started) | as its mark says |
 | 4 | `running`, with its jar and program; `told_to_end` once a quit has told it | taken back while the jar is there. It starts again when the jar and the program have gone, or when a signal such as a quit sends ended the program: a command's only where it is saved `told_to_end` | taken back while the jar is there, else ended (10) |
 | 5 | as 4 | as 4, once the jar answers | as 4 |

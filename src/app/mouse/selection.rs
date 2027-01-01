@@ -17,6 +17,7 @@ use super::super::pager_handler::PagerSlot;
 use super::route::clamp_to_area;
 use super::{ChromeSelection, ListSelection, MouseDragTarget};
 use crate::ui::pager::below::Copied;
+use crate::ui::status_segments::StatusSegment;
 
 impl super::super::App {
     /// An owned drag keeps its press, motion and release on the same surface.
@@ -258,8 +259,9 @@ impl super::super::App {
         let Some((y, col)) = self.chrome_col_at(ev) else {
             return Vec::new();
         };
-        let whole_row = super::is_double_click(self.view.last_chrome_click, y, now);
-        self.view.last_chrome_click = Some((y, now));
+        let pressed = self.chrome_press(ev);
+        let whole_row = super::is_double_click(self.view.last_chrome_click, pressed, now);
+        self.view.last_chrome_click = Some((pressed, now));
         if whole_row && self.on_agent_hud(y) {
             // The strip's double-click opens its dump; a drag still copies.
             self.view.last_chrome_click = None;
@@ -275,6 +277,31 @@ impl super::super::App {
         });
         self.view.mouse_selection = Some(MouseDragTarget::Chrome);
         Vec::new()
+    }
+
+    /// What a press at `ev`, on a chrome row, is on.
+    fn chrome_press(&self, ev: MouseEvent) -> super::ChromePress {
+        super::ChromePress {
+            y: ev.row,
+            on_session: self.status_segment_under(ev) == Some(StatusSegment::Session),
+        }
+    }
+
+    /// A press on the session's name: the second of a double-click opens the `:`
+    /// line to rename it, and any other is one on the bar's text.
+    pub(super) fn press_session_name(
+        &mut self,
+        ev: MouseEvent,
+        now: std::time::Instant,
+    ) -> Vec<Effect> {
+        let pressed = self.chrome_press(ev);
+        if !super::is_double_click(self.view.last_chrome_click, pressed, now) {
+            return self.begin_chrome_selection(ev, now);
+        }
+        self.view.last_chrome_click = None;
+        self.view.chrome_selection = None;
+        self.view.mouse_selection = None;
+        self.open_command_line_holding(self.session_name_line())
     }
 
     /// Extend it. The pointer is clamped to the row it started on: these surfaces
@@ -783,7 +810,7 @@ impl super::super::App {
             .take(hi.saturating_sub(lo) + 1)
             .map(|r| {
                 if sel.full_path {
-                    r.path.display().to_string()
+                    crate::remote::far_path::copied(&r.path)
                 } else {
                     r.display.clone()
                 }

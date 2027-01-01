@@ -13,6 +13,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
+mod parts;
+pub use parts::{Part, PartKind};
+
 /// How many children a directory shows before the rest fold into one row.
 pub const SHOWN: usize = 20;
 
@@ -443,7 +446,20 @@ impl Folds {
 
 /// Walk `root` into `tree`, calling `tick` every [`TICK`] while it runs; the
 /// walk stops early once `tick` returns false.
-pub fn scan(root: &Path, tree: &Mutex<DiskTree>, mut tick: impl FnMut() -> bool) {
+pub fn scan(root: &Path, tree: &Mutex<DiskTree>, tick: impl FnMut() -> bool) {
+    scan_up_to(u64::MAX, root, tree, tick);
+}
+
+/// [`scan`], of the first `most` entries the walk reaches. Whether there were
+/// more.
+pub fn scan_up_to(
+    most: u64,
+    root: &Path,
+    tree: &Mutex<DiskTree>,
+    mut tick: impl FnMut() -> bool,
+) -> bool {
+    let mut left = most;
+    let mut more = false;
     let stop = AtomicBool::new(false);
     let (tx, rx) = mpsc::sync_channel::<Option<Found>>(4096);
     std::thread::scope(|s| {
@@ -461,6 +477,11 @@ pub fn scan(root: &Path, tree: &Mutex<DiskTree>, mut tick: impl FnMut() -> bool)
                 Err(mpsc::RecvTimeoutError::Timeout) => false,
                 Err(mpsc::RecvTimeoutError::Disconnected) => true,
             };
+            if batch.len() as u64 > left {
+                batch.truncate(usize::try_from(left).unwrap_or(usize::MAX));
+                more = true;
+            }
+            left -= batch.len() as u64;
             if !batch.is_empty() {
                 let mut tree = tree.lock().unwrap_or_else(PoisonError::into_inner);
                 for found in std::mem::take(&mut batch) {
@@ -470,7 +491,10 @@ pub fn scan(root: &Path, tree: &Mutex<DiskTree>, mut tick: impl FnMut() -> bool)
                     }
                 }
             }
-            if ended {
+            if more {
+                stop.store(true, Ordering::Relaxed);
+            }
+            if ended || more {
                 break;
             }
             if last.elapsed() >= TICK {
@@ -483,6 +507,7 @@ pub fn scan(root: &Path, tree: &Mutex<DiskTree>, mut tick: impl FnMut() -> bool)
         }
         drop(rx);
     });
+    more
 }
 
 /// The walk itself: each entry it reaches, or `None` for one it can't read.

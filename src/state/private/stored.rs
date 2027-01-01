@@ -50,6 +50,13 @@ pub fn open_stored(path: &Path) -> io::Result<(std::fs::File, u32)> {
     Ok((std::fs::File::from(fd), mode))
 }
 
+/// Whether a spyc has the stored copy `file` locked, this one too. NFS gives a file that
+/// is open to read a shared lock alone.
+pub fn is_held(file: &std::fs::File) -> bool {
+    use rustix::fs::{FlockOperation, flock};
+    flock(file, FlockOperation::NonBlockingLockShared) == Err(rustix::io::Errno::WOULDBLOCK)
+}
+
 /// Why the stored copy at `path` is refused, looked at without following
 /// a link, or `None` when it is used or isn't there.
 pub fn stored_refused(path: &Path) -> Option<String> {

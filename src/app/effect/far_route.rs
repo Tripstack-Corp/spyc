@@ -116,6 +116,7 @@ fn names_far(effect: &Effect) -> bool {
         },
         // It asks the host.
         Effect::ChangeDir { .. }
+        | Effect::OpenFarTree { .. }
         // In the folder of the process, which is never on another host.
         | Effect::SavePagerOutput { .. }
         // They name no file of the user's list.

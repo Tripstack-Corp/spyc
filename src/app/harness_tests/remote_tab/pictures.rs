@@ -65,6 +65,7 @@ pub(super) fn pressed<'a>(on: &'a mut Column, keys: &str) -> Result<&'a ImageVie
     on.app.clear_pager();
     on.app.view.image_view = None;
     on.app.set_pane_focus(false);
+    on.frame();
     on.keys(keys);
     let then = on.app.land_open_folders();
     shown(on, then)
@@ -141,7 +142,8 @@ fn a_picture_in_a_column_on_a_host_is_shown_as_one() {
         let row = screen(on, 200);
         let row = row.lines().last().unwrap().to_string();
         assert!(row.contains(&on.named("srv/no-ending")), "{row}");
-        assert!(!row.contains("copy path"), "offers what it refuses: {row}");
+        assert!(row.contains("Y copy path"), "{row}");
+        assert!(!row.contains("o open"), "offers what it refuses: {row}");
     });
 }
 
@@ -275,8 +277,8 @@ fn a_picture_on_its_way_says_how_far_it_is() {
     });
 }
 
-/// What acts on a file here is refused in the picture, and nothing here is
-/// given the host's name for it. What is made of its bytes works.
+/// What acts on a file here is refused in the picture. What is made of its bytes
+/// works, and its path is copied with its host.
 #[test]
 fn a_key_that_would_act_on_the_file_is_refused_in_the_picture() {
     in_srv("fp-keys", |on| {
@@ -285,7 +287,6 @@ fn a_key_that_would_act_on_the_file_is_refused_in_the_picture() {
         on.on("a.png");
         pressed(on, "\n").unwrap_or_else(|why| panic!("{why}"));
         for (key, why) in [
-            ("Y", "can't copy a path on fp-keys"),
             ("o", "can't open a file elsewhere on fp-keys"),
             ("s", "can't save a file on fp-keys"),
         ] {
@@ -294,6 +295,13 @@ fn a_key_that_would_act_on_the_file_is_refused_in_the_picture() {
             let said = view.flash.clone().unwrap_or_default();
             assert!(said.contains(why), "{key}: {said:?}");
         }
+        let view = on.app.view.image_view.as_ref().expect("still open");
+        assert_eq!(view.origin.yankable(), (on.named("srv/a.png"), "path"));
+        on.app.state.active_project_mut().config.clipboard.command = Some("cat".into());
+        on.keys("Y");
+        let view = on.app.view.image_view.as_ref().expect("still open");
+        let said = view.flash.clone().unwrap_or_default();
+        assert!(said.contains("clipboard"), "{said:?}");
         on.keys("b");
         let pager = on.app.view.project().pager.as_ref().expect("its base64");
         assert!(pager.title.contains(&on.named("srv/a.png")));

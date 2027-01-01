@@ -141,7 +141,11 @@ fn a_detach_in_spycs_own_jar_asks_nothing() {
         assert_eq!(question(app), "");
         assert!(app.runtime.detach_pending);
         app.quit_command();
-        assert!(question(app).contains("^d detaches"), "{:?}", question(app));
+        assert!(
+            question(app).contains("^d twice detaches"),
+            "{:?}",
+            question(app)
+        );
         finish(app);
     });
 }
@@ -340,5 +344,90 @@ fn a_quit_asks_between_a_yanks_extraction_and_its_save() {
             question(app)
         );
         assert!(!app.state.should_quit);
+    });
+}
+
+/// A pass of the loop, which says whether it asked for a frame.
+fn pass(app: &mut App) -> bool {
+    super::process_cwd::stay_in_the_crate(app);
+    let mut ctx = RunCtx::for_test();
+    super::claude_home::tick(app, &mut ctx);
+    ctx.draw.is_dirty()
+}
+
+/// `key` for the question up, once a frame has shown it.
+fn answer_up(app: &mut App, key: char) {
+    app.note_frame_drawn(app.runtime.inputs_handled);
+    app.runtime.inputs_handled += 1;
+    app.handle_key(KeyEvent::from(KeyCode::Char(key))).unwrap();
+}
+
+/// The question that `ask` leaves says so once the copy it names has ended
+/// (#2811), and says what is still `left` to lose. It stays up: a `y` on its way
+/// would reach the list otherwise.
+fn follows_the_copy(ask: impl Fn(&mut App), left: &str, verb: &str) {
+    while_copying(|app, finish| {
+        ask(app);
+        pass(app);
+        assert!(question(app).contains(SAID), "premise: {:?}", question(app));
+        finish(app);
+        assert!(pass(app), "no frame asked for");
+        let now = format!("{left} — {verb}? [y/N] ");
+        assert_eq!(question(app), now);
+        pass(app);
+        assert_eq!(question(app), now);
+        answer_up(app, 'n');
+        assert_eq!(question(app), "", "answered");
+        assert!(!app.state.should_quit && !app.runtime.upgrade_pending);
+    });
+}
+
+const NOTHING: &str = "nothing would be lost now";
+
+#[test]
+fn a_quits_question_follows_the_copy_it_names() {
+    follows_the_copy(App::quit_command, NOTHING, "quit");
+}
+
+#[test]
+fn a_quits_question_still_names_what_runs_once_the_copy_has_ended() {
+    let beside_a_tab = |app: &mut App| {
+        let dir = app.state.cur().listing.dir.clone();
+        app.open_tab_outside_a_jar("cat", &dir);
+        app.quit_command();
+    };
+    follows_the_copy(beside_a_tab, "1 running process", "quit anyway");
+}
+
+#[test]
+fn a_detachs_question_follows_the_copy_it_names() {
+    follows_the_copy(App::detach, NOTHING, "detach");
+}
+
+#[test]
+fn an_upgrades_question_follows_the_copy_it_names() {
+    let ask = |app: &mut App| {
+        let dir = app.state.cur().listing.dir.clone();
+        app.runtime.started_from = crate::app::detach::BinaryStamp::of(&dir.join("a.txt"));
+        app.agree_to_installed();
+        app.upgrade();
+    };
+    follows_the_copy(ask, NOTHING, "upgrade");
+}
+
+/// A yes typed at the question as it was isn't an answer to what it says now.
+#[test]
+fn a_question_that_changed_is_answered_only_once_drawn() {
+    while_copying(|app, finish| {
+        app.quit_command();
+        pass(app);
+        finish(app);
+        pass(app);
+        app.runtime.inputs_handled += 1;
+        let _ = app.handle_key(KeyEvent::from(KeyCode::Char('y')));
+        assert!(!app.state.should_quit, "answered unseen");
+        assert_eq!(question(app), format!("{NOTHING} — quit? [y/N] "));
+        answer_up(app, 'y');
+        assert!(app.state.should_quit);
     });
 }

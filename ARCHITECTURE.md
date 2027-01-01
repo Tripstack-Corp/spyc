@@ -104,7 +104,7 @@ keypress path. A 4 MB agent-transcript tail-read + JSON parse, a
 streaming ripgrep search, and a gix diff/show/blame model all ride this
 one `pager_stream` seam — the bespoke `grep_session` / `git_view_session`
 skeletons collapsed onto `GrepStream` / `GitViewStream`, sharing the
-single `stream_id` / `Message::PagerStreamOutput`. Adding a new such
+single `stream_id` / `Wake::PagerStream`. Adding a new such
 feature = a `produce` closure (the worker body) + a small `PagerStream`
 impl (the apply step); the channel, wake, id-gating, and mounting are
 shared.

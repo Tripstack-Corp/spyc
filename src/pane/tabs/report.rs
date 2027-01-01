@@ -81,6 +81,9 @@ pub struct ReportedStatus {
     /// Read from the session file (`agent::turn_facts`), this long after the
     /// time its line bears. For the diagnostics.
     pub file_lag: Option<std::time::Duration>,
+    /// A `working` report since which Claude Code itself said that it is idle
+    /// (OSC 7501), and not that it is at work again: the turn was interrupted.
+    pub said_idle: bool,
 }
 
 impl ReportedStatus {
@@ -103,6 +106,7 @@ impl ReportedStatus {
             turn_end_absorbed: false,
             prompt: None,
             file_lag: None,
+            said_idle: false,
         }
     }
 
@@ -153,6 +157,35 @@ impl ReportedStatus {
 impl super::TabInfo {
     fn is_blocked(&self) -> bool {
         (self.reported.as_ref()).is_some_and(|r| r.status == AgentActivity::Blocked)
+    }
+
+    /// Take over what the agent of `was` said and asked, this being the same
+    /// tab after its program's time as a task.
+    pub fn go_on_from(&mut self, was: Self) {
+        self.running = was.running;
+        self.fg_job = was.fg_job;
+        self.agent_hint = was.agent_hint;
+        self.reported = was.reported;
+        self.last_reported = was.last_reported;
+        self.last_report_ignored = was.last_report_ignored;
+        self.turn_open = was.turn_open;
+        self.held_waiting = was.held_waiting;
+        self.questions = was.questions;
+        self.behind = was.behind;
+        self.scrape_status = was.scrape_status;
+        self.scrape_waits_on = was.scrape_waits_on;
+        self.scrape_dirty = was.scrape_dirty;
+        self.recent_hook_events = was.recent_hook_events;
+        self.status_hooks_at_spawn = was.status_hooks_at_spawn;
+        self.program.go_on_from(was.program);
+        self.claude_credential = was.claude_credential;
+        if was.live_session_id.is_some() {
+            self.live_session_id = was.live_session_id;
+            self.claude_home = was.claude_home;
+        }
+        if was.codex_session_id.is_some() {
+            self.codex_session_id = was.codex_session_id;
+        }
     }
 
     /// What the main agent last said of itself, behind the red of a subagent's

@@ -182,9 +182,9 @@ From the pane, press `^a` first, as in `^a Space j`.
 
 ## Leave and come back
 
-In the file list, press `^d`. You are back in your shell, and spyc and its agents work on without
-a terminal. Type `spyc attach` to go on, in this terminal or another, or over SSH. The first `^d`
-may ask you something first, and it refuses while an editor is open. See
+In the file list, press `^d` twice. You are back in your shell, and spyc and its agents work on without
+a terminal. Type `spyc attach` to go on, in this terminal or another, or over SSH. The first time,
+spyc may ask you something first, and it refuses while an editor is open. See
 [detaching](features/projects.md#detaching-and-attaching).
 
 To quit, press `Q` twice within two seconds. That ends the programs in your tabs. `spyc -r` lists
@@ -216,7 +216,7 @@ These are the keys you'll use most. `?` in the file list shows every key, and so
 | `^a s` | Type the picked files' paths into the pane |
 | `gf` / `gF` | Go to the file the pane named / open it at the line |
 | `^\` or `F10` | Hide the pane, or show it |
-| `^d` | Detach: everything runs on |
+| `^d` `^d` | Detach: everything runs on |
 | `Q` `Q` | Quit |
 | `?` | Every key |
 

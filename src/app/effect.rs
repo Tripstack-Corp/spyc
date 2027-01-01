@@ -195,6 +195,10 @@ pub enum Effect {
     /// beneath it (`App::open_disk_tree`).
     OpenDiskTree { root: PathBuf },
 
+    /// The same on a folder of another host, `path` there: the host counts
+    /// (`App::open_far_tree`).
+    OpenFarTree { host: String, path: PathBuf },
+
     /// Ask the offered jars no spyc owns again, on a worker; what each says
     /// comes back for the take-back, or for the question whether to discard
     /// them (`App::ask_orphans_again`).
@@ -484,6 +488,7 @@ pub enum PaneInput {
 impl PaneInput {
     /// Deliver to `pane` via the matching write path.
     pub(crate) fn send_to(&mut self, pane: &mut Pane) -> Result<()> {
+        self.name_esc(pane);
         match self {
             Self::Bytes(bytes) => pane.send_bytes(bytes),
             Self::Paste { text } => pane.send_paste(text),
@@ -507,6 +512,21 @@ impl PaneInput {
                 let cwd = pane.process_id().and_then(crate::proc_cwd::cwd_for_pid);
                 pane.send_paste(&text.render(cwd.as_deref()))
             }
+        }
+    }
+
+    /// A terminal with the kitty protocol tells `^[` from `Esc`. Where `pane`'s
+    /// program gets one byte for both, it is an `Esc` to all that reads this
+    /// input, so it interrupts and dismisses as one.
+    fn name_esc(&mut self, pane: &Pane) {
+        use crossterm::event::{KeyCode, KeyModifiers};
+        if let Self::Key(key) = self
+            && key.code == KeyCode::Char('[')
+            && key.modifiers == KeyModifiers::CONTROL
+            && pane.gets_esc_for_ctrl_bracket()
+        {
+            key.code = KeyCode::Esc;
+            key.modifiers = KeyModifiers::NONE;
         }
     }
 
@@ -852,6 +872,7 @@ pub mod matchers {
             | Effect::NameProject { .. }
             | Effect::NameSession { .. }
             | Effect::OpenDiskTree { .. }
+            | Effect::OpenFarTree { .. }
             | Effect::AskOrphanJarsAgain
             | Effect::DiscardOrphanJars { .. }
             | Effect::Notify { .. }

@@ -380,7 +380,8 @@ fn moving_the_start_dir_tells_the_watcher() {
             .filter_map(|c| match c {
                 crate::app::watch::WatchCommand::SyncConfigParents(parents) => Some(parents),
                 crate::app::watch::WatchCommand::SyncListing { .. }
-                | crate::app::watch::WatchCommand::Recount => None,
+                | crate::app::watch::WatchCommand::Recount
+                | crate::app::watch::WatchCommand::LookAgain => None,
             })
             .collect();
         let sub = t.x_home.join("sub");

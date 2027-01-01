@@ -327,13 +327,26 @@ impl AppState {
     }
 
     pub fn toggle_inventory_view(&mut self) {
-        self.cur_mut().view = match self.cur().view {
+        self.show_view(match self.cur().view {
             View::Dir | View::Graveyard => View::Inventory,
             View::Inventory => View::Dir,
-        };
+        });
+    }
+
+    /// Show `view` in the focused column: the directory's list where it was
+    /// left, any other from its top.
+    pub(super) fn show_view(&mut self, view: View) {
+        let col = self.cur_mut();
+        if col.view == View::Dir {
+            col.keep_list_place();
+        }
+        col.view = view;
+        col.cursor = Cursor::new();
         self.drop_unshown_graveyard();
-        self.cur_mut().cursor = Cursor::new();
         self.rebuild_rows();
+        if view == View::Dir {
+            self.cur_mut().take_list_place();
+        }
     }
 
     /// Drop the graveyard's entries once no column shows them, so a stale set
@@ -349,13 +362,10 @@ impl AppState {
     /// and switch the visible list. Toggle on second call.
     pub fn open_graveyard_view(&mut self) {
         if matches!(self.cur().view, View::Graveyard) {
-            self.cur_mut().view = View::Dir;
-            self.drop_unshown_graveyard();
+            self.show_view(View::Dir);
         } else {
             self.graveyard = crate::state::graveyard::Graveyard::load().entries;
-            self.cur_mut().view = View::Graveyard;
+            self.show_view(View::Graveyard);
         }
-        self.cur_mut().cursor = Cursor::new();
-        self.rebuild_rows();
     }
 }

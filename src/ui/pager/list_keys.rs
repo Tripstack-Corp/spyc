@@ -2,7 +2,9 @@
 //! a rule. The pager lays them out for the width it has and the rows scroll
 //! under them; no list draws its own.
 //!
-//! The words of every list's keys are here, each once. A list whose keys depend
+//! The words of every list's keys are here, each once, and the sentence that its
+//! help says of it ([`super::list_help`]). The names of a list's columns
+//! ([`super::column_names`]) come under the rule. A list whose keys depend
 //! on the row it is on has a [`ListKeys`] for each, and its section is as high as
 //! the highest of them, so the rows stay where they are as the highlight moves.
 //!
@@ -16,8 +18,9 @@ use ratatui::text::{Line, Span};
 use ratatui::{Frame, widgets::Paragraph};
 
 use super::PagerView;
-use crate::ui::display_width;
+use super::list_help::{self, About};
 use crate::ui::theme::Theme;
+use crate::ui::{display_truncate, display_width};
 
 /// The rows a list keeps under all of its keys, and under one row of them.
 const ROWS_UNDER_ALL: usize = 8;
@@ -32,73 +35,135 @@ const GAP: usize = 3;
 pub struct ListKey {
     pub key: &'static str,
     pub words: &'static str,
+    /// The same as a sentence.
+    pub help: &'static str,
 }
 
 /// The most useful first, and last the one that leaves the list, which goes
 /// last of all when there is no room.
 type Keys = &'static [ListKey];
 
-const fn key(key: &'static str, words: &'static str) -> ListKey {
-    ListKey { key, words }
+const fn key(key: &'static str, words: &'static str, help: &'static str) -> ListKey {
+    ListKey { key, words, help }
 }
 
-const SEARCH: ListKey = key("/", "search");
-const MOVE: ListKey = key("j/k", "move");
-const CLOSE: ListKey = key("q", "close");
-const BACK: ListKey = key("q", "back");
+const SEARCH: ListKey = key(
+    "/",
+    "search",
+    "Searches the list. n goes to the next match and N to the one before.",
+);
+pub(super) const MOVE: ListKey = key("j/k", "move", "Moves the highlight down or up.");
+const HELP: ListKey = key("H", "help", "Shows this help. F1 does too.");
+const CLOSE: ListKey = key("q", "close", "Closes the list. Esc does too.");
+const BACK: ListKey = key("q", "back", "Goes back to the list before. Esc does too.");
+const REOPENS: &str = "Goes to the project. One that was closed is opened again.";
+const RUNS_BY_NUMBER: &str = "Picks the row with that number at once.";
 
 /// The keys a list shows, and all the sets it shows by the row it is on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ListKeys {
     shown: Keys,
     sets: &'static [Keys],
+    about: &'static About,
 }
 
 impl ListKeys {
-    const fn one(sets: &'static [Keys; 1]) -> Self {
+    const fn one(sets: &'static [Keys; 1], about: &'static About) -> Self {
         Self {
             shown: sets[0],
             sets,
+            about,
         }
     }
 
     /// `Space h`.
-    pub const HOSTS: Self = Self::one(&[&[
-        key("Enter", "programs"),
-        key("t", "shell tab"),
-        key("c", "connect"),
-        key("D", "disconnect"),
-        key("a", "add"),
-        key("P", "production"),
-        key("x", "take off"),
-        SEARCH,
-        CLOSE,
-    ]]);
+    pub const HOSTS: Self = Self::one(
+        &[&[
+            key(
+                "Enter",
+                "programs",
+                "Lists the programs on a connected host, to open one in a tab.",
+            ),
+            key("t", "shell tab", "Opens a tab on the host with your shell."),
+            key("c", "connect", "Connects to the host."),
+            key(
+                "D",
+                "disconnect",
+                "Disconnects the host. Its tabs stay and their programs run on there.",
+            ),
+            key(
+                "a",
+                "add",
+                "Adds a host: type its name, then what ssh is given for it.",
+            ),
+            key(
+                "P",
+                "production",
+                "Marks the host as a production host, or clears the mark.",
+            ),
+            key(
+                "x",
+                "take off",
+                "Takes the host off this project's list. One that isn't on it, and that you \
+                 added in spyc, is forgotten.",
+            ),
+            SEARCH,
+            HELP,
+            CLOSE,
+        ]],
+        &list_help::HOSTS,
+    );
 
     /// What runs on one of the hosts.
-    pub const PROGRAMS: Self = Self::one(&[&[key("Enter", "open in a tab"), SEARCH, BACK]]);
+    pub const PROGRAMS: Self = Self::one(
+        &[&[
+            key(
+                "Enter",
+                "open in a tab",
+                "Goes to the program's tab, or opens the program in one.",
+            ),
+            SEARCH,
+            HELP,
+            BACK,
+        ]],
+        &list_help::PROGRAMS,
+    );
 
     /// `Space j`, and once closed projects are listed under the open ones.
     pub const PROJECTS: Self = Self::projects(0);
     pub const PROJECTS_AND_CLOSED: Self = Self::projects(1);
 
     const fn projects(set: usize) -> Self {
-        const BY_NUMBER: ListKey = key("1-9", "by number");
-        const REORDER: ListKey = key("K/J", "reorder");
+        const BY_NUMBER: ListKey = key("1-9", "by number", RUNS_BY_NUMBER);
+        const REORDER: ListKey = key(
+            "K/J",
+            "reorder",
+            "Moves an open project up or down in the order.",
+        );
         const SETS: &[Keys] = &[
-            &[key("Enter", "go"), BY_NUMBER, REORDER, MOVE, SEARCH, CLOSE],
             &[
-                key("Enter", "go or reopen"),
+                key("Enter", "go", REOPENS),
                 BY_NUMBER,
                 REORDER,
                 MOVE,
                 SEARCH,
+                HELP,
+                CLOSE,
+            ],
+            &[
+                key("Enter", "go or reopen", REOPENS),
+                BY_NUMBER,
+                REORDER,
+                MOVE,
+                SEARCH,
+                HELP,
                 CLOSE,
             ],
         ];
         Self {
             shown: SETS[set],
             sets: SETS,
+            about: &list_help::PROJECTS,
         }
     }
 
@@ -108,21 +173,32 @@ impl ListKeys {
     pub const ON_A_STOPPED_THREAD: Self = Self::agents(2);
 
     const fn agents(set: usize) -> Self {
+        const OPEN: ListKey = key(
+            "Enter",
+            "open",
+            "On a thread, opens it on a page of its own.",
+        );
         const SETS: &[Keys] = &[
             &[
-                key("Enter", "go"),
-                key("s", "seen"),
-                key("<", "later"),
-                key("u", "posts"),
+                key("Enter", "go", "On an agent, goes to its tab."),
+                key("s", "seen", "Marks the agent's finished turn as seen."),
+                key(
+                    "<",
+                    "later",
+                    "Puts the agent off until its state changes, or brings it back.",
+                ),
+                key("u", "posts", "Shows all that the agent has posted."),
                 SEARCH,
+                HELP,
                 CLOSE,
             ],
-            &[key("Enter", "open"), TAKE_OFF, SEARCH, CLOSE],
-            &[key("Enter", "open"), GO_ON, TAKE_OFF, SEARCH, CLOSE],
+            &[OPEN, TAKE_OFF, SEARCH, HELP, CLOSE],
+            &[OPEN, GO_ON, TAKE_OFF, SEARCH, HELP, CLOSE],
         ];
         Self {
             shown: SETS[set],
             sets: SETS,
+            about: &list_help::AGENTS,
         }
     }
 
@@ -133,15 +209,20 @@ impl ListKeys {
     pub const THREAD_GONE: Self = Self::thread(2);
 
     const fn thread(set: usize) -> Self {
-        const OPEN: ListKey = key("Enter", "whole post");
+        const OPEN: ListKey = key(
+            "Enter",
+            "whole post",
+            "Opens the whole text of the post under the highlight.",
+        );
         const SETS: &[Keys] = &[
-            &[OPEN, TAKE_OFF, SEARCH, BACK],
-            &[OPEN, GO_ON, TAKE_OFF, SEARCH, BACK],
-            &[BACK],
+            &[OPEN, TAKE_OFF, SEARCH, HELP, BACK],
+            &[OPEN, GO_ON, TAKE_OFF, SEARCH, HELP, BACK],
+            &[HELP, BACK],
         ];
         Self {
             shown: SETS[set],
             sets: SETS,
+            about: &list_help::THREAD,
         }
     }
 
@@ -150,49 +231,149 @@ impl ListKeys {
     pub const WORKTREES_UNSORTED: Self = Self::worktrees(1);
 
     const fn worktrees(set: usize) -> Self {
-        const SWITCH: ListKey = key("Enter", "switch");
-        const NUMBER: ListKey = key("0-9", "type its number");
+        const SWITCH: ListKey = key(
+            "Enter",
+            "switch",
+            "Takes the column you are in to the worktree.",
+        );
+        const NUMBER: ListKey = key(
+            "0-9",
+            "type its number",
+            "Types a worktree's number. Enter then goes to it.",
+        );
         const SETS: &[Keys] = &[
-            &[SWITCH, NUMBER, MOVE, SEARCH, CLOSE],
+            &[SWITCH, NUMBER, MOVE, SEARCH, HELP, CLOSE],
             &[
                 SWITCH,
-                key("s", "sort by time"),
+                key(
+                    "s",
+                    "sort by time",
+                    "Sorts the rows again by when each worktree was updated.",
+                ),
                 NUMBER,
                 MOVE,
                 SEARCH,
+                HELP,
                 CLOSE,
             ],
         ];
         Self {
             shown: SETS[set],
             sets: SETS,
+            about: &list_help::WORKTREES,
         }
     }
 
     /// `spyc -r`.
-    pub const SESSIONS: Self = Self::one(&[&[
-        key("Enter", "restore"),
-        key("1-9", "by number"),
-        key("n", "new session"),
-        MOVE,
-        CLOSE,
-    ]]);
+    pub const SESSIONS: Self = Self::one(
+        &[&[
+            key("Enter", "restore", "Restores the session."),
+            key("1-9", "by number", RUNS_BY_NUMBER),
+            key(
+                "n",
+                "new session",
+                "Starts a new session and restores none.",
+            ),
+            MOVE,
+            HELP,
+            CLOSE,
+        ]],
+        &list_help::SESSIONS,
+    );
 
     /// The one session a restore that has begun shows.
-    pub const SESSION_COMING: Self = Self::one(&[&[key("q", "drop it")]]);
+    pub const SESSION_COMING: Self = Self::one(
+        &[&[
+            HELP,
+            key(
+                "q",
+                "drop it",
+                "Gives up the restore. The session stays saved.",
+            ),
+        ]],
+        &list_help::SESSION_COMING,
+    );
+
+    /// The one session a restore shows while a disk doesn't answer.
+    pub const SESSION_WAITS: Self = Self::one(
+        &[&[
+            key(
+                "Esc",
+                "go on",
+                "Restores the session without waiting for the disk.",
+            ),
+            HELP,
+            key(
+                "q",
+                "drop it",
+                "Gives up the restore. The session stays saved.",
+            ),
+        ]],
+        &list_help::SESSION_WAITS,
+    );
 
     /// The shell's history and `:`'s.
-    pub const HISTORY: Self = Self::one(&[&[
-        key("Enter", "run"),
-        key("i", "edit"),
-        key("^D", "delete"),
-        MOVE,
-        SEARCH,
-        key("Esc", "close"),
-    ]]);
+    pub const HISTORY: Self = Self::one(
+        &[&[
+            key("Enter", "run", "Runs the command as you changed it."),
+            key(
+                "i",
+                "edit",
+                "Types into the command. Esc ends that, and the other keys here work again.",
+            ),
+            key("^D", "delete", "Deletes the command from the history."),
+            MOVE,
+            SEARCH,
+            HELP,
+            key("Esc", "close", "Closes the list and runs nothing."),
+        ]],
+        &list_help::HISTORY,
+    );
 
     /// The folders gone to with `J`.
-    pub const JUMPS: Self = Self::one(&[&[key("Enter", "go"), key("x", "delete"), MOVE, CLOSE]]);
+    pub const JUMPS: Self = Self::one(
+        &[&[
+            key("Enter", "go", "Goes to the directory."),
+            key("x", "delete", "Deletes the directory from the history."),
+            MOVE,
+            HELP,
+            CLOSE,
+        ]],
+        &list_help::JUMPS,
+    );
+
+    pub(super) const fn about(&self) -> &'static About {
+        self.about
+    }
+
+    /// Each key of all its sets once, those that every set ends with last, and
+    /// `more` before the search and the way out. Two that do the same are one.
+    pub(super) fn with_more(&self, more: &[ListKey]) -> Vec<ListKey> {
+        let ends = |n: usize| {
+            let mut ends = self.sets.iter().map(|set| set.iter().rev().nth(n));
+            let first = ends.next().flatten();
+            first.is_some() && ends.all(|key| key == first)
+        };
+        let shared = (0..self.shown.len()).take_while(|n| ends(*n)).count();
+        let own = self.sets.iter().flat_map(|set| &set[..set.len() - shared]);
+        let shared = &self.shown[self.shown.len() - shared..];
+        let mut all: Vec<ListKey> = Vec::new();
+        for key in own.chain(shared) {
+            let is_there = |k: &ListKey| (k.key, k.help) == (key.key, key.help);
+            if !all.iter().any(is_there) {
+                all.push(*key);
+            }
+        }
+        let ends = |key: &ListKey| [SEARCH.key, HELP.key].contains(&key.key);
+        let at = all.iter().position(ends).unwrap_or(all.len());
+        all.splice(at..at, more.iter().copied());
+        all
+    }
+
+    #[cfg(test)]
+    pub(super) const fn sets(&self) -> &'static [Keys] {
+        self.sets
+    }
 
     #[cfg(test)]
     pub const fn shown(&self) -> &'static [ListKey] {
@@ -216,8 +397,16 @@ impl ListKeys {
     }
 }
 
-const TAKE_OFF: ListKey = key("x", "take off");
-const GO_ON: ListKey = key("+", "let it go on");
+const TAKE_OFF: ListKey = key(
+    "x",
+    "take off",
+    "Takes the thread off the board for good. spyc asks first.",
+);
+const GO_ON: ListKey = key(
+    "+",
+    "let it go on",
+    "Lets six more answers come in a thread that has stopped.",
+);
 
 fn cells(key: &ListKey) -> usize {
     display_width(key.key) + 1 + display_width(key.words)
@@ -271,27 +460,57 @@ fn line(row: &[ListKey], theme: &Theme) -> Line<'static> {
 }
 
 impl PagerView {
-    /// The rows its keys and their rule take of `body`, what is inside its
-    /// borders, whether or not a search has the last row: the list doesn't move
-    /// as one begins.
-    pub(super) fn keys_height(&self, body: Rect) -> u16 {
+    /// The rows that its keys and their rule take of `body`, what is inside its
+    /// borders, and the row of its columns' names, whether or not a search has the
+    /// last row: the list doesn't move as one begins. The names go before the keys
+    /// do.
+    fn heights(&self, body: Rect) -> (u16, u16) {
         let rows = self.list_keys.map_or(0, |keys| {
             keys.rows(body.width.into(), body.height.into()).len()
         });
-        if rows == 0 {
-            return 0;
-        }
-        u16::try_from(rows + 1).unwrap_or(u16::MAX)
+        let keys = if rows == 0 { 0 } else { rows + 1 };
+        let keys = u16::try_from(keys).unwrap_or(u16::MAX);
+        let left = usize::from(body.height.saturating_sub(keys));
+        let named = self.column_names.is_some()
+            && left > ROWS_UNDER_ONE
+            && (keys > 0 || self.list_keys.is_none());
+        (keys, u16::from(named))
     }
 
-    /// Draws its keys at the top of `body` and the rule under them, which meets
-    /// the borders where it has them. What is left is the list's.
+    /// Draws its keys at the top of `body`, the rule under them, which meets the
+    /// borders where it has them, and its columns' names. What is left is the
+    /// list's.
     pub(super) fn draw_keys(&self, frame: &mut Frame, body: Rect, theme: &Theme) -> Rect {
-        let height = self.keys_height(body);
-        self.last_keys_h.set(height);
-        let Some(keys) = self.list_keys.filter(|_| height > 0) else {
-            return body;
+        let (height, named) = self.heights(body);
+        self.last_keys_h.set(height + named);
+        if let Some(keys) = self.list_keys.filter(|_| height > 0) {
+            self.draw_keys_and_rule(frame, body, height, keys, theme);
+        }
+        let row = Rect {
+            y: body.y + height,
+            height: named,
+            ..body
         };
+        if let Some(names) = self.column_names.as_ref().filter(|_| named > 0) {
+            let (times, numbers, mark) = self.gutter_widths(self.lines.len());
+            let line = names.line(times + numbers + mark, row.width.into());
+            frame.render_widget(Paragraph::new(line), row);
+        }
+        Rect {
+            y: row.bottom(),
+            height: body.height - height - named,
+            ..body
+        }
+    }
+
+    fn draw_keys_and_rule(
+        &self,
+        frame: &mut Frame,
+        body: Rect,
+        height: u16,
+        keys: ListKeys,
+        theme: &Theme,
+    ) {
         let rows = keys.rows(body.width.into(), body.height.into());
         let rows: Vec<Line> = rows.iter().map(|row| line(row, theme)).collect();
         let of_keys = Rect {
@@ -316,14 +535,39 @@ impl PagerView {
             ..rule
         };
         frame.render_widget(Paragraph::new(text), rule);
-        Rect {
-            y: rule.bottom(),
-            height: body.height - height,
-            ..body
-        }
     }
 
-    /// Whether `(col, row)` is on its keys or their rule, as last drawn.
+    /// `row`, its line `at` as it is drawn: in a list, or its help, one that runs past
+    /// `room` cells ends in `…`.
+    pub(super) fn with_its_end_shown(
+        &self,
+        row: Line<'static>,
+        at: usize,
+        room: usize,
+    ) -> Line<'static> {
+        let is_a_list = self.list_keys.or(self.help_of).is_some() || self.column_names.is_some();
+        let whole = self.lines.get(at).is_none_or(|line| line.width() <= room);
+        if !is_a_list || whole || room == 0 {
+            return row;
+        }
+        let mut left = room - 1;
+        let mut spans = Vec::with_capacity(row.spans.len());
+        for span in row.spans {
+            let wide = display_width(&span.content);
+            let text = display_truncate(&span.content, left).to_owned();
+            left = left.saturating_sub(wide);
+            let cut = wide > display_width(&text);
+            let text = if cut { text + "\u{2026}" } else { text };
+            spans.push(Span::styled(text, span.style));
+            if cut {
+                break;
+            }
+        }
+        Line::from(spans).style(row.style)
+    }
+
+    /// Whether `(col, row)` is on its keys, their rule or its columns' names, as last
+    /// drawn.
     pub fn on_its_keys(&self, col: u16, row: u16) -> bool {
         let list = self.last_content_area.get();
         let height = self.last_keys_h.get();
@@ -359,32 +603,36 @@ impl PagerView {
             body.width = body.width.saturating_sub(2);
             body.height = body.height.saturating_sub(2);
         }
-        body.height - self.keys_height(body)
+        let (keys, named) = self.heights(body);
+        body.height - keys - named
     }
 }
+
+/// Each list's keys, by every row they change with.
+#[cfg(test)]
+pub(super) const ALL: [ListKeys; 17] = [
+    ListKeys::HOSTS,
+    ListKeys::PROGRAMS,
+    ListKeys::PROJECTS,
+    ListKeys::PROJECTS_AND_CLOSED,
+    ListKeys::ON_AN_AGENT,
+    ListKeys::ON_A_THREAD,
+    ListKeys::ON_A_STOPPED_THREAD,
+    ListKeys::THREAD,
+    ListKeys::STOPPED_THREAD,
+    ListKeys::THREAD_GONE,
+    ListKeys::WORKTREES,
+    ListKeys::WORKTREES_UNSORTED,
+    ListKeys::SESSIONS,
+    ListKeys::SESSION_COMING,
+    ListKeys::SESSION_WAITS,
+    ListKeys::HISTORY,
+    ListKeys::JUMPS,
+];
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    const ALL: [ListKeys; 16] = [
-        ListKeys::HOSTS,
-        ListKeys::PROGRAMS,
-        ListKeys::PROJECTS,
-        ListKeys::PROJECTS_AND_CLOSED,
-        ListKeys::ON_AN_AGENT,
-        ListKeys::ON_A_THREAD,
-        ListKeys::ON_A_STOPPED_THREAD,
-        ListKeys::THREAD,
-        ListKeys::STOPPED_THREAD,
-        ListKeys::THREAD_GONE,
-        ListKeys::WORKTREES,
-        ListKeys::WORKTREES_UNSORTED,
-        ListKeys::SESSIONS,
-        ListKeys::SESSION_COMING,
-        ListKeys::HISTORY,
-        ListKeys::JUMPS,
-    ];
 
     fn drawn(rows: &[Vec<ListKey>]) -> Vec<String> {
         let line = |row: &Vec<ListKey>| line(row, &Theme::default()).to_string();
@@ -414,7 +662,8 @@ mod tests {
             drawn(&ListKeys::HOSTS.rows(62, 60)),
             [
                 " Enter programs   t shell tab   c connect   D disconnect",
-                " a add   P production   x take off   / search   q close",
+                " a add   P production   x take off   / search   H help",
+                " q close",
             ]
         );
     }
@@ -458,10 +707,7 @@ mod tests {
         for keys in ALL {
             for (width, height) in (24..120).flat_map(|w| (0..30).map(move |h| (w, h))) {
                 let rows = |shown: &Keys| {
-                    let as_shown = ListKeys {
-                        shown,
-                        sets: keys.sets,
-                    };
+                    let as_shown = ListKeys { shown, ..keys };
                     as_shown.rows(width, height).len()
                 };
                 let mut heights: Vec<usize> = keys.sets.iter().map(rows).collect();

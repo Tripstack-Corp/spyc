@@ -212,10 +212,14 @@ pub(super) fn said(e: anyhow::Error, jar: LastJar) -> anyhow::Error {
             LastJar::Unnamed
         };
         naming(UNSEEN, jar)
-    } else if refused.jarred {
-        refusal(&say_survivors(refused.left.clone()), jar)
     } else {
-        refusal_without_jar(&say_survivors(refused.left.clone()))
+        let mut left = say_survivors(refused.left.clone());
+        left.anothers = refused.anothers;
+        if refused.jarred {
+            refusal(&left, jar)
+        } else {
+            refusal_without_jar(&left)
+        }
     };
     UnseenEnd {
         why,
@@ -230,10 +234,10 @@ pub(super) fn said(e: anyhow::Error, jar: LastJar) -> anyhow::Error {
 /// left: spyc's `kill` on a line of its own, what each pid runs after it,
 /// said as [`say_survivors`] says it.
 fn refusal_without_jar(left: &Survivors) -> String {
-    let Survivors { named, pids } = left;
+    let (named, kill) = (&left.named, left.kill());
     format!(
         "restart: nothing was started; what this tab's program left still runs. This ends \
-         it:\nkill {pids}\nand then ^a R starts this tab; ^a x closes it and leaves that \
+         it:\n{kill}\nand then ^a R starts this tab; ^a x closes it and leaves that \
          running. It runs: {named}"
     )
 }
@@ -261,6 +265,16 @@ pub(super) struct Survivors {
     pub(super) named: String,
     /// The pids alone, for a `kill` to copy.
     pids: String,
+    /// Another user runs one of them.
+    anothers: bool,
+}
+
+impl Survivors {
+    /// The command that ends them, for the user to copy.
+    fn kill(&self) -> String {
+        let sudo = if self.anothers { "sudo " } else { "" };
+        format!("{sudo}kill {}", self.pids)
+    }
 }
 
 /// The most of a survivor's command line said, in columns.
@@ -287,7 +301,9 @@ fn survivors(program: jar::JarProcess) -> Option<Outlived> {
         return None;
     }
     Some(if left.tied {
-        Outlived::Named(say_survivors(crate::proc_group::commands(left.named())))
+        let mut said = say_survivors(crate::proc_group::commands(left.named()));
+        said.anothers = left.named_is_anothers();
+        Outlived::Named(said)
     } else {
         Outlived::Untied
     })
@@ -296,7 +312,8 @@ fn survivors(program: jar::JarProcess) -> Option<Outlived> {
 /// How survivors are said: each pid with its command (`None` for one gone
 /// since its look), which the process supplied, so cleaned and cut to
 /// [`COMMAND_SAID`] (#1868), the first [`NAMED_AT_MOST`] named and the rest
-/// counted; every pid goes in the `kill`.
+/// counted; every pid goes in the `kill`, which is this user's until
+/// [`Survivors::anothers`] says otherwise.
 pub(super) fn say_survivors(left: Vec<(u32, Option<String>)>) -> Survivors {
     let pids = left
         .iter()
@@ -319,7 +336,11 @@ pub(super) fn say_survivors(left: Vec<(u32, Option<String>)>) -> Survivors {
     if more > 0 {
         named = format!("{named} and {more} more");
     }
-    Survivors { named, pids }
+    Survivors {
+        named,
+        pids,
+        anothers: false,
+    }
 }
 
 /// The refusal of a start beside `left` (#1582), its flash one row, clipped:
@@ -333,13 +354,13 @@ fn refusal(left: &Survivors, jar: LastJar) -> String {
 
 /// [`refusal`], saying `then` of the tab once that `kill` has ended them.
 fn refusal_then(left: &Survivors, jar: LastJar, then: &str) -> String {
-    let Survivors { named, pids } = left;
+    let (named, kill) = (&left.named, left.kill());
     let unfound = match jar {
         LastJar::Unreached(_) => " Its jar can't be found or reached.",
         LastJar::Unnamed | LastJar::Ended(..) => "",
     };
     format!(
-        "restart: nothing was started; {} ends with: kill {pids} — {then} and leaves that \
+        "restart: nothing was started; {} ends with: {kill} — {then} and leaves that \
          running.{unfound} Still running: {named}",
         jar.survivors()
     )
@@ -417,7 +438,8 @@ pub(super) fn left_beside(saved: &crate::state::sessions::SavedTab) -> bool {
 /// its note saying the program ran on only while that is tied to it (#2048),
 /// and that it outlived its jar only where a fact shows the jar ended (#2061).
 /// It keeps a kill gone to the program, and looks on for the program where
-/// a restore of the save would (`Earlier::of_saved`, #1910).
+/// a restore of the save would (`Earlier::of_saved`, #1910), told once that
+/// has ended (`left_ended`).
 /// `None` for a record without the program's facts (an older save, which
 /// starts as before) or with nothing left of it.
 pub(super) fn restored_beside_survivors(
@@ -440,6 +462,7 @@ pub(super) fn restored_beside_survivors(
             pane.host.set_told_to_end(record.told());
             if starts {
                 pane.host.keep_looking_for(program);
+                pane.host.watch_what_left(program, wake.clone());
             }
             pane
         }),
@@ -998,6 +1021,7 @@ mod tests {
             let refused = crate::pane::earlier::Refused {
                 program: None,
                 left: Vec::new(),
+                anothers: false,
                 untied: true,
                 told: false,
                 jarred,
@@ -1030,6 +1054,7 @@ mod tests {
         let refused = crate::pane::earlier::Refused {
             program: None,
             left: Vec::new(),
+            anothers: false,
             untied: false,
             told: false,
             jarred: true,
@@ -1055,6 +1080,7 @@ mod tests {
             let refused = crate::pane::earlier::Refused {
                 program: None,
                 left: Vec::new(),
+                anothers: false,
                 untied: false,
                 told: true,
                 jarred,
@@ -1086,6 +1112,7 @@ mod tests {
             let refused = crate::pane::earlier::Refused {
                 program: None,
                 left,
+                anothers: false,
                 untied: false,
                 told,
                 jarred,
@@ -1109,6 +1136,46 @@ mod tests {
             assert!(!beside || why.lines().any(|l| l == "kill 4242"), "{why}");
         }
     }
+
+    /// What another user runs, as a tab's program behind `sudo`, a plain `kill`
+    /// can't end, so the refusal gives one that can. This user's own needs none.
+    #[test]
+    fn the_kill_of_another_users_program_is_one_that_can_end_it() {
+        use crate::fork_lock::Fork;
+        use std::os::unix::process::CommandExt;
+        let Some(theirs) = crate::proc_group::other_user_tests::others_program() else {
+            return;
+        };
+        let mut child = (std::process::Command::new("sleep").arg("60"))
+            .process_group(0)
+            .fork_spawn()
+            .expect("sleep starts");
+        let ends = Group(child.id());
+        let own = crate::pane::jar::process_of(child.id()).expect("its start reads");
+        let mut said = Vec::new();
+        for (program, by_sudo) in [(theirs, true), (own, false)] {
+            let unseen = super::left_unseen(Some(program), false, super::LastJar::Unnamed);
+            let refused = |jarred| {
+                let earlier = super::Earlier::Ran {
+                    program,
+                    told: false,
+                    jarred,
+                };
+                let refused = earlier.shown_ended().expect_err("it runs");
+                super::said(refused.into(), super::LastJar::Unnamed)
+            };
+            for e in [unseen.expect_err("it runs"), refused(true), refused(false)] {
+                said.push((e.to_string(), by_sudo));
+            }
+        }
+        drop(ends);
+        let _ = child.wait();
+        for (why, by_sudo) in said {
+            let (before, _) = why.split_once("kill ").expect("a kill is given");
+            assert_eq!(before.ends_with("sudo "), by_sudo, "{why}");
+        }
+    }
+
     /// A refusal of a tab nothing can make startable says so, and gives
     /// `^a x`; one that gives a kill for what still runs says `^a R` starts
     /// the tab after it (#1910).
@@ -1126,6 +1193,7 @@ mod tests {
             let refused = crate::pane::earlier::Refused {
                 program: None,
                 left,
+                anothers: false,
                 untied: false,
                 told,
                 jarred,

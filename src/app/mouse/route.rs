@@ -146,9 +146,10 @@ pub enum MouseSink {
     /// Give the pane the keyboard: the pointer was on the status bar's agent
     /// segment, which names the pane's active tab.
     FocusPane,
-    /// Open the `:` line holding `name` and the session's name, to rename
-    /// it, as its menu's `:name` row does: the pointer was on the status
-    /// bar's session segment.
+    /// The pointer was on the status bar's session segment: a double-click opens
+    /// the `:` line holding `name` and the session's name, as its menu's `:name`
+    /// row does. One press is a press on the bar's text, as [`Self::SelectChrome`]:
+    /// the segment is easy to hit by accident (#1680).
     NameSession,
     /// Give the keyboard to the pane AND anchor a spyc-side text selection over its
     /// visible grid — for a child that ignores mouse reports, so nothing else can
@@ -254,6 +255,9 @@ pub struct MouseSnapshot {
     /// `Mode::Prompting`, which is exactly why omitting this was dangerous rather
     /// than merely untidy. See [`route_mouse`]'s prompt arm.
     pub is_prompting: bool,
+    /// It is a question over a `!` command, which takes what is typed or
+    /// clicked now ([`super::App::question_over_a_capture`]).
+    pub prompt_over_capture: bool,
     /// The key of the open confirm's answer the pointer is on, as drawn
     /// ([`super::ChoiceSpan`]): its `y` or its `n`.
     pub confirm_choice: Option<crossterm::event::KeyCode>,
@@ -450,7 +454,7 @@ pub fn project_click_hint(action: ProjectAction) -> Option<(String, String)> {
 /// What a left click on a status-bar `segment` does instead of selecting its
 /// text: a project's label goes to that project and the collapsed count lists
 /// them, as their keys do, the agent segment gives the pane the keyboard, and
-/// the session segment opens the `:` line to rename the session.
+/// a double-click on the session segment opens the `:` line to rename the session.
 const fn status_click(segment: Option<StatusSegment>) -> Option<MouseSink> {
     match segment {
         Some(StatusSegment::ProjectLabel(index)) => Some(MouseSink::Project(project_key(index))),
@@ -677,6 +681,9 @@ pub const fn route_mouse(snap: MouseSnapshot, gesture: Gesture) -> MouseSink {
     }
     if snap.chord_armed && (snap.menu_open || !matches!(gesture, Gesture::Wheel)) {
         return MouseSink::DismissChord;
+    }
+    if snap.prompt_over_capture {
+        return prompt_sink(gesture, snap);
     }
     if capture {
         return match gesture {
@@ -994,6 +1001,7 @@ mod tests {
             force_pane_selection: false,
             pane_selects_drags: false,
             is_prompting: false,
+            prompt_over_capture: false,
             confirm_choice: None,
             confirm_waiting: false,
             has_scroll_pager: false,

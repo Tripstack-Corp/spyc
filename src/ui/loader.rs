@@ -5,6 +5,9 @@
 //! Pure: a [`Loader`] and the body's size → centred lines for the pager. The
 //! frame comes from the loop's cooking clock (`app::cooking`), so the wave
 //! advances only while the build runs.
+//!
+//! A tab that waits for its program shows the same pepper at half its size, and
+//! the bar ([`super::start_steps`]).
 
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -58,7 +61,10 @@ const WAVE_FRAMES: u64 = 20;
 const WAVE_REACH: f64 = 0.22;
 
 /// The progress bar's cells.
-const BAR_W: usize = 24;
+pub const BAR_W: usize = 24;
+
+/// Cells of the bar the heat covers where the amount done isn't known.
+const SWEEP_W: usize = 5;
 
 /// The steam's two rows: a wisp rises through them over [`STEAM_FRAMES`].
 const STEAM_ROWS: usize = 2;
@@ -125,6 +131,7 @@ fn pepper(frame: u64, theme: &Theme) -> Vec<Line<'static>> {
         .map(|(pair, rows)| {
             let spans = (0..PEPPER_W)
                 .map(|x| {
+                    let frame = Some(frame);
                     let top = pixel(rows[0][x], x, pair * 2, frame, theme);
                     let bottom = rows
                         .get(1)
@@ -133,6 +140,26 @@ fn pepper(frame: u64, theme: &Theme) -> Vec<Line<'static>> {
                 })
                 .collect::<Vec<_>>();
             Line::from(spans)
+        })
+        .collect()
+}
+
+/// Columns [`small`] takes.
+pub const SMALL_W: usize = PEPPER_W / 2;
+
+/// The pepper at half its size, four rows of [`SMALL_W`] columns; with no
+/// `frame`, cold and still.
+pub fn small(frame: Option<u64>, theme: &Theme) -> Vec<Line<'static>> {
+    let dot = |x: usize, y: usize| {
+        let block = [(0, 0), (1, 0), (0, 1), (1, 1)];
+        let kinds = block.map(|(dx, dy)| PEPPER[y * 2 + dy].as_bytes()[x * 2 + dx]);
+        let kind = *kinds.iter().find(|kind| **kind != b'.')?;
+        pixel(kind, x * 2, y * 2, frame, theme)
+    };
+    (0..PEPPER.len() / 4)
+        .map(|row| {
+            let cell = |x| half_block(dot(x, row * 2), dot(x, row * 2 + 1), theme.mono);
+            Line::from((0..SMALL_W).map(cell).collect::<Vec<_>>())
         })
         .collect()
 }
@@ -156,8 +183,9 @@ fn tint(colour: Color, mono: bool) -> Style {
     }
 }
 
-/// The colour of the pixel `kind` at `x`, `y` this frame; `None` off the pepper.
-fn pixel(kind: u8, x: usize, y: usize, frame: u64, theme: &Theme) -> Option<Color> {
+/// The colour of the pixel `kind` at `x`, `y` this frame, cold with no `frame`;
+/// `None` off the pepper.
+fn pixel(kind: u8, x: usize, y: usize, frame: Option<u64>, theme: &Theme) -> Option<Color> {
     let base = match kind {
         b'G' => return Some(rgb(STEM)),
         b'g' => return Some(rgb(STEM_LIGHT)),
@@ -168,7 +196,7 @@ fn pixel(kind: u8, x: usize, y: usize, frame: u64, theme: &Theme) -> Option<Colo
     if theme.mono {
         return Some(theme.file);
     }
-    let heat = wave(along(x, y), frame);
+    let heat = frame.map_or(0.0, |frame| wave(along(x, y), frame));
     let spark = SPICE_HEAT[3];
     Some(rgb((
         mix(base.0, spark.0, heat),
@@ -228,20 +256,37 @@ fn steam(frame: u64, theme: &Theme) -> Vec<Line<'static>> {
 }
 
 /// A bar of [`BAR_W`] cells, `done` of it filled with the pepper's heat.
-fn bar(done: f64, theme: &Theme) -> Line<'static> {
+pub fn bar(done: f64, theme: &Theme) -> Line<'static> {
     let filled = ((done.clamp(0.0, 1.0) * BAR_W as f64).round() as usize).min(BAR_W);
+    lit(0, filled, theme)
+}
+
+/// The bar where the amount done isn't known: the heat runs along it once each
+/// [`WAVE_FRAMES`], or it is empty with no `frame`.
+pub fn sweep(frame: Option<u64>, theme: &Theme) -> Line<'static> {
+    let Some(frame) = frame else {
+        return lit(0, 0, theme);
+    };
+    let end = (wave_centre(frame).clamp(0.0, 1.0) * (BAR_W + SWEEP_W) as f64).round() as usize;
+    lit(end.saturating_sub(SWEEP_W), end.min(BAR_W), theme)
+}
+
+/// The bar with its cells from `from` to `to` lit.
+fn lit(from: usize, to: usize, theme: &Theme) -> Line<'static> {
     let (r, g, b) = SPICE_HEAT[2];
     let fill = if theme.mono {
         Style::default()
     } else {
         Style::default().fg(Color::Rgb(r, g, b))
     };
+    let unlit = |cells| {
+        let style = Style::default().fg(theme.status_suffix);
+        Span::styled("\u{25b1}".repeat(cells), style)
+    };
     Line::from(vec![
-        Span::styled("\u{25b0}".repeat(filled), fill),
-        Span::styled(
-            "\u{25b1}".repeat(BAR_W - filled),
-            Style::default().fg(theme.status_suffix),
-        ),
+        unlit(from),
+        Span::styled("\u{25b0}".repeat(to - from), fill),
+        unlit(BAR_W - to),
     ])
 }
 

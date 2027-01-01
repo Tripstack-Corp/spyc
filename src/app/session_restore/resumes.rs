@@ -10,8 +10,8 @@ use crate::pane::tabs::{PendingResumeSend, TabInfo, resume_still_unsubmitted};
 use std::path::PathBuf;
 use std::time::Instant;
 
-/// What a background task keeps of the tab it was, beside its ids
-/// (`tasks/was_tab.rs`): its directory, its agent's conversation, and the
+/// What a background task keeps of the tab it was, beside what its agent said
+/// and is known by (`tasks/was_tab.rs`): its directory, its agent's conversation, and the
 /// `/resume` still to be typed.
 pub struct Kept {
     cwd: PathBuf,
@@ -33,9 +33,9 @@ impl Kept {
         self.send.is_some()
     }
 
-    /// What the user may have to do once it is a tab again: the new pane shows
-    /// nothing from before, so whether a line typed then still waits can't be
-    /// told.
+    /// What the user may have to do once it is a tab again: its screen from
+    /// before can't always be shown, so whether a line typed then still waits
+    /// can't always be told.
     pub const fn to_do(&self) -> &'static str {
         match &self.send {
             Some(PendingResumeSend::Verify { .. }) => "; press Enter if its /resume still waits",

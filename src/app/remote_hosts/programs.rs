@@ -107,7 +107,7 @@ impl App {
         heard.answers.clear();
     }
 
-    /// With the picker in view, ask each connected host that hasn't been, and
+    /// With the picker in view or under its help, ask each connected host that hasn't been, and
     /// take what has landed.
     pub(in crate::app) fn settle_remote_programs(&mut self) {
         let heard = &mut self.runtime.pickers.hosts.programs;
@@ -116,12 +116,12 @@ impl App {
             heard.elsewhere.insert(host.clone(), elsewhere);
             heard.answers.insert(host, answer);
         }
-        if !self.picker_in_view(PickerKind::Hosts) {
+        if !self.is_open_under(|view| view.picker == Some(PickerKind::Hosts)) {
             return;
         }
         for host in self.known_hosts() {
             match ssh::hosts().standing(&host) {
-                Some(Standing::Connected(..)) => self.asks_what_runs(&host),
+                Some(Standing::Connected { .. }) => self.asks_what_runs(&host),
                 // Its next connection is asked anew.
                 Some(_) => {
                     let heard = &mut self.runtime.pickers.hosts.programs;
@@ -139,6 +139,7 @@ impl App {
             return;
         }
         heard.asked.insert(host.to_string());
+        let cooking = self.runtime.cooking.start();
         let sender = (heard.landed).sender(self.runtime.pane_wake_tx.clone(), Wake::Remote);
         let place = self.runtime.jar_place.clone();
         let others = self.other_sessions();
@@ -146,6 +147,7 @@ impl App {
         spawn_worker(
             sender,
             crate::state::on_this_root(move || {
+                let _cooking = cooking;
                 let answer = match ssh::hosts().connected(&name) {
                     Some((link, at)) => {
                         crate::remote::programs::on_host(&link, &at).and_then(|jars| {

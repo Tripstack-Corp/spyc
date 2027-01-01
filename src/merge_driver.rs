@@ -20,6 +20,7 @@
 //! (#1363). A repository that has one from an earlier spyc keeps it.
 
 use std::fs;
+use std::io::Write as _;
 use std::path::Path;
 
 use anyhow::{Context, Result};
@@ -166,13 +167,32 @@ pub fn ensure_installed(start_dir: &Path) -> Result<bool> {
          \tname = resolve spyc version-line conflicts by higher semver\n\
          \tdriver = spyc --merge-driver %O %A %B\n"
     );
-    let mut content = existing;
-    if !content.is_empty() && !content.ends_with('\n') {
-        content.push('\n');
-    }
-    content.push_str(&section);
-    fs::write(&config_path, content).with_context(|| format!("write {}", config_path.display()))?;
+    let newline = if existing.is_empty() || existing.ends_with('\n') {
+        ""
+    } else {
+        "\n"
+    };
+    // One append, never the file anew: spyc may end while its thread is here.
+    fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(&config_path)
+        .and_then(|mut file| file.write_all(format!("{newline}{section}").as_bytes()))
+        .with_context(|| format!("write {}", config_path.display()))?;
     Ok(true)
+}
+
+/// [`ensure_installed`] for the folder a start is in, on a thread nothing waits
+/// for: its disk may not answer (#2675).
+pub fn install_beside_start(start_dir: std::path::PathBuf) {
+    let install = move || {
+        if let Err(e) = ensure_installed(&start_dir) {
+            crate::spyc_debug!("merge driver not installed: {e:#}");
+        }
+    };
+    if let Err(e) = crate::threads::refusable(std::thread::Builder::new()).spawn(install) {
+        crate::spyc_debug!("no thread to install the merge driver: {e}");
+    }
 }
 
 /// Whether `attributes`, a `.gitattributes` file, sets `merge=spyc-semver`

@@ -104,6 +104,14 @@ impl FakeJar {
         drop(self.vanish_leaving_files());
     }
 
+    /// End the owner's lease as a jar does, which shuts its writing half alone:
+    /// the owner reads the end, and what it writes still waits for this jar,
+    /// or is read, until the owner closes its own end.
+    pub fn ends_the_lease(&self) {
+        let shut = self.to_owner.shutdown(std::net::Shutdown::Write);
+        shut.expect("the owner is connected");
+    }
+
     /// Send `bytes` as they are: part of a frame, or several.
     pub fn send_raw(&mut self, bytes: &[u8]) {
         let sent = self.to_owner.write_all(bytes);

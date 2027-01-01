@@ -140,7 +140,7 @@ fn a_detach_ends_a_spyc_started_with_window_changes_blocked() {
     let _turn = Turn::take();
     let (world, stops) = World::pausing_spyc_at("reader.stops");
     let mut a = started_blocked(&world);
-    a.type_keys(b"\x04");
+    a.type_keys(b"\x04\x04");
     let gate = detach_window::hold(&stops, "spyc is about to stop its input reader");
     // It looks again 10 ms after a key.
     std::thread::sleep(Duration::from_millis(500));

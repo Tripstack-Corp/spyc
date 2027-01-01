@@ -51,7 +51,9 @@ mod held;
 mod in_flight;
 mod landed;
 mod left;
+mod left_ended;
 mod left_running;
+mod shown;
 mod still_there;
 pub(super) mod store_wait;
 mod taking;
@@ -401,6 +403,24 @@ impl JarredLaunch {
     }
 }
 
+/// What a pane just replaced has to say, its input tried: its jar's notes, then
+/// how much input spyc gave up trying, of which no note comes. Only the last is
+/// said ([`App::say_last`]), and the jar's may say of other input that it may be
+/// lost, so the two are one.
+fn last_notes(lapsed: &Pane) -> Vec<String> {
+    let mut notes = lapsed.take_jar_notes();
+    let given_up = lapsed.host.input_given_up();
+    if given_up > 0 {
+        let lost = far::may_be_lost(given_up);
+        let both = match notes.pop() {
+            Some(jars) => format!("{jars}; {lost}"),
+            None => lost,
+        };
+        notes.push(both);
+    }
+    notes
+}
+
 impl App {
     /// A tab's pane: a stand-in, its own pane launched in a jar on a worker,
     /// which asks first the jar the tab's `record` names.
@@ -474,8 +494,8 @@ impl App {
     /// Take back each live tab whose jar ended this spyc's lease
     /// (`JAR_PROTOCOL.md`, decision G), and each whose jar, running where it
     /// couldn't be reached, has ended since, which the take-back then says
-    /// (#1800): its pane in a stand-in's hands while a worker does. Whether
-    /// any.
+    /// (#1800): its pane in a stand-in's hands while a worker does. Free each
+    /// whose program's last process has ended (`left_ended`). Whether any.
     pub(crate) fn retake_lapsed_tabs(&mut self) -> bool {
         let lapsed: Vec<_> = self
             .runtime
@@ -491,7 +511,7 @@ impl App {
         for (project, tab) in &lapsed {
             self.retake_tab(*project, tab);
         }
-        self.retake_lost_tabs() || !lapsed.is_empty()
+        self.free_tabs_to_start() | self.retake_lost_tabs() | !lapsed.is_empty()
     }
 
     /// Take back the jar of `project`'s tab `tab`, its pane in a stand-in's
@@ -566,7 +586,7 @@ impl App {
             entry.pane.hold_input(lapsed.take_undelivered_input());
             // The input that waited on the connection has been tried by now, so
             // what the jar refused of it is among these notes.
-            self.say_last(lapsed.take_jar_notes());
+            self.say_last(last_notes(&lapsed));
             lapsed.shutdown_detached(END_WAIT, A_LAPSED_TAB.into(), self.closes());
         }
     }
@@ -726,6 +746,8 @@ impl App {
         // A read that landed before its tab found no saved turn to end.
         self.hear_session_file(jiff::Timestamp::now());
         self.far_question_outdated(&tabs);
+        // The settings may have named a host while its tab's start was failing.
+        self.start_tabs_named_now();
         self.remake_links(&tabs);
         self.say_landed_fresh();
         for note in crate::pane::jar::take_token_notes() {

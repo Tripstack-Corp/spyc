@@ -303,6 +303,46 @@ fn unopened_tabs_survive_debounced_autosave_without_live_panes() {
     });
 }
 
+/// A restored claim's id isn't given again once the claim has gone, as its
+/// agent, back in its conversation, may still release it.
+#[test]
+fn a_restored_claims_id_is_never_given_again() {
+    use crate::mcp_cmd::{McpCommand, McpResponse};
+    let tmp = short_dir();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let command = fake_agent(&dir, "codex").display().to_string();
+        let mut saved = saved_session(&dir, &[command], 0);
+        saved
+            .scope_claims
+            .push(crate::state::scope_registry::ScopeClaim {
+                id: 1,
+                owner: "saved-owner-0".into(),
+                owner_label: "codex".into(),
+                paths: vec!["src/a.rs".into()],
+                intent: crate::state::scope_registry::ScopeIntent::Editing,
+                pr: None,
+                note: None,
+                claimed_at_secs: 1,
+            });
+        let mut app = App::test_app_in_jars(dir, &tmp);
+        app.restore_session(&saved);
+        app.land_starting_tabs();
+        assert_eq!(app.state.scope_registry, saved.scope_claims, "premise");
+        app.execute_mcp_command(McpCommand::ReleaseScope { id: 1 });
+        let answer = app.execute_mcp_command(McpCommand::RegisterScope {
+            pane_id: None,
+            pane: None,
+            paths: vec!["src/b.rs".into()],
+            intent: "editing".into(),
+            pr: None,
+            note: None,
+        });
+        assert!(matches!(answer, McpResponse::Ok { .. }), "{answer:?}");
+        assert_ne!(app.state.scope_registry[0].id, 1);
+    });
+}
+
 #[test]
 fn a_refused_tab_does_not_prevent_layout_or_scope_restore() {
     let tmp = short_dir();

@@ -2883,9 +2883,9 @@ fn a_record_naming_a_running_jar_is_held_though_its_files_are_gone() {
 }
 
 /// A saved jar's pid now held by another user's process (pid 1, launchd or
-/// init) names no running jar: `kill(pid, 0)` answers `EPERM`, and on macOS
-/// its start can't be read. A restored tab whose socket has gone isn't held
-/// for it, said to be its jar.
+/// init) names no running jar: `kill(pid, 0)` answers `EPERM`, whatever its
+/// start reads as. A restored tab whose socket has gone isn't held for it,
+/// said to be its jar.
 #[test]
 fn a_pid_another_user_holds_names_no_running_jar() {
     use crate::running::{Signalable, signalable};

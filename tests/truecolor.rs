@@ -425,7 +425,7 @@ fn a_session_handed_over_by_ctrl_d_keeps_the_truecolor_its_terminal_answered() {
     let _jars = Jars(root.clone());
     let mut first = Spyc::start(&root, Kind::KeepsRgb, &[]);
     assert!(first.first_frame_in_truecolor(), "{:?}", first.text());
-    first.type_keys(b"\x04");
+    first.type_keys(b"\x04\x04");
     patience::until(
         "the first spyc to hand its session over and end",
         Duration::from_millis(50),
@@ -598,7 +598,7 @@ fn a_session_attached_with_no_color_set_is_drawn_with_no_colour() {
     let _jars = Jars(root.clone());
     let mut first = Spyc::start(&root, Kind::KeepsRgb, &[]);
     assert!(first.first_frame_in_truecolor(), "{:?}", first.text());
-    first.type_keys(b"\x04");
+    first.type_keys(b"\x04\x04");
     patience::until(
         "the first spyc to hand its session over and end",
         Duration::from_millis(50),

@@ -1,0 +1,14 @@
+---
+source: src/app/pane_starts/shown_tests.rs
+expression: terminal.backend()
+---
+"Taking this tab's program back from its jar on    "
+"shop…                                             "
+"✓ connecting to its jar  0.1 s                    "
+"▸ reading its screen  1 s                         "
+"▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▰▰▰▰                          "
+"Last answer 1 s ago                               "
+"spyc goes on asking for as long as the tab is     "
+"open. ^a R ends its program there and starts it   "
+"again. ^a x ends its program there, if it can, and"
+"closes the tab.                                   "

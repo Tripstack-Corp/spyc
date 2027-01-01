@@ -139,11 +139,7 @@ impl App {
         // `LowerPane` and `TopPane` mounts already rendered into
         // their slots above; only `Overlay` mount hits this centred
         // render path.
-        if let Some(view) = &self.view.project().pager
-            && matches!(view.mount, crate::ui::pager::Mount::Overlay)
-        {
-            pager::render(frame, frame.area(), view, &self.view.theme);
-        }
+        self.render_modal_pager(frame, layout.prompt);
 
         // Harpoon menu overlay — modal, drawn on top of everything
         // except the activity monitor.
@@ -162,6 +158,24 @@ impl App {
                 layout.divider.map(|r| r.y),
                 layout.vdivider.map(|r| r.x),
             );
+        }
+    }
+
+    /// Draw the centred `Overlay` pager, if one is open. A question on the
+    /// prompt row, `row`, is drawn over a `!` command's: it takes the keys there
+    /// (`route::route_input`).
+    fn render_modal_pager(&self, frame: &mut Frame, row: ratatui::layout::Rect) {
+        let Some(view) = self.view.project().pager.as_ref() else {
+            return;
+        };
+        if !matches!(view.mount, crate::ui::pager::Mount::Overlay) {
+            return;
+        }
+        pager::render(frame, frame.area(), view, &self.view.theme);
+        if self.capture_is_in_front() && matches!(self.prompt_row(), Some(PromptRow::Prompt(_))) {
+            self.view.confirm_choices.borrow_mut().clear();
+            frame.render_widget(ratatui::widgets::Clear, row);
+            self.render_prompt_line(frame, row);
         }
     }
 
@@ -211,6 +225,9 @@ impl App {
                 // Keep the host terminal cursor hidden on this reading surface.
                 // PaneWidget still paints a main-screen block from the held grid;
                 // live cursor placement resumes on release.
+                return;
+            }
+            if self.render_start_steps(frame, rect) {
                 return;
             }
             tabs.active().with_frame(|screen| {
@@ -271,6 +288,7 @@ impl App {
         }
         let arming = self.state.resolver.pending_display();
         arming
+            .or_else(|| self.view.spyc_on_its_way.clone())
             .or_else(|| self.folder_notice())
             .or_else(|| self.image_notice())
             .or_else(|| self.replacing_notice())
@@ -344,7 +362,7 @@ impl App {
                 // Same wrapping PromptLine::render would do, but drawn row-by-row
                 // through the chrome funnel so the text is selectable. A long `:`
                 // command wraps, and each visible row is independently selectable.
-                let line = p.line(&self.view.theme);
+                let line = self.prompt_line(p);
                 self.record_confirm_choices(p, &line, rect);
                 self.draw_chrome_rows(frame, rect, line.wrapped_lines(rect.width));
             }
@@ -452,6 +470,7 @@ impl App {
         let prompt_row_occupied = matches!(self.state.mode, Mode::Prompting(_))
             || self.state.flash.is_some()
             || self.state.resolver.pending_display().is_some()
+            || self.view.spyc_on_its_way.is_some()
             || self.folder_notice().is_some()
             || self.image_notice().is_some()
             || self.start_wait_notice().is_some();
@@ -736,7 +755,7 @@ impl App {
     /// cell (SGR 2, ~50% lightness on modern terminals) — the same fade
     /// ListView and PaneWidget use for an unfocused surface. Used to dim the
     /// right preview column when it isn't the input target.
-    fn dim_region(&self, frame: &mut Frame, rect: ratatui::layout::Rect) {
+    pub(super) fn dim_region(&self, frame: &mut Frame, rect: ratatui::layout::Rect) {
         let dim = ratatui::style::Style::default().add_modifier(ratatui::style::Modifier::DIM);
         let buf = frame.buffer_mut();
         for y in rect.y..rect.y.saturating_add(rect.height) {
@@ -795,7 +814,7 @@ impl App {
         // Footer: transient verb feedback if set, else what this is plus the key
         // hints. `Y` names what it yanks per origin; `c` (theme) is mermaid-only
         // and is offered only there rather than advertising a key that refuses,
-        // as `Y` and `o` do for a file on another host. That one is named beside
+        // as `o` does for a file on another host. That one is named beside
         // what is said too, and marked if its host is a production one.
         let far = iv.origin.far();
         let footer = iv.flash.clone().map(|said| match far {
@@ -806,7 +825,7 @@ impl App {
             let (yank, open) = if iv.origin.mermaid_source().is_some() {
                 ("Y copy source \u{00b7} c theme \u{00b7} ", "o open \u{00b7} ")
             } else if far.is_some() {
-                ("", "")
+                ("Y copy path \u{00b7} ", "")
             } else {
                 ("Y copy path \u{00b7} ", "o open \u{00b7} ")
             };
@@ -818,7 +837,8 @@ impl App {
         });
         let mut spans = vec![Span::styled(footer, style)];
         if far.is_some_and(|far| far.production) {
-            let mark = Span::styled(" PRODUCTION ", self.view.theme.production());
+            let mark = format!(" {} ", crate::ui::theme::PROD);
+            let mark = Span::styled(mark, self.view.theme.production());
             spans.insert(0, mark);
         }
         frame.render_widget(Paragraph::new(Line::from(spans)), hint_area);
@@ -928,10 +948,6 @@ impl App {
         // branch — paint it on top before returning (mirrors the TopPane
         // branch's help tail below). Without this it's invisible yet still
         // eats input.
-        if let Some(view) = self.view.project().pager.as_ref()
-            && matches!(view.mount, crate::ui::pager::Mount::Overlay)
-        {
-            crate::ui::pager::render(frame, frame.area(), view, &self.view.theme);
-        }
+        self.render_modal_pager(frame, displaced.unwrap_or(layout.prompt));
     }
 }

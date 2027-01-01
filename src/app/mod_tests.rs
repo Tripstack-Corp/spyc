@@ -138,8 +138,6 @@ mod guard_tests {
         const ALLOW: &[(&str, &str, &str)] = &[
             // A `:` command's own name, never a shell command.
             ("commands.rs", "cmd", "expected task id"),
-            // One of two words of spyc's own.
-            ("commands.rs", "name", "activity monitor: "),
             // A variable's name, a line with a value refused before.
             ("commands.rs", "name", "unsetenv"),
             // The name a session has: one that runs, or one the user gave it.
@@ -985,12 +983,14 @@ mod guard_tests {
         const AS_GROUP: &[&str] = &[
             "activity_diagnostics",
             "agent_board",
+            "bootstrap",
             "claimed_files",
             "clipboard",
             "codex_pin",
             "commands",
             "config",
             "detach",
+            "find_picker",
             "lua",
             "mcp",
             "project_move",
@@ -1006,8 +1006,11 @@ mod guard_tests {
             "navigate",
             "pager_handler",
             "harness_tests",
+            "git_state",
             "git_view_session",
             "graveyard_ops",
+            "recently_closed",
+            "pane_input",
             "pane_starts",
             "pane_tabs",
             "capture_starts",

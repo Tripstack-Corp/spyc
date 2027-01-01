@@ -76,7 +76,7 @@ pub fn left_session(world: &World, landing: &Path) -> (String, i32, Vec<PathBuf>
         "a tab's start stands in beta's spyc",
     ));
     let theirs = running(world, &[(b.pid(), TABS)]);
-    b.type_keys(b"\x04");
+    b.type_keys(b"\x04\x04");
     assert!(b.exit().success(), "the ^d failed: {}", b.tail());
     eventually(
         "the session's jar runs",

@@ -8,10 +8,11 @@ use super::{CAP_JOB, waits_for};
 /// A program on a remote test host's `PATH` in place of a system one
 /// (`tests/common/ssh_host.rs`): capped, it runs `before`, a shell line given the
 /// program's input and output, touches `began`, waits for `go` as
-/// [`gated_jar`](super::gated_jar) does, and fails, as the step it stood in for.
-pub fn far_side_held(began: &Path, go: &Path, before: &str) -> String {
+/// [`gated_jar`](super::gated_jar) does, and ends with `then`, a shell line that
+/// has the program's arguments.
+pub fn far_side_held(began: &Path, go: &Path, before: &str, then: &str) -> String {
     let (began, waits) = (began.display(), waits_for(go));
-    format!("#!/bin/sh\n{CAP_JOB}\n{before}\n: > '{began}' || exit 1\n{waits}\nexit 1\n")
+    format!("#!/bin/sh\n{CAP_JOB}\n{before}\n: > '{began}' || exit 1\n{waits}\n{then}\n")
 }
 
 /// An `ssh` that runs `ssh`, the first remote tab's start sent through it held

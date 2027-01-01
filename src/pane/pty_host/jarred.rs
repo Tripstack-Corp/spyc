@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use super::{InputWriter, PtyHost, Spawned};
 use crate::pane::PaneWake;
@@ -125,6 +126,27 @@ impl PtyHost {
             .is_some_and(crate::pane::jar::ExitWatch::ended)
     }
 
+    /// Have `wake` called once nothing runs any more of `program`, which this
+    /// stand-in was put beside (#2815). Where the kernel won't watch it, `^a R`
+    /// finds it gone.
+    pub fn watch_what_left(&mut self, program: crate::pane::jar::JarProcess, wake: PaneWake) {
+        match crate::pane::jar::ExitWatch::on_all_of(program, wake) {
+            Ok(watch) => self.left_exit = Some((program, watch)),
+            Err(e) => crate::spyc_debug!("pid {}: its end isn't watched: {e}", program.pid),
+        }
+    }
+
+    /// Whether all that ran of the program this stand-in was put beside has
+    /// ended.
+    pub fn what_was_left_ended(&self) -> bool {
+        (self.left_exit.as_ref()).is_some_and(|(_, watch)| watch.ended())
+    }
+
+    /// That program, once: its watch is over.
+    pub fn take_what_was_left(&mut self) -> Option<crate::pane::jar::JarProcess> {
+        self.left_exit.take().map(|(program, _)| program)
+    }
+
     /// This stand-in's start failed before it looked for `earlier`: the next
     /// start in its place looks for it (#2494).
     pub const fn keep_earlier(&mut self, earlier: crate::pane::earlier::Earlier) {
@@ -198,13 +220,10 @@ impl PtyHost {
         }
         let socket = self.jar_socket.clone()?;
         let crate::pane::jar::JarFacts { process, .. } = self.jar_facts;
-        Some(crate::pane::jar::LeftJar {
-            socket,
-            process,
-            program: self.jar_facts.program().filter(|_| process.is_some()),
-            tokens,
-            asks: self.asks,
-        })
+        let program = self.jar_facts.program().filter(|_| process.is_some());
+        let mut left = crate::pane::jar::LeftJar::new(socket, process, program, tokens);
+        left.asks = self.asks;
+        Some(left)
     }
 
     /// Whether the connection to the jar, on another host, ended, spyc not
@@ -218,6 +237,21 @@ impl PtyHost {
     /// order, for the host that takes the jar back to send (#2535).
     pub(crate) fn take_unsent_input(&self) -> Vec<Vec<u8>> {
         self.input.take_unsent()
+    }
+
+    /// How many bytes [`Self::take_unsent_input`] gave up on, which nothing
+    /// sends now.
+    pub(crate) fn input_given_up(&self) -> usize {
+        self.input.given_up.load(Ordering::Acquire)
+    }
+
+    /// Its input's worker gets no further from here on, until what this returns
+    /// is dropped (`InputWriter::stalled`).
+    #[cfg(test)]
+    pub(crate) fn stall_input(&mut self) -> std::sync::mpsc::Sender<()> {
+        let (input, go) = super::input_writer::InputWriter::stalled();
+        self.input = input;
+        go
     }
 
     /// How many bytes typed into this tab, on another host, never reached its
@@ -294,7 +328,25 @@ impl PtyHost {
         if !matches!(said, Some(Err(TryRecvError::Empty))) {
             self.suspended = None;
         }
-        said.and_then(Result::ok)
+        let said = said.and_then(Result::ok);
+        if let Some(stopped) = said {
+            self.stopped.store(stopped, Ordering::Release);
+        }
+        said
+    }
+
+    /// Whether the program is stopped, by `^z` or `:pause`, its jar given at most `wait`
+    /// to say so of one just taken back. "Can't tell" is no.
+    pub(super) fn is_stopped_within(&mut self, wait: Duration) -> bool {
+        use std::sync::mpsc::RecvTimeoutError;
+        let said = (self.suspended.as_ref()).map(|said| said.recv_timeout(wait));
+        if let Some(Ok(stopped)) = said {
+            self.stopped.store(stopped, Ordering::Release);
+        }
+        if !matches!(said, Some(Err(RecvTimeoutError::Timeout))) {
+            self.suspended = None;
+        }
+        self.stopped.load(Ordering::Acquire)
     }
 
     /// Whether [`Self::found_suspended`] still waits for its jar's word.
@@ -456,9 +508,10 @@ impl PtyHost {
     /// (`jar::OwnLink`); `None` without a jar, or once an exit or a loss came
     /// over it.
     pub fn own_link(&self) -> Option<crate::pane::jar::OwnLink> {
+        let stopped = self.stopped.load(Ordering::Acquire);
         self.jar
             .as_ref()
-            .and_then(|jar| crate::pane::jar::OwnLink::of(jar, self.asks))
+            .and_then(|jar| crate::pane::jar::OwnLink::of(jar, self.asks, stopped))
     }
 
     /// Whether the tab's restart holds its jar's connection: the restart

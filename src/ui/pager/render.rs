@@ -15,7 +15,7 @@ use ratatui::{
 use crate::ui::theme::Theme;
 use crate::ui::{display_width, hidden};
 
-use super::scroll_search::Shown;
+use super::scroll_search::{Shown, cluster_edge};
 use super::tabs::{column, once_drawn, whole};
 use super::{PagerView, VisualKind, panel, table};
 
@@ -168,13 +168,13 @@ pub fn render(frame: &mut Frame, area: Rect, view: &PagerView, theme: &Theme) {
 /// flash beside it or, but for a list, how many lines it has. A file of a
 /// production host's has that before all of it.
 fn title_line(view: &PagerView, width: u16, flash_style: Style, theme: &Theme) -> Line<'static> {
-    const MARK: &str = " PRODUCTION ";
     if !view.far.as_ref().is_some_and(|far| far.production) {
         return title_after_mark(view, width, flash_style, theme);
     }
-    let left = width.saturating_sub(u16::try_from(MARK.len()).unwrap_or(u16::MAX));
+    let mark = format!(" {} ", crate::ui::theme::PROD);
+    let left = width.saturating_sub(u16::try_from(display_width(&mark)).unwrap_or(u16::MAX));
     let mut line = title_after_mark(view, left, flash_style, theme);
-    line.spans.insert(0, Span::styled(MARK, theme.production()));
+    line.spans.insert(0, Span::styled(mark, theme.production()));
     line
 }
 
@@ -275,7 +275,7 @@ pub(super) fn line_rows(
     if wraps(view, body_w) {
         wrap_line_capped(&styled, body_w, budget)
     } else {
-        vec![styled]
+        vec![view.with_its_end_shown(styled, abs_idx, body_w)]
     }
 }
 
@@ -908,8 +908,10 @@ fn mark_hits(
                 None => (end, span.style),
             };
             // The hits can be of an earlier text of this line, as a loading
-            // screen's are at its next frame, and end inside a character.
-            let to = start + span.content.ceil_char_boundary(to.min(end) - start);
+            // screen's are at its next frame, and end inside a cluster, which in
+            // two parts loses its accent.
+            let to = span.content.ceil_char_boundary(to.min(end) - start);
+            let to = start + cluster_edge(&span.content, to, true);
             let text = span.content[at - start..to - start].to_string();
             spans.push(Span::styled(text, style));
             at = to;

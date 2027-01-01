@@ -1,0 +1,13 @@
+❯ Count the clouds slowly
+
+⏺
+
+❯ Name a colour of the sky
+  ⎿  Queued · ctrl+x ctrl+s to send now
+
+✳ Swirling… (25s · ↓ 3 tokens)
+
+────────────────────────────────────────────────────────────
+❯ Press up to edit queued messages
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on · esc to interrupt

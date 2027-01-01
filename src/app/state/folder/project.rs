@@ -7,52 +7,29 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result, bail};
 
-use super::{KnownRepo, KnownStatus, RepoPlace, RepoRead};
+use super::RepoRead;
 use crate::app::config::Look;
-use crate::app::session_restore::{landings, opens_at};
+use crate::app::session_restore::opens_at;
+use crate::app::session_restore::places::{Places, Reader};
 use crate::app::state::{AppState, Project, ProjectId, Side};
 use crate::config::{Config, ConfigPlaces};
 use crate::state::sessions::SavedProject;
 
-/// A directory that is a project's, and whether it is known to be canonical,
-/// so that nobody has to ask its disk, which may be another's and dead.
-#[derive(Debug)]
-struct Known {
-    path: PathBuf,
-    canonical: bool,
-}
-
-impl Known {
-    /// `path`, canonical if one of `canonical` is in it.
-    fn new<'a>(path: &Path, mut canonical: impl Iterator<Item = &'a Path>) -> Self {
-        Self {
-            path: path.to_path_buf(),
-            canonical: canonical.any(|inside| inside.starts_with(path)),
-        }
-    }
-
-    /// Whether it names `dir`, a canonical directory: it may through a link.
-    fn names(&self, dir: &Path) -> bool {
-        self.path == dir
-            || (!self.canonical && std::fs::canonicalize(&self.path).is_ok_and(|at| at == dir))
-    }
-}
-
-/// An open project, by its directories.
+/// An open project, by its directories, canonical.
 #[derive(Debug)]
 struct OpenAt {
     id: ProjectId,
-    anchor: Known,
-    start: Known,
+    anchor: PathBuf,
+    start: PathBuf,
 }
 
 /// What the Model knows that a project's read needs.
 #[derive(Debug)]
 pub(in crate::app) struct ProjectSeek {
     open: Vec<OpenAt>,
-    /// Where the projects closed lately were anchored.
-    closed: Vec<Known>,
-    config: ConfigPlaces,
+    /// Where the projects closed lately were anchored, as saved and canonical.
+    closed: Vec<(PathBuf, PathBuf)>,
+    reader: Reader,
     /// The closed project to reopen, rather than a directory to open.
     saved: Option<Box<SavedProject>>,
 }
@@ -65,6 +42,8 @@ pub struct ProjectFound {
     pub closed: Vec<PathBuf>,
     pub new: NewProject,
     pub saved: Option<Box<SavedProject>>,
+    /// What the disk said of the places that reopening `saved` goes by.
+    pub(in crate::app) places: Places,
 }
 
 /// A project to add, with everything that is read from its disk for that.
@@ -92,23 +71,26 @@ impl NewProject {
                 Some(format!("config error: {e:#}")),
             ),
         };
-        let unknown = KnownRepo {
-            root: None,
-            place: RepoPlace::default(),
-            head: None,
-            status: KnownStatus {
-                of: None,
-                heard: None,
-                owed: false,
-            },
-        };
         Self {
             dir: dir.to_path_buf(),
             anchor: anchor.to_path_buf(),
             config,
             problem,
             files,
-            repo: unknown.read_repo(dir, false),
+            repo: RepoRead::of(dir),
+        }
+    }
+
+    /// The project started at `dir`, whose disk hasn't answered: the defaults,
+    /// in no repository, its own config owed (`Project::config_owed`).
+    pub(in crate::app) fn unanswered(dir: &Path, anchor: &Path, places: &ConfigPlaces) -> Self {
+        Self {
+            dir: dir.to_path_buf(),
+            anchor: anchor.to_path_buf(),
+            config: places.stand_in_unanswered(anchor),
+            problem: None,
+            files: Look::nothing(),
+            repo: RepoRead::default(),
         }
     }
 }
@@ -118,54 +100,36 @@ impl ProjectSeek {
     /// as long as the disk takes.
     pub(super) fn find(self, path: &Path) -> Result<ProjectFound> {
         let Some(saved) = self.saved else {
-            let dir = std::fs::canonicalize(path)
+            let dir = crate::fs::real_path(path)
                 .with_context(|| format!("opening {}", path.display()))?;
             if !crate::fs::folder_is_there(&dir) {
                 bail!("{} is not a directory", dir.display());
             }
-            let has_it = |p: &&OpenAt| p.anchor.names(&dir) || p.start.names(&dir);
-            let closed = self.closed.into_iter().filter(|at| at.names(&dir));
+            let has_it = |p: &&OpenAt| p.anchor == dir || p.start == dir;
+            let closed = self.closed.into_iter().filter(|(_, real)| *real == dir);
             return Ok(ProjectFound {
                 open: self.open.iter().find(has_it).map(|p| p.id),
-                closed: closed.map(|at| at.path).collect(),
-                new: NewProject::read(&dir, &dir, &self.config),
+                closed: closed.map(|(at, _)| at).collect(),
+                new: NewProject::read(&dir, &dir, &self.reader.config),
                 saved: None,
+                places: Places::default(),
             });
         };
         let Some(at) = opens_at(&saved) else {
             bail!("its directories are gone");
         };
-        let dir = std::fs::canonicalize(at).with_context(|| format!("opening {}", at.display()))?;
+        let dir = crate::fs::real_path(at).with_context(|| format!("opening {}", at.display()))?;
         let (anchor, start) = crate::app::projects::saved_dirs(&saved);
-        let has_it = |p: &&OpenAt| p.anchor.names(&anchor) || p.start.names(&start);
+        let has_it = |p: &&OpenAt| p.anchor == anchor || p.start == start;
         let open = self.open.iter().find(has_it).map(|p| p.id);
-        wait_for_places_of(&saved);
+        let places = Places::of_reopened(&saved, &self.reader);
         Ok(ProjectFound {
             open,
             closed: Vec::new(),
-            new: NewProject::read(&dir, saved.anchor(), &self.config),
+            new: NewProject::read(&dir, saved.anchor(), &self.reader.config),
             saved: Some(saved),
+            places,
         })
-    }
-}
-
-/// Look at each place that reopening `saved` looks at again on the loop, its
-/// column's folder, its tabs' and its preview, so that a disk that doesn't
-/// answer is waited for here.
-fn wait_for_places_of(saved: &SavedProject) {
-    for dir in landings(saved) {
-        if dir.is_dir() {
-            let _ = crate::fs::Listing::read(dir);
-            break;
-        }
-        if crate::app::archive::archive_ancestor_of(dir).is_some() {
-            break;
-        }
-    }
-    let preview = saved.vsplit.as_ref().and_then(|s| s.preview_path.as_ref());
-    let tabs = saved.tabs.iter().map(|tab| &tab.cwd);
-    for path in tabs.chain(preview).chain(&saved.home) {
-        let _ = std::fs::metadata(path);
     }
 }
 
@@ -174,31 +138,26 @@ impl AppState {
     /// the one at the path asked for.
     pub(in crate::app) fn project_seek(&self, saved: Option<Box<SavedProject>>) -> ProjectSeek {
         let at = |p: &Project| {
-            // A column that was read has a canonical path.
-            let read = || {
-                let columns = std::iter::once(&p.left).chain(p.right.as_ref());
-                let read = columns.filter(|col| col.installs > 0);
-                read.map(|col| col.listing.dir.as_path())
-            };
+            let (anchor, start) = self.real_dirs(p);
             OpenAt {
                 id: p.id,
-                anchor: Known::new(p.anchor(), read()),
-                start: Known::new(&p.start_dir, read()),
+                anchor,
+                start,
             }
         };
         let closed = |closed: &crate::state::sessions::ClosedProject| {
-            let left = closed.project.left_cwd.as_deref();
-            Known::new(closed.project.anchor(), left.into_iter())
+            let anchor = closed.project.anchor();
+            (anchor.to_path_buf(), self.real_dir(anchor).to_path_buf())
         };
         ProjectSeek {
             open: self.open_projects().map(at).collect(),
             closed: self.closed_projects.iter().map(closed).collect(),
-            config: ConfigPlaces::here(),
+            reader: self.reader(),
             saved,
         }
     }
 
-    /// Point `side`, a new project's column, at the repository its read found.
+    /// Point `side`, a column that knew no repository, at the one a read found.
     pub(in crate::app) fn enter_read_repo(&mut self, side: Side, repo: RepoRead) {
         let RepoRead {
             root,

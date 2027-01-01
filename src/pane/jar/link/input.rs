@@ -21,6 +21,8 @@
 //! (#2535). One that went whole and unanswered may have been taken, and no jar
 //! says how much input it took: it never goes again, or the program could read
 //! a key or a paste twice, and the tab says that it was held back (#2608).
+//! So does one that only may have gone whole: macOS ends a write cut off with an
+//! error alone, not how far it got ([`spyc_jar::client::Outbox::input_never_went`]).
 
 use std::io::{self, Write};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
@@ -136,7 +138,8 @@ impl Answers {
 }
 
 /// How long a frame whose connection has ended waits for a write of it still
-/// in hand: the write fails as the connection is found ended.
+/// in hand: the write fails as the connection is found ended, or once this end
+/// is shut too, so it is waited for twice ([`JarWriter::never_went`]).
 const WRITE_OVER: Duration = Duration::from_millis(250);
 
 /// Why no more of a write goes.
@@ -227,9 +230,7 @@ impl JarWriter {
         let answer = match last {
             Some((n, answer)) if n == second => answer,
             // The connection ended first.
-            _ if refused.is_some()
-                || (self.jar_runs_on() && self.0.out.input_never_went(WRITE_OVER)) =>
-            {
+            _ if refused.is_some() || (self.jar_runs_on() && self.never_went()) => {
                 return Took::No(Stop::Ended);
             }
             _ => return Took::No(Stop::Unsaid),
@@ -239,6 +240,16 @@ impl JarWriter {
             Some((reason::INVALID, shown)) => Took::Full(shown),
             Some(_) => Took::No(Stop::NotTaken),
         }
+    }
+
+    /// Whether the frame sent last surely never went whole, its connection
+    /// ended. The first look gives a write in hand its time, then shuts this
+    /// end too. A write can wait past that where the jar shut its writing half
+    /// alone, as one that ends a lease does, or hasn't closed its end yet; shut
+    /// here it ends at once, and the second look says how far it got.
+    fn never_went(&self) -> bool {
+        let never = || self.0.out.input_never_went(WRITE_OVER);
+        never() || never()
     }
 
     /// Wait for room in the jar's inbox: until it takes an empty frame,

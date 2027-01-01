@@ -86,6 +86,8 @@ pub struct LuaOutcome {
     /// Whether the job was a `Load` or a `Reload`, failed ones included: each
     /// one submitted yields one such outcome.
     pub from_load: bool,
+    /// Whether it failed once the user had asked for this very job to stop.
+    pub stopped: bool,
 }
 
 /// Handle to the Lua worker thread. Held by `Runtime`.
@@ -241,7 +243,8 @@ fn run<W: Fn()>(
         busy.store(true, Ordering::SeqCst);
         abort.store(false, Ordering::SeqCst);
         deadline.set(Some(Instant::now() + ceiling));
-        let outcome = outcome_fn();
+        let mut outcome = outcome_fn();
+        outcome.stopped = outcome.error.is_some() && abort.load(Ordering::SeqCst);
         deadline.set(None);
         commands.clear();
         busy.store(false, Ordering::SeqCst);
@@ -295,6 +298,7 @@ fn run<W: Fn()>(
                         registrations: Vec::new(),
                         error: Some(format!("lua: reload failed: {e}")),
                         from_load: true,
+                        stopped: false,
                     }),
                 }
             }
@@ -368,6 +372,7 @@ fn run_file(
                 registrations: Vec::new(),
                 error: Some(format!("lua: cannot read {}: {e}", path.display())),
                 from_load: false,
+                stopped: false,
             };
         }
     };
@@ -379,6 +384,7 @@ fn run_file(
             registrations: Vec::new(),
             error: None,
             from_load: false,
+            stopped: false,
         },
         // A failed/aborted run applies nothing — drop partial requests.
         Err(e) => LuaOutcome {
@@ -386,6 +392,7 @@ fn run_file(
             registrations: Vec::new(),
             error: Some(format!("lua: {name}: {e}")),
             from_load: false,
+            stopped: false,
         },
     }
 }
@@ -403,6 +410,7 @@ fn run_load(lua: &Lua, bridge: &SharedBridge, init_path: &Path, snapshot: Snapsh
                 registrations: Vec::new(),
                 error: Some(format!("lua: cannot read {}: {e}", init_path.display())),
                 from_load: true,
+                stopped: false,
             };
         }
     };
@@ -414,6 +422,7 @@ fn run_load(lua: &Lua, bridge: &SharedBridge, init_path: &Path, snapshot: Snapsh
             registrations,
             error: None,
             from_load: true,
+            stopped: false,
         },
         // A failed load registers nothing — drop partial registrations.
         Err(e) => LuaOutcome {
@@ -421,6 +430,7 @@ fn run_load(lua: &Lua, bridge: &SharedBridge, init_path: &Path, snapshot: Snapsh
             registrations: Vec::new(),
             error: Some(format!("lua: init.lua: {e}")),
             from_load: true,
+            stopped: false,
         },
     }
 }
@@ -464,12 +474,14 @@ fn run_registered(
             registrations: Vec::new(),
             error: None,
             from_load: false,
+            stopped: false,
         },
         Err(e) => LuaOutcome {
             requests: Vec::new(),
             registrations: Vec::new(),
             error: Some(format!("lua: registered fn #{fn_id}: {e}")),
             from_load: false,
+            stopped: false,
         },
     }
 }
@@ -492,6 +504,7 @@ fn report_setup_failure<W: Fn()>(
             registrations: Vec::new(),
             error: Some(msg.to_string()),
             from_load: matches!(job, LuaJob::Load { .. } | LuaJob::Reload { .. }),
+            stopped: false,
         });
         wake();
     }

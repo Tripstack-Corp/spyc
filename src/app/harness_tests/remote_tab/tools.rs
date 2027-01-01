@@ -105,6 +105,29 @@ fn an_agent_on_a_host_reaches_its_own_tab_until_it_closes() {
     });
 }
 
+/// They need nothing of the `spyc` that follows a jar to its host (#2874): an agent
+/// that starts before that is there has them from its start.
+#[test]
+fn an_agent_has_its_tools_before_spyc_is_there() {
+    let Some(scene) = Scene::new("rt-tools-first") else {
+        return;
+    };
+    scene.run(|scene| {
+        let (mut app, asked) = app_with_tools(scene);
+        let _held = scene.holding_spyc();
+        let (socket, tab) = told(scene, &mut app, 1);
+        let said = call(&mut app, &asked, &socket, ("get_spyc_context", json!({})));
+        assert_eq!(said["pane"]["id"], tab.as_str(), "{said}");
+        let hosts = crate::remote::ssh::hosts();
+        assert!(
+            hosts.spyc_follows_for_sure(scene.name),
+            "premise: it isn't there"
+        );
+        scene.close(&mut app);
+        app.run_teardown();
+    });
+}
+
 /// A tab whose link drops comes back with its tools: the jar names the new
 /// socket, which leads to the same tab, and the old one leads nowhere.
 #[test]

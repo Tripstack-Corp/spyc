@@ -44,6 +44,26 @@ impl App {
         self.settle_closed_views();
     }
 
+    /// What a session's jars and disks answered, and the folder spyc started in.
+    fn land_sessions(
+        &mut self,
+        ctx: &mut RunCtx,
+        terminal: &mut Tui,
+        foreground_exec: &ForegroundExec,
+    ) {
+        // A `-r` picker session's jars answered (woke via
+        // `Wake::SessionsJudged`): its row, and a pick that waited on it.
+        let landed = self.apply_sessions_judged();
+        self.take_landing(landed, ctx, terminal, foreground_exec);
+        // So did a folder of the session a restore waits for.
+        let landed = self.apply_places_looked();
+        self.take_landing(landed, ctx, terminal, foreground_exec);
+        // And the folder spyc started in (woke via `Wake::Launch`).
+        if self.apply_launch_read() {
+            ctx.draw.mark(3);
+        }
+    }
+
     /// Land every off-thread result that arrived since the last iteration:
     /// streaming sources, worker outcomes, pager streams, pane output. Each
     /// landing is drained regardless of which wake survived coalescing.
@@ -95,16 +115,16 @@ impl App {
 
         // Option B: drain a landed codex-session scan and pin uuids to
         // unpinned codex tabs, then re-arm a scan if any tab still needs one
-        // (within its pin window). Pins don't change the frame, so neither
-        // marks a redraw — same off-thread shape as agent-status above.
-        self.apply_codex_session_pins();
+        // (within its pin window) — same off-thread shape as agent-status
+        // above. The status line names the conversation pinned.
+        let pinned = self.apply_codex_session_pins();
         self.kick_codex_session_scan();
 
         // Drain any off-thread graveyard op (archive / restore / purge-all)
         // that landed (it woke us via `Message::Wake(Wake::Graveyard)`). Always
         // drained here — the landing holds the outcome regardless of which wake
         // survived coalescing; the apply does the flash + refresh.
-        if self.apply_graveyard_outcomes() {
+        if pinned | self.apply_graveyard_outcomes() {
             ctx.draw.mark(3);
         }
         if self.apply_wiring_outcomes() | self.apply_skill_outcomes() {
@@ -132,10 +152,7 @@ impl App {
 
         let landed = self.apply_clipboard_pastes();
         self.take_landing(landed, ctx, terminal, foreground_exec);
-        // A `-r` picker session's jars answered (woke via
-        // `Wake::SessionsJudged`): its row, and a pick that waited on it.
-        let landed = self.apply_sessions_judged();
-        self.take_landing(landed, ctx, terminal, foreground_exec);
+        self.land_sessions(ctx, terminal, foreground_exec);
 
         // A jarred tab's pane, or a capture's host, landed (woke via
         // `Wake::PaneStart`).
@@ -290,8 +307,11 @@ impl App {
             self.run_effects(agent_fx, terminal, foreground_exec);
         }
         // The agent board in view shows what that walk settled, the remote hosts
-        // how each stands.
-        if self.settle_agent_board(now_pre, ctx) | self.settle_remote_hosts(now_pre, ctx) {
+        // how each stands, the tab in view the folder it is in.
+        if self.settle_agent_board(now_pre, ctx)
+            | self.settle_remote_hosts(now_pre, ctx)
+            | self.settle_tab_folder(now_pre, ctx)
+        {
             ctx.draw.mark(3);
         }
 
@@ -338,7 +358,8 @@ impl App {
         // start goes on, after the questions above, which are answered first
         // (`app/detach/start_wait.rs`), and so does a `^d` that waited for a
         // program to read its input (`app/detach/read_wait.rs`).
-        if self.settle_start_wait(now_pre, ctx) | self.settle_read_wait(now_pre, ctx) {
+        // Then the message a first `^d` asks with lapses.
+        if self.settle_waiting_detach(now_pre, ctx) {
             ctx.draw.mark(3);
         }
 
@@ -376,9 +397,10 @@ impl App {
         if self.settle_held_drag(now_pre, ctx) | self.settle_pane_sizes(now_pre, ctx) {
             ctx.draw.mark(3);
         }
-        // The status bar's pepper simmers while a worker cooks; armed only
-        // then, so idle stays 0 dps.
-        if self.settle_cooking(now_pre, ctx) {
+        // The status bar's pepper simmers while a worker cooks, and the tab in
+        // view shows how its start goes; each armed only then, so idle stays 0
+        // dps.
+        if self.settle_cooking(now_pre, ctx) | self.settle_start_steps(now_pre, ctx) {
             ctx.draw.mark(3);
         }
         // A git view still building past the grace shows its loader, on the
@@ -461,6 +483,8 @@ impl App {
         // after the `spyc -c` commands, which came first.
         self.settle_typed_ahead(ctx, terminal, foreground_exec);
         self.settle_folder_notice(now_pre, ctx);
+        // After the notice, which says that a folder is slow.
+        self.settle_spyc_on_its_way(now_pre, ctx);
 
         // A project re-homed (`Space P`, `:project`, `gS`, a `spyc -c` one
         // just above, `-r`) reads the files that name its new place, before
@@ -523,6 +547,11 @@ impl App {
 
         // A `:setenv` reaches spyc's own reads (`$EDITOR`, `$SHELL`, …).
         self.settle_env();
+
+        // After every step that can end what a question about leaving names.
+        if self.settle_leave_question() {
+            ctx.draw.mark(3);
+        }
 
         // After every step that can ask.
         self.hold_raised_question(ctx.question_up.take().as_ref());

@@ -246,7 +246,10 @@ fn a_renewed_claim_never_flickers() {
                 t.app.settle_claimed_files();
                 assert_eq!(list_now(t, Side::Left)[0], "=  a.rs", "both held, {n}");
             }
-            release(t, held);
+            // The same paths again renew the claim there and keep its id.
+            if next != held {
+                release(t, held);
+            }
             held = next;
             t.app.settle_claimed_files();
             assert_eq!(list_now(t, Side::Left)[0], "=  a.rs", "renewed {n}");

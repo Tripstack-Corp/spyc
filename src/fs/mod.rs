@@ -33,6 +33,13 @@ pub fn folder_is_there(dir: &std::path::Path) -> bool {
     dir.is_dir()
 }
 
+/// `path`, canonical. Blocks as [`folder_is_there`] does.
+pub fn real_path(path: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
+    #[cfg(test)]
+    read_watch::on_look(path);
+    std::fs::canonicalize(path)
+}
+
 /// Whether a search goes into git folders (a bare repository, or one by
 /// another name than `.git`): an agent on another host is kept out of them, as
 /// their configuration may hold a password (#2182).

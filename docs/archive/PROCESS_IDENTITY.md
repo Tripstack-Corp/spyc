@@ -109,8 +109,9 @@ nothing.
 - **`spyc attach` (`session_spyc`, `gone`, `take_over`):** nothing here is
   saved. Each reads an identity and compares it with one read moments later in
   the same process, so `take_over` compares exact identities and never
-  signals a pid reused in the same second. `replaced_since` compares a start
-  with a file's time, needs seconds, and stays as it is.
+  signals a pid reused in the same second. `replaced_since`, which compared a start
+  with a file's time and needed seconds, stayed as it was; #2379 removed it, as
+  the session's spyc now says itself whether it was replaced.
 
 ## The jar and version 1
 

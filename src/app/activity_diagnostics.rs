@@ -42,7 +42,7 @@ fn dot_source(e: &TabEntry) -> Source<'_> {
         info.agent().kind(),
     );
     if !approval_shows {
-        if let Some(report) = &info.reported {
+        if let Some(report) = info.reported.as_ref().filter(|live| !live.said_idle) {
             return Source::Report(report);
         }
         if let Some(status) = info.program.activity() {
@@ -336,8 +336,13 @@ fn source_lines(e: &TabEntry, now: Instant) -> Vec<String> {
             report_expiry(r, info, now),
         ),
         Source::Program(s) => format!(
-            "    source: PROGRAM-REPORT status={} (OSC 7501, no live report)",
+            "    source: PROGRAM-REPORT status={} (OSC 7501, {})",
             s.name(),
+            if info.reported.is_some() {
+                "since the last report"
+            } else {
+                "no live report"
+            },
         ),
         Source::Scrape(s, hint) => format!(
             "    source: SCRAPE-FALLBACK status={}{}",
@@ -367,6 +372,9 @@ fn source_lines(e: &TabEntry, now: Instant) -> Vec<String> {
                 Some(reason) => format!("not applied: {reason}"),
                 None if reported.is_some_and(|live| live.at == report.at) => {
                     "authoritative".into()
+                }
+                None if !closed && info.reported.as_ref().is_some_and(|live| live.said_idle) => {
+                    "set aside: claude itself has said that it is idle".into()
                 }
                 None if !closed
                     && info

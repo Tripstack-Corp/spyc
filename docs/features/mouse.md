@@ -26,8 +26,6 @@ copy with no mouse, use `^a u` in the pane or `y` in the pager.
   directory. The folder you are in does nothing, and nor does a name cut short
   to fit.
 - **The agent on the status bar:** gives the pane the keyboard.
-- **The session's name on the status bar:** opens the `:` line with `name` and
-  that name on it, to rename the session.
 - **`⚠N` on the status bar:** opens `:stderr`, the log of what spyc's stderr
   received.
 - **The background tasks' tags:** opens the task viewer on the newest task, as
@@ -87,7 +85,8 @@ Drag to select, and let go to copy.
   press. See [Selecting text](../config/mouse.md#selecting-text) for what your
   terminal must allow.
 - **In the file list,** you copy the names of the rows. Hold **Ctrl** when you
-  press to copy absolute paths. A click only moves the cursor: if you let go on
+  press to copy absolute paths, with the host in front if the list is on one
+  (`buildbox:/srv/app/a.rs`). A click only moves the cursor: if you let go on
   the row where you pressed, spyc copies nothing. To copy the path of one file,
   press `yf`. A drag never changes your picks.
 - **On a line of spyc's own,** you copy the part you drag over, such as a branch
@@ -109,6 +108,8 @@ A double-click does more:
 - **Double-click the status bar, the divider, the prompt row or the activity
   monitor** to copy the whole line, such as an error with all its causes. spyc
   adds ` (copied)` to a message, but never copies that.
+- **Double-click the session's name on the status bar** to rename the session: the `:`
+  line opens with `name` and that name on it. One click there does nothing.
 - **Double-click the agent strip** to see where its figures come from, as
   `:agent hud dump` does.
 

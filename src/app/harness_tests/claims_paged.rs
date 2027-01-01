@@ -183,6 +183,40 @@ fn a_list_of_two_pages_turns_to_the_other() {
     from_every_place(160, false, false);
 }
 
+/// Another project's agent claims a file here while the list has no cell: one
+/// who pages on with the cursor in a page's last rows has the mark at the next
+/// turn, and no name is passed by (#2738).
+#[test]
+fn the_mark_comes_to_one_who_pages_in_the_last_rows() {
+    files(|t| {
+        t.agent(1);
+        t.app.view.term_size = (120, 30);
+        let dir = t.home(0).join("lots");
+        fill(&dir, 2_500, true);
+        show(t, &dir, false);
+        assert!(!shown(t).cell, "premise: nothing here has the cell");
+        let first = t.app.state.cur().rows[0].path.clone();
+        claims(t, 1, 0, &[first.to_str().unwrap()]);
+        settle(t);
+        drawn(&mut t.app);
+        let len = t.app.state.cur().rows.len();
+        let old = shown(t);
+        assert!(
+            !old.cell,
+            "premise: the claim brings no cell between changes"
+        );
+        cursor_to(t, old.end - 1);
+        drawn(&mut t.app);
+        turn(t, true, true);
+        let new = shown(t);
+        assert!(new.cell, "{old:?} to {new:?}");
+        assert_eq!(fault(old, new, true, len), None, "{old:?} to {new:?}");
+        let c = t.app.state.cur();
+        let (cursor, end) = (c.cursor.index, new.end);
+        assert!((new.start..end).contains(&cursor), "{cursor} on {new:?}");
+    });
+}
+
 /// Pages turned at random, and the cursor taken over a page's edge by the
 /// wheel, while another project's agent claims a file here and lets it go.
 fn a_walk(in_b: bool) {

@@ -7,13 +7,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use spyc::remote::{Failure, Hosts, connect};
+use spyc::remote::{Failure, Hosts};
 
 use super::super::fork_lock::Fork as _;
 use super::super::ssh_host::SshHost;
 use super::super::{
-    Far, connect_bounded, connect_through, fork_lock, holds_this_build, names_in, patience,
-    processes_naming, settled_entry, this_build, with_config,
+    Far, connect, connect_bounded, connect_through, fork_lock, holds_this_build, names_in,
+    patience, processes_naming, settled_entry, this_build, with_config,
 };
 use super::{ENDED, EndsMasters, Spyc, end_by_pid, masters_under, scratch};
 

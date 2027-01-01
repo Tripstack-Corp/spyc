@@ -193,6 +193,32 @@ fn any_answer_but_y_changes_nothing() {
     }
 }
 
+/// A `^d` that answers no goes on to ask for a second (#2866). Once a second
+/// would only ask again, nothing on the screen says it detaches.
+#[test]
+fn a_ctrl_d_that_answers_no_asks_and_its_word_lapses() {
+    with_loop(|on| {
+        on.app.state.session_name = Some("ANISE".into());
+        let to = two_of_one_name(on);
+        write(&to.join("z.txt"), "old z");
+        let z = on.here.join("z.txt");
+        on.on(&z);
+        on.keys("c../to\n");
+        assert_asks(asked(on).as_deref(), &["z.txt there would be replaced"]);
+        seen(on);
+        while a_wait_ends(on) {}
+        on.ctrl('d');
+        assert_eq!(question(on), None, "premise: ^d is a no");
+        assert!(on.said().contains("^d again to detach"), "{:?}", on.said());
+        // As the loop does before it waits, then once the ask's time has come.
+        let early = on.ctx.last_refresh;
+        on.app.settle_waiting_detach(early, &mut on.ctx);
+        let lapses = on.ctx.scheduler.at(Deadline::DetachAsk).expect("it lapses");
+        on.app.settle_waiting_detach(lapses, &mut on.ctx);
+        assert!(!on.said().contains("again to detach"), "{:?}", on.said());
+    });
+}
+
 #[test]
 fn nothing_to_replace_is_joined_with_no_question() {
     with_loop(|on| {

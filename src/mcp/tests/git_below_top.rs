@@ -326,3 +326,25 @@ fn a_folder_in_no_repository_is_named() {
     }
     assert!(faults.is_empty(), "{}", faults.join("\n"));
 }
+
+/// `git_status` lists its files by path, as `git status` does, so that two
+/// calls on the same tree give the same answer (#2790).
+#[test]
+fn git_status_lists_its_files_by_path() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (repo, ctx) = changed_repo(tmp.path());
+    // Enough files that a chance order is never the sorted one.
+    for n in 0..24 {
+        std::fs::write(repo.join(format!("new-{n:02}.txt")), "new\n").unwrap();
+    }
+    let text = call(&ctx, "git_status", &json!({"root": repo})).expect("a status");
+    let rows: Vec<Value> = serde_json::from_str(&text).unwrap();
+    let paths: Vec<&str> = rows
+        .iter()
+        .map(|row| row["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(paths.len(), 27, "premise: {paths:?}");
+    let mut sorted = paths.clone();
+    sorted.sort_unstable();
+    assert_eq!(paths, sorted);
+}

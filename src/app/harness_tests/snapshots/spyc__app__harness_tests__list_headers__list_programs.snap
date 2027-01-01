@@ -4,13 +4,13 @@ expression: out
 ---
 60 by 24
 ┌  programs on studio  ──────────────────────────────┐
-│ Enter open in a tab   / search   q back            │
+│ Enter open in a tab   / search   H help   q back   │
 ├────────────────────────────────────────────────────┤
-│  claude  no tab has it         web  /srv/web       │
-│  zsh     in a tab here         api  /srv/api       │
-│  make    starte…rom elsewhere  web  /srv/web       │
+│  program  who has it            project  directory │
+│  claude   no tab has it         web      /srv/web  │
+│  zsh      in a tab here         api      /srv/api  │
+│  make     starte…rom elsewhere  web      /srv/web  │
 │[EOF]                                               │
-│~                                                   │
 │~                                                   │
 │~                                                   │
 │~                                                   │
@@ -28,13 +28,13 @@ expression: out
 
 100 by 24
 ┌  programs on studio  ──────────────────────────────────────────────────────────────────┐
-│ Enter open in a tab   / search   q back                                                │
+│ Enter open in a tab   / search   H help   q back                                       │
 ├────────────────────────────────────────────────────────────────────────────────────────┤
-│  claude  no tab has it           web  /srv/web                                         │
-│  zsh     in a tab here           api  /srv/api                                         │
-│  make    started from elsewhere  web  /srv/web                                         │
+│  program  who has it              project  directory                                   │
+│  claude   no tab has it           web      /srv/web                                    │
+│  zsh      in a tab here           api      /srv/api                                    │
+│  make     started from elsewhere  web      /srv/web                                    │
 │[EOF]                                                                                   │
-│~                                                                                       │
 │~                                                                                       │
 │~                                                                                       │
 │~                                                                                       │
@@ -52,13 +52,13 @@ expression: out
 
 160 by 24
 ┌  programs on studio  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
-│ Enter open in a tab   / search   q back                                                                                                      │
+│ Enter open in a tab   / search   H help   q back                                                                                             │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
-│  claude  no tab has it           web  /srv/web                                                                                               │
-│  zsh     in a tab here           api  /srv/api                                                                                               │
-│  make    started from elsewhere  web  /srv/web                                                                                               │
+│  program  who has it              project  directory                                                                                         │
+│  claude   no tab has it           web      /srv/web                                                                                          │
+│  zsh      in a tab here           api      /srv/api                                                                                          │
+│  make     started from elsewhere  web      /srv/web                                                                                          │
 │[EOF]                                                                                                                                         │
-│~                                                                                                                                             │
 │~                                                                                                                                             │
 │~                                                                                                                                             │
 │~                                                                                                                                             │
@@ -76,22 +76,22 @@ expression: out
 
 100 by 12
 ┌  programs on studio  ──────────────────────────────────────────────────────────────────┐
-│ Enter open in a tab   / search   q back                                                │
+│ Enter open in a tab   / search   H help   q back                                       │
 ├────────────────────────────────────────────────────────────────────────────────────────┤
-│  claude  no tab has it           web  /srv/web                                         │
-│  zsh     in a tab here           api  /srv/api                                         │
-│  make    started from elsewhere  web  /srv/web                                         │
+│  program  who has it              project  directory                                   │
+│  claude   no tab has it           web      /srv/web                                    │
+│  zsh      in a tab here           api      /srv/api                                    │
+│  make     started from elsewhere  web      /srv/web                                    │
 │[EOF]                                                                                   │
-│~                                                                                       │
 │~                                                                                       │
 │~                                                                                       │
 └─────────────────────────────────────────────────────────────────────────────────  All  ┘
 
 100 by 8
 ┌  programs on studio  ──────────────────────────────────────────────────────────────────┐
-│  claude  no tab has it           web  /srv/web                                         │
-│  zsh     in a tab here           api  /srv/api                                         │
-│  make    started from elsewhere  web  /srv/web                                         │
+│  claude   no tab has it           web      /srv/web                                    │
+│  zsh      in a tab here           api      /srv/api                                    │
+│  make     started from elsewhere  web      /srv/web                                    │
 │[EOF]                                                                                   │
 │~                                                                                       │
 └─────────────────────────────────────────────────────────────────────────────────  All  ┘

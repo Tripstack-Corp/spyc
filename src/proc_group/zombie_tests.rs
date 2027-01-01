@@ -6,6 +6,28 @@ use crate::fork_lock::Fork;
 use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
 use std::os::unix::process::CommandExt;
 
+/// A question to ask until it says yes: has the killed group `pgid` gone?
+///
+/// No process in the group says so, where someone reaps its orphans. Where
+/// nobody does, as in a container with no init, a signal finds what has ended,
+/// so the group has gone too once two listings in a row find only processes
+/// that have ended, the second none that the first didn't: what has ended
+/// forks no more.
+pub fn killed_group_gone(pgid: u32) -> impl FnMut() -> bool {
+    let group = Pid::from_raw(i32::try_from(pgid).unwrap()).unwrap();
+    let mut ended_before: Vec<u32> = Vec::new();
+    move || {
+        if rustix::process::test_kill_process_group(group) == Err(rustix::io::Errno::SRCH) {
+            return true;
+        }
+        let listed = super::group_pids(pgid);
+        let ended = !listed.is_empty() && !listed.iter().any(|p| crate::running::runs(*p));
+        let known = listed.iter().all(|p| ended_before.contains(p));
+        ended_before = if ended { listed } else { Vec::new() };
+        ended && known
+    }
+}
+
 /// Its first thread calls `pthread_exit`; its other thread runs on until its
 /// input ends.
 #[cfg(target_os = "linux")]

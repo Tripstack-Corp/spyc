@@ -32,6 +32,7 @@ mod no_room;
 mod no_thread_left;
 mod nothing_left;
 mod old_save;
+mod other_user;
 mod random_orders;
 mod reboot;
 mod refused_token;
@@ -1757,16 +1758,28 @@ fn detached_running_saved(
     (first, socket)
 }
 
-/// The processes named, killed with the test however it ends.
+/// The programs named, killed with the test however it ends, each with the group
+/// it leads: what it started may stand still, and then hears of no hangup.
 struct Ends(Vec<i32>);
 
 impl Drop for Ends {
     fn drop(&mut self) {
         for &pid in &self.0 {
             if let Some(pid) = rustix::process::Pid::from_raw(pid) {
-                let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
+                crate::test_jars::signal_program(pid, rustix::process::Signal::KILL);
             }
         }
+    }
+}
+
+/// The program whose pid the file names last, killed with the test however it
+/// ends: a tab started again leaves a child of its own there.
+struct EndsNamedIn(PathBuf);
+
+impl Drop for EndsNamedIn {
+    fn drop(&mut self) {
+        let named = std::fs::read_to_string(&self.0).unwrap_or_default();
+        drop(Ends(named.trim().parse().into_iter().collect()));
     }
 }
 

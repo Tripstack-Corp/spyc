@@ -467,11 +467,17 @@ pub fn with_state_root<R>(root: &std::path::Path, body: impl FnOnce() -> R) -> R
     body()
 }
 
-/// `work` for a worker thread: in a test it runs with the root
-/// [`with_state_root`] pinned on this one.
+/// `work` for a worker thread: in a test it runs with the roots
+/// [`with_state_root`], [`with_config_root`] and `config::with_home_root`
+/// pinned on this one.
 #[cfg(test)]
 pub fn on_this_root<T>(work: impl FnOnce() -> T) -> impl FnOnce() -> T {
-    let root = state_root();
+    let (root, config) = (state_root(), config_root_override());
+    let work = crate::config::on_this_home(work);
+    let work = move || match config {
+        Some(config) => with_config_root(&config, work),
+        None => work(),
+    };
     move || match root {
         Some(root) => with_state_root(&root, work),
         None => work(),

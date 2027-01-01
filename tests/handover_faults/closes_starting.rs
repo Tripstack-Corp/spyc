@@ -87,7 +87,7 @@ fn a_detach_ends_a_tab_closed_as_it_started_and_keeps_the_other() {
     let (held, starting) = one_still_starts(&world, &point, "tab started: ");
     let tabs = programs(&world);
     asks_to_close(starting, |k| a.type_keys(k), || a.text());
-    a.type_keys(b"y\x01k\x04");
+    a.type_keys(b"y\x01k\x04\x04");
     eventually(
         "spyc leaves, or says that it waits for the closed tab",
         || !alive(a.pid()) || noted(&world).contains("a closed tab's start to end"),
@@ -128,7 +128,7 @@ fn an_upgrade_keeps_a_new_tab_that_lands_while_a_closed_one_is_awaited() {
         || a.tail(),
     );
     let tabs = programs(&world);
-    a.type_keys(b"\x04");
+    a.type_keys(b"\x04\x04");
     assert!(a.exit().success(), "the ^d failed: {}", a.tail());
     let (socket, own) = session_of(&world);
     let (held, starting) = one_still_starts(&world, &point, "taken back from its jar");

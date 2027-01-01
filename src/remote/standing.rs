@@ -8,19 +8,24 @@
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::atomic::Ordering;
-use std::sync::{MutexGuard, PoisonError, TryLockError};
+use std::sync::{Arc, MutexGuard, PoisonError, TryLockError};
 use std::time::Instant;
 
 use super::own_session::Leader;
 use super::ssh::Hosts;
 use super::{Failure, Ready, Target};
+use crate::pane::jar::steps::Steps;
 
 /// How a host stands now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Standing {
-    /// Connected and readied, the system there, and the address the connection
-    /// goes to, where `ssh` could say (`super::said`).
-    Connected(Target, Option<IpAddr>),
+    /// Connected and readied: the system there, what `ssh` was given for it, and the
+    /// address the connection goes to, where `ssh` could say (`super::said`).
+    Connected {
+        system: Target,
+        alias: String,
+        at: Option<IpAddr>,
+    },
     Connecting,
     /// The user disconnected it.
     CutOff,
@@ -31,6 +36,10 @@ pub enum Standing {
         failed: Option<Failure>,
     },
 }
+
+/// Another thread has the connections just now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Busy;
 
 /// `lock` as it is, `None` while another holds it.
 pub(super) fn free<'a, T>(
@@ -59,15 +68,38 @@ impl Hosts {
         if away.cut_off {
             return Some(Standing::CutOff);
         }
-        if alive && let Some((_, ready)) = self.readied().get(name) {
-            let at = master.and_then(|m| m.at.get().copied().flatten());
-            return Some(Standing::Connected(ready.target, at));
+        if alive
+            && let Some(master) = master
+            && let Some((_, ready)) = self.readied().get(name)
+        {
+            return Some(Standing::Connected {
+                system: ready.target,
+                alias: master.alias.clone(),
+                at: master.at.get().copied().flatten(),
+            });
         }
         if away.connecting {
             return Some(Standing::Connecting);
         }
         let (next, failed) = (away.next, away.failed);
         Some(Standing::Not { next, failed })
+    }
+
+    /// The steps of the connection to host `name`, for a tab that waits for it to
+    /// show; `None` with no connection made or under way. `Err` while another
+    /// thread starts or ends one.
+    pub fn steps(&self, name: &str) -> Result<Option<Arc<Steps>>, Busy> {
+        let masters = free(self.masters.try_lock()).ok_or(Busy)?;
+        let steps = masters.get(name).map(|m| Arc::clone(&m.steps));
+        drop(masters);
+        Ok(steps)
+    }
+
+    /// When a tab that waits for host `name`, which can't be reached, tries it
+    /// next; `None` while one does.
+    pub fn next_try(&self, name: &str) -> Option<Instant> {
+        let away = self.away.look(name);
+        away.next.filter(|_| !away.connecting)
     }
 
     fn readied(&self) -> MutexGuard<'_, HashMap<String, (super::Link, Ready)>> {

@@ -30,7 +30,7 @@ impl Session {
             .fork_output();
         let (mut a, jars) = plain(&world, &installed, ("ha", "alpha"), Runs::Tabs, None);
         let before = running(&world, &[(a.pid(), jars)]);
-        a.type_keys(b"\x04");
+        a.type_keys(b"\x04\x04");
         assert!(a.exit().success(), "the ^d failed: {}", a.tail());
         eventually(
             "the session's jar runs",

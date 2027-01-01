@@ -866,3 +866,35 @@ fn a_codex_in_a_jar_made_a_task_and_back_finds_its_conversation() {
         });
     }
 }
+
+/// A conversation found is on the status line with no key pressed, its
+/// codex saying nothing meanwhile (#2795).
+#[test]
+fn a_conversation_found_is_shown_without_a_key() {
+    in_stand_ins(|place, spyc| {
+        let mut app = spyc();
+        place.open(&mut app, 1);
+        place.conversation(MINE, &jiff::Timestamp::now().to_string());
+        let mut resting = super::stays_old::Resting::new(&mut app);
+        resting.until_shown(&format!("codex:{}", crate::state::sessions::short_id(MINE)));
+    });
+}
+
+/// The pin itself says that what is shown changed, and a pass that pins nothing
+/// doesn't.
+#[test]
+fn a_pin_asks_for_a_frame_only_when_it_shows() {
+    in_stand_ins(|place, spyc| {
+        let mut app = spyc();
+        place.open(&mut app, 1);
+        place.conversation(MINE, &jiff::Timestamp::now().to_string());
+        let mut asked = 0;
+        eventually("the conversation to be found", || {
+            app.kick_codex_session_scan();
+            asked += usize::from(app.apply_codex_session_pins());
+            tabs(&mut app).active_info().codex_session_id.is_some()
+        });
+        assert_eq!(asked, 1);
+        assert!(!app.apply_codex_session_pins(), "nothing changed since");
+    });
+}

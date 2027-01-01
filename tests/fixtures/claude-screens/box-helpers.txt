@@ -1,0 +1,16 @@
+❯ Ask a helper about the notes
+
+⏺ Agent(Read the notes)
+  ⎿  Backgrounded agent (↓ to manage · ctrl+o to…
+
+⏺ The helper is reading.
+
+✻ Waiting for 1 background agent to finish
+
+────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────
+  ↑/↓ to select
+
+❯ ⏺ main
+  ◯ general-purpose  Read the notes    26s · ↓ 3.2k tokens

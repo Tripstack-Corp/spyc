@@ -752,7 +752,7 @@ fn a_released_spyc_attach_brings_back_this_builds_session() {
     let dirs = Dirs::running("printf ready-mark; exec cat");
     let mut left = Leftovers::default();
     let (mut first, program, tab_socket) = this_spyc_with_a_jarred_tab(&dirs, &mut left);
-    first.type_keys(b"\x04");
+    first.type_keys(b"\x04\x04");
     patience::until("the terminal's spyc ends", POLL, || first.exited());
     let (name, socket) = dirs.session_jar();
     left.0
@@ -1197,7 +1197,7 @@ fn a_released_spyc_attach_is_sent_no_kind_version_1_does_not_name() {
     for (i, log) in logs_before.iter().enumerate() {
         let _ = std::fs::rename(log, log.with_file_name(format!("terminal-spyc-{i}.txt")));
     }
-    first.type_keys(b"\x04");
+    first.type_keys(b"\x04\x04");
     patience::until("the terminal's spyc ends", POLL, || first.exited());
     let (name, socket) = dirs.session_jar();
     left.0

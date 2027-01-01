@@ -1,12 +1,12 @@
 //! What a master's `ssh` says on its standard error: why it ended, and the
-//! address it is connected to.
+//! address it is connected to. And what spyc says of a login that it gave up.
 //!
 //! A host and every jump host on the way write there too (a banner), so nothing
 //! in it is taken for more than text but an address that parses as one.
 
 use std::net::{IpAddr, Ipv4Addr};
 
-use super::ssh::OUTPUT_MAX;
+use super::ssh::{MASTER_WAIT, OUTPUT_MAX};
 
 /// Has `ssh` say where it is connected to ([`connected_to`]), whatever the user's
 /// configuration has it say.
@@ -143,9 +143,50 @@ pub(super) fn why_ended(said: &str) -> String {
     without_addresses(last.unwrap_or_default())
 }
 
+/// What is said of a login given up after [`MASTER_WAIT`], its `ssh` having
+/// `said` that last: a login that waits for the user elsewhere, a check in a
+/// browser, says where.
+pub(super) fn gave_up(said: &str) -> String {
+    let within = format!("{NO_ANSWER} {} s", MASTER_WAIT.as_secs());
+    if said.is_empty() {
+        within
+    } else {
+        format!("{within}; ssh last said: {said}")
+    }
+}
+
+/// How [`gave_up`]'s words start.
+const NO_ANSWER: &str = "no answer within";
+
+/// [`gave_up`]'s words, if `said` is them, and what `ssh` said last, if anything.
+pub fn gave_up_words(said: &str) -> Option<(&str, Option<&str>)> {
+    let own = login_gave_up(said).then(|| said.split_once("; ssh last said: "))?;
+    Some(own.map_or((said, None), |(own, ssh)| (own, Some(ssh))))
+}
+
+/// How a reason of [`super::Failure::CantConnect`] starts that is spyc's own, not
+/// `ssh`'s words.
+pub const SPYCS_WORDS: [&str; 4] = ["spyc ", "run ", "ssh ended and", "its tab closed"];
+
+/// Whether `said` is [`gave_up`]'s.
+pub(super) fn login_gave_up(said: &str) -> bool {
+    said.starts_with(NO_ANSWER)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A login given up says what `ssh` said last, and nothing of it when it
+    /// said nothing.
+    #[test]
+    fn a_login_given_up_ends_well_with_nothing_said() {
+        assert_eq!(gave_up(""), "no answer within 60 s");
+        assert_eq!(
+            gave_up("visit https://login.example/a1b2"),
+            "no answer within 60 s; ssh last said: visit https://login.example/a1b2"
+        );
+    }
 
     /// The address `ssh` says it is connected to, as OpenSSH 10.5 prints it, IPv4
     /// and IPv6, also after a banner with no line break; none through a proxy, and

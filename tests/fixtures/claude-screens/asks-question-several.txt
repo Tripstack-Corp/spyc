@@ -1,0 +1,16 @@
+❯ Ask me several
+
+────────────────────────────────────────────────────────────
+  Ask  Fruit   Bowl   Submit
+
+  Which fruits go in the salad?
+    1. [ ] Apple
+           Crisp
+    2. [ ] Pear
+           Soft
+    3. [ ] Plum
+           Sweet
+  ❯ 4. [ ] Type something else
+       Next
+
+  enter to confirm · ctrl+g to edit in Vim · esc to cancel

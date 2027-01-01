@@ -36,15 +36,17 @@ use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError, TryLockError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
 
 use super::Failure;
+use super::behind::Behind;
 use super::may_know::MayKnow;
 use super::own_session::{self, Leader, NoPlace, Place};
-use super::said::{self, why_ended};
+use super::said::{self, gave_up, why_ended};
 use super::tools_dir::ToolsDir;
 use super::{control, given_up};
+use crate::pane::jar::steps::Steps;
 
 /// How the master notices a dead link: a keepalive every `interval_secs`,
 /// given up after `count` unanswered.
@@ -201,7 +203,7 @@ fn as_ssh_path(path: &Path) -> OsString {
 
 /// How long a new master has to answer: past ssh's own `ConnectTimeout`,
 /// for a login that connects and then waits.
-const MASTER_WAIT: Duration = Duration::from_secs(60);
+pub(super) const MASTER_WAIT: Duration = Duration::from_secs(60);
 /// ssh's own bound on making the connection, in seconds.
 const CONNECT_TIMEOUT_SECS: u32 = 30;
 /// How often a new master is looked at while it logs in.
@@ -366,12 +368,19 @@ pub struct Master {
     until: Instant,
     /// Held by the connect that looks at its login.
     looks: Mutex<()>,
+    /// Held by the one connect that readies the host ([`Self::turn_to_ready`]).
+    readies: Mutex<()>,
     /// How its login went, once a connect has seen that, for every connect
     /// of the host meanwhile.
     answered: Mutex<Option<Result<(), Failure>>>,
     answered_cv: Condvar,
     /// The directory there for spyc's tools (`super::tools_dir`).
     pub(super) tools: Mutex<Option<ToolsDir>>,
+    /// The steps of its login and of what readies its host, for the tabs that
+    /// wait for it to show.
+    pub(super) steps: Arc<Steps>,
+    /// The copy of `spyc` that follows its jar there.
+    pub(super) behind: Arc<Behind>,
 }
 
 impl Master {
@@ -414,6 +423,8 @@ impl Master {
         let child = crate::fork_lock::forking(|| command.spawn())
             .map_err(|e| Failure::CantConnect(format!("run {}: {e}", ssh.program.display())))?;
         crate::pause::at("remote.master-started");
+        let steps = Arc::new(Steps::default());
+        steps.holds("logging in with ssh", Some(MASTER_WAIT));
         Ok(Self {
             alias: alias.to_string(),
             control,
@@ -424,9 +435,12 @@ impl Master {
             at: OnceLock::new(),
             until: Instant::now() + MASTER_WAIT,
             looks: Mutex::new(()),
+            readies: Mutex::new(()),
             answered: Mutex::new(None),
             answered_cv: Condvar::new(),
             tools: Mutex::new(None),
+            steps,
+            behind: Arc::new(Behind::new()),
         })
     }
 
@@ -435,6 +449,10 @@ impl Master {
     fn answer(&self, how: Result<(), Failure>) {
         let mut answered = self.answered.lock().unwrap_or_else(PoisonError::into_inner);
         if answered.is_none() {
+            if how.is_ok() {
+                self.steps.answered();
+                self.steps.is_free();
+            }
             *answered = Some(how);
         }
         drop(answered);
@@ -476,6 +494,24 @@ impl Master {
         }
     }
 
+    /// This connect's turn to ready the host, and whether another had it before:
+    /// it may have done all there is to do. `None` once this thread wants it no
+    /// more.
+    pub(super) fn turn_to_ready(&self) -> Option<(MutexGuard<'_, ()>, bool)> {
+        let mut waited = false;
+        loop {
+            match self.readies.try_lock() {
+                Ok(turn) => return Some((turn, waited)),
+                Err(TryLockError::Poisoned(turn)) => return Some((turn.into_inner(), waited)),
+                Err(TryLockError::WouldBlock) => waited = true,
+            }
+            if !spyc_jar::client::rest::still_wanted() {
+                return None;
+            }
+            std::thread::sleep(MASTER_POLL);
+        }
+    }
+
     /// Whether the master answers on its socket, or why it won't; `None` while
     /// it logs in.
     fn look_at_login(&self, ssh: &Ssh) -> Option<Result<(), Failure>> {
@@ -511,6 +547,11 @@ impl Master {
         crate::fork_lock::forking(|| command.spawn())
             .and_then(|mut c| c.wait())
             .is_ok_and(|s| s.code() == Some(0))
+    }
+
+    /// Whether `link` goes through it.
+    pub(super) fn has(&self, link: &Link) -> bool {
+        link.control.as_ref() == Some(&self.control)
     }
 
     /// How to run `ssh` through this master: `ssh`'s own arguments, then
@@ -731,29 +772,9 @@ pub(super) fn answer(out: &str) -> &str {
     out
 }
 
-/// What is said of a login given up after [`MASTER_WAIT`], its `ssh` having
-/// `said` that last: a login that waits for the user elsewhere, a check in a
-/// browser, says where.
-fn gave_up(said: &str) -> String {
-    let within = format!("{NO_ANSWER} {} s", MASTER_WAIT.as_secs());
-    if said.is_empty() {
-        within
-    } else {
-        format!("{within}; ssh last said: {said}")
-    }
-}
-
 /// Whether a program of this file name is ssh, its shell on another machine.
 pub fn is_ssh(name: &str) -> bool {
     name == "ssh"
-}
-
-/// How [`gave_up`]'s words start.
-const NO_ANSWER: &str = "no answer within";
-
-/// Whether `said` is [`gave_up`]'s.
-pub(super) fn login_gave_up(said: &str) -> bool {
-    said.starts_with(NO_ANSWER)
 }
 
 /// The last line of `text` that says something.
@@ -771,9 +792,9 @@ pub fn last_line(text: &str) -> String {
 #[derive(Default)]
 pub struct Hosts {
     pub(super) masters: Mutex<HashMap<String, Arc<Master>>>,
-    /// How many may use each host's login ([`given_up::Wanting`]). Taken after
-    /// `masters`' lock, never before it.
-    pub(super) wanted: Mutex<HashMap<String, usize>>,
+    /// Who may use each host's login, a [`given_up::Wanting`] each. Taken
+    /// after `masters`' lock, never before it.
+    pub(super) wanted: Arc<Mutex<HashMap<String, Vec<given_up::Wants>>>>,
     /// Set by [`Hosts::end_all`], under `masters`' lock: no master starts
     /// after it.
     ended: AtomicBool,
@@ -813,6 +834,14 @@ impl Hosts {
             .contains_key(name)
     }
 
+    /// Know no way to the host `name`, as a spyc whose settings don't name it.
+    #[cfg(test)]
+    pub fn forget_way(&self, name: &str) {
+        self.end(name);
+        let mut ways = self.ways.lock().unwrap_or_else(PoisonError::into_inner);
+        ways.remove(name);
+    }
+
     /// End host `name`'s master, as a link that dies does, and those of the
     /// machines it left.
     #[cfg(test)]
@@ -834,7 +863,7 @@ impl Hosts {
     /// [`Self::end_all`] has run, none is given: a connect that
     /// was still asking its `ssh` what it knows would start one nothing ends.
     pub fn master(&self, ssh: &Ssh, name: &str, alias: &str) -> Result<Arc<Master>, Failure> {
-        let _wanting = self.wanting(name);
+        let _wanting = self.wanting_login(name);
         // Asked before the lock is taken, which the loop takes to end them.
         let knows = MayKnow::of(ssh);
         let mut masters = self.masters.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1266,17 +1295,6 @@ mod tests {
         let refused = "me@h: Permission denied (publickey).";
         assert_eq!(why_ended(&format!("{refused}\r\n{warned}")), refused);
         assert_eq!(why_ended(warned), "");
-    }
-
-    /// A login given up says what `ssh` said last, and nothing of it when it
-    /// said nothing.
-    #[test]
-    fn a_login_given_up_ends_well_with_nothing_said() {
-        assert_eq!(gave_up(""), "no answer within 60 s");
-        assert_eq!(
-            gave_up("visit https://login.example/a1b2"),
-            "no answer within 60 s; ssh last said: visit https://login.example/a1b2"
-        );
     }
 
     /// The last line that says something is what a failure shows.

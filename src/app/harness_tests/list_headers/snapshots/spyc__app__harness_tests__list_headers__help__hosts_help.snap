@@ -1,0 +1,144 @@
+---
+source: src/app/harness_tests/list_headers/help.rs
+expression: "helps.join(\"\\n\\n\")"
+---
+60 by 60
+┌  Help: remote hosts   (52 lines)  ─────────────────┐
+│This project's remote hosts, then the others spyc   │
+│knows. Opening the list connects to none of them.   │
+│                                                    │
+│Columns and marks                                   │
+│  host            The name you gave the host.       │
+│  address         The host name you gave, or that   │
+│                  your ssh configuration has, then  │
+│                  the IP address ssh goes to in     │
+│                  brackets, where there is room. A  │
+│                  host given by its IP address shows│
+│                  that.                             │
+│  production      You marked it as a production     │
+│                  host, so spyc asks before it      │
+│                  disconnects it.                   │
+│  state           Whether the host is connected. A  │
+│                  lost one had a tab open as its    │
+│                  connection broke, and spyc tries  │
+│                  it again. A failed one says why.  │
+│  tabs            How many tabs of this project are │
+│                  on the host. 1 in web is one of   │
+│                  another project, called web.      │
+│  other programs  How many programs spyc started on │
+│                  the host have no tab here. Another│
+│                  session or another machine may    │
+│                  have them, or nobody. Enter lists │
+│                  them. In a narrow window it says 3│
+│                  programs without a tab here.      │
+│  system          The host's system and processor,  │
+│                  once it is connected.             │
+│                                                    │
+│Keys                                                │
+│  Enter  Lists the programs on a connected host, to │
+│         open one in a tab.                         │
+│  t      Opens a tab on the host with your shell.   │
+│  c      Connects to the host.                      │
+│  D      Disconnects the host. Its tabs stay and    │
+│         their programs run on there.               │
+│  a      Adds a host: type its name, then what ssh  │
+│         is given for it.                           │
+│  P      Marks the host as a production host, or    │
+│         clears the mark.                           │
+│  x      Takes the host off this project's list. One│
+│         that isn't on it, and that you added in    │
+│         spyc, is forgotten.                        │
+│  j/k    Moves the highlight down or up.            │
+│  /      Searches the list. n goes to the next match│
+│         and N to the one before.                   │
+│  H      Shows this help. F1 does too.              │
+│  q      Closes the list. Esc does too.             │
+│                                                    │
+│H again shows the keys of every pager. Esc or q     │
+│gives the list back.                                │
+│[EOF]                                               │
+└─────────────────────────────────────────────  All  ┘
+
+100 by 44
+┌  Help: remote hosts   (34 lines)  ─────────────────────────────────────────────────────┐
+│This project's remote hosts, then the others spyc knows. Opening the list connects to   │
+│none of them.                                                                           │
+│                                                                                        │
+│Columns and marks                                                                       │
+│  host            The name you gave the host.                                           │
+│  address         The host name you gave, or that your ssh configuration has, then the  │
+│                  IP address ssh goes to in brackets, where there is room. A host given │
+│                  by its IP address shows that.                                         │
+│  production      You marked it as a production host, so spyc asks before it disconnects│
+│                  it.                                                                   │
+│  state           Whether the host is connected. A lost one had a tab open as its       │
+│                  connection broke, and spyc tries it again. A failed one says why.     │
+│  tabs            How many tabs of this project are on the host. 1 in web is one of     │
+│                  another project, called web.                                          │
+│  other programs  How many programs spyc started on the host have no tab here. Another  │
+│                  session or another machine may have them, or nobody. Enter lists them.│
+│                  In a narrow window it says 3 programs without a tab here.             │
+│  system          The host's system and processor, once it is connected.                │
+│                                                                                        │
+│Keys                                                                                    │
+│  Enter  Lists the programs on a connected host, to open one in a tab.                  │
+│  t      Opens a tab on the host with your shell.                                       │
+│  c      Connects to the host.                                                          │
+│  D      Disconnects the host. Its tabs stay and their programs run on there.           │
+│  a      Adds a host: type its name, then what ssh is given for it.                     │
+│  P      Marks the host as a production host, or clears the mark.                       │
+│  x      Takes the host off this project's list. One that isn't on it, and that you     │
+│         added in spyc, is forgotten.                                                   │
+│  j/k    Moves the highlight down or up.                                                │
+│  /      Searches the list. n goes to the next match and N to the one before.           │
+│  H      Shows this help. F1 does too.                                                  │
+│  q      Closes the list. Esc does too.                                                 │
+│                                                                                        │
+│H again shows the keys of every pager. Esc or q gives the list back.                    │
+│[EOF]                                                                                   │
+│~                                                                                       │
+│~                                                                                       │
+│~                                                                                       │
+└─────────────────────────────────────────────────────────────────────────────────  All  ┘
+
+140 by 44
+┌  Help: remote hosts   (28 lines)  ─────────────────────────────────────────────────────────────────────────────────────────┐
+│This project's remote hosts, then the others spyc knows. Opening the list connects to none of them.                         │
+│                                                                                                                            │
+│Columns and marks                                                                                                           │
+│  host            The name you gave the host.                                                                               │
+│  address         The host name you gave, or that your ssh configuration has, then the IP address ssh goes to in brackets,  │
+│                  where there is room. A host given by its IP address shows that.                                           │
+│  production      You marked it as a production host, so spyc asks before it disconnects it.                                │
+│  state           Whether the host is connected. A lost one had a tab open as its connection broke, and spyc tries it again.│
+│                  A failed one says why.                                                                                    │
+│  tabs            How many tabs of this project are on the host. 1 in web is one of another project, called web.            │
+│  other programs  How many programs spyc started on the host have no tab here. Another session or another machine may have  │
+│                  them, or nobody. Enter lists them. In a narrow window it says 3 programs without a tab here.              │
+│  system          The host's system and processor, once it is connected.                                                    │
+│                                                                                                                            │
+│Keys                                                                                                                        │
+│  Enter  Lists the programs on a connected host, to open one in a tab.                                                      │
+│  t      Opens a tab on the host with your shell.                                                                           │
+│  c      Connects to the host.                                                                                              │
+│  D      Disconnects the host. Its tabs stay and their programs run on there.                                               │
+│  a      Adds a host: type its name, then what ssh is given for it.                                                         │
+│  P      Marks the host as a production host, or clears the mark.                                                           │
+│  x      Takes the host off this project's list. One that isn't on it, and that you added in spyc, is forgotten.            │
+│  j/k    Moves the highlight down or up.                                                                                    │
+│  /      Searches the list. n goes to the next match and N to the one before.                                               │
+│  H      Shows this help. F1 does too.                                                                                      │
+│  q      Closes the list. Esc does too.                                                                                     │
+│                                                                                                                            │
+│H again shows the keys of every pager. Esc or q gives the list back.                                                        │
+│[EOF]                                                                                                                       │
+│~                                                                                                                           │
+│~                                                                                                                           │
+│~                                                                                                                           │
+│~                                                                                                                           │
+│~                                                                                                                           │
+│~                                                                                                                           │
+│~                                                                                                                           │
+│~                                                                                                                           │
+│~                                                                                                                           │
+└─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────  All  ┘

@@ -148,6 +148,11 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "src/git/claim.rs",
+        "tempfile::Builder::new()",
+        "that lock file while it is written, beside its place, which it is moved to whole",
+    ),
+    (
+        "src/git/claim.rs",
         "",
         "a git worktree's lock file, among its admin files in the user's repository, at the user's umask as git makes it",
     ),
