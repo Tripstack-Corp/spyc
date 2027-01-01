@@ -53,7 +53,7 @@ fn a_restore_sends_a_remote_agent_no_prompt_again() {
                 !tabs(&mut app).active().starting()
             });
             eventually("the tab to say how its prompt goes", || {
-                shown(&mut app).contains("sends any prompt again")
+                shown(&mut app).contains("send its prompt again")
             });
             assert_eq!(scene.starts().len(), 1, "sent again");
             assert_eq!(host_of(&mut app).as_deref(), Some("rt-prompt"));
@@ -90,7 +90,7 @@ fn a_remote_tab_whose_program_spyc_cant_tell_says_so() {
         app.restore_session(&as_it_ran);
         eventually("the tab to say why it is held", || {
             app.apply_pane_starts();
-            shown(&mut app).contains("can't tell what")
+            shown(&mut app).contains("wasn't started, as that might send a prompt again")
         });
         let said = shown(&mut app);
         assert!(!said.contains("agent"), "{said}");

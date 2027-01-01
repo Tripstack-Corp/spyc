@@ -189,7 +189,7 @@ impl App {
             let agent = agent_there(&entry.info);
             // Not known to be on is as good as off: only a tab in a jar knows the two apart.
             (agent.kind() != AgentKind::Other && entry.pane.known_paste_mode() != Some(true))
-                .then_some("the agent takes no paste now")
+                .then_some("the agent can't take a paste now")
         })
     }
 

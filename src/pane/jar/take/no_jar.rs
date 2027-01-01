@@ -30,12 +30,10 @@ impl NoJarToTake {
     /// still run, as it may.
     pub fn said_of(&self, whose: &str) -> String {
         if self.ended {
-            return format!("{whose} jar has gone, and its program's end wasn't seen");
+            return format!("{whose} jar has gone, and spyc didn't see its program end");
         }
         format!(
-            "{whose} jar can't be found or reached at {}, and nothing there says it ended: its \
-             socket and lock file are gone, as a logout's cleanup leaves a jar that runs on, so \
-             its program may still run there; nothing was started",
+            "can't find {whose} jar at {}. Its program may still run there; nothing was started",
             self.socket.display()
         )
     }
@@ -47,12 +45,12 @@ impl NoJarToTake {
 impl std::fmt::Display for NoJarToTake {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         if self.ended {
-            return f.write_str("this tab's jar has gone, and its program's end wasn't seen");
+            return f.write_str("this tab's jar has gone, and spyc didn't see its program end");
         }
         write!(
             f,
-            "this tab's jar can't be found or reached at {}, and nothing there says whether it \
-             ended, so its program's end wasn't seen; nothing was started",
+            "can't find this tab's jar at {}, and spyc didn't see its program end; nothing was \
+             started",
             self.socket.display()
         )
     }

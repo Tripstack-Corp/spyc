@@ -190,7 +190,7 @@ impl App {
                     }
                     Ok(None) => {}
                     Err(e) => failed.push(format!(
-                        "archive: {} is saved, and isn't in the archive's changes: {e:#}",
+                        "archive: {} is saved but won't be written to the archive: {e:#}",
                         mount.staging_root.join(&rel).display()
                     )),
                 }
@@ -218,7 +218,7 @@ pub(super) fn added_again(archive: &Path, was: &str, inner: &str) -> String {
     } else {
         format!(", as {inner}")
     };
-    format!("{was}, removed from {name}, was saved since: it is a file to add{new}")
+    format!("{was} was removed from {name} but saved again, so :archive write adds it{new}")
 }
 
 /// A new save at a path given out: of the member `inner`, which its bytes are

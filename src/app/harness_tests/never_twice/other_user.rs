@@ -51,7 +51,7 @@ fn a_tab_whose_program_runs_as_another_user_is_not_started_twice() {
     for jarred in [true, false] {
         let (started, shown) = restored_and_restarted(program, jarred);
         assert_eq!(started, 0, "in a jar: {jarred}: {shown}");
-        assert!(shown.contains("nothing was started"), "{shown}");
+        assert!(shown.contains("can't restart: "), "{shown}");
     }
 }
 

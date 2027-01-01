@@ -839,7 +839,7 @@ fn reap(mut jar: spyc_jar::spawn::Child, socket: PathBuf) -> Option<JarProcess> 
             && !status.success()
         {
             crate::stderr_capture::say(format_args!(
-                "spyc: the jar at {} ended: {status}; its record: {} (spyc --jars lists it)",
+                "spyc: the jar at {} failed: {status}; details in {} (spyc --jars lists it)",
                 socket.display(),
                 spyc_jar::record::path(&socket).display()
             ));

@@ -216,7 +216,7 @@ fn end_through(
             return Ok(());
         }
     }
-    anyhow::bail!("its program was told to end, and no exit came")
+    anyhow::bail!("spyc didn't see its program end")
 }
 
 /// What asks the program of the jar that `welcome`d to end, of `asks`, the jar given

@@ -363,7 +363,7 @@ fn a_proxy_reaches_a_spyc_whose_state_directory_was_left_open() {
         }
         said.extend(lines.try_iter());
         assert!(
-            !said.iter().any(|l| l.contains("doesn't trust it")),
+            !said.iter().any(|l| l.contains("won't use it")),
             "the proxy refused the earlier spyc's socket: {said:?}"
         );
         patience.tick(|| format!("the proxy said {said:?}"));

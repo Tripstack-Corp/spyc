@@ -196,7 +196,7 @@ impl ReadBack {
         let early = saved(tree, &self.staging);
         anyhow::ensure!(
             hold_more(held, &self.archive, &self.staging, &self.staging, early),
-            "what was saved in {} can't be moved aside",
+            "can't move aside what was saved in {}",
             self.staging.display()
         );
         for (rel, stat) in extracted {

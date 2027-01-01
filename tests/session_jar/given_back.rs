@@ -214,5 +214,8 @@ fn a_client_ended_in_its_write_gives_the_terminal_back() {
     is_given_back(&term, "a client");
     let text = term.text();
     let (_, left) = text.rsplit_once("\x1b[?1049l").unwrap();
-    assert!(left.contains("was detached here by SIGTERM"), "{left:?}");
+    assert!(
+        left.contains("was detached here, probably by another terminal"),
+        "{left:?}"
+    );
 }

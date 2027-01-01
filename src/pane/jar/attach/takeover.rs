@@ -112,7 +112,7 @@ fn unless_attached(session: &Running) -> anyhow::Result<()> {
         match unless_met(owner_of(&session.socket))? {
             Some(Owner::None) => return Ok(()),
             Some(Owner::Client(pid)) if no_process(pid) => {
-                ending = "its terminal has gone and its jar names it still";
+                ending = "its terminal has closed, but its jar hasn't noticed yet";
             }
             Some(Owner::Client(_) | Owner::Unnamed) if !looked => {
                 looked = true;
@@ -141,7 +141,7 @@ fn unless_over(session: &Running) -> anyhow::Result<()> {
     );
     anyhow::ensure!(
         !gone && !ended(&session.socket),
-        "{} ended while `spyc attach` asked; nothing to attach to",
+        "{} has ended",
         session.name
     );
     Ok(())
@@ -209,15 +209,15 @@ pub(super) fn take_over(session: &Running) -> anyhow::Result<()> {
                 if kill_at.is_some_and(|at| Instant::now() >= at) {
                     kill_at = None;
                     crate::stderr_capture::say(format_args!(
-                        "spyc: the client attached to {} (pid {pid}) didn't end on SIGTERM; ending it",
+                        "spyc: the terminal attached to {} (pid {pid}) didn't let go; ending it",
                         session.name
                     ));
                     signal_client(session, pid, started, Signal::KILL)?;
                 }
             }
             Ok(Some(other)) => anyhow::bail!(
-                "another terminal attached to {0} meanwhile (pid {other}); `spyc attach -d {0}` takes \
-                 it from there",
+                "another terminal attached to {0} first (pid {other}); `spyc attach -d {0}` takes \
+                 it over",
                 session.name
             ),
             Ok(None) => return Ok(()),
@@ -226,7 +226,7 @@ pub(super) fn take_over(session: &Running) -> anyhow::Result<()> {
         }
         anyhow::ensure!(
             Instant::now() < until,
-            "the client attached to {} (pid {pid}) didn't let go",
+            "the terminal attached to {} (pid {pid}) didn't let go",
             session.name
         );
         std::thread::sleep(TAKEOVER_POLL);

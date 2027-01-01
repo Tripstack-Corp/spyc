@@ -134,7 +134,7 @@ fn a_session_open_in_another_terminal_is_said_to_be() {
     second.quit_spyc();
     assert!(
         said.contains(&format!("{open} is open in another terminal"))
-            && said.contains("as detaching there does")
+            && said.contains(&format!("`spyc attach -d {open}`"))
             && !said.contains(&old),
         "{said}"
     );
@@ -187,7 +187,7 @@ fn a_session_restored_straight_after_a_crash_keeps_its_name() {
     });
     std::thread::sleep(Duration::from_millis(300));
     assert!(
-        !back.text().contains("another session's"),
+        !back.text().contains("is in use"),
         "the crashed session came back under another name: {:?}",
         back.text()
     );

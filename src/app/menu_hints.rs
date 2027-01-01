@@ -146,8 +146,7 @@ fn hints_lines(learned: &Learned, ui: UiConfig) -> Vec<String> {
         .collect();
     if rows.is_empty() {
         return vec![format!(
-            "No menu hint has faded yet. A menu stops naming an action's key once \
-             that key has fired it {threshold} times."
+            "No menu hint has faded yet. One fades after you use it by its key {threshold} times."
         )];
     }
     rows.sort_unstable();
@@ -157,7 +156,7 @@ fn hints_lines(learned: &Learned, ui: UiConfig) -> Vec<String> {
         .max()
         .unwrap_or(0);
     let mut lines = vec![
-        format!("Faded menu hints: each action below has been fired by its key {threshold} times."),
+        format!("Faded menu hints (each used by its key {threshold} times or more):"),
         "`:hints reset` brings them back.".into(),
         String::new(),
     ];

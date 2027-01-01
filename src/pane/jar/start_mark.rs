@@ -275,7 +275,7 @@ impl std::fmt::Display for NotAsked {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "spyc didn't ask the tab's jar for its program, as it can't write {}",
+            "can't restore the tab: spyc can't write {}",
             self.0.display()
         )
     }
@@ -478,7 +478,7 @@ pub(super) fn mark_start(
         // A mark there now is an earlier start's: this one wrote nothing. The
         // token is `start_token`'s to give back.
         marked.keep();
-        return Err(e.context("the tab's jar wasn't started, as spyc can't note that it is"));
+        return Err(e.context("can't start the tab's jar: spyc can't save a record of it"));
     }
     // A test holds the start here, marked and its jar not yet started.
     crate::pause::at("jar-marked");

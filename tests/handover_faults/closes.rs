@@ -137,7 +137,7 @@ fn only_the_closed_one_ends(world: &World, before: &Before, closed: &Path, owner
 }
 
 /// What spyc says of a closed tab whose program it saw no end of.
-pub const NOT_SEEN_TO_END: &str = "closed, wasn't seen to end";
+pub const NOT_SEEN_TO_END: &str = "was closed, but its program may still run";
 
 /// `:upgrade` in place right after a close, the closed tab's jar stopped:
 /// the kill is there for the jar to read once it runs, the session's log

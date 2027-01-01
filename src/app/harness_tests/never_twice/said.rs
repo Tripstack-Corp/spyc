@@ -148,9 +148,8 @@ fn restored_says(app: &mut App, dir: &Path, saved: &crate::state::sessions::Save
 
 /// Whether `said`, read without whitespace, says a program still runs.
 fn says_it_runs(said: &str) -> bool {
-    said.split_whitespace()
-        .collect::<String>()
-        .contains("stillruns")
+    let said: String = said.split_whitespace().collect();
+    said.contains("stillruns") || said.contains("stillrunning")
 }
 
 /// What `^a R` on the active tab asks or flashes, and what `:hooks on!`'s

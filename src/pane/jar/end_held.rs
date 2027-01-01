@@ -75,8 +75,8 @@ impl std::fmt::Display for ToldToEnd {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "its program was told to end in its jar at {}, but its end wasn't seen; nothing was \
-             started",
+            "its program was told to end in its jar at {}, but spyc didn't see it end; nothing \
+             was started",
             self.0.display()
         )
     }
@@ -95,8 +95,7 @@ impl std::fmt::Display for GoneUnseen {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "its program was told to end in its jar at {}, which has gone, and its end wasn't \
-             seen",
+            "its program was told to end, but its jar at {} has gone and spyc didn't see it end",
             self.0.display()
         )
     }
@@ -114,7 +113,7 @@ impl std::fmt::Display for GoneFirst {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "its jar at {} has gone, and its program's end wasn't seen",
+            "its jar at {} has gone, and spyc didn't see its program end",
             self.0.display()
         )
     }
@@ -179,7 +178,7 @@ impl Ending<'_> {
         if let Some(w) = self.watch {
             w.told_to_end(self.socket);
         }
-        self.say("Its program was told to end: waiting for it to end…");
+        self.say("Waiting for its program to end…");
     }
 
     /// See the jar go, its program's exit come: it ends once its exit is
@@ -187,7 +186,7 @@ impl Ending<'_> {
     fn see_jar_go(&mut self) -> anyhow::Result<()> {
         while held(Some(self.socket), self.process).is_some() {
             self.wanted()?;
-            self.say("Its program has ended: waiting for its jar to go…");
+            self.say("Its program has ended. Waiting for its jar to end…");
             std::thread::sleep(ENDING_POLL);
         }
         Ok(())
@@ -238,8 +237,7 @@ pub fn end_held(
             let told = anyhow::Error::from(ToldToEnd(socket.to_path_buf()));
             Err(match spyc_jar::client::met_in(&e) {
                 Some(met) => told.context(format!(
-                    "this tab's jar sent a message this spyc doesn't know (kind {}), so the \
-                     restart let go of it",
+                    "restart stopped: this tab's jar sent a message spyc doesn't know (kind {})",
                     met.kind
                 )),
                 None => told,
@@ -284,12 +282,12 @@ fn end_in(place: &Place, own: Option<&OwnLink>, ending: &mut Ending<'_>) -> anyh
             // the restart's wait. One that outlasts it can't be reached.
             ending.due(|| {
                 format!(
-                    "its jar still runs (pid {}) but can't be reached at {}; nothing was started",
+                    "its jar (pid {}) can't be reached at {}; nothing was started",
                     jar.pid,
                     socket.display()
                 )
             })?;
-            ending.say("Its jar runs without its socket and lock file: waiting for it to go…");
+            ending.say("Its jar has lost its socket. Waiting for it to end…");
             std::thread::sleep(LET_GO_POLL);
             continue;
         }
@@ -318,12 +316,11 @@ fn end_in(place: &Place, own: Option<&OwnLink>, ending: &mut Ending<'_>) -> anyh
                 .min(start + REBIND_WAIT);
             ending.due(|| {
                 format!(
-                    "its jar at {} still runs, but its socket has gone and the jar didn't put \
-                     it back; nothing was started",
+                    "its jar at {} has lost its socket; nothing was started",
                     socket.display()
                 )
             })?;
-            ending.say("Its jar's socket has gone: waiting for the jar to put it back…");
+            ending.say("Its jar's socket is missing. Waiting for the jar to restore it…");
             std::thread::sleep(LET_GO_POLL);
             continue;
         }
@@ -331,8 +328,7 @@ fn end_in(place: &Place, own: Option<&OwnLink>, ending: &mut Ending<'_>) -> anyh
             format!(
                 "{} in its jar at {}, so nothing was started",
                 if unanswered {
-                    "can't tell whether its program still runs: the jar closed each connection \
-                     unanswered"
+                    "can't tell if its program still runs: its jar isn't answering"
                 } else {
                     "its program still runs"
                 },
@@ -401,7 +397,7 @@ fn end_as_owner(
             }
             _ => {
                 return Err(e.context(format!(
-                    "end the program in the jar at {}; nothing was started",
+                    "couldn't end the program in the jar at {}; nothing was started",
                     socket.display()
                 )));
             }
@@ -417,8 +413,8 @@ fn end_as_owner(
 fn end_met(e: anyhow::Error) -> anyhow::Error {
     match spyc_jar::client::met_in(&e) {
         Some(met) => e.context(format!(
-            "this tab's jar sent a message this spyc doesn't know (kind {}), so the restart let \
-             go of it: its program may still run in the jar, and nothing was started",
+            "restart stopped: this tab's jar sent a message spyc doesn't know (kind {}). Its \
+             program may still run",
             met.kind
         )),
         None => e,
@@ -619,8 +615,7 @@ impl OwnLink {
             }
             ending.due(|| {
                 format!(
-                    "its jar at {} didn't answer, so nothing was sent to its program and \
-                     nothing was started",
+                    "its jar at {} isn't answering; nothing was started",
                     ending.socket.display()
                 )
             })?;

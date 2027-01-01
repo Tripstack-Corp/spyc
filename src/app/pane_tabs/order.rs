@@ -43,9 +43,7 @@ impl App {
         let tabs = self.runtime.project().pane_tabs.as_ref();
         match tabs.map(|tabs| (tabs.len(), tabs.active_index())) {
             Some((open, at)) if open > 1 => return Some((open, at)),
-            Some(_) => self
-                .state
-                .flash_error("tab-order: one tab is open, so there is nothing to order"),
+            Some(_) => self.state.flash_error("tab-order: only one tab is open"),
             None => self.state.flash_error(format!("tab-order: {NO_PANE}")),
         }
         None

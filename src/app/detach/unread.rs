@@ -58,7 +58,9 @@ pub(in crate::app) fn unread_tab(tabs: &[TabEntry]) -> Option<String> {
 /// That `bytes` typed into `tab` never went for sure, and how to go on.
 pub(in crate::app) fn never_went(tab: &str, bytes: usize) -> String {
     let bytes = crate::pane::jar::bytes_of(bytes);
-    format!("{bytes} typed into {tab} may not have reached its program; again goes on without")
+    format!(
+        "{bytes} typed into {tab} may not have reached its program; ask again to go on without that input"
+    )
 }
 
 /// A wait for every program to have read what was sent it, a look at a time.

@@ -58,8 +58,7 @@ fn spyc_attach_says_a_session_without_a_token_may_be_quitting() {
     let said = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success(), "{out:?}");
     assert!(
-        said.contains("is quitting, or its token was deleted")
-            && said.contains("again in a moment"),
+        said.contains("which may be quitting") && said.contains("again in a moment"),
         "{said}"
     );
 }
@@ -90,7 +89,7 @@ fn the_loser_of_an_attach_race_says_who_won_and_how_to_take_it_over() {
     assert!(!ended.success(), "{said}");
     assert!(
         said.contains("another terminal attached")
-            && said.contains(&format!("`spyc attach -d {NAME}` takes it from there")),
+            && said.contains(&format!("`spyc attach -d {NAME}` takes it over")),
         "{said}"
     );
     winner.quit_spyc();

@@ -310,7 +310,7 @@ impl Link {
     ) -> Result<Command, Failure> {
         let Some(control) = &self.control else {
             return Err(Failure::Other(format!(
-                "the link to {} names no master's socket to ask for a forward",
+                "the ssh connection to {} has no control socket",
                 self.alias
             )));
         };
@@ -395,8 +395,7 @@ impl Master {
         // ssh has no way to be given a `${` it won't read as a variable's.
         if control.to_string_lossy().contains("${") {
             return Err(Failure::Other(format!(
-                "the runtime directory {} holds ${{, which ssh reads as a variable, so spyc \
-                 can't keep a connection there",
+                "the runtime directory {} has ${{ in its name, which ssh can't use",
                 ssh.control_dir.display()
             )));
         }
@@ -877,7 +876,7 @@ impl Hosts {
         // A connect begun before the name moved goes nowhere (#2861).
         if self.goes_elsewhere(name, alias) {
             return Err(Failure::Other(format!(
-                "{name} came to stand for another address while it connected"
+                "{name} changed address while connecting"
             )));
         }
         // One at another address goes on for the tabs open over it.
@@ -1221,7 +1220,8 @@ mod tests {
         };
         let said = failure.to_string();
         assert!(
-            said.contains(&control_dir.display().to_string()) && said.contains("variable"),
+            said.contains(&control_dir.display().to_string())
+                && said.contains("has ${ in its name"),
             "names the directory and why: {said}"
         );
         assert!(!control_dir.exists(), "nothing made");

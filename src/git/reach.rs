@@ -180,11 +180,7 @@ fn open_without_includes(top: &Path) -> Result<gix::Repository, String> {
 /// Refuse `repo` unless its working folder is inside `within` and every other
 /// part of it that is read inside one of `dirs`.
 fn parts_inside(repo: &gix::Repository, within: &Path, dirs: &[PathBuf]) -> Result<(), String> {
-    let outside = |part: &str| {
-        Err(format!(
-            "refused: {part} isn't in a directory the user maps"
-        ))
-    };
+    let outside = |part: &str| Err(format!("refused: {part} isn't in a directory you mapped"));
     let real = |path: &Path| std::fs::canonicalize(path).ok();
     let inside = |path: &Path| real(path).is_some_and(|p| dirs.iter().any(|d| p.starts_with(d)));
 
@@ -262,7 +258,7 @@ fn own_settings_inside(
             let file = PathBuf::from(file.to_str_lossy().into_owned());
             if !file.is_absolute() || !inside(&file) {
                 return Err(format!(
-                    "refused: this repository's own `core.{key}` isn't in a directory the user maps"
+                    "refused: this repository's `core.{key}` isn't in a directory you mapped"
                 ));
             }
         }

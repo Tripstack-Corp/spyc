@@ -15,7 +15,7 @@ use crate::pane::jar::place::tokens_of;
 use crate::pane::jar::start_mark::{self, AskedMarks};
 
 /// Why session info lists a tab or a task a restore here kept.
-const KEPT: &str = "its jar didn't answer: kept for a later restore, which takes it back";
+const KEPT: &str = "its jar didn't answer; quit, and `spyc -r` tries again";
 
 impl App {
     /// The jars this spyc never offers though none of its tabs has them: a

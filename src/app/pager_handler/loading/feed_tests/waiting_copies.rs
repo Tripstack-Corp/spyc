@@ -80,10 +80,7 @@ fn a_view_closed_with_a_copy_that_waits_says_nothing_was_copied() {
             assert!(app.view.project().pager.is_none(), "{pressed}");
             assert!(app.take_due_copy().is_empty());
             let said = app.flash_text().unwrap_or_default().to_owned();
-            assert!(
-                said.starts_with("nothing was copied"),
-                "{pressed}: {said:?}"
-            );
+            assert!(said.starts_with("nothing copied"), "{pressed}: {said:?}");
             while feed.next(app) {}
             assert!(app.take_due_copy().is_empty(), "{pressed}");
         });
@@ -141,7 +138,7 @@ fn a_copy_whose_view_is_gone_for_good_is_said_to_be_lost() {
             let pager = app.view.project().pager.as_ref();
             let in_a_view = pager.and_then(|view| view.flash.as_deref());
             let said = in_a_view.or(app.flash_text()).unwrap_or_default();
-            assert!(said.starts_with("nothing was copied"), "{way}: {said:?}");
+            assert!(said.starts_with("nothing copied"), "{way}: {said:?}");
         });
     }
 }
@@ -159,7 +156,7 @@ fn a_held_y_in_a_view_left_behind_says_nothing_was_copied() {
         while feed.next(app) {}
         assert!(app.take_due_copy().is_empty());
         let said = app.flash_text().unwrap_or_default();
-        assert!(said.starts_with("nothing was copied"), "{said:?}");
+        assert!(said.starts_with("nothing copied"), "{said:?}");
     });
 }
 

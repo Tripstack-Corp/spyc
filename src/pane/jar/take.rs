@@ -36,8 +36,7 @@ pub use givers::{a_giver_runs, took_over_from};
 pub use no_jar::NoJarToTake;
 pub(super) use screens::no_token_told;
 use screens::{
-    cant_tell, letting_go, met_tab, no_token, owned_elsewhere, refused_tab, unreached_tab,
-    untrusted_tab,
+    cant_tell, letting_go, met_tab, no_token, owned_elsewhere, refused, unreached_tab, untrusted,
 };
 
 use std::path::Path;
@@ -101,8 +100,7 @@ impl std::fmt::Display for OwnedElsewhere {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "another spyc{} owns this tab's jar; its program runs on there, and nothing was \
-             started here",
+            "another spyc{} is using this tab's program; nothing was started",
             by_pid(self.0)
         )
     }
@@ -684,7 +682,7 @@ fn back_or_left(
         }
         anyhow::ensure!(
             watch.is_none_or(Watch::wanted),
-            "the tab closed while its jar was taken back"
+            "the tab closed before it was restored"
         );
         // Every state but `Live` ends the loop, so an earlier look found it live.
         let was_live = asked.replace(Instant::now()).is_some();
@@ -705,16 +703,16 @@ fn back_or_left(
             // Its token goes once its jar has: the next look finds that out.
             Try::NoToken if ending::lets_go(socket) => say(ending::says(spec, socket).into()),
             Try::NoToken => return Ok(Some(no_token(socket, spec, size))),
-            Try::Untrusted(why) => return Ok(Some(untrusted_tab(socket, &why, size))),
-            Try::Refused(why) => return Ok(Some(refused_tab(socket, &why, size))),
+            Try::Untrusted(why) => {
+                return Ok(Some(link::detached(socket, &untrusted(socket, &why), size)));
+            }
+            Try::Refused(why) => {
+                return Ok(Some(link::detached(socket, &refused(socket, &why), size)));
+            }
             // One try, then no more on spyc's own: `^a R` is the person asking.
             Try::Met(met) => return Ok(Some(met_tab(socket, met, size))),
             Try::EndedByQuit => {
-                say(
-                    "Its program was ended by a signal before this restore; starting it again \
-                     once its jar has gone."
-                        .into(),
-                );
+                say("Its program was killed before this restore. Restarting…".into());
                 super::quit_ended::gone(spec, socket)?;
                 *by_quit = true;
                 return Ok(None);
@@ -725,11 +723,7 @@ fn back_or_left(
                     return Ok(Some(link::detached(socket, &why, size)));
                 }
                 Some(by @ Holder::This) => {
-                    say(
-                        "Its jar still has this spyc's last connection to it; taking it back \
-                         once that has gone."
-                            .into(),
-                    );
+                    say("Waiting for its last connection to close…".into());
                     // A retake waits for as long as the jar runs; a restore whose
                     // jar still says so past its deadline finds a tab of this
                     // spyc's holding it.
@@ -738,8 +732,8 @@ fn back_or_left(
                     let heard = match wait_let_go(socket, spec, &by, since, !spec.retake) {
                         LetGo::StillThis => {
                             let why = format!(
-                                "Another tab of this spyc has this tab's jar ({}); its program \
-                                 runs there.\n^a x closes this tab.",
+                                "This tab's program is already open in another tab ({}).\n^a x \
+                                 closes this tab.",
                                 socket.display()
                             );
                             return Ok(Some(link::detached(socket, &why, size)));
@@ -783,7 +777,7 @@ impl std::fmt::Display for NoToken {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "this spyc has no token for the jar at {}, so can't end its program; nothing was \
+            "spyc has lost its token for the jar at {}, so can't end its program; nothing was \
              started",
             self.0.display()
         )

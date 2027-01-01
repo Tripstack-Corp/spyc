@@ -41,7 +41,7 @@ pub struct Exact {
 
 /// The exact fields read leniently (#1438's rule: a session is never lost to
 /// one field). A value of the wrong shape (a boot id that isn't a UUID, a
-/// count that isn't a whole number) is none, said once on stderr; a count of
+/// count that isn't a whole number) is none, noted once in the debug log; a count of
 /// 0 is none, as a start in seconds of 0 is.
 pub mod lenient {
     use serde::{Deserialize, Deserializer};
@@ -71,9 +71,7 @@ pub mod lenient {
     fn ignored<T>(what: &str, value: &Value) -> Option<T> {
         static SAID: std::sync::Once = std::sync::Once::new();
         SAID.call_once(|| {
-            crate::stderr_capture::say(format_args!(
-                "spyc: a saved process's exact {what} reads {value}, which is none: it is judged by its seconds"
-            ));
+            crate::spyc_debug!("a saved process has a bad {what} ({value}); ignored");
         });
         None
     }

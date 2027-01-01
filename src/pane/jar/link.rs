@@ -674,20 +674,18 @@ fn record_note(socket: &std::path::Path) -> Option<(String, std::path::PathBuf, 
     let note = match spyc_jar::record::said(&shown) {
         Said::Failed(failure) => {
             let failure = quoted(failure);
-            format!("\n[spyc: this tab's jar failed; its record is {at}{failure}]\n")
+            format!("\n[spyc: this tab's jar failed; details in {at}{failure}]\n")
         }
         Said::ProgramEnded(end) => {
             let end = quoted(end);
-            format!(
-                "\n[spyc: this tab's jar was lost after its program ended{end}; its record is {at}]\n"
-            )
+            format!("\n[spyc: this tab's jar ended after its program{end}; details in {at}]\n")
         }
         // Nothing in it spyc knows: its last words, shown, deciding nothing.
         Said::Unknown(Some(last)) => {
             let last = quoted(last);
-            format!("\n[spyc: this tab's jar went; its record is {at}{last}]\n")
+            format!("\n[spyc: this tab's jar ended; details in {at}{last}]\n")
         }
-        Said::Unknown(None) => format!("\n[spyc: this tab's jar went; its record is {at}]\n"),
+        Said::Unknown(None) => format!("\n[spyc: this tab's jar ended; details in {at}]\n"),
     };
     Some((note, record, text))
 }
@@ -712,18 +710,15 @@ pub(super) fn aside_note(aside: &std::path::Path) -> String {
     let text = String::from_utf8_lossy(&text);
     let at = aside.display();
     match spyc_jar::record::said(&text) {
-        Said::Failed(_) => format!("This tab's last jar failed; its record is now {at}."),
+        Said::Failed(_) => format!("This tab's last jar failed; details in {at}."),
         Said::ProgramEnded(end) => format!(
-            "This tab's last jar went after its program ended{}; its record is now {at}.",
+            "This tab's last jar ended after its program{}; details in {at}.",
             quoted(end)
         ),
         Said::Unknown(Some(last)) => {
-            format!(
-                "This tab's last jar left a record, now {at}{}",
-                quoted(last)
-            )
+            format!("Details of this tab's last jar are in {at}{}", quoted(last))
         }
-        Said::Unknown(None) => format!("This tab's last jar left a record, now {at}."),
+        Said::Unknown(None) => format!("Details of this tab's last jar are in {at}."),
     }
 }
 
@@ -1030,7 +1025,7 @@ mod tests {
         let (note, ..) = super::record_note(&socket).expect("a note");
         assert!(!note.contains("failed"), "{note}");
         assert!(
-            note.contains("after its program ended") && note.contains("exited with code 0"),
+            note.contains("ended after its program") && note.contains("exited with code 0"),
             "{note}"
         );
         std::fs::write(
@@ -1069,13 +1064,13 @@ mod tests {
             let note = note_for(unknown);
             assert!(note.contains(says), "{note}");
             assert!(
-                !note.contains("failed") && !note.contains("after its program ended"),
+                !note.contains("failed") && !note.contains("ended after its program"),
                 "{note}"
             );
             // After a program's end, it changes nothing.
             let note = note_for(&format!("{end}{unknown}"));
             assert!(
-                note.contains("after its program ended") && note.contains("exited with code 0"),
+                note.contains("ended after its program") && note.contains("exited with code 0"),
                 "{note}"
             );
         }
@@ -1106,7 +1101,7 @@ mod tests {
         let dir = TestDir::new("jlr");
         let socket = dir.path().join("j.sock");
         let record = spyc_jar::record::path(&socket);
-        let at = format!("its record is {}: ", record.display());
+        let at = format!("details in {}: ", record.display());
         for (text, failure) in [
             (PANICKED, "ended with code 101: thread jar-input panicked"),
             (
@@ -1147,13 +1142,13 @@ mod tests {
             // Lost with nothing more said: it neither failed nor ended.
             let note = note_for(notes);
             assert!(
-                !note.contains("failed") && !note.contains("after its program ended"),
+                !note.contains("failed") && !note.contains("ended after its program"),
                 "{note}"
             );
             // Lost after its program ended: as its program-end says.
             let note = note_for(&format!("{notes}{end}"));
             assert!(
-                note.contains("after its program ended: its program, pid 8, exited with code 0")
+                note.contains("ended after its program: its program, pid 8, exited with code 0")
                     && !note.contains("failed"),
                 "{note}"
             );
@@ -1178,7 +1173,7 @@ mod tests {
             "1 spyc-jar 3.0.0 pid 7 program-end: its program, pid 8, was ended by signal 15\n";
         let note = note_for(&format!("{end}{noted}"));
         assert!(
-            note.contains("after its program ended: its program, pid 8, was ended by signal 15")
+            note.contains("ended after its program: its program, pid 8, was ended by signal 15")
                 && !note.contains("gave up waiting"),
             "{note}"
         );
@@ -1209,7 +1204,8 @@ mod tests {
             std::fs::write(&aside, text).unwrap();
             let note = super::aside_note(&aside);
             assert!(
-                !note.contains("failed") && note.contains("left a record"),
+                !note.contains("failed")
+                    && note.starts_with("Details of this tab's last jar are in "),
                 "{text:?}: {note}"
             );
         }
@@ -1240,7 +1236,7 @@ mod tests {
             std::fs::write(&record, format!("{end}{garbled}\n")).unwrap();
             let (note, ..) = super::record_note(&socket).expect("a note");
             assert!(
-                !note.contains("failed") && note.contains("after its program ended"),
+                !note.contains("failed") && note.contains("ended after its program"),
                 "{garbled:?} decided: {note:?}"
             );
         }
@@ -1270,7 +1266,7 @@ mod tests {
                 note.contains("this tab's jar failed") && note.contains(failure),
                 "{note}"
             );
-            assert!(!note.contains("after its program ended"), "{note}");
+            assert!(!note.contains("ended after its program"), "{note}");
         }
     }
 
@@ -1291,14 +1287,14 @@ mod tests {
         std::fs::write(&record, end).unwrap();
         let (note, ..) = super::record_note(&socket).expect("a note");
         assert!(
-            note.contains("after its program ended") && !note.contains("ended: ;"),
+            note.contains("ended after its program") && !note.contains("program: ;"),
             "{note:?}"
         );
         let aside = dir.path().join("j.sock.1.log");
         std::fs::write(&aside, end).unwrap();
         let note = super::aside_note(&aside);
         assert!(
-            note.contains("after its program ended") && !note.contains("ended: ;"),
+            note.contains("ended after its program") && !note.contains("program: ;"),
             "{note:?}"
         );
     }

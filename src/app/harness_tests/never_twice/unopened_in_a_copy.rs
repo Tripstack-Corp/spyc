@@ -20,7 +20,7 @@ const CODEXES: [(&str, bool, &str); 4] = [
     ("'fix it'", true, "initial prompts"),
     ("exec 'fix it'", true, "non-interactive"),
     ("--model a --model b", true, "repeated option --model"),
-    ("", false, "Codex home was not captured"),
+    ("", false, "doesn't know this tab's Codex home"),
 ];
 
 /// How a restore comes to make a copy.

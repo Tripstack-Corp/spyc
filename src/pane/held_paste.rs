@@ -50,7 +50,7 @@ use super::send::Held;
 use super::who_asked::WhoAsked;
 use crate::proc_group::{Read, Start};
 
-const ENDED: &str = "not pasted: the program ended before it was ready for it";
+const ENDED: &str = "not pasted: the program ended";
 
 /// What a pane knows of its program's pastes that the pane taking its place
 /// can't read for itself: its jar's snapshot says the mode, not whose it is.
@@ -457,7 +457,7 @@ impl Pane {
 
     /// Say that input held couldn't be sent, `e` saying why.
     pub(super) fn say_not_sent(&mut self, e: &anyhow::Error) {
-        self.note_input(format!("what was held for the program wasn't sent: {e:#}"));
+        self.note_input(format!("the waiting input wasn't sent: {e:#}"));
     }
 
     /// Have the user told `said`, of what was typed or pasted here.

@@ -253,7 +253,7 @@ pub fn ask(
         && let Some(path) = at.filter(|_| size > LARGEST_PICTURE)
     {
         bail!(
-            "{host}:{} isn't shown: it is a picture of {}, and spyc shows none over {} MB",
+            "can't show {host}:{}: the picture is {}, and the limit is {} MB",
             path.display(),
             format_size(size),
             LARGEST_PICTURE >> 20
@@ -261,7 +261,7 @@ pub fn ask(
     }
     let ran = ran.map_err(|ended| match (ended, coming.picture) {
         (Ended::TooLong, Some(Coming { came, size })) => anyhow!(
-            "{host} sent {} of a picture of {} and then nothing for {} s, so spyc stopped waiting",
+            "{host} sent {} of {}, then nothing for {} s",
             format_size(came),
             format_size(size),
             READ_WAIT.as_secs()
@@ -284,18 +284,19 @@ pub fn ask(
             answer: Answer::Picture { at, bytes, size },
             ..
         }) if (bytes.len() as u64) < size => bail!(
-            "{host}:{} isn't shown: it came only in part, {} of {}. Try again",
+            "only part of {host}:{} arrived ({} of {}). Try again",
             paths[at].display(),
             format_size(bytes.len() as u64),
             format_size(size)
         ),
         Ok(reply) => Ok(reply),
-        Err(NoReply::Unasked) => bail!(
-            "nothing was read: a start-up file on {host} (`.zshenv` or `.bashrc`) reads the input \
-             meant for spyc"
-        ),
+        Err(NoReply::Unasked) => {
+            bail!(
+                "can't read files on {host}: a startup file there, such as `.zshenv` or `.bashrc`, reads spyc's input"
+            )
+        }
         Err(NoReply::Unusable) => {
-            bail!("{host} gave no answer spyc can use, so nothing was read")
+            bail!("nothing was read: bad answer from {host}")
         }
     }
 }
@@ -305,14 +306,11 @@ pub(super) fn unanswered(ended: Ended, host: &str, wait: Duration) -> anyhow::Er
     match ended {
         Ended::NotWanted => anyhow!("given up"),
         Ended::TooMuch => {
-            anyhow!("{host} sent more than was asked for, so its answer was dropped")
+            anyhow!("nothing was read: {host} sent too much")
         }
-        Ended::TooLong => anyhow!(
-            "{host} hasn't answered within {} s, so spyc stopped waiting",
-            wait.as_secs()
-        ),
+        Ended::TooLong => anyhow!("no answer from {host} after {} s", wait.as_secs()),
         Ended::Lost => {
-            anyhow!("the link to {host} was lost while it answered: try again once it is back")
+            anyhow!("lost the connection to {host}: try again once it is back")
         }
         Ended::Failed(why) => why,
     }

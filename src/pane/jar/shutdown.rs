@@ -123,9 +123,8 @@ pub fn run(name: Option<&str>, yes: bool) -> anyhow::Result<()> {
     }
     if !unwritten.named().is_empty() {
         crate::stderr_capture::say_text(format_args!(
-            "spyc: the unwritten changes listed for these archives were dropped:\n{}\
-             An archive changed again after it was listed was kept whole instead: the next \
-             spyc you start says so, and :events says where.\n",
+            "spyc: dropped the unwritten changes to these archives:\n{}Any archive changed after \
+             that list was made was kept; :events in the next spyc says where.\n",
             listed(unwritten.named())
         ));
     }
@@ -150,10 +149,7 @@ fn left_of(name: &str) -> Option<String> {
             return None;
         }
         if Instant::now() >= until {
-            return Some(
-                "a program of it may still run, as its jar doesn't answer: `spyc --jars` lists it"
-                    .into(),
-            );
+            return Some("one of its programs may still run: `spyc --jars` lists it".into());
         }
         std::thread::sleep(SHUTDOWN_POLL);
     }
@@ -166,7 +162,7 @@ fn ended_as(name: &str, free: bool, left: Option<&str>) -> String {
     let held = if free {
         ""
     } else {
-        "; its jar hasn't ended yet, and still holds the name"
+        "; its jar is still ending, so the name is still in use"
     };
     match left {
         None => format!("{name} has shut down{held}"),
@@ -243,18 +239,18 @@ impl Unwritten {
         let archives = match self {
             Self::Named(ends) if ends.unfinished.is_some() => return String::new(),
             Self::Named(_) => String::new(),
-            Self::CantSay => "spyc: its spyc is too old to say whether an archive has unwritten \
-                 changes; a shutdown drops any there are\n"
+            Self::CantSay => "spyc: this session is too old to say if an archive has unwritten \
+                              changes; shutdown drops any\n"
                 .into(),
             Self::DidntSay(why) => format!(
-                "spyc: its spyc didn't say whether an archive has unwritten changes ({}); \
-                 any there are will be kept, and the next spyc you start says where\n",
+                "spyc: couldn't check for unwritten archive changes ({}); any are kept, and the \
+                 next spyc says where\n",
                 spyc_jar::clean::seen(why)
             ),
         };
         archives
-            + "spyc: its spyc didn't say whether a copy, a move, other work on files or a Lua \
-               script is still running, or an editor open; a shutdown cuts short any there is\n"
+            + "spyc: couldn't check for running copies, moves, Lua scripts or open editors; \
+               shutdown cuts them short\n"
     }
 }
 
@@ -815,11 +811,11 @@ mod tests {
         );
         assert!(!said.contains('\u{1b}'), "a path reached the terminal raw");
         let old = Unwritten::from(Ok(None));
-        assert!(what_ends(&session(None), &Owned::default(), &old).contains("drops any there are"));
+        assert!(what_ends(&session(None), &Owned::default(), &old).contains("drops any"));
         let silent = Unwritten::from(Err(anyhow::anyhow!("no answer")));
         let said = what_ends(&session(None), &Owned::default(), &silent);
         assert!(
-            said.contains("no answer") && said.contains("will be kept"),
+            said.contains("no answer") && said.contains("any are kept"),
             "{said}"
         );
         assert!(old.named().is_empty() && silent.named().is_empty());
@@ -846,12 +842,12 @@ mod tests {
             "{named}"
         );
         assert!(!named.contains('\u{1b}'), "a name reached the terminal raw");
-        assert!(!named.contains("didn't say"), "{named}");
+        assert!(!named.contains("couldn't check"), "{named}");
         let silent = Unwritten::from(Err(anyhow::anyhow!("no answer")));
         for unsaid in [ends(None), Unwritten::from(Ok(None)), silent] {
             let said = said(&unsaid);
             assert!(
-                said.contains("a copy, a move") && said.contains("cuts short"),
+                said.contains("running copies, moves") && said.contains("cuts them short"),
                 "{unsaid:?}: {said}"
             );
         }

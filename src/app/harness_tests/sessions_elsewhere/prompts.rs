@@ -231,7 +231,7 @@ fn a_tab_held_for_its_session_says_so() {
         let index = ROWS.iter().position(|row| row.args == ATTACH);
         let index = index.expect("a row that attaches");
         super::super::jar_start::tabs(&mut app).switch_to(index);
-        super::super::jar_start::shows(&mut app, "this command may go to");
+        super::super::jar_start::shows(&mut app, "may reach the original");
         let screen = super::super::jar_start::tabs(&mut app)
             .active()
             .with_screen(crate::pane::engine::TerminalScreen::contents);
@@ -252,17 +252,16 @@ fn a_tab_held_for_its_prompt_says_so_and_a_restart_sends_it() {
         assert!(unstarted(&mut app, 0), "premise: the copy held the prompt");
         super::super::jar_start::tabs(&mut app).switch_to(0);
         super::super::jar_start::shows(&mut app, "this is a copy");
-        super::super::jar_start::shows(
-            &mut app,
-            &format!("The original runs on {}", elsewhere::HERE),
-        );
-        super::super::jar_start::shows(&mut app, "this command may give");
-        super::super::jar_start::shows(&mut app, "^a R starts it, which sends any prompt again");
+        super::super::jar_start::shows(&mut app, &format!("runs on {}", elsewhere::HERE));
+        super::super::jar_start::shows(&mut app, "its command may send a prompt again");
+        super::super::jar_start::shows(&mut app, "^a R starts it anyway");
         let screen = super::super::jar_start::tabs(&mut app)
             .active()
             .with_screen(crate::pane::engine::TerminalScreen::contents);
         assert!(
-            !screen.contains("continues a conversation"),
+            ["continues its", "continues a", "may continue a"]
+                .iter()
+                .all(|says| !screen.contains(&format!("{says} conversation"))),
             "a fresh agent's tab says it continues a conversation: {screen}"
         );
         app.restart_active_tab();

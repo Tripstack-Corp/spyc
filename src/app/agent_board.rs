@@ -391,7 +391,7 @@ impl App {
             }
             KeyCode::Char('u' | 's' | '<') if thread.is_some() && !with_ctrl_or_alt(key) => {
                 let view = self.view.project_mut().pager.as_mut()?;
-                view.flash = Some("that key is an agent's: Enter opens the thread".to_owned());
+                view.flash = Some("that key needs an agent; Enter opens the thread".to_owned());
             }
             KeyCode::Char('j' | 'k') | KeyCode::Down | KeyCode::Up => {
                 let down = matches!(key.code, KeyCode::Char('j') | KeyCode::Down);

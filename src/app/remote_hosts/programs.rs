@@ -83,7 +83,7 @@ fn shut(found: &Found) -> Option<(&'static str, &'static str)> {
     );
     let keyless = (
         "started from elsewhere",
-        "was started from another machine, or on its host, so this spyc has no key to it",
+        "was started elsewhere, so this spyc can't open it",
     );
     if jar.silent {
         return Some(("gives no answer", "gives no answer there"));

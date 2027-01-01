@@ -136,7 +136,8 @@ impl App {
             Some(Earlier::Unknown { .. } | Earlier::Starting { .. })
                 if tabs.is_some_and(|t| self.held_jar_of(t.active_index()).is_none()) =>
             {
-                "pane exited — it can't be restarted: nothing names the program it had; `^a x` closes it"
+                "pane exited — spyc doesn't know its program, so it can't be restarted; `^a x` \
+                 closes it"
             }
             Some(_) => {
                 "pane exited — `^a R` restarts it once its program has ended, `^a x` closes it"
@@ -391,7 +392,7 @@ impl App {
         if let Some(home) = home {
             let Some(home) = home.to_str() else {
                 self.state
-                    .flash_error("pane: Codex home cannot be represented in the child environment");
+                    .flash_error("can't start codex: its home folder's path isn't valid UTF-8");
                 return false;
             };
             extra_env.push(("CODEX_HOME", home));

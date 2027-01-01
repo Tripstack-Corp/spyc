@@ -68,11 +68,10 @@ pub fn name_terminal(socket: &Path, said: &Said) -> anyhow::Result<()> {
 
 /// `cwd_file` as a line can say it to a spyc that runs in another folder.
 fn tellable(cwd_file: &Path) -> anyhow::Result<&str> {
-    let text = cwd_file.to_str().context("a cwd file no text can name")?;
-    anyhow::ensure!(
-        !text.contains('\n'),
-        "a cwd file whose name has a line break"
-    );
+    let text = cwd_file
+        .to_str()
+        .context("the cwd file's name isn't UTF-8")?;
+    anyhow::ensure!(!text.contains('\n'), "the cwd file's name has a line break");
     anyhow::ensure!(
         text.is_empty() || cwd_file.is_absolute(),
         "the folder of the cwd file {text} has gone"

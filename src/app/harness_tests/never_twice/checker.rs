@@ -367,7 +367,7 @@ fn an_upgrade_as_a_reopened_claude_waits_for_its_old_jar_looks_after_its_resume(
         reopen(app);
         eventually("the tab to wait for its jar", || {
             pass(app);
-            held_text(app).contains("once its jar has gone")
+            says_it_waits(&held_text(app))
         });
         let owes = owes_a_resume(app);
         let (waits, says) = upgrade_looks_after_it(app, dir.path());
@@ -450,7 +450,7 @@ fn upgraded_as_a_reopened_claude_waits(late: bool) {
         reopen(app);
         eventually("the tab to wait for its jar", || {
             pass(app);
-            held_text(app).contains("once its jar has gone")
+            says_it_waits(&held_text(app))
         });
         let own = || crate::pane::jar::session::OwnJar::named("OTTER", dir.path().join("own.sock"));
         app.runtime.own_jar = Some(own());

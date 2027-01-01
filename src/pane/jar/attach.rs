@@ -120,7 +120,7 @@ pub(super) const TAKEOVER_WAIT: Duration = Duration::from_secs(20);
 const UPGRADE_WAIT: Duration = Duration::from_secs(20);
 
 const NEEDS_A_TERMINAL: &str =
-    "`spyc attach` needs a terminal to attach: over SSH, `ssh -t HOST spyc attach` gives it one";
+    "`spyc attach` needs a terminal: over SSH, use `ssh -t HOST spyc attach`";
 
 /// How often a takeover looks at the jar while it waits.
 const TAKEOVER_POLL: Duration = Duration::from_millis(50);
@@ -253,8 +253,8 @@ pub fn run(
 fn displaced(name: &str) -> String {
     let name = spyc_jar::clean::shown_name(name);
     format!(
-        "spyc: {name} was detached here by SIGTERM, as when another terminal attaches to it; \
-         `spyc attach -d {name}` takes it back"
+        "spyc: {name} was detached here, probably by another terminal; `spyc attach -d {name}` \
+         takes it back"
     )
 }
 
@@ -361,7 +361,7 @@ fn inside_spyc(pane: Option<&std::ffi::OsStr>, jar: Option<&Path>) -> Option<Str
     match socket_state(jar) {
         SocketState::Live => Some(format!("this shell runs in a spyc jar ({})", jar.display())),
         SocketState::Unknown => Some(format!(
-            "this shell may run in a spyc jar ({}), which can't be told from a gone one",
+            "this shell may be in a spyc jar ({})",
             jar.display()
         )),
         SocketState::Stale | SocketState::Missing => None,
@@ -374,10 +374,20 @@ fn inside_spyc(pane: Option<&std::ffi::OsStr>, jar: Option<&Path>) -> Option<Str
 fn name_this_terminal(socket: &Path, line: Option<String>, cwd_file: &Path) {
     crate::terminal::named::have_tmux_pass_on();
     if let Err(e) = super::session::name_terminal(socket, &said_here(line, cwd_file)) {
-        crate::stderr_capture::say(format_args!(
-            "spyc: the session isn't told all of what terminal this is: {e:#}"
-        ));
+        match shell_stays(cwd_file, &e) {
+            Some(said) => crate::stderr_capture::say(format_args!("{said}")),
+            None => {
+                crate::spyc_debug!("couldn't send this terminal's details to the session: {e:#}");
+            }
+        }
     }
+}
+
+/// What to say where `e` kept `cwd_file` from the session: the shell that waits for
+/// it is told no folder. `None` with no such file: nothing is lost then.
+fn shell_stays(cwd_file: &Path, e: &anyhow::Error) -> Option<String> {
+    (!cwd_file.as_os_str().is_empty())
+        .then(|| format!("spyc: your shell won't change folder when you quit: {e:#}"))
 }
 
 fn said_here(line: Option<String>, cwd_file: &Path) -> super::session::Said {
@@ -412,7 +422,7 @@ fn follow_this_agent(address: &str) {
     let link = ssh_agent::session_link(&dir, address);
     if let Err(e) = agent.and_then(|a| ssh_agent::point(&link, &a)) {
         crate::stderr_capture::say(format_args!(
-            "spyc: the session's tabs keep the SSH agent they have: {e:#}"
+            "spyc: the session's tabs can't use this terminal's SSH agent: {e:#}"
         ));
     }
 }
@@ -515,10 +525,9 @@ fn upgrade_first(
             return Ok(());
         }
         if !wait.goes_on(pid) {
-            return Err(anyhow::anyhow!(
-                "{name}'s spyc accepted the upgrade, and the new one hasn't shown yet"
-            )
-            .context(BetweenImages));
+            return Err(
+                anyhow::anyhow!("{name} is upgrading but isn't back yet").context(BetweenImages)
+            );
         }
         std::thread::sleep(TAKEOVER_POLL);
     }
@@ -533,7 +542,7 @@ struct BetweenImages;
 
 impl std::fmt::Display for BetweenImages {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("its spyc can't be reached at its MCP socket, and may be restarting")
+        f.write_str("its spyc isn't answering and may be restarting")
     }
 }
 
@@ -558,7 +567,7 @@ fn attach_after_asking(name: &str, asked: anyhow::Result<()>) -> anyhow::Result<
         // A refusal is said, and the terminal attaches to the session as it is.
         Err(e) => {
             crate::stderr_capture::say(format_args!(
-                "spyc: {name} isn't upgrading: {e:#}; attaching as it is"
+                "spyc: couldn't upgrade {name}: {e:#}; attaching anyway"
             ));
             Ok(())
         }
@@ -698,14 +707,13 @@ pub fn choose<'a>(
         (Some(name), _) => match running.iter().find(|r| answers_to(r, name)) {
             Some(one) => Ok(Some(one)),
             None if let Some(saved) = saved_elsewhere(name) => Err(format!(
-                "no session named {name} runs in the background here: it was {saved}, where it \
-                 last ran"
+                "{name} isn't running in the background here: it was {saved}"
             )),
             None if running.is_empty() => {
                 Err(format!("no session named {name} runs in the background"))
             }
             None => Err(format!(
-                "no session named {name} runs in the background; these do: {}",
+                "no background session is named {name}; running: {}",
                 names()
             )),
         },
@@ -899,6 +907,21 @@ mod tests {
             .collect()
     }
 
+    /// A terminal's details that don't reach the session are worth a word only where its
+    /// shell waits for a folder.
+    #[test]
+    fn a_shell_that_wont_follow_a_quit_is_told_so() {
+        let why = anyhow::anyhow!("the cwd file's name has a line break");
+        assert_eq!(shell_stays(Path::new(""), &why), None);
+        assert_eq!(
+            shell_stays(Path::new("/tmp/a\nb"), &why).as_deref(),
+            Some(
+                "spyc: your shell won't change folder when you quit: the cwd file's name has a \
+                 line break"
+            )
+        );
+    }
+
     /// No session named.
     const NONE: [String; 0] = [];
 
@@ -1009,7 +1032,7 @@ mod tests {
         };
         let said = take_over(&gone).map_err(|e| format!("{e:#}"));
         let said = said.expect_err("a takeover of a session that ended");
-        assert!(said.contains("GONE ended"), "{said}");
+        assert!(said.contains("GONE has ended"), "{said}");
     }
 
     /// A critical kind version 1 doesn't know, from a later session jar.
@@ -1547,7 +1570,7 @@ mod tests {
                     );
                 };
                 assert!(
-                    said.contains("can't be reached at its MCP socket")
+                    said.contains("isn't answering")
                         && said.contains("may be upgrading")
                         && said.contains("spyc attach CUMIN_TEST"),
                     "what `spyc attach` said: {said}"

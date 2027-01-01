@@ -283,7 +283,7 @@ fn safe_remove_message(
     }];
     if !report.leftovers.is_empty() {
         parts.push(format!(
-            "not all of it could be deleted, as when a program still writes there: {} is left",
+            "couldn't delete all of it: {} is left. A program may still be writing there",
             crate::git::worktree::show_paths(&report.leftovers)
         ));
     }

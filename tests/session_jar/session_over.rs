@@ -37,7 +37,7 @@ fn a_takeover_says_the_session_ended_when_its_jar_is_killed_meanwhile() {
     second.read_to_the_end();
     send_signal(client, rustix::process::Signal::CONT);
     assert!(
-        second.text().contains(&format!("{NAME} ended while")),
+        second.text().contains(&format!("{NAME} has ended")),
         "the takeover didn't say the session ended: {:?}",
         second.text()
     );

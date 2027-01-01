@@ -527,7 +527,7 @@ impl App {
                     self.apply_wiring_outcome(outcome);
                 }
             } else if said {
-                let why = "codex's hooks weren't written in time: a new codex tab has them written";
+                let why = "codex's hooks aren't written yet: opening a new codex tab writes them";
                 crate::stderr_capture::say(format_args!("spyc: {why}"));
                 self.state.note_event(&format!("{leaving}: {why}"));
                 return;

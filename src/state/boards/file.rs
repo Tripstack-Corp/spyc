@@ -143,7 +143,7 @@ impl File {
             Err(why) => return (Read::Same, Err(why)),
         };
         if self.next > lines::HIGHEST {
-            let why = "the board's file has a post of the highest number there is";
+            let why = "the board has run out of post numbers";
             return (others, Err(why.to_owned()));
         }
         if let Some(to) = post.answers {

@@ -224,7 +224,7 @@ impl App {
         self.runtime.autosave.next = None;
         let before = self.runtime.autosave.failing.take();
         self.runtime.autosave.failing = Some(Failing {
-            why: format!("this session isn't saved in {dir}: {e:#}; spyc tries again"),
+            why: format!("couldn't save this session in {dir}: {e:#}; spyc tries again"),
             said: before.as_ref().is_some_and(|f| f.said),
             wait: retry_wait(before.map(|f| f.wait)),
             tried,

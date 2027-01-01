@@ -333,7 +333,8 @@ fn a_handed_over_program_that_ended_isnt_started_again() {
         next.restore_session(&manifest);
         land(&mut next);
         eventually("the tab to say its program ended", || {
-            shown(&mut next).contains("ended before this spyc took")
+            let said = shown(&mut next);
+            said.contains("has ended.") && said.contains("^a R starts it again")
         });
         assert!(!tabs(&mut next).active().jarred());
         assert_eq!(scene.starts().len(), 1);
@@ -426,7 +427,8 @@ fn a_handed_over_tab_that_names_no_program_starts_none() {
         next.restore_session(&manifest);
         land(&mut next);
         eventually("the tab to say its program ended", || {
-            shown(&mut next).contains("ended before this spyc took")
+            let said = shown(&mut next);
+            said.contains("has ended.") && said.contains("^a R starts it again")
         });
         assert_eq!(scene.starts().len(), 1);
     });

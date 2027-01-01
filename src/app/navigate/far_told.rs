@@ -34,17 +34,14 @@ pub(in crate::app) fn standing(host: &str) -> Result<(Link, Ready)> {
         return disconnected(host);
     }
     let Some(standing) = hosts.connected(host) else {
-        bail!(
-            "spyc has no link to {host} now: :remote connect {host} makes one, and the list \
-             stays as it is"
-        );
+        bail!("not connected to {host}; :remote connect {host} first");
     };
     Ok(standing)
 }
 
 /// Why nothing there is looked at once the user has disconnected `host`.
 pub(in crate::app) fn disconnected<T>(host: &str) -> Result<T> {
-    bail!("you disconnected {host}: :remote connect {host} first, to look at its files")
+    bail!("{host} is disconnected; :remote connect {host} first")
 }
 
 /// What `host` tells of the names in `question`, to be shown. Blocks.

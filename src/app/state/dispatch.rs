@@ -299,7 +299,7 @@ impl AppState {
     pub fn dispatch_prompt(&mut self, kind: &PromptKind, buffer: &str) -> PromptResult {
         match kind {
             PromptKind::PatternPick if self.list_has_moved() => {
-                self.flash_info("nothing picked: the list has gone to another folder since");
+                self.flash_info("nothing picked: the folder has changed");
                 PromptResult::Handled
             }
             PromptKind::PatternPick => {

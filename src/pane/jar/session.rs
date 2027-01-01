@@ -695,10 +695,7 @@ pub(super) fn clear_for(socket: &Path, name: &str) -> anyhow::Result<()> {
         Reach::Refused => Ok(()),
         Reach::Unknown(why) => Err(CantTell::error(
             name,
-            &format!(
-                "{} is there with no lock beside it, and a connection to it says nothing ({why})",
-                socket.display()
-            ),
+            &format!("{} isn't answering ({why})", socket.display()),
         )),
     }
 }

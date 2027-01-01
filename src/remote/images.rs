@@ -114,8 +114,8 @@ pub fn put(link: &Link, spot: Spot, image: &[u8], wanted: &Weak<()>) -> Result<(
             let why = match ended {
                 Ended::NotWanted => anyhow!("given up"),
                 Ended::Lost => anyhow!(
-                    "the link was lost on the way, or the host allows it no more sessions now. \
-                     Press the key again once the tab is back"
+                    "the connection was lost, or the host allows no more sessions. Press the key \
+                     again once the tab is back"
                 ),
                 Ended::TooMuch | Ended::TooLong => anyhow!("the host gave no answer spyc can use"),
                 Ended::Failed(why) => return Err(why.context("ssh couldn't be run for it")),
@@ -131,11 +131,11 @@ pub fn put(link: &Link, spot: Spot, image: &[u8], wanted: &Weak<()>) -> Result<(
         return Ok(());
     }
     if said == UNASKED {
-        bail!("a start-up file there (`.zshenv` or `.bashrc`) reads the input meant for spyc");
+        bail!("a startup file there, such as `.zshenv` or `.bashrc`, reads spyc's input");
     }
     let error = last_line(&String::from_utf8_lossy(&ran.err));
     if said == SHORT && error.is_empty() {
-        bail!("it didn't come whole, so it was taken away there");
+        bail!("only part of it arrived, so it was deleted there");
     }
     let why = if error.is_empty() || ran.code == Some(7) {
         said

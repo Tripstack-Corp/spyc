@@ -142,7 +142,7 @@ impl Asked {
     const fn noted(self) -> &'static str {
         match self {
             Self::Typed => "upgrade: waiting for the tab",
-            Self::ByAttach => "is still being taken back",
+            Self::ByAttach => "is still being restored",
         }
     }
 }
@@ -212,7 +212,7 @@ fn an_upgrade_never_strands_a_tab_still_taken_back(asked: Asked) {
         .unwrap();
     let log = world.state().join(format!("spyc/events/{name}.log"));
     let logged = || std::fs::read_to_string(&log).unwrap_or_default();
-    let anothers = format!("foranotherspyc(pid{})", a.pid());
+    let anothers = format!("isrunninginanotherspyc(pid{})", a.pid());
     let left = || squeezed(&terminal.text()).contains(&anothers);
     match asked {
         // The moved tab's session comes back with its pane focused.

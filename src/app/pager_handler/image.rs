@@ -57,12 +57,10 @@ impl App {
         let Some(on) = iv.origin.far() else {
             return false;
         };
-        iv.flash = Some(in_column.unwrap_or_else(|| {
-            format!(
-                "this file is on {}, where spyc only reads it: `s` saves this picture here",
-                on.host
-            )
-        }));
+        iv.flash =
+            Some(in_column.unwrap_or_else(|| {
+                format!("this file is on {}: `s` saves the picture here", on.host)
+            }));
         true
     }
 

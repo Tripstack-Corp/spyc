@@ -2191,7 +2191,10 @@ fn says_no_restart(text: &str) -> bool {
         "can'trestart:spycdidn'tsee",
         "can'trestart:spycdoesn'tknow",
         "can'trestart:thistabwasstillstarting",
-        "can'trestart:somethingrunsunder",
+        "can'trestart:somethingmaystillberunning",
+        "can'trestart:somethingfromthistab",
+        "can'trestart:thistab'sprogramleftpid",
+        "^aRworksoncethathasended",
     ]
     .iter()
     .any(|said| text.contains(said))

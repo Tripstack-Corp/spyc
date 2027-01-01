@@ -104,7 +104,7 @@ impl App {
             .load(std::sync::atomic::Ordering::SeqCst)
         {
             self.state
-                .flash_progress("detach: starting the session's own jar; keys are dropped");
+                .flash_progress("detach: starting… (keys are ignored)");
         }
         true
     }
@@ -135,7 +135,8 @@ impl App {
                 )
             });
             self.state.flash_progress(format!(
-                "detach: {renamed}{name}'s jar hasn't answered after {secs} s; ^d again stops waiting"
+                "detach: {renamed}no answer from {name}'s jar after {secs} s; ^d again stops \
+                 waiting"
             ));
         }
     }

@@ -656,8 +656,7 @@ impl PtyHost {
         let most = spyc_jar::limits::INBOX_CAP;
         anyhow::ensure!(
             self.jar.is_none() || bytes.len() <= most,
-            "a tab whose program runs in a jar takes at most {} MiB at once, and this is {:.1} \
-             MiB: nothing was sent",
+            "nothing was sent: the most a tab takes at once is {} MiB, and this is {:.1} MiB",
             most >> 20,
             mb(bytes.len())
         );
@@ -943,7 +942,7 @@ fn spawn_native(
         }),
     )?
     else {
-        anyhow::bail!("a start on a PTY started no program there");
+        anyhow::bail!("the program didn't start");
     };
     // We don't need our own handle on the slave — once the child
     // exits, the master read side will see EOF.

@@ -116,7 +116,7 @@ impl App {
         if let Err(e) = crate::state::sessions::save_session_durably(&manifest) {
             self.let_go_handover();
             self.state.flash_error(format!(
-                "detach {label}: it wasn't saved, so it stays: {e:#}"
+                "can't detach {label}: it couldn't be saved ({e:#})"
             ));
             return;
         }
@@ -473,7 +473,7 @@ impl App {
         if session.is_none() {
             let shown = crate::shell::assignments::without_values(name);
             self.state.flash_error(format!(
-                "attach {word}: no session named {shown} runs; `:attach` lists them"
+                "attach {word}: no running session is named {shown}; `:attach` lists them"
             ));
         }
         session.map(|s| (s.name, s.socket))
@@ -651,8 +651,7 @@ impl App {
             self.state.flash_info(line);
         } else {
             let line = self.with_fresh_starts(format!(
-                "attached {name}'s projects but {}, which stayed in its saved session: \
-                 `spyc -r` takes them back",
+                "attached {name}'s projects except {}; `spyc -r` brings those back",
                 stayed.join(", ")
             ));
             self.state.flash_error(line);
@@ -702,7 +701,7 @@ impl App {
             self.state.flash_info(line);
         } else {
             let line = self.with_fresh_starts(format!(
-                "attached {name}'s tabs but {}, kept unopened in this project",
+                "attached {name}'s tabs except {}, kept unopened in this project",
                 unopened.join(", ")
             ));
             self.state.flash_error(line);
@@ -741,7 +740,7 @@ impl App {
         if let Some(why) = answer.gave_up() {
             self.say_release_unconfirmed(&why, "");
             return McpResponse::Error {
-                message: format!("the spyc that asked has stopped waiting ({why}), so it stays"),
+                message: format!("the other spyc stopped waiting ({why}); nothing moved"),
             };
         }
         if let Some(what) = self.what_cant_be_released() {
@@ -755,7 +754,7 @@ impl App {
             Ok(saved) => saved,
             Err(e) => {
                 return McpResponse::Error {
-                    message: format!("its session wasn't saved, so it stays: {e:#}"),
+                    message: format!("its session couldn't be saved: {e:#}"),
                 };
             }
         };
@@ -990,9 +989,9 @@ mod tests {
                 dir.to_path_buf(),
             );
             ctrl_d(&mut app);
-            let shown = shown_once(&mut app, &["hasn't answered", "didn't start", "runs on as"]);
+            let shown = shown_once(&mut app, &["no answer from", "didn't start", "runs on as"]);
             assert!(
-                shown.contains("MOVE_NAME's jar hasn't answered")
+                shown.contains("no answer from session MOVE_NAME")
                     && shown.contains("^d stops waiting"),
                 "the status line didn't say how to stop waiting, or the ^d before it stopped it: \
                  {shown:?}"
@@ -1145,13 +1144,13 @@ mod tests {
                 0,
                 dir.to_path_buf(),
             );
-            let shown = shown_once(&mut app, &["hasn't answered", "didn't start", "runs on as"]);
-            if shown.contains("hasn't answered") {
+            let shown = shown_once(&mut app, &["no answer from", "didn't start", "runs on as"]);
+            if shown.contains("no answer from") {
                 ctrl_d(&mut app);
                 let _ = shown_once(&mut app, &["didn't start", "runs on as"]);
             }
             assert!(
-                shown.contains("MOVE_NAME's jar hasn't answered"),
+                shown.contains("no answer from session MOVE_NAME"),
                 "a :detach project at a dead socket (its lock file there: {lock_file}) didn't start its jar: {shown:?}"
             );
         });

@@ -49,12 +49,11 @@ impl App {
         let saved = session.saved_where().unwrap_or_default();
         let question = match shown.newest() {
             None => format!(
-                "{name} was {saved}; spyc can't see whether it still runs there. \
-                 t: take it over (it doesn't)  c: a copy (it may)  [N]o "
+                "{name} was {saved} and may still run there. t: take it over  c: open a copy  [N]o "
             ),
             Some(claimant) => format!(
-                "{}{name} was {saved}, and {} to take it over; spyc can't see whether \
-                 either still runs. t: take it over anyway  c: a copy  [N]o ",
+                "{}{name} was {saved}, and {} to take it over. Either may still run. t: take it \
+                 over anyway  c: open a copy  [N]o ",
                 if again {
                     "Claimed since you were asked: "
                 } else {

@@ -249,7 +249,7 @@ fn left_alone(path: &std::path::Path) -> Option<String> {
         return Some("spyc's own graveyard is in it".into());
     }
     if let Some(why) = kept_where_it_is(path) {
-        return Some(format!("it can't go from the folder it is in: {why}"));
+        return Some(format!("can't take it out of its folder: {why}"));
     }
     too_deep_to_remove(path).then(|| "too many read-only folders, one in another".into())
 }
@@ -294,13 +294,12 @@ fn half_done(path: &std::path::Path, why: &std::io::Error) -> String {
     let at = path.display();
     if std::fs::symlink_metadata(path).is_ok_and(|md| md.is_dir()) {
         format!(
-            "not all of the folder could be removed: all of it is in the graveyard, and what \
-             is left is still in {at}: {why}"
+            "part of the folder couldn't be removed; the graveyard has all of it, and the rest is \
+             still in {at}: {why}"
         )
     } else {
         format!(
-            "the file could not be removed: a copy is in the graveyard, and it is still at \
-             {at}: {why}"
+            "the file couldn't be removed; the graveyard has a copy, and it is still at {at}: {why}"
         )
     }
 }
@@ -477,7 +476,7 @@ impl App {
                         self.state.flash_info(format!("→ system trash: {filename}"));
                     }
                     Ok(Purge::Underway) => self.state.flash_info(format!(
-                        "{filename} is on its way to the system trash already"
+                        "{filename} is already being moved to the system trash"
                     )),
                     Ok(Purge::Restoring) => self
                         .state
@@ -764,9 +763,9 @@ mod tests {
         assert_eq!(kept, 2);
         assert!(folder.exists() && file.exists());
         let starts = [
-            "not all of the folder could be removed: all of it is in the graveyard, and what \
-             is left is still in ",
-            "the file could not be removed: a copy is in the graveyard, and it is still at ",
+            "part of the folder couldn't be removed; the graveyard has all of it, and the rest is \
+             still in ",
+            "the file couldn't be removed; the graveyard has a copy, and it is still at ",
         ];
         for (done, (at, starts)) in done.iter().zip([&folder, &file].iter().zip(starts)) {
             let said = done.as_ref().unwrap_err();
@@ -1179,7 +1178,10 @@ mod tests {
             let taken = undo();
             assert!(taken.contains("then `p` to restore to cwd"), "{taken}");
             let first = crate::state::graveyard::on_its_way(&entry);
-            assert_eq!(undo(), "undo: it is on its way to the system trash");
+            assert_eq!(
+                undo(),
+                "undo: it is already being moved to the system trash"
+            );
             drop(first);
             Graveyard::delete_entry(&entry);
             assert_eq!(undo(), "undo: it has left the graveyard already");

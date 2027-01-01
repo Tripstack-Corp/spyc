@@ -215,7 +215,7 @@ impl App {
             return false;
         }
         self.state.flash_info(format!(
-            "jars start from {} this session: the store's copy couldn't be used ({why})",
+            "jars will start from {}: spyc's stored copy can't be used ({why})",
             at.display()
         ));
         true
@@ -358,17 +358,16 @@ impl App {
     /// Say that a tab's jar hasn't answered in time, and what that means for
     /// the others.
     fn say_silent(&mut self, shown: &str, runs: Runs) {
-        let quiet = format!("hasn't answered an upgrade in {} s", UPGRADE_WAIT.as_secs());
-        let held = "no other jar is asked until it answers";
         match runs {
             Runs::Old => self.state.flash_info(format!(
-                "{shown}: its jar {quiet} and still runs its old build"
+                "{shown}: its jar hasn't answered an upgrade in {} s and still runs its old build",
+                UPGRADE_WAIT.as_secs()
             )),
             Runs::New => self.state.flash_error(format!(
-                "{shown}: its jar runs the new build but {quiet}; {held}"
+                "{shown}: its jar runs the new build but isn't answering; the other jars wait for it"
             )),
             Runs::Unknown => self.state.flash_error(format!(
-                "{shown}: its jar {quiet}, and which build it runs can't be told; {held}"
+                "{shown}: its jar isn't answering; the other jars wait for it"
             )),
         }
     }
@@ -860,7 +859,7 @@ mod tests {
             app.handle_key(key.into()).unwrap();
             app.say_store_fallback(Some(&beside));
             let shown = last_row(&mut app);
-            assert!(shown.contains("jars start from"), "{shown}");
+            assert!(shown.contains("jars will start from"), "{shown}");
         });
     }
 
@@ -938,7 +937,10 @@ mod tests {
     #[test]
     fn a_silent_jar_that_may_run_the_new_build_holds_the_others_until_it_answers() {
         let busy = || Looked::Short(UpgradeAnswer::Busy("no safe point".into()));
-        for (runs, says) in [(Runs::New, "runs the new build"), (Runs::Unknown, "can't")] {
+        for (runs, says) in [
+            (Runs::New, "its jar runs the new build but isn't answering"),
+            (Runs::Unknown, "its jar isn't answering"),
+        ] {
             for (answer, then) in [
                 (Looked::Upgraded("next".into()), "its jar runs next now"),
                 (busy(), "its jar stays on its build: no safe point"),
@@ -947,7 +949,9 @@ mod tests {
                 let mut app = App::test_app(dir.path().to_path_buf());
                 let said = landed(&mut app, "a", Looked::Silent(runs));
                 assert!(
-                    said.contains("tab-a") && said.contains(says) && said.contains("no other jar"),
+                    said.contains("tab-a")
+                        && said.contains(says)
+                        && said.contains("the other jars wait"),
                     "{said}"
                 );
                 assert!(!app.runtime.jar_upgrades.may_look(), "{runs:?}: held");

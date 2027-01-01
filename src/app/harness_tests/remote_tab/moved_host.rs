@@ -284,7 +284,7 @@ fn a_name_moved_twice_counts_the_tabs_on_the_machine_it_left() {
         app.close_active_tab_now();
         scene.close(&mut app);
         assert!(
-            said.contains("1 tab open there still runs on spyc-test-second"),
+            said.contains("1 tab there still runs on spyc-test-second"),
             "{said}"
         );
     });

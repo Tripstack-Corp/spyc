@@ -272,7 +272,7 @@ mod checks {
             ended.expect_err("a dropped connection was read as the program's end")
         );
         assert!(
-            said.contains("told to end") && !said.contains("still runs"),
+            said.contains("told to end") && !said.contains("still run"),
             "{said}"
         );
         assert!(said.contains("nothing was started"), "{said}");

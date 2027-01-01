@@ -53,7 +53,7 @@ impl Offer {
         };
         write!(
             output,
-            "spyc: {name} runs spyc {}, and the one installed at {at} is older ({ours}). Move it to the older one? [y/N] ",
+            "spyc: {name} runs spyc {}; the one at {at} is older ({ours}). Downgrade it? [y/N] ",
             spyc_jar::clean::shown_name(&runs.to_string()),
         )?;
         output.flush()?;

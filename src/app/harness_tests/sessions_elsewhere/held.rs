@@ -23,7 +23,7 @@ fn still_held(app: &mut App, ran: &std::path::Path, how: &str) {
     );
     super::super::jar_start::tabs(app).switch_to(HELD);
     super::super::jar_start::shows(app, "this is a copy");
-    super::super::jar_start::shows(app, &format!("may still run on {}", elsewhere::HOST));
+    super::super::jar_start::shows(app, &format!("still run on {}", elsewhere::HOST));
     super::super::jar_start::shows(app, "^a R starts it");
     assert!(!ran.exists(), "{how}: the program ran");
 }
@@ -332,10 +332,7 @@ fn a_copy_holds_back_a_wrapped_agent_and_an_agent_resuming_a_conversation() {
             assert!(unstarted(&mut app, idx), "{what} started in a copy");
             super::super::jar_start::tabs(&mut app).switch_to(idx);
             super::super::jar_start::shows(&mut app, "this is a copy");
-            super::super::jar_start::shows(
-                &mut app,
-                &format!("may still run on {}", elsewhere::HOST),
-            );
+            super::super::jar_start::shows(&mut app, &format!("still run on {}", elsewhere::HOST));
         }
         assert!(!wrapped.exists(), "the wrapper ran");
         super::super::jar_start::tabs(&mut app).switch_to(1);
@@ -409,8 +406,8 @@ fn a_held_agent_tab_restarts_as_its_saved_command_argument_for_argument() {
         }
         for (idx, (name, _, args)) in held() {
             super::super::jar_start::tabs(&mut app).switch_to(idx);
-            super::super::jar_start::shows(&mut app, "continues a conversation");
-            super::super::jar_start::shows(&mut app, "A fresh agent is a new tab");
+            super::super::jar_start::shows(&mut app, "^a R continues a conversation");
+            super::super::jar_start::shows(&mut app, "For a fresh agent, open a new tab");
             app.restart_active_tab();
             app.land_starting_tabs();
             assert!(
@@ -528,11 +525,13 @@ fn a_copy_holds_every_command_spyc_didnt_build_and_starts_what_it_did() {
             }
             super::super::jar_start::tabs(&mut app).switch_to(idx);
             super::super::jar_start::shows(&mut app, "this is a copy");
-            super::super::jar_start::shows(
-                &mut app,
-                &format!("may still run on {}", elsewhere::HOST),
-            );
-            super::super::jar_start::shows(&mut app, "^a R starts it");
+            super::super::jar_start::shows(&mut app, &format!("still run on {}", elsewhere::HOST));
+            let does = match idx {
+                0 | 1 => "^a R starts it in a new conversation",
+                2 => "^a R may continue a conversation",
+                _ => "^a R continues a conversation",
+            };
+            super::super::jar_start::shows(&mut app, does);
         }
         assert!(
             !unstarted(&mut app, held.len()),

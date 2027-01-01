@@ -528,7 +528,7 @@ fn a_diff_of_one_hunk_shows_no_outline() {
         assert!(!pager(app).outline_shows());
         press(app, "O");
         let flash = pager(app).flash.clone().unwrap_or_default();
-        assert!(flash.contains("one hunk"), "{flash}");
+        assert!(flash.contains("nothing to jump between"), "{flash}");
         press(app, "za");
         assert!(top(app).contains("+1 -1  ▸"), "{}", top(app));
         press(app, "za");

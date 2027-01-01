@@ -64,7 +64,7 @@ fn runs_until(app: &mut App, what: &str, until: impl Fn(&mut App) -> bool) {
 
 /// Whether the active tab waits for its jar, and says so, or has given up.
 fn waits_or_gives_up(app: &mut App) -> bool {
-    !tabs(app).active().starting() || held_text(app).contains("once its jar has gone")
+    !tabs(app).active().starting() || says_it_waits(&held_text(app))
 }
 
 #[test]
@@ -136,7 +136,7 @@ fn running(dir: &Path) -> Vec<i32> {
 /// `^a R` as the tab waits: it asks nothing, starts nothing yet, and says
 /// what comes. The `y` of a question asked before the wait does no more.
 fn restarts_as_it_waits(app: &mut App, dir: &Path) {
-    restarts_saying(app, dir, "starts again once its last jar");
+    restarts_saying(app, dir, "this tab is already restarting");
 }
 
 /// [`restarts_as_it_waits`], saying `what`.
@@ -368,7 +368,7 @@ fn a_tab_whose_program_left_a_child_doesnt_start_as_its_jar_goes() {
         };
         runs_until(app, "the tab to say what still runs", waits);
         assert!(tabs(app).active().starting(), "{}", all_shown(app));
-        restarts_saying(app, dir, "what it left still runs");
+        restarts_saying(app, dir, "left something running");
         drop(going);
         let landed = |app: &mut App| !tabs(app).active().starting();
         runs_until(app, "the start to land", landed);

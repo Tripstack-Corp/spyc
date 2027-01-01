@@ -51,7 +51,7 @@ pub(super) fn land_in_its_folder(info: &mut TabInfo, pane: &Pane) {
 pub(super) fn taken_back_note(info: &TabInfo, pane: &Pane) -> String {
     let name = info.shown_label();
     if pane.host.ended_away() {
-        return format!("{name}: its program had ended when spyc took it back from its jar");
+        return format!("{name}: its program has ended");
     }
     format!("{name}: taken back from its jar")
 }

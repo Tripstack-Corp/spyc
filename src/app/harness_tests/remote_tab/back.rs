@@ -13,12 +13,18 @@ pub(super) fn says_on_screen(app: &mut App, words: &str) {
     loop {
         turn(app);
         let said = shown(app);
-        if said.contains(words) {
+        // A row may end in the middle of a word.
+        if squeezed(&said).contains(&squeezed(words)) {
             return;
         }
         patience.tick(|| format!("it says {said:?}"));
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// `text` with no spaces.
+fn squeezed(text: &str) -> String {
+    text.split_whitespace().collect()
 }
 
 /// Go round the loop until the active tab has its program again.
@@ -35,9 +41,17 @@ fn is_back(app: &mut App) {
     }
 }
 
+/// Whether `shown` says that the tab's link went, or what came of a try at it since.
+pub(super) fn says_its_link_went(shown: &str) -> bool {
+    shown.contains("Disconnected from") || shown.contains("dropped, and it")
+}
+
 /// Go round the loop until the active tab shows no program, its link gone.
 fn is_away(app: &mut App) {
-    says_on_screen(app, "dropped");
+    eventually("the tab to say its link went", || {
+        turn(app);
+        says_its_link_went(&shown(app))
+    });
     assert!(!tabs(app).active().jarred(), "it still shows its program");
 }
 
@@ -205,7 +219,7 @@ fn waits_for_the_user(name: &'static str, asks: Asks) {
         says_on_screen(
             &mut app,
             match asks {
-                Asks::Password => "ssh would ask",
+                Asks::Password => "ssh can't log in without you",
                 Asks::HostKey => "ssh doesn't know its host key",
             },
         );
@@ -295,7 +309,12 @@ fn left_to_its_owner(name: &'static str, word: Option<&str>) {
             });
         }
         scene.note_way(None, &[]);
-        says_on_screen(&mut app, &format!("has this tab's program on {name}"));
+        let whose = if word.is_some() {
+            format!("Another spyc is using this tab's program on {name}")
+        } else {
+            format!("program on {name} is open in another terminal")
+        };
+        says_on_screen(&mut app, &whose);
         assert!(!tabs(&mut app).active().jarred());
         let bytes = b"theirs\r".to_vec();
         other.send(&Msg::Input { bytes }).expect("typed there");

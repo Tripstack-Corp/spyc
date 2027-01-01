@@ -423,7 +423,7 @@ impl App {
             .extend(earlier.into_iter().map(|(copy, _, _)| copy));
         if let Some(at) = stuck {
             self.state.flash_error(format!(
-                "{} changed while it was written, and couldn't be put back: it is at {}",
+                "{} changed during the write and couldn't be put back: it is at {}",
                 display_name(archive),
                 at.display()
             ));

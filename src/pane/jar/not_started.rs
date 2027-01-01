@@ -51,8 +51,8 @@ pub(super) fn bindable_in(dir: &Path, name: &str) -> anyhow::Result<PathBuf> {
     let socket = socket_in(dir, name);
     if let Some(long) = too_long(&socket) {
         anyhow::bail!(
-            "the directory for jars' sockets, {}, is too long: {long}. Set $XDG_RUNTIME_DIR \
-             to a shorter one, or $TMPDIR where that isn't set, and start spyc again",
+            "the jar folder's path is too long: {} ({long}). Set a shorter $XDG_RUNTIME_DIR, or \
+             $TMPDIR if that isn't set, and start spyc again",
             dir.display()
         );
     }
@@ -91,8 +91,8 @@ pub fn takes_a_token(place: Option<&Place>) -> anyhow::Result<()> {
 /// `dir`, in spyc's state directory, takes no file, as `e` says.
 pub(super) fn takes_nothing(dir: &Path, e: &anyhow::Error) -> anyhow::Error {
     anyhow::anyhow!(
-        "{} can't be written: {e:#}. Mend that, or set $XDG_STATE_HOME to a directory of yours \
-         and start spyc again",
+        "can't write {}: {e:#}. Fix that, or set $XDG_STATE_HOME to a folder of yours, and start \
+         spyc again",
         dir.display()
     )
 }
@@ -129,8 +129,8 @@ pub(super) fn out_of_means(e: &anyhow::Error) -> bool {
 /// No jar can start for `why`, with no means left on this machine.
 pub(super) fn short(why: &str) -> anyhow::Error {
     anyhow::anyhow!(
-        "no jar can start: {why}. This machine is short of processes, memory, open files or room \
-         on disk. Free some"
+        "can't start a tab: {why}. This machine is short of processes, memory, open files or disk \
+         space: free some and try again"
     )
 }
 
@@ -141,7 +141,7 @@ pub(super) fn unkept(e: anyhow::Error) -> anyhow::Error {
         return e;
     }
     anyhow::anyhow!(
-        "{e:#}. spyc notes a tab's start in its state directory: mend that, or set \
-         $XDG_STATE_HOME to a directory of yours, and start spyc again"
+        "{e:#}. spyc can't write to its state folder: fix that, or set $XDG_STATE_HOME to a \
+         folder of yours, and start spyc again"
     )
 }

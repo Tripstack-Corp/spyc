@@ -149,7 +149,7 @@ fn a_yes_to_the_row_of_a_gone_file_removes_nothing_that_came() {
             });
             let said = on.said().to_owned();
             assert!(since.is_whole(&y), "{since:?}: it went: {said:?}");
-            assert!(said.contains("nothing was"), "{since:?}: {said:?}");
+            assert!(said.contains("NOT removed"), "{since:?}: {said:?}");
         });
     }
 }
@@ -295,7 +295,10 @@ fn a_pick_whose_file_was_gone_takes_nothing_that_comes() {
             on.keys("../other\n");
             let said = said(on);
             assert!(since.is_whole(&y), "{since:?}: it went: {said:?}");
-            assert!(said.contains("nothing was as you were asked"), "{said:?}");
+            assert!(
+                said.contains("has appeared there since you were asked"),
+                "{said:?}"
+            );
         });
     }
 }

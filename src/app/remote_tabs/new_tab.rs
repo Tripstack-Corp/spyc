@@ -164,7 +164,7 @@ impl App {
                 |(host, _)| spyc_jar::clean::shown_name(&host),
             );
             self.state.flash_error(format!(
-                "% names a file on {on}, which a tab on {there} can't have"
+                "% is a file on {on}; a tab on {there} can't open it"
             ));
         }
         plain

@@ -71,7 +71,7 @@ fn a_spyc_its_full_jar_refuses_says_so_and_spyc_r_brings_the_session_back() {
     std::fs::remove_file(dirs.root.path().join("pause/program-start")).unwrap();
     drop(held);
     ends_having_started_nothing(spyc, &starts, 1);
-    terminal.wait_for("spyc to say its jar refuses it", "won't take it");
+    terminal.wait_for("spyc to say its jar refuses it", "refused it");
     let said = terminal.text();
     assert!(
         said.contains(&format!("session jar {name}"))
@@ -129,7 +129,7 @@ fn a_spyc_whose_name_another_sessions_jar_took_says_so_and_starts_nothing() {
     ends_having_started_nothing(spyc, &unlinked.starts, 0);
     terminal.wait_for(
         "spyc to say another session's jar has its name",
-        &format!("another session's jar answers at {NAME}"),
+        &format!("the name {NAME} is in use"),
     );
     let (code, signaled) = terminal.exited();
     assert!(

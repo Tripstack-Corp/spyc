@@ -153,9 +153,7 @@ impl Pane {
         } else {
             "^c"
         };
-        anyhow::anyhow!(
-            "{why}: typing stopped behind {behind} not read yet; {again} starts it again"
-        )
+        anyhow::anyhow!("{why}: {behind} still unread, so typing is paused; {again} resumes it")
     }
 
     /// Fail once typing has stopped, for all that comes after.
@@ -234,8 +232,8 @@ impl Pane {
             }
             self.held_input.refused = true;
             anyhow::bail!(
-                "this tab holds at most {} MiB until its program takes it: this wasn't kept, nor \
-                 is anything typed until then",
+                "this wasn't sent: only {} MiB can wait for the program. Typing is ignored until it \
+                 has read that",
                 HELD_MOST >> 20
             );
         }

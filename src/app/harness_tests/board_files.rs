@@ -310,7 +310,7 @@ fn board_says_why_a_file_cant_be_read() {
             settle(&mut next, 1, &mut RunCtx::for_test());
             next.app.dispatch_command("board");
             let said = next.app.flash_text().unwrap_or_default();
-            said.contains("later spyc")
+            said.contains("newer spyc")
         });
         std::fs::write(&path, was).unwrap();
         assert_eq!(shown(&mut next, "before").len(), 1);

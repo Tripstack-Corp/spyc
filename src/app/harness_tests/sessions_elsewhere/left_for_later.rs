@@ -407,7 +407,7 @@ fn session_info_names_a_task_whose_jar_a_restore_kept() {
             .collect();
         let named = lines.iter().find(|l| l.contains("make"));
         assert!(
-            named.is_some_and(|l| l.contains("kept for a later restore")),
+            named.is_some_and(|l| l.contains("`spyc -r` tries again")),
             "session info names no kept task: {lines:?}"
         );
     });

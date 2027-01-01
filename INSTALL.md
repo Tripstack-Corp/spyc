@@ -129,7 +129,7 @@ The pre-built binaries above are faster to install. On Linux they also avoid
 
 A spyc built by Cargo has no programs for a
 [remote host](docs/features/pane.md#remote-hosts) of another system or processor. It
-says `this spyc carries no build for` that system, and starts nothing there. For such
+says `this spyc has no build for` that system, and starts nothing there. For such
 a host, install spyc in one of the ways above.
 
 ## Build from source

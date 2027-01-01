@@ -51,7 +51,7 @@ impl Starting {
             if let Some(earlier) = earlier.take() {
                 earlier()?;
                 if let Some(w) = watch {
-                    w.say("Another start of this tab's jar is under way: waiting for it…");
+                    w.say("This tab is already starting. Waiting…");
                 }
             }
             let left = until.saturating_duration_since(Instant::now());
@@ -64,8 +64,7 @@ impl Starting {
             );
             anyhow::ensure!(
                 !left.is_zero(),
-                "stopped waiting after {} s for another start of this tab's jar at {}; nothing \
-                 was started",
+                "gave up after {} s: this tab's jar is still being started at {}",
                 END_HELD_WAIT.as_secs(),
                 socket.display()
             );

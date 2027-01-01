@@ -37,7 +37,7 @@ fn stayed(app: &App, what: &str) {
     assert_eq!(notice(app), "", "{what}: the wait isn't over");
     let said = flash(app);
     assert!(
-        said.starts_with("detach: you're at work, so spyc stays (^d to go now): the tab ")
+        said.starts_with("detach stopped because you were using spyc (^d to go now): the tab ")
             && said.ends_with(" has started"),
         "{what}: {said:?}"
     );
@@ -404,7 +404,7 @@ fn what_is_typed_while_a_request_waits_refuses_it() {
         let answer = rx.try_recv();
         end(app);
         assert!(
-            matches!(&answer, Ok(McpResponse::Error { message }) if message.contains("ask again")),
+            matches!(&answer, Ok(McpResponse::Error { message }) if message.contains("try again")),
             "{answer:?}"
         );
         assert!(!app.runtime.released, "it was let go");
@@ -506,7 +506,7 @@ fn what_cant_wait_is_told_why_there_can_be_no_handover_now() {
         no_editor(app);
         for (why, want) in [
             (starting, "still starting"),
-            (closed, "a closed tab's start hasn't ended"),
+            (closed, "a closed tab is still starting"),
             (editor, "close the editor first"),
         ] {
             let why = why.unwrap_or_default();
@@ -525,10 +525,7 @@ fn the_waits_end_says_what_helps() {
         let said = flash(app);
         lands(app, dir);
         end_all(app);
-        assert!(
-            said.ends_with("spyc stays: close it, then :detach"),
-            "{said:?}"
-        );
+        assert!(said.ends_with(": close it, then :detach"), "{said:?}");
     });
 }
 

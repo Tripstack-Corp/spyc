@@ -342,7 +342,7 @@ impl App {
             .is_some()
         {
             self.state.flash_info(format!(
-                "{created}; not opened in b, as you were opening a folder"
+                "{created}; not opened in b, as another folder was opening"
             ));
             return false;
         }
@@ -481,9 +481,9 @@ impl App {
         let missing = self.state.reopen_column(side, was);
         let picks = match missing.picks {
             0 => None,
-            1 => Some("1 pick left out: its file has gone, or is another one".to_owned()),
+            1 => Some("1 pick skipped: its file is gone or was replaced".to_owned()),
             n => Some(format!(
-                "{n} picks left out: their files have gone, or are others"
+                "{n} picks skipped: their files are gone or were replaced"
             )),
         };
         let all_there = picks.is_none() && !missing.cursor;

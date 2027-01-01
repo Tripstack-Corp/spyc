@@ -84,12 +84,12 @@ fn an_odd_answer_is_refused() {
 fn a_line_break_in_a_far_variable_is_named() {
     assert_eq!(
         line_break("newline=XDG_STATE_HOME\n").to_string(),
-        "the far side's $XDG_STATE_HOME holds a line break, which spyc won't put in a command"
+        "$XDG_STATE_HOME on the host has a line break, so spyc can't use it in a command"
     );
     assert!(
         line_break("newline=PATH\n")
             .to_string()
-            .contains("didn't ask"),
+            .contains("unexpected answer"),
         "an answer spyc didn't ask for"
     );
 }

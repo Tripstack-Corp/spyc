@@ -13,7 +13,7 @@ use super::{App, far};
 /// That `bytes` typed into a tab reached no program.
 pub(super) fn never_sent(bytes: usize) -> String {
     format!(
-        "what you typed into this tab meanwhile ({}) wasn't sent to its program",
+        "what you typed in this tab ({}) wasn't sent",
         bytes_of(bytes)
     )
 }

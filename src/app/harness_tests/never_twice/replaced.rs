@@ -181,7 +181,9 @@ fn arrives(
         "{path}: the earlier start's landing ({stale:?}) landed once the tab settled: {settled}"
     );
     assert!(
-        live.is_empty() || tab.is_some() || !settled.contains("starts it again"),
+        live.is_empty()
+            || tab.is_some()
+            || !(settled.contains("starts it again") || settled.contains("restarts it")),
         "{path}: the tab says ^a R starts it again while {live:?} run: {settled}"
     );
     assert!(

@@ -250,10 +250,7 @@ fn not_started(secs: u64, why: &str) -> String {
     } else {
         ""
     };
-    format!(
-        "\r\n[spyc] This program hasn't started after {secs} s: {why}.{check} spyc keeps \
-         waiting for it.\r\n"
-    )
+    format!("\r\n[spyc] This program hasn't started after {secs} s: {why}.{check}\r\n")
 }
 
 /// The flag that gives `pty-child` the program's umask, in octal.

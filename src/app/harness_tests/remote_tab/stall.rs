@@ -176,7 +176,7 @@ fn a_program_taken_while_the_link_stood_still_is_left_to_its_owner() {
         drop(link);
         eventually("the tab to say that another has its program", || {
             turn(&mut app);
-            shown(&mut app).contains("has this tab's program on rt-stall-taken")
+            shown(&mut app).contains("program on rt-stall-taken is open in another terminal")
         });
         assert!(!tabs(&mut app).active().jarred());
         let asks = app.unseen_everywhere().unwrap_or_default();

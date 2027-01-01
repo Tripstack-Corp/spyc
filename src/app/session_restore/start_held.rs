@@ -17,7 +17,7 @@ use super::super::pane_tabs::lacks_its_codex_home;
 use super::super::{App, Effect, Mode, Prompt, PromptKind, TabEntry};
 
 /// What a tab left ended may do once started, as its row says it.
-const ENDED: &str = "may do again what it did";
+const ENDED: &str = "may repeat what it did";
 
 /// A held tab the question names.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,14 +48,13 @@ fn counted(n: usize, what: &str) -> String {
 fn why_ask(tabs: &[HeldTab]) -> &'static str {
     let ended = |tab: &HeldTab| tab.ended;
     if tabs.iter().any(|tab| tab.copied) {
-        "This is a copy of a session, and each may do again what its original did, \
-         or still does."
+        "These are copies, and each may repeat what its original did or still does."
     } else if tabs.iter().all(ended) {
-        "Each has ended, and may do again what it did."
+        "Each has ended and may repeat what it did."
     } else if tabs.iter().any(ended) {
-        "Each may do again what it did, or send again a prompt that was sent already."
+        "Each may repeat what it did or send a prompt again."
     } else {
-        "Each may send again a prompt that was sent already."
+        "Each may send a prompt again."
     }
 }
 

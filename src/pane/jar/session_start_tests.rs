@@ -250,7 +250,7 @@ mod checks {
                 std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o777)).unwrap();
                 open
             },
-            "it was moved aside",
+            "moved it aside",
         );
     }
 

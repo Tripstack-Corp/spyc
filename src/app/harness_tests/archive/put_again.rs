@@ -295,7 +295,7 @@ fn no_save_of_b(app: &mut App, archive: &Path, pending: &str, how: &str) {
     app.scan_archive_edits();
     let said = app.flash_text().unwrap_or_default().to_string();
     assert!(
-        !said.contains("isn't in the archive's changes"),
+        !said.contains("won't be written to the archive"),
         "{how}: {said}"
     );
     assert_eq!(badge(app, archive), pending, "{how}: {said}");

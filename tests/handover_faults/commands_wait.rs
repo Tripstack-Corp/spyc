@@ -186,7 +186,11 @@ fn after_the_machine_went_down_only_the_command_waits() {
     // What its user reads: the tab in front.
     println!("{}", drawn(&r));
     let screen = squeezed(&drawn(&r));
-    for says in ["it wasn't run again", "^a R runs it again", ":start-held"] {
+    for says in [
+        "this tab's program ended while spyc was away",
+        "^a R runs it again",
+        ":start-held",
+    ] {
         assert!(screen.contains(&squeezed(says)), "{says:?}: {}", drawn(&r));
     }
     start_held(&world, &r, 1);
@@ -439,11 +443,11 @@ fn what_it_left_holds_the_tab(name: &str, jar_too: bool) {
     );
     let said = squeezed(&drawn(&r)).to_lowercase();
     assert!(
-        said.contains("nothingwasstarted") || said.contains("can'trestart:"),
+        said.contains("notstarted:") || said.contains("can'trestart:"),
         "it doesn't say that nothing started: {}",
         drawn(&r)
     );
-    let why = "somethingrunsunderthistab";
+    let why = "somethingmaystillberunningfromthistab";
     assert!(said.contains(why), "{why:?} unsaid: {}", drawn(&r));
     end_every(&world, &["left"]);
     start_ended(&r);

@@ -120,13 +120,13 @@ pub(in crate::app) fn kept(info: &mut TabInfo, pane: &Pane) -> Kept {
 /// That nothing types `send` into `what` any more, and what to do.
 fn untyped(what: &str, send: &PendingResumeSend) -> String {
     let sid = send.sid();
-    format!("{what} isn't back in its conversation: type /resume {sid} there")
+    format!("{what} didn't resume its conversation: type /resume {sid} there")
 }
 
 /// That `what` may start with `send` never typed into it, and what to do then.
 fn maybe_untyped(what: &str, send: &PendingResumeSend) -> String {
     let sid = send.sid();
-    format!("{what} may start outside its conversation: if it does, type /resume {sid} there")
+    format!("{what} may not resume its conversation: if so, type /resume {sid} there")
 }
 
 impl App {

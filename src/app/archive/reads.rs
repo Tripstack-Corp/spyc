@@ -220,7 +220,7 @@ impl App {
                 Some(_) => {
                     self.land_in(project, |app| {
                         app.state.flash_error(
-                            "what was waiting on the archive was dropped; run it again there",
+                            "what you asked of the archive didn't run; try it again there",
                         );
                     });
                 }

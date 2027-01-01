@@ -202,7 +202,8 @@ pub fn reconstruct_saved_tab(
         return super::RestorePlan {
             command: tab.command.clone(),
             resume: super::ResumeAction::Refuse {
-                reason: "the saved Codex home was not captured; reopen this tab manually".into(),
+                reason: "spyc doesn't know this tab's Codex home; open the tab again yourself"
+                    .into(),
             },
         };
     }
@@ -694,11 +695,11 @@ pub(super) fn goes_on(cmd: &str) -> bool {
 pub fn claude_fork_command(cmd: &str, sid: &str) -> anyhow::Result<String> {
     anyhow::ensure!(
         !Line::read(cmd, &CLAUDE).unclear,
-        "spyc can't tell this tab's resume flag from another option's value"
+        "spyc can't read the resume option in this tab's command"
     );
     anyhow::ensure!(
         !goes_on(cmd),
-        "this tab's command runs more than claude, and spyc can't add a flag to it"
+        "this tab's command runs more than claude, so spyc can't add an option to it"
     );
     Ok(format!(
         "{} --resume {sid} --fork-session",

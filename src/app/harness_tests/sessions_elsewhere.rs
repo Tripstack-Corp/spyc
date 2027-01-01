@@ -264,7 +264,7 @@ fn a_copy_of_a_session_saved_elsewhere_starts_its_shell_and_agent_but_no_command
         );
         super::jar_start::tabs(&mut app).switch_to(1);
         super::jar_start::shows(&mut app, "this is a copy");
-        super::jar_start::shows(&mut app, &format!("may still run on {}", elsewhere::HOST));
+        super::jar_start::shows(&mut app, &format!("still run on {}", elsewhere::HOST));
         super::jar_start::shows(&mut app, "^a R starts it");
     });
 }
@@ -336,7 +336,7 @@ fn a_copy_of_a_session_running_here_starts_its_shell_and_agent_but_no_command() 
         assert!(!unstarted(&mut app, 3), "the tab spyc built didn't start");
         super::jar_start::tabs(&mut app).switch_to(1);
         super::jar_start::shows(&mut app, "this is a copy");
-        super::jar_start::shows(&mut app, &format!("may still run on {}", elsewhere::HERE));
+        super::jar_start::shows(&mut app, &format!("still run on {}", elsewhere::HERE));
         super::jar_start::shows(&mut app, "^a R starts it");
     });
 }
@@ -488,7 +488,7 @@ fn the_picker_says_it_cant_see_a_session_saved_elsewhere_run() {
         app.show_session_picker();
         let row = cursored_line(&app);
         assert!(
-            row.contains("can't see whether it still runs there"),
+            row.contains("it may still run there"),
             "its row doesn't say spyc can't see it run: {row}"
         );
     });
@@ -524,7 +524,7 @@ fn a_session_saved_before_a_restart_is_taken_over_on_t() {
         again.show_session_picker();
         let row = cursored_line(&again);
         assert!(
-            row.contains("RESTARTED_TEST") && !row.contains("can't see"),
+            row.contains("RESTARTED_TEST") && !row.contains("may still run there"),
             "taken over, it is still another table's: {row}"
         );
     });

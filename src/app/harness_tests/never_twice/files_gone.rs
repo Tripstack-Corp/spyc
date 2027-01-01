@@ -27,9 +27,9 @@ pub(super) fn files_gone(socket: &Path) {
 /// condition, however its lines wrap.
 fn promises_a_restart(shown: &str) -> bool {
     let shown = shown.split_whitespace().collect::<Vec<_>>().join(" ");
-    shown
-        .match_indices("starts it again")
-        .any(|(at, _)| !shown[at..].starts_with("starts it again once"))
+    ["starts it again", "restarts it"].iter().any(|says| {
+        (shown.match_indices(says)).any(|(at, _)| !shown[at + says.len()..].starts_with(" once"))
+    })
 }
 
 /// `SPYC_JAR_SOCKET_*` settings under which no look of the jar's at its
@@ -90,7 +90,8 @@ fn a_restart_whose_jar_lost_its_files_and_names_no_process_starts_once_its_progr
         let holding = reached(&dir.path().join("signal-looked"));
         eventually("the restart to wait for its program, or a start", || {
             app.apply_pane_starts();
-            screen(&mut app).contains("waiting for it to end") || starts(dir.path()).len() > 1
+            screen(&mut app).contains("Waiting for its program to end")
+                || starts(dir.path()).len() > 1
         });
         assert_eq!(
             starts(dir.path()),
@@ -277,7 +278,8 @@ fn a_second_restart_while_the_first_pings_its_stopped_jar_never_says_the_jar_has
             "the tab says its jar has gone while its jar runs and holds its program: {shown}"
         );
         assert!(
-            says(&shown, "still runs in its jar") && says(&shown, "once its jar can be reached"),
+            says(&shown, "is still running in its jar")
+                && says(&shown, "once its jar can be reached"),
             "the tab doesn't say its program still runs in its jar and ^a R restarts it once \
              the jar can be reached: {shown}"
         );
@@ -382,7 +384,7 @@ fn an_unreached_tab_is_looked_at_again_when_its_jars_process_ends() {
             tab.end_words().as_deref() == Some("jar lost") && has_its_text(&mut app)
         });
         let shown = all_shown(&mut app);
-        assert!(!says(&shown, "jar still runs"), "{shown}");
+        assert!(!says(&shown, "is running but can't be reached"), "{shown}");
         assert_eq!(starts(dir.path()), vec![scene.first], "{shown}");
     });
 }

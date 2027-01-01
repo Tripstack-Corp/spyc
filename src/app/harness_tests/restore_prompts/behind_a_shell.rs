@@ -229,7 +229,7 @@ fn a_held_tab_whose_program_spyc_cant_tell_is_called_no_agent() {
             let command = command.replace("CLAUDE", program);
             let mut app = restored(jars, dir, std::slice::from_ref(&command));
             assert!(unstarted(&mut app, 0), "premise: {command} is held");
-            super::super::jar_start::shows(&mut app, "can't tell what");
+            super::super::jar_start::shows(&mut app, "might send a prompt again");
             super::super::jar_start::shows(&mut app, "^a R starts it");
             let screen = tabs(&mut app)
                 .active()

@@ -260,7 +260,7 @@ impl App {
         }
         self.clear_chord_hint();
         self.state.flash_info(was.entry.map_or_else(
-            || "nothing done: the menu was for the folder shown before".to_string(),
+            || "nothing done: the folder changed while the menu was open".to_string(),
             |entry| format!("nothing done: the menu was for {}", entry.name),
         ));
         true
@@ -413,9 +413,9 @@ impl App {
     pub(super) fn open_entry_menu(&mut self) -> Vec<Effect> {
         match self.entry_target() {
             Some((target, title)) => return self.open_menu(target, title).into_iter().collect(),
-            None if self.state.cur().view != View::Dir => self
-                .state
-                .flash_info("menu: an entry has a menu in a directory listing only"),
+            None if self.state.cur().view != View::Dir => {
+                self.state.flash_info("menu: only works in a folder's list");
+            }
             None => self.state.flash_info("menu: no entry under the cursor"),
         }
         Vec::new()
