@@ -106,7 +106,7 @@ fn asks_as_out_of_reach(app: &mut App, host: &str) {
     );
     let asked = asked.prefix;
     assert!(asked.contains(&words), "{asked}");
-    assert!(!asked.contains("this ends"), "{asked}");
+    assert!(!asked.to_lowercase().contains("this ends"), "{asked}");
 }
 
 /// `^d` and `:upgrade` ask, naming the tab, and `:detach project` says so

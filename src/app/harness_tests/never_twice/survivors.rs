@@ -26,8 +26,7 @@ pub(super) fn restart_shows(app: &mut App, dir: &Path, before: usize) -> String 
     };
     eventually("^a R to start the tab or refuse", || {
         app.apply_pane_starts();
-        starts(dir).len() > before
-            || (!tabs(app).active().starting() && shows(app).contains("nothing was started"))
+        starts(dir).len() > before || (!tabs(app).active().starting() && says_refused(&shows(app)))
     });
     for _ in 0..5 {
         std::thread::sleep(Duration::from_millis(100));
@@ -266,7 +265,7 @@ fn a_jarless_tab_restored_into_a_jar_beside_what_it_left_starts_once_that_has_go
         assert!(saved.jar_socket.is_none(), "premise: the tab has no jar");
         let shown = restored(&mut app, dir.path(), &saved, 1);
         assert_eq!(starts(dir.path()), vec![first], "{shown}");
-        assert!(shown.contains("nothing was started"), "premise: {shown}");
+        assert!(says_refused(&shown), "premise: {shown}");
         let shown = refuses_beside(&mut app, dir.path(), first);
         end_it(first);
         starts_one_copy(&mut app, dir.path(), first);
@@ -486,10 +485,7 @@ fn never_starts_again(app: &mut App, dir: &Path, first: i32) {
     let all = starts(dir);
     let _started = Ends(all.clone());
     assert_eq!(all, vec![first], "a start nothing vouched for: {shown}");
-    assert!(
-        shown.contains("can't be restarted") && shown.contains("^a x"),
-        "{shown}"
-    );
+    assert!(says_no_restart(&shown) && shown.contains("^a x"), "{shown}");
 }
 
 /// #2025: a restart's kill its jar never acted on, the jar then dead, and

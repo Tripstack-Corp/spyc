@@ -118,6 +118,27 @@ fn held_text(app: &mut App) -> String {
         .join("\n")
 }
 
+/// Whether `shown` says that nothing was started.
+pub(super) fn says_refused(shown: &str) -> bool {
+    shown.contains("nothing was started") || shown.contains("can't restart")
+}
+
+/// Whether `shown`, however it wraps, says that no `^a R` will start the tab: a
+/// refusal that a later one may get past is none of these, but for the one that
+/// lasts while something of the tab runs.
+fn says_no_restart(shown: &str) -> bool {
+    let shown: String = shown.split_whitespace().collect();
+    [
+        "can'tberestarted",
+        "can'trestart:spycdidn'tsee",
+        "can'trestart:spycdoesn'tknow",
+        "can'trestart:thistabwasstillstarting",
+        "can'trestart:somethingrunsunder",
+    ]
+    .iter()
+    .any(|said| shown.contains(said))
+}
+
 /// Whether the active tab's stand-in shows its text, which its reader and
 /// parser put on the screen after it has landed, and even after it closes.
 fn has_its_text(app: &mut App) -> bool {
@@ -711,11 +732,11 @@ fn restarting_a_tab_whose_jar_lost_its_socket_file_waits_for_it_to_come_back() {
         eventually("the restart started its program again or gave up", || {
             app.apply_pane_starts();
             app.drain_pane_output();
-            starts(dir.path()).len() == 2 || held_text(&mut app).contains("nothing was started")
+            starts(dir.path()).len() == 2 || says_refused(&held_text(&mut app))
         });
         let shown = held_text(&mut app);
         assert!(
-            !shown.contains("nothing was started"),
+            !says_refused(&shown),
             "the restart gave up while the jar's socket was gone: {shown:?}"
         );
         assert!(
@@ -907,7 +928,7 @@ fn a_restart_whose_jar_runs_on_unreached_refuses_once_its_wait_runs_out() {
             screen(&mut app).contains("can't be reached")
         });
         let shown = screen(&mut app);
-        assert!(shown.contains("nothing was started"), "{shown}");
+        assert!(says_refused(&shown), "{shown}");
         app.apply_pane_starts();
         assert_eq!(starts(dir.path()), vec![first], "started beside its jar");
     });
@@ -1278,11 +1299,11 @@ fn a_restart_that_has_sent_its_kill_waits_for_its_program_to_end() {
         eventually("the restart to wait for its program, or to refuse", || {
             app.apply_pane_starts();
             let shown = held_text(&mut app);
-            shown.contains("waiting for it to end") || shown.contains("nothing was started")
+            shown.contains("waiting for it to end") || says_refused(&shown)
         });
         let shown = held_text(&mut app);
         assert!(
-            !shown.contains("nothing was started"),
+            !says_refused(&shown),
             "a restart refused once its kill was sent: {shown}"
         );
         drop(holding);
@@ -1400,10 +1421,7 @@ fn a_restart_whose_kill_went_never_says_its_program_still_runs() {
         killed_holding(scene.jar_pid(), holding);
         eventually("the restart to start or refuse", || {
             app.apply_pane_starts();
-            starts(dir.path()).len() > 1
-                || held_text(&mut app)
-                    .replace('\n', "")
-                    .contains("nothing was started")
+            starts(dir.path()).len() > 1 || says_refused(&held_text(&mut app).replace('\n', ""))
         });
         let mut shown = held_text(&mut app);
         shown.push_str(&tabs(&mut app).active_info().shown_with_end());
@@ -1446,10 +1464,7 @@ fn told_and_outlived(app: &mut App, dir: &Path) -> (i32, PathBuf) {
     killed_holding(jar, holding);
     eventually("the restart to start or refuse", || {
         app.apply_pane_starts();
-        starts(dir).len() > 1
-            || held_text(app)
-                .replace('\n', "")
-                .contains("nothing was started")
+        starts(dir).len() > 1 || says_refused(&held_text(app).replace('\n', ""))
     });
     // A copy it started ignores the hangup too, and would outlive the test.
     ends.0 = starts(dir);
@@ -1781,10 +1796,7 @@ fn a_token_restart_whose_jar_dies_holding_its_kill_starts_nothing() {
         killed_holding(jar, holding);
         eventually("the restart to start or refuse", || {
             app.apply_pane_starts();
-            starts(dir.path()).len() > 1
-                || held_text(&mut app)
-                    .replace('\n', "")
-                    .contains("nothing was started")
+            starts(dir.path()).len() > 1 || says_refused(&held_text(&mut app).replace('\n', ""))
         });
         let _started = Ends(starts(dir.path()));
         let shown = held_text(&mut app).replace('\n', "");
@@ -1832,10 +1844,7 @@ fn a_token_restart_whose_jar_dies_with_its_files_after_the_kill_starts_no_second
         killed_holding(jar, holding);
         eventually("the restart to start or refuse", || {
             app.apply_pane_starts();
-            starts(dir.path()).len() > 1
-                || held_text(&mut app)
-                    .replace('\n', "")
-                    .contains("nothing was started")
+            starts(dir.path()).len() > 1 || says_refused(&held_text(&mut app).replace('\n', ""))
         });
         let _started = Ends(starts(dir.path()));
         let mut shown = held_text(&mut app).replace('\n', "");
@@ -2356,10 +2365,7 @@ fn panics_away(socket: &Path, jar: rustix::process::Pid) {
 fn settled_shows(app: &mut App, dir: &Path) -> String {
     eventually("the restart to start or say why it didn't", || {
         app.apply_pane_starts();
-        starts(dir).len() > 1
-            || held_text(app)
-                .replace('\n', "")
-                .contains("nothing was started")
+        starts(dir).len() > 1 || says_refused(&held_text(app).replace('\n', ""))
     });
     let mut shown = held_text(app).replace('\n', "");
     shown.push_str(" | ");
@@ -2567,9 +2573,7 @@ fn a_restart_whose_jar_went_first_never_runs_two_copies_and_then_starts() {
             app.apply_pane_starts();
             !tabs(&mut app).active().starting()
                 && (starts(dir.path()).len() > 1
-                    || held_text(&mut app)
-                        .replace('\n', "")
-                        .contains("nothing was started"))
+                    || says_refused(&held_text(&mut app).replace('\n', "")))
         });
         let all = starts(dir.path());
         let _started = Ends(all.clone());

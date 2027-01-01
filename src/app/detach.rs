@@ -314,9 +314,8 @@ impl App {
         // Noted before the jar starts, its spyc writing to the same log: the
         // log tells the handover in the order it happens. A start that fails
         // is noted after it, as spyc stays.
-        self.state.note_event(&format!(
-            "detach: starting {name}'s own jar for spyc to move into, its tabs running on"
-        ));
+        self.state
+            .note_event(&format!("detach: starting {name}'s own jar"));
         self.hand_name_over(&name);
         let size = crossterm::terminal::size().map_or((24, 80), |(cols, rows)| (rows, cols));
         let results = self
@@ -642,9 +641,8 @@ impl App {
                 let saved = match self.save_released(Point::UpgradeSaved) {
                     Ok(saved) => saved,
                     Err(e) => {
-                        self.state.flash_error(format!(
-                            "can't upgrade: {name} wasn't saved ({e:#}); spyc stays, its tabs with it"
-                        ));
+                        self.state
+                            .flash_error(format!("can't upgrade: {name} wasn't saved ({e:#})"));
                         return;
                     }
                 };
@@ -877,8 +875,7 @@ impl App {
                 .and_then(crate::state::sessions::Manifest::saved_where)
             {
                 self.state.flash_error(format!(
-                    "{name} wasn't restored: it was {saved}, and a session jar has no one to ask. \
-                     `spyc -r` offers it"
+                    "{name} wasn't restored: it was {saved}. `spyc -r` offers it"
                 ));
             }
             return Vec::new();

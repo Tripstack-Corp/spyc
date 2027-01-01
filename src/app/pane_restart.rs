@@ -38,9 +38,7 @@ impl Restart {
             (true, true, _) => format!("pane: restarted {cmd}, resuming its conversation"),
             (true, false, Some(why)) => format!("pane: restarted {cmd}, fresh: {why}"),
             (true, false, None) => {
-                format!(
-                    "pane: restarted {cmd}; it has no conversation of its own to resume, so it starts fresh"
-                )
+                format!("pane: restarted {cmd} with a new conversation")
             }
             (false, ..) => format!("pane: restarted {cmd}"),
         }
@@ -145,9 +143,8 @@ impl App {
         // Restarting the tab would restart its shell, not claude, and type
         // `/resume` into that. Claude reloads its hooks live.
         if in_shell {
-            self.state.flash_info(
-                "claude runs in a shell here, so it isn't restarted; it picks the hooks up on its next turn",
-            );
+            self.state
+                .flash_info("claude runs in a shell here: its next turn picks the hooks up");
             return;
         }
 
@@ -331,8 +328,7 @@ impl App {
             None => "nothing shows whether the original's program has ended".to_owned(),
         };
         Some(format!(
-            "restart: nothing was started; this tab is a copy, and {what}: quit, then `spyc -r` \
-             takes the original session back"
+            "can't restart: this tab is a copy, and {what}. Quit, then `spyc -r`"
         ))
     }
 

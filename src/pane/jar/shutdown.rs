@@ -55,10 +55,7 @@ pub fn run(name: Option<&str>, yes: bool) -> anyhow::Result<()> {
     // As `spyc attach` does: from a tab, an agent ends its own session in one
     // line. A speed bump, not a boundary (SECURITY.md).
     if let Some(why) = super::attach::inside_spyc_here() {
-        anyhow::bail!(
-            "{why}: shutting down from here would end the spyc this runs in. \
-             Run `spyc shutdown` from a terminal outside spyc"
-        );
+        anyhow::bail!("{why}: run `spyc shutdown` from a terminal outside spyc");
     }
     let running = running_in(&this_users_sessions())?;
     let chosen = match choose(&running, name).map_err(anyhow::Error::msg)? {
@@ -188,8 +185,7 @@ fn may_be_restarting(e: &anyhow::Error, session: &Running, pid: i32) -> bool {
 fn restarting(session: &Running) -> anyhow::Error {
     let name = &session.name;
     anyhow::anyhow!(
-        "{name} runs on: its spyc can't be reached, and may be restarting; `spyc shutdown {name}` \
-         in a moment tries again"
+        "{name} can't be reached and may be restarting; try `spyc shutdown {name}` in a moment"
     )
 }
 

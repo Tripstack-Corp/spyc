@@ -346,7 +346,7 @@ fn a_shells_restart_killed_with_its_new_jar_starts_it_once_or_says_why_not() {
         let before = runs(&world, "shell").len();
         let (r, _, number) = spyc_r_row_in(&world, &name, "hr");
         r.type_keys(&[number]);
-        let refused = squeezed("nothing was started; this tab's save names no program");
+        let refused = squeezed("spyc doesn't know this tab's program");
         eventually(
             &format!("{ms} ms into the shell's ^a R: it runs, or says why not"),
             || running_of(&world, "shell") == 1 || squeezed(&drawn(&r)).contains(&refused),
@@ -438,9 +438,13 @@ fn what_it_left_holds_the_tab(name: &str, jar_too: bool) {
         r.tail()
     );
     let said = squeezed(&drawn(&r)).to_lowercase();
-    for says in ["nothingwasstarted", "somethingrunsunderthistab"] {
-        assert!(said.contains(says), "{says:?} unsaid: {}", drawn(&r));
-    }
+    assert!(
+        said.contains("nothingwasstarted") || said.contains("can'trestart:"),
+        "it doesn't say that nothing started: {}",
+        drawn(&r)
+    );
+    let why = "somethingrunsunderthistab";
+    assert!(said.contains(why), "{why:?} unsaid: {}", drawn(&r));
     end_every(&world, &["left"]);
     start_ended(&r);
     eventually(

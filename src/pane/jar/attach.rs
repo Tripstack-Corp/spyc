@@ -274,10 +274,7 @@ fn session_over(name: &str, died: bool) -> Option<String> {
 /// ends before it attaches, with what to do about it.
 fn unattached(name: &str, detach: bool, e: &anyhow::Error) -> anyhow::Error {
     let flag = if detach { "-d " } else { "" };
-    anyhow::anyhow!(
-        "{name}: {e:#}; this terminal hasn't attached: `spyc attach {flag}{name}` again in a \
-         moment"
-    )
+    anyhow::anyhow!("{name}: {e:#}; try `spyc attach {flag}{name}` again in a moment")
 }
 
 /// The pid of the spyc the session's jar at `socket` names, for the last
@@ -555,8 +552,7 @@ fn attach_after_asking(name: &str, asked: anyhow::Result<()>) -> anyhow::Result<
                 || e.downcast_ref::<BetweenImages>().is_some() =>
         {
             Err(anyhow::anyhow!(
-                "{e:#}; {name} may be upgrading, so this terminal hasn't attached: \
-                 `spyc attach {name}` again in a moment"
+                "{name} may be upgrading ({e:#}); try `spyc attach {name}` again in a moment"
             ))
         }
         // A refusal is said, and the terminal attaches to the session as it is.

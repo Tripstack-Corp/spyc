@@ -91,7 +91,8 @@ fn asks_first(close: impl Fn(&mut App), then: impl Fn(&mut App)) {
             panic!("it asked nothing, and says {:?}", app.flash_text());
         };
         assert!(
-            asked.contains("'vite'") && asked.contains("may still run"),
+            asked.contains("'vite'")
+                && (asked.contains("if it still runs") || asked.contains("may still run")),
             "the question names no program that may run: {asked}"
         );
         assert!(asked.contains("ends it"), "nor says it is ended: {asked}");

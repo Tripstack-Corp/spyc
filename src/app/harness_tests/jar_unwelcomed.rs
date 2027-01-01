@@ -113,6 +113,7 @@ fn a_start_refused_for_a_missing_directory_is_said_unstarted() {
         assert!(label.ends_with("(not started)"), "{label:?}: {screen}");
         assert!(says("^a R starts it again"), "{screen}");
         assert!(!says("can't be restarted"), "{screen}");
+        assert!(!says("can't restart"), "{screen}");
         assert!(
             says(&format!("{}, isn't there", gone.display())),
             "{screen}"

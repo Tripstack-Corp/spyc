@@ -212,7 +212,7 @@ fn tab_completes_the_same_names_at_each_prompt() {
             assert_eq!(line, format!("cd {then}"), "{}", on.said());
             assert_eq!(tabbed_at(on, 'C', typed), then, "^a C: {}", on.said());
         }
-        let knows = "Tab knows only the names in this folder: or-tab isn't asked for others";
+        let knows = "Tab only knows the names in this folder, not or-tab";
         for (typed, then) in [
             ("cat a", "cat a.rs"),
             ("cat two", r"cat two\ words"),
@@ -485,7 +485,11 @@ fn tab_on_a_colon_alone_is_the_home_here() {
         // The host that isn't asked is the one named.
         let line = "cd elsewhere:/sr";
         assert_eq!(tabbed(on, ":", line), line);
-        assert!(on.said().contains("elsewhere isn't asked"), "{}", on.said());
+        assert!(
+            on.said().contains("in this folder, not elsewhere"),
+            "{}",
+            on.said()
+        );
     });
 }
 

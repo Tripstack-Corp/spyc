@@ -2,7 +2,7 @@
 //! ended. A tab whose record names no jar process, its jar's socket and lock
 //! file gone while the jar and its program run on, as a logout's cleanup
 //! leaves them, says its jar can't be found or reached, never that it has
-//! gone (#2061); one with a fact that its jar ended says it has gone. A tab
+//! gone (#2061); one with a fact that its jar ended reads `jar lost`. A tab
 //! without a jar whose program outlasts a restart's kill, its start
 //! unreadable, is started no second time (#2080).
 
@@ -82,10 +82,11 @@ fn recorded(mut saved: Manifest, edit: impl Fn(&mut crate::state::sessions::Save
 
 /// #2061: `spyc -r` of a tab whose record names no jar process, its jar and
 /// program running on with the jar's socket and lock file gone, for each
-/// thing such a record can say of the program: neither the
-/// tab nor its `^a R` says the jar has gone or was lost, each says it can't
-/// be found or reached, and nothing starts beside the program. One whose
-/// program was told to end never says that it may still run.
+/// thing such a record can say of the program: neither the tab nor its
+/// `^a R` says the jar has gone or was lost, `^a R` says that the jar can't be
+/// found or reached, or, with no program named, that its end wasn't seen, and
+/// nothing starts beside the program. One whose program was told to end never
+/// says that it may still run.
 #[test]
 fn a_restored_tab_whose_record_names_no_jar_process_never_says_its_running_jar_has_gone() {
     let mut wrong = Vec::new();
@@ -134,10 +135,12 @@ fn a_restored_tab_whose_record_names_no_jar_process_never_says_its_running_jar_h
                     wrong.push(format!("{case}: the {what} says it may still run: {said}"));
                 }
             }
-            if state == State::ToldToEnd && !flash.contains("told to end") {
-                wrong.push(format!("{case}: ^a R doesn't say a kill went: {flash}"));
-            }
-            if !says_it_cant_be_found(&flash) {
+            let says_why = if names_program {
+                says_it_cant_be_found(&flash)
+            } else {
+                flash.contains("didn't see this tab's program end")
+            };
+            if !says_why {
                 wrong.push(format!("{case}: ^a R doesn't say what spyc knows: {flash}"));
             }
             if !names_program && !label.ends_with("(jar unreachable)") {
@@ -185,8 +188,12 @@ fn a_lapsed_tab_that_names_no_jar_process_never_says_its_running_jar_has_gone() 
         for said in [&shown, &flash] {
             let ended = says_its_jar_ended(said);
             assert!(ended.is_empty(), "the tab says {ended:?}: {said}");
-            assert!(says_it_cant_be_found(said), "{said}");
         }
+        assert!(says_it_cant_be_found(&shown), "{shown}");
+        assert!(
+            flash.contains("didn't see this tab's program end"),
+            "{flash}"
+        );
         assert!(label.ends_with("(jar unreachable)"), "{label:?}");
     });
 }
@@ -265,10 +272,10 @@ fn a_restart_whose_jar_only_its_connection_named_says_that_jar_was_lost() {
 }
 
 /// The other half of #2061: a fact that the jar ended is still said. A
-/// restored tab whose jar was killed reads `jar lost`, and `^a R` says its
-/// jar has gone, by its lock file, which nothing holds, for a record that
-/// names no jar process, and by that process for one that names it, its
-/// socket and lock file gone.
+/// restored tab whose jar was killed reads `jar lost`, by its lock file, which
+/// nothing holds, for a record that names no jar process, and by that process
+/// for one that names it, its socket and lock file gone. `^a R` says that its
+/// program's end wasn't seen.
 #[test]
 fn a_restored_tab_with_a_fact_that_its_jar_ended_says_it_has_gone() {
     for names_jar in [false, true] {
@@ -299,7 +306,10 @@ fn a_restored_tab_with_a_fact_that_its_jar_ended_says_it_has_gone() {
             let case = format!("jar named: {names_jar}");
             assert_eq!(starts(dir.path()), vec![first], "{case}: {shown}");
             assert!(label.ends_with("(jar lost)"), "{case}: {label:?}");
-            assert!(flash.contains("jar has gone"), "{case}: {flash}");
+            assert!(
+                flash.contains("didn't see this tab's program end"),
+                "{case}: {flash}"
+            );
         });
     }
 }

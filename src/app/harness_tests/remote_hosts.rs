@@ -115,7 +115,7 @@ fn a_host_added_in_spyc_is_kept_and_then_forgotten() {
         assert_eq!(names(&under(&listed(t), OTHERS)), ["build"]);
         // One the user's own file names isn't spyc's to forget.
         let said = says(t, "remote remove build");
-        assert!(said.contains("your own configuration"), "{said}");
+        assert!(said.contains("it's in your config file"), "{said}");
         assert_eq!(names(&under(&listed(t), OTHERS)), ["build"]);
     });
 }
@@ -132,7 +132,7 @@ fn the_users_own_file_wins_over_an_added_host() {
         assert!(connects.contains("mine.example"), "{connects}");
         assert_eq!(names(&under(&listed(t), PROJECTS)), ["box"]);
         let said = says(t, "remote add box other.example");
-        assert!(said.contains("your own configuration names box"), "{said}");
+        assert!(said.contains("box is in your config already"), "{said}");
     });
 }
 
@@ -344,7 +344,7 @@ fn what_cant_be_taken_is_listed_and_left() {
         assert!(shown[1].contains("started from elsewhere"), "{shown:?}");
         assert!(shown[2].contains("open on another machine"), "{shown:?}");
         assert!(!shown.concat().contains('\u{1b}'), "{shown:?}");
-        for why in ["leave that spyc first", "no key to it", "detach it there"] {
+        for why in ["leave that one first", "no key to it", "detach it there"] {
             press(t, KeyCode::Enter);
             let pager = t.app.view.project().pager.as_ref().expect("the list stays");
             assert!(
@@ -440,7 +440,7 @@ fn a_host_named_twice_stays_by_the_users_own_file() {
         named.insert("box".into(), "mine.example".into());
         says(t, "remote remove box");
         let said = says(t, "remote remove box");
-        assert!(said.contains("your own configuration"), "{said}");
+        assert!(said.contains("it's in your config file"), "{said}");
         assert!(crate::state::remote_hosts::load().is_empty());
         assert_eq!(names(&under(&listed(t), OTHERS)), ["box"]);
     });

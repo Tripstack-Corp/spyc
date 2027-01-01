@@ -56,7 +56,7 @@ impl Doubt {
             Self::Left(pid) => format!("what it ran on {host} still runs there, pid {pid}"),
         };
         let tab = spyc_jar::clean::shown_name(label);
-        format!("restart '{tab}'? {why}: y starts another copy beside it [y/N] ")
+        format!("'{tab}': {why}. Start another copy beside it? [y/N] ")
     }
 
     /// Why a tab that closed may leave a program running, after its host.

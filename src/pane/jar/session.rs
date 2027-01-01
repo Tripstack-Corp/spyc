@@ -979,7 +979,7 @@ fn starting(
                 std::thread::sleep(START_POLL);
             }
             Err(rustix::io::Errno::WOULDBLOCK) => anyhow::bail!(
-                "stopped waiting after {} s for another session's jar to start; nothing was started, and the name stays",
+                "gave up after {} s waiting for another session's jar to start",
                 wait.as_secs()
             ),
             Err(e) => return Err(e).with_context(|| format!("lock {}", at.display())),

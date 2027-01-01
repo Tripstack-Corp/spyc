@@ -329,7 +329,7 @@ impl AppState {
                     if let Some((host, _)) = there {
                         let host = spyc_jar::clean::shown_name(&host);
                         self.flash_info(format!(
-                            "no command, so no tab: :tab alone opens your shell on {host}"
+                            "no command given (:tab alone opens your shell on {host})"
                         ));
                     }
                     return PromptResult::Handled;
@@ -444,7 +444,7 @@ impl AppState {
         self.active_project_mut().env.set(name, value, save);
         // The name alone: a flash is written to the session's event log.
         self.flash_info(if save {
-            format!("setenv {name}: saved with the project as plain text, so keep secrets out")
+            format!("setenv {name}: saved as plain text, so not for secrets")
         } else {
             format!("setenv {name}")
         });

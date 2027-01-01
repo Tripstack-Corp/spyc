@@ -69,7 +69,7 @@ fn a_start_its_host_cant_speak_of_yet_is_never_said_not_to_have_started() {
         scene.unreachable();
         eventually("the tab to say its program may run there", || {
             let said = shown(&mut app);
-            said.contains("may still run there") || said.contains("may be running on")
+            said.contains("may still run there") || said.contains("may still run on")
         });
         saved_as_remote(&mut app, "rt-unheard");
         let (_, tab) = saved(&mut app);

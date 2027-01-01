@@ -250,9 +250,9 @@ impl App {
         // pid here, where its start has just been read, and never on its
         // screen, written once (#2071).
         if let (None, Some(program)) = (facts.looks_for(), facts.unended()) {
-            return Some(unended_refusal(program, facts.told_to_end, jar));
+            return Some(unended_refusal(program, jar));
         }
-        unseen_refusal(facts.looks_for(), facts.told_to_end, jar)
+        unseen_refusal(facts.looks_for(), jar)
     }
 
     /// Why `^a R` can't end the program the jar at `socket` holds, if it
@@ -269,8 +269,7 @@ impl App {
     ) -> Option<String> {
         if let Some(jar) = jar::unreached(socket, process) {
             return Some(format!(
-                "restart: nothing was started; this tab's jar still runs (pid {}) but can't be \
-                 reached at {}. ^a R tries again once it can be reached",
+                "can't restart: this tab's jar (pid {}) can't be reached at {}. ^a R tries again",
                 jar.pid,
                 socket.display()
             ));
@@ -282,11 +281,7 @@ impl App {
             ));
         }
         if !jar::token_known(self.runtime.jar_place.as_ref(), socket) {
-            return Some(
-                "restart: nothing was started; this spyc has no token for this tab's jar, so \
-                 can't end its program there"
-                    .into(),
-            );
+            return Some("can't restart: spyc has lost its token for this tab's jar".into());
         }
         let jar::OtherSpyc(owner) = jar::owned_elsewhere_now(socket, ASK_OWNER)?;
         let pid = owner.map_or_else(String::new, |p| format!(" (pid {p})"));
@@ -439,9 +434,9 @@ impl App {
         let begun = start.is_some_and(|start| start.still_goes_by().is_none());
         // One already begun may have read its settings before the hooks.
         self.state.flash_info(if begun {
-            "restart: this tab is starting again already; it picks the hooks up on its next turn"
+            "restart: already starting; its next turn picks the hooks up"
         } else if start.is_some_and(Forget::follows_nothing) {
-            "restart: this tab is starting already; it reads the hooks as it does"
+            "restart: this tab is already starting"
         } else {
             "restart: this tab's program has ended; it reads the hooks when it starts again"
         });

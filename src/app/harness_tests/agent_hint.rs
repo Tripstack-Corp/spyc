@@ -114,7 +114,7 @@ fn a_wrapper_tab_is_not_forked() {
         );
         assert!(
             app.flash_text()
-                .is_some_and(|f| f.contains("adds no flags to a wrapper")),
+                .is_some_and(|f| f.contains("when a wrapper starts it")),
             "{:?}",
             app.flash_text()
         );

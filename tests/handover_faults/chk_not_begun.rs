@@ -117,7 +117,7 @@ pub fn owns(world: &World, r: &Spyc, program: i32) -> bool {
 
 pub fn refused(r: &Spyc) -> bool {
     let text = squeezed(&r.text());
-    text.contains("can'tberestarted") || text.contains("nothingwasstarted")
+    says_no_restart(&text) || text.contains("can'trestart:") || text.contains("nothingwasstarted")
 }
 
 /// `r` ends with each of `programs` its own or refused, or starts another.

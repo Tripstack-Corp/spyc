@@ -75,45 +75,16 @@ fn refused_label(socket: Option<&Path>, process: Option<jar::JarProcess>) -> jar
     }
 }
 
-/// What a restart says of a tab that names neither its program nor a jar,
-/// the program's end unseen, and once a kill went to it (#2080).
-const UNSEEN: &str = "restart: nothing was started; this tab's program's end wasn't seen, so this \
-                      tab can't be restarted. ^a x closes the tab, and ^a c opens a new one";
-const UNSEEN_TOLD: &str = "restart: nothing was started; this tab's program was told to end, and \
-                           its end wasn't seen, so this tab can't be restarted. ^a x closes the \
-                           tab, and ^a c opens a new one";
-
-/// What a restart says when its tab's jar can't be found or reached and
-/// nothing shows it ended (#2061), and once a kill went to the program,
-/// which it then never says may still run.
-const UNSEEN_UNREACHED: &str = "restart: nothing was started; this tab's jar can't be found or \
-                                reached, nothing shows whether it ended, and its program's end \
-                                wasn't seen, so this tab can't be restarted. ^a x closes the tab, \
-                                and ^a c opens a new one";
-const UNSEEN_TOLD_UNREACHED: &str = "restart: nothing was started; this tab's program was told to \
-                                     end in its jar, which can't be found or reached, and its end \
-                                     wasn't seen, so this tab can't be restarted. ^a x closes the \
-                                     tab, and ^a c opens a new one";
-
-/// What a restart says when a kill went to its tab's program and the jar has
-/// gone, the program's end unseen, with no program known to look for (#1792).
-const UNSEEN_GONE: &str = "restart: nothing was started; this tab's program was told to end in \
-                           its jar, which has gone, and its end wasn't seen, so this tab can't be \
-                           restarted. ^a x closes the tab, and ^a c opens a new one";
-
-/// What a restart says when its tab's jar has gone before any kill went,
-/// the program's end unseen, with no program known to look for (#1792).
-const UNSEEN_LOST: &str = "restart: nothing was started; this tab's jar has gone and its \
-                           program's end wasn't seen, so this tab can't be restarted. ^a x closes \
-                           the tab, and ^a c opens a new one";
+/// What a restart says of a tab whose program's end wasn't seen, and that
+/// nothing names, whatever is known of its jar (#1792, #2061, #2080). It never
+/// says that the program may still run: a kill may have gone to it.
+const UNSEEN: &str = "can't restart: spyc didn't see this tab's program end. ^a x closes the tab";
 
 /// What a restored tab says when its save named no program spyc can look
 /// for, written while one ran or while a start was in flight (#1869), and no
 /// kill had gone to it.
-const UNSEEN_SAVED: &str = "restart: nothing was started; this tab's save names no program spyc \
-                            can look for, so this tab can't be restarted. Ending anything of it \
-                            you know still runs doesn't make it startable; ^a x closes the tab, \
-                            and ^a c opens a new one";
+const UNSEEN_SAVED: &str =
+    "can't restart: spyc doesn't know this tab's program, which may still run. ^a x closes the tab";
 
 /// Why nothing was started when something runs under the program's group
 /// or session ids that can't be tied to it by its start: a later process
@@ -125,17 +96,12 @@ const UNTIED: &str = "something runs under this tab's program's process group or
 /// What a restart says beside what can't be tied to the program
 /// ([`UNTIED`]).
 fn untied() -> String {
-    format!(
-        "restart: nothing was started; {UNTIED}, and this tab can't be restarted while that \
-         runs. ^a x closes the tab"
-    )
+    format!("can't restart: {UNTIED}. ^a x closes the tab")
 }
 
 /// What a restart says when its tab was still starting: what that start began,
 /// if anything, nothing names yet (#1792).
-const UNSEEN_STARTING: &str = "restart: nothing was started; this tab was still starting, and \
-                               nothing can name what that start ran. ^a x closes the tab, and ^a \
-                               c opens a new one";
+const UNSEEN_STARTING: &str = "can't restart: this tab was still starting. ^a x closes the tab";
 
 /// A restart that started nothing: its jar has gone, or can't be found, the
 /// program's end unseen, while what the program left still runs, or nothing
@@ -163,32 +129,14 @@ impl std::error::Error for UnseenEnd {}
 /// unseen, starts nothing: what `program` left still runs (#1582), or, no
 /// program known, nothing can tell (#1792). `None` to go ahead. `jar` is the
 /// tab's, `None` for one that had none.
-pub(super) fn unseen_refusal(
-    program: Option<jar::JarProcess>,
-    told: bool,
-    jar: LastJar,
-) -> Option<String> {
+pub(super) fn unseen_refusal(program: Option<jar::JarProcess>, jar: LastJar) -> Option<String> {
     match program {
         Some(program) => survivors(program).map(|left| match left {
             Outlived::Untied => naming(&untied(), jar),
             Outlived::Named(left) => refusal(&left, jar),
         }),
-        None => Some(nothing_named(told, jar)),
+        None => Some(naming(UNSEEN, jar)),
     }
-}
-
-/// Why a start in the place of a program nothing names starts nothing:
-/// `told` once a kill went to it, `jar` as far as spyc can say of it.
-fn nothing_named(told: bool, jar: LastJar) -> String {
-    let why = match (jar, told) {
-        (LastJar::Unnamed, false) => UNSEEN,
-        (LastJar::Unnamed, true) => UNSEEN_TOLD,
-        (LastJar::Ended(..), false) => UNSEEN_LOST,
-        (LastJar::Ended(..), true) => UNSEEN_GONE,
-        (LastJar::Unreached(_), false) => UNSEEN_UNREACHED,
-        (LastJar::Unreached(_), true) => UNSEEN_TOLD_UNREACHED,
-    };
-    naming(why, jar)
 }
 
 /// `why`, naming the jar the start asked for, if any (#1792).
@@ -207,7 +155,7 @@ pub(super) fn left_unseen(
     told: bool,
     jar: LastJar,
 ) -> anyhow::Result<()> {
-    unseen_refusal(program, told, jar).map_or(Ok(()), |why| {
+    unseen_refusal(program, jar).map_or(Ok(()), |why| {
         Err(UnseenEnd {
             why,
             told,
@@ -235,7 +183,7 @@ pub(super) fn left_behind(
 /// A start refused over `unended`, a program its restart never saw end.
 fn unended_end(unended: jar::JarProcess, told: bool, jar: LastJar) -> anyhow::Error {
     UnseenEnd {
-        why: unended_refusal(unended, told, jar),
+        why: unended_refusal(unended, jar),
         told,
         beside: None,
         ended: jar.ended(),
@@ -263,7 +211,7 @@ pub(super) fn said(e: anyhow::Error, jar: LastJar) -> anyhow::Error {
         } else {
             LastJar::Unnamed
         };
-        nothing_named(refused.told, jar)
+        naming(UNSEEN, jar)
     } else if refused.jarred {
         refusal(&say_survivors(refused.left.clone()), jar)
     } else {
@@ -402,7 +350,7 @@ fn refusal_then(left: &Survivors, jar: LastJar, then: &str) -> String {
 /// `kill`, and that the tab can't be restarted even once that has ended,
 /// since another spyc may have started the program again in the jar this
 /// one lost.
-pub(super) fn unended_refusal(unended: jar::JarProcess, told: bool, jar: LastJar) -> String {
+pub(super) fn unended_refusal(unended: jar::JarProcess, jar: LastJar) -> String {
     match survivors(unended) {
         Some(Outlived::Named(left)) => refusal_then(
             &left,
@@ -410,7 +358,7 @@ pub(super) fn unended_refusal(unended: jar::JarProcess, told: bool, jar: LastJar
             "this tab can't be restarted even then, as another spyc may have started its \
              program again: ^a x closes it",
         ),
-        Some(Outlived::Untied) | None => nothing_named(told, jar),
+        Some(Outlived::Untied) | None => naming(UNSEEN, jar),
     }
 }
 
@@ -855,15 +803,15 @@ mod tests {
 
     /// #2061: a start refused because its jar's process runs no more leaves a
     /// tab that keeps that process, though its files are gone and the start
-    /// asked no jar by it: its label, its screen and the next restart then
-    /// say alike that the jar has gone.
+    /// asked no jar by it: its label and its screen then say alike that
+    /// the jar has gone, and the next restart that the program's end wasn't seen.
     #[test]
     fn a_tab_refused_over_a_jar_that_ended_keeps_the_process_that_shows_it() {
         let jar = crate::pane::jar::test_dir::gone_jar();
         let socket = std::path::Path::new("/tmp/spyc-no-such-directory/j.sock");
         let last = super::LastJar::at(Some(socket), Some(jar));
         let e = super::left_unseen(None, false, last).expect_err("premise: nothing is named");
-        assert!(e.to_string().contains("this tab's jar has gone"), "{e:#}");
+        assert!(e.to_string().starts_with(super::UNSEEN), "{e:#}");
         let mut left = super::not_started(
             &e,
             Some(socket),
@@ -1014,7 +962,7 @@ mod tests {
     #[test]
     fn a_later_group_on_a_gone_programs_pid_is_refused_beside_and_never_named() {
         let (program, member, _group) = a_later_group_on_a_gone_programs_pid();
-        let why = super::unseen_refusal(Some(program), false, super::LastJar::Unnamed)
+        let why = super::unseen_refusal(Some(program), super::LastJar::Unnamed)
             .expect("a restart refuses beside what runs under the program's group id");
         assert!(
             !names(&why, member),
@@ -1058,30 +1006,25 @@ mod tests {
             };
             let carried = refused.to_string();
             let why = super::said(refused.into(), super::LastJar::Unnamed).to_string();
+            assert!(
+                carried.starts_with("restart: nothing was started; "),
+                "{carried}"
+            );
+            assert!(why.starts_with("can't restart: "), "{why}");
             for text in [&carried, &why] {
-                assert!(text.starts_with("restart: nothing was started; "), "{text}");
                 assert!(
                     text.contains("can't be tied to the program")
                         || text.contains("can't tie it to the program"),
                     "{text}"
                 );
                 assert!(!text.contains("kill"), "{text}");
-                // The start refused started nothing, so the tab starts once
-                // that has ended (#1910).
-                assert!(
-                    text.contains("can't be restarted while that runs"),
-                    "{text}"
-                );
             }
-            assert!(
-                why.contains("can't be restarted") && why.contains("^a x"),
-                "{why}"
-            );
+            assert!(why.contains("^a x closes the tab"), "{why}");
         }
     }
 
     /// A restored tab whose save names no program says how to get out of it
-    /// (#1869): end what still runs, or close the tab.
+    /// (#1869): close the tab.
     #[test]
     fn a_save_naming_no_program_says_the_way_out() {
         let refused = crate::pane::earlier::Refused {
@@ -1094,16 +1037,13 @@ mod tests {
             starting: false,
         };
         let why = super::said(refused.into(), super::LastJar::Unnamed).to_string();
-        assert!(why.starts_with("restart: nothing was started; "), "{why}");
-        assert!(
-            why.contains("Ending anything of it you know still runs"),
-            "{why}"
-        );
+        assert_eq!(why, super::UNSEEN_SAVED);
+        assert!(why.contains("may still run"), "{why}");
         assert!(why.contains("^a x closes the tab"), "{why}");
     }
 
-    /// The same once a kill went to that program: the refusal says so, and
-    /// never that anything of it may still run.
+    /// The same once a kill went to that program: the refusal says that its end
+    /// wasn't seen, and never that anything of it may still run.
     #[test]
     fn a_save_naming_no_program_told_to_end_never_says_it_may_run() {
         let socket = std::path::Path::new("/nonexistent/j.sock");
@@ -1122,17 +1062,18 @@ mod tests {
                 starting: false,
             };
             let why = super::said(refused.into(), jar).to_string();
-            assert!(why.contains("told to end"), "{why}");
+            assert!(why.starts_with(super::UNSEEN), "{why}");
             assert!(!why.contains("still run"), "{why}");
             assert!(why.contains("^a x closes the tab"), "{why}");
         }
     }
 
-    /// Every refusal a start says, and the refusal it carries, opens the
-    /// same way: `restart: nothing was started;`, then why; beside what a
-    /// program without a jar left, spyc's `kill` on a line of its own.
+    /// Every refusal a start says opens by saying that nothing starts, then why:
+    /// beside what a program left, `restart: nothing was started;`, and
+    /// otherwise `can't restart:`. Beside what one without a jar left, spyc's
+    /// `kill` is on a line of its own.
     #[test]
-    fn every_refusal_opens_with_nothing_was_started() {
+    fn every_refusal_opens_by_saying_that_nothing_starts() {
         let left = vec![(4242, Some("sh -c cat".to_string()))];
         for (left, told, jarred, saved, starting) in [
             (Vec::new(), false, true, false, false),
@@ -1152,11 +1093,19 @@ mod tests {
                 starting,
             };
             let carried = refused.to_string();
-            let beside = !refused.left.is_empty() && !jarred;
+            let left = !refused.left.is_empty();
+            let beside = left && !jarred;
             let why = super::said(refused.into(), super::LastJar::Unnamed).to_string();
-            for text in [&carried, &why] {
-                assert!(text.starts_with("restart: nothing was started; "), "{text}");
-            }
+            let opens = if left {
+                "restart: nothing was started; "
+            } else {
+                "can't restart: "
+            };
+            assert!(
+                carried.starts_with("restart: nothing was started; "),
+                "{carried}"
+            );
+            assert!(why.starts_with(opens), "{why}");
             assert!(!beside || why.lines().any(|l| l == "kill 4242"), "{why}");
         }
     }
@@ -1184,7 +1133,7 @@ mod tests {
                 starting: false,
             };
             let why = super::said(refused.into(), super::LastJar::Unnamed).to_string();
-            assert_eq!(why.contains("can't be restarted"), !kill, "{why}");
+            assert_eq!(why.contains("can't restart"), !kill, "{why}");
             assert_eq!(why.contains("then ^a R starts this tab"), kill, "{why}");
             assert!(why.contains("^a x"), "{why}");
         }

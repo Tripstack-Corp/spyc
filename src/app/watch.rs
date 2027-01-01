@@ -209,7 +209,7 @@ impl App {
                 WatchNote::Reach(reach) => self.state.note_watch_reach(reach),
                 WatchNote::TooLarge(dir) => {
                     self.state.flash_info(format!(
-                        "{} has too many folders to watch: changes far down aren't followed",
+                        "{} has too many folders to watch them all",
                         crate::paths::display_tilde(&dir)
                     ));
                     true

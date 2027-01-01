@@ -251,7 +251,7 @@ fn a_listing_too_large_to_watch_is_flashed() {
         assert!(app.apply_watch_notes());
         assert_eq!(
             app.state.flash.as_ref().map(|f| f.text.as_str()),
-            Some("/srv/large has too many folders to watch: changes far down aren't followed")
+            Some("/srv/large has too many folders to watch them all")
         );
     });
 }

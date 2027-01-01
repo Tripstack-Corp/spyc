@@ -331,6 +331,7 @@ fn restore_once_its_jar_has_gone(
             starts(dir).len() > 1
                 || shown.contains("asthissessionwasrestored")
                 || shown.contains("nothingwasstarted")
+                || shown.contains("can'trestart:")
         },
     );
     first
@@ -696,7 +697,7 @@ fn a_restored_tab_beside_its_running_program_names_it_at_a_restart_by_its_saved_
         eventually("a second copy started, or the restart was refused", || {
             app.apply_pane_starts();
             flash = app.flash_text().unwrap_or_default().to_string();
-            starts(d).len() > 1 || flash.contains("nothing was started")
+            starts(d).len() > 1 || super::never_twice::says_refused(&flash)
         });
         assert_eq!(starts(d), vec![first], "its program runs twice");
         assert!(alive(first), "the program that outlived its jar was ended");

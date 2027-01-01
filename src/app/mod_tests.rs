@@ -147,7 +147,7 @@ mod guard_tests {
             ("moved_start.rs", "name", "its session "),
             ("moved_tab.rs", "name", "detaching tab "),
             ("project_move.rs", "name", "detaching project "),
-            ("project_move.rs", "name", "'s project "),
+            ("project_move.rs", "name", " is open here too"),
             ("project_move.rs", "name", "attach tab: "),
             ("project_move.rs", "name", " is this session"),
             ("project_move.rs", "name", " is already on its way here"),

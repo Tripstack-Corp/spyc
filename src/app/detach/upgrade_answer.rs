@@ -37,9 +37,8 @@ impl App {
         };
         due.remove(at);
         if let Some(why) = unwritten {
-            self.state.note_event(&format!(
-                "spyc/upgrade: whoever asked has gone, or can't read the answer: {why}"
-            ));
+            self.state
+                .note_event(&format!("spyc/upgrade: couldn't send the answer: {why}"));
         }
     }
 
@@ -52,8 +51,7 @@ impl App {
         let (waited, left) = (waited - due.len(), due.len());
         for _ in 0..waited {
             self.state.note_event(&format!(
-                "spyc/upgrade: its answer wasn't known to be written after {} s, so whoever \
-                 asked may not have it",
+                "spyc/upgrade: answer not confirmed after {} s",
                 WRITE_WAIT.as_secs()
             ));
         }
@@ -116,9 +114,9 @@ mod tests {
             assert!(said(app).contains("Broken pipe"), "{}", said(app));
             let (now, until) = asked(app, &[2]);
             assert!(!app.upgrade_answers_written(now));
-            assert!(!said(app).contains("may not have it"), "{}", said(app));
+            assert!(!said(app).contains("answer not confirmed"), "{}", said(app));
             assert!(app.upgrade_answers_written(until));
-            assert!(said(app).contains("may not have it"), "{}", said(app));
+            assert!(said(app).contains("answer not confirmed"), "{}", said(app));
         });
     }
 

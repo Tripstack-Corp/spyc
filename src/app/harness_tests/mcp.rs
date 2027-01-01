@@ -771,7 +771,7 @@ fn worktree_delete_refuses_when_other_column_inside() {
             app.state
                 .flash
                 .as_ref()
-                .is_some_and(|f| f.text.contains("navigate it away")),
+                .is_some_and(|f| f.text.contains("move it out first")),
             "flashed the occupied-column refusal"
         );
 

@@ -241,7 +241,7 @@ impl App {
         self.ask_of_active_tab(
             Prompt::simple(
                 PromptKind::ClosePane,
-                format!("close tab '{name}'? its program may still run, and this ends it [y/N] "),
+                format!("close tab '{name}'? This ends its program if it still runs [y/N] "),
             )
             .answered_once_drawn(),
         );

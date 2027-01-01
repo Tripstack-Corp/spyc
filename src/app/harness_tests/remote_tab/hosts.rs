@@ -379,7 +379,7 @@ fn a_production_host_is_disconnected_only_once_asked() {
             app.dispatch_command("remote remove rt-prod");
         }
         let said = app.flash_text().unwrap_or_default().to_string();
-        assert!(said.contains("isn't forgotten"), "{said}");
+        assert!(said.contains("disconnect it first"), "{said}");
         assert!(crate::remote::ssh::hosts().connected("rt-prod").is_some());
 
         asked(&mut app, "rt-prod");
@@ -409,7 +409,7 @@ fn a_host_another_spyc_marked_is_not_forgotten() {
             assert!(fx.is_empty(), "it was disconnected: {fx:?}");
         }
         let said = app.flash_text().unwrap_or_default().to_string();
-        assert!(said.contains("isn't forgotten"), "{said}");
+        assert!(said.contains("disconnect it first"), "{said}");
         assert!(crate::state::remote_hosts::load().contains_key("rt-mark"));
     });
 }

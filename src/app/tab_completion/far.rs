@@ -154,7 +154,7 @@ impl App {
         }
         if names.is_empty() && !in_view {
             self.state.flash_info(format!(
-                "Tab knows only the names in this folder: {about} isn't asked for others"
+                "Tab only knows the names in this folder, not {about}"
             ));
         }
         let written = |name: &str| {

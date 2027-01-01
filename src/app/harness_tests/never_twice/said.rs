@@ -39,7 +39,7 @@ fn a_kill_line_beside_a_lost_jar_says_what_starts_the_tab_after_it() {
         let flat: String = said.split_whitespace().collect();
         let kill_line = flat.contains(&format!("kill{first}"))
             && flat.contains("then^aRstartsthistab")
-            && !flat.contains("can'tberestarted")
+            && !super::says_no_restart(&flat)
             && flat.contains("^ax");
         let noted_a_start = said.contains("pane: restarted") || said.contains("tab started:");
         assert!(
@@ -98,10 +98,7 @@ fn a_lost_jars_tab_refused_before_any_start_starts_once_what_outlived_has_ended(
         }
         eventually("^a R to start the tab or refuse", || {
             app.apply_pane_starts();
-            starts(dir.path()).len() > 1
-                || held_text(&mut app)
-                    .replace('\n', "")
-                    .contains("nothing was started")
+            starts(dir.path()).len() > 1 || says_refused(&held_text(&mut app).replace('\n', ""))
         });
         let _started = Ends(starts(dir.path()));
         assert_eq!(

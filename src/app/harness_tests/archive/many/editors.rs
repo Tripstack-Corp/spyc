@@ -26,7 +26,7 @@ fn an_archive_closed_to_make_room_says_that_an_editors_copy_went_too() {
         assert!(!t.open().contains(&0), "premise: it went");
         let said = t.app.flash_text().unwrap_or_default().to_string();
         assert!(!copy.exists(), "the copy went as well: {said:?}");
-        for part in ["z0.zip", "README.md", "save it elsewhere"] {
+        for part in ["z0.zip", "save any open edit of README.md"] {
             assert!(said.contains(part), "{part}: {said:?}");
         }
     });
@@ -74,7 +74,7 @@ fn what_an_editor_lost_is_still_said_once_the_folder_has_opened() {
         assert!(!t.open().contains(&0), "premise: it went");
         assert_eq!(t.app.state.cur().listing.dir, t.at(NINTH).join("src"));
         let said = t.app.flash_text().unwrap_or_default();
-        assert!(said.contains("save it elsewhere"), "{said:?}");
+        assert!(said.contains("save any open edit"), "{said:?}");
     });
 }
 

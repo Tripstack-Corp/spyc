@@ -202,8 +202,8 @@ impl App {
         let done = match alias {
             Some(_) if named.contains_key(name) => {
                 self.state.flash_error(format!(
-                    "remote: your own configuration names {said}, and spyc goes by that; \
-                     :remote add {said} puts it on this project's list"
+                    "remote: {said} is in your config already; :remote add {said} adds it to this \
+                     project"
                 ));
                 return;
             }
@@ -267,21 +267,18 @@ impl App {
         let tabs = on.here + on.elsewhere.iter().map(|(_, n)| n).sum::<usize>();
         if !kept::load().contains_key(name) {
             if self.alias_of(name).is_some() {
-                self.state.flash_error(format!(
-                    "remote: {said} is in your own configuration, which spyc doesn't change"
-                ));
+                self.state
+                    .flash_error(format!("can't remove {said}: it's in your config file"));
             } else {
                 self.no_such_host(name);
             }
         } else if tabs > 0 {
             let tabs = counted(tabs);
-            self.state.flash_error(format!(
-                "remote: {said} has {tabs} open, so it isn't forgotten; close them first"
-            ));
+            self.state
+                .flash_error(format!("remote: {said} has {tabs} open; close them first"));
         } else if self.is_production(name) && self.may_be_connected(name) {
             self.state.flash_error(format!(
-                "remote: {said} is a production host, so it isn't forgotten while it is connected; \
-                 disconnect it first"
+                "remote: {said} is a production host; disconnect it first"
             ));
         } else {
             match kept::forget(name) {
@@ -290,8 +287,7 @@ impl App {
                     self.note_moved_hosts([name.to_string()]);
                     if self.alias_of(name).is_some() {
                         self.state.flash_info(format!(
-                            "remote: {said} stays, as your own configuration names it too; \
-                             what was added in spyc is forgotten"
+                            "remote: {said} stays: it's in your config file too"
                         ));
                         return Vec::new();
                     }

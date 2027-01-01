@@ -364,7 +364,7 @@ fn a_tab_whose_program_left_a_child_doesnt_start_as_its_jar_goes() {
         let _ends = Ends(vec![child]);
         assert!(runs(child), "premise: it outlived the close");
         let waits = |app: &mut App| {
-            !tabs(app).active().starting() || held_text(app).contains("what it left still runs")
+            !tabs(app).active().starting() || held_text(app).contains("left something running")
         };
         runs_until(app, "the tab to say what still runs", waits);
         assert!(tabs(app).active().starting(), "{}", all_shown(app));

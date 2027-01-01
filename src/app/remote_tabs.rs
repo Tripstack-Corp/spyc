@@ -254,12 +254,7 @@ impl App {
         far.asks_about(doubt);
         let label = spyc_jar::clean::shown_name(&self.active_tab_label());
         let question = doubt.map_or_else(
-            || {
-                format!(
-                    "restart '{label}'? Its program may still run on {host}: y ends it there, \
-                     then starts it again [y/N] "
-                )
-            },
+            || format!("restart '{label}'? This ends it on {host} if it still runs [y/N] "),
             |doubt| doubt.question(&self.active_tab_label(), host),
         );
         self.ask_of_active_tab(Prompt::simple(PromptKind::RestartPane, question));
@@ -273,9 +268,7 @@ impl App {
         let Some(host) = self.away_host() else {
             return false;
         };
-        let question = format!(
-            "close '{label}'? its program may still run on {host}; this ends it there if it can [y/N] "
-        );
+        let question = format!("close '{label}'? This ends its program on {host} if it can [y/N] ");
         self.ask_of_active_tab(
             Prompt::simple(PromptKind::ClosePane, question).answered_once_drawn(),
         );
@@ -301,7 +294,7 @@ impl App {
             tabs.active().host.note_lost_input(bytes);
         }
         self.state.flash_info(format!(
-            "not sent: this tab has no link to {host}; ^d, then spyc attach, takes it back"
+            "not sent: no link to {host}; ^d, then `spyc attach`"
         ));
     }
 
@@ -360,9 +353,8 @@ impl App {
             return true;
         }
         if crate::agent::behind_a_shell::command_gives_a_prompt(&info.command) {
-            self.state.flash_info(
-                "fork: another copy would be sent this tab's prompt again; :tab @<host> opens one",
-            );
+            self.state
+                .flash_info("fork: that would send the prompt again; :tab @<host> opens a new tab");
             return true;
         }
         let (host, cwd, command) = (far.host.clone(), far.cwd.clone(), info.command.clone());

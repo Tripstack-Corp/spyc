@@ -336,7 +336,7 @@ impl App {
         };
         if project != self.state.active {
             self.state
-                .flash_error("nothing was put: you left the project before the yank was done");
+                .flash_error("nothing was put: you left the project first");
             return Vec::new();
         }
         let said = self.state.flash.as_ref();

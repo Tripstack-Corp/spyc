@@ -88,7 +88,7 @@ pub fn none_starts_beside(world: &World, name: &str, first: i32) {
         "the last -r spyc refuses beside it, or starts another",
         || {
             let said = squeezed(&r.text());
-            said.contains("can'tberestarted")
+            says_no_restart(&said)
                 || said.contains(&format!("kill{first}"))
                 || world.starts().len() > 1
         },

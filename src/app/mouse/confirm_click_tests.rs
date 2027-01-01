@@ -198,7 +198,7 @@ fn a_click_on_the_menus_close_row_asks_about_a_program_that_may_still_run() {
             panic!("the click asked nothing: {:?}", flash(&app));
         };
         assert!(
-            asked.prefix.contains("'vite'") && asked.prefix.contains("may still run"),
+            asked.prefix.contains("'vite'") && asked.prefix.contains("if it still runs"),
             "{}",
             asked.prefix
         );

@@ -270,8 +270,7 @@ impl App {
         }
         handover_fault::reached(Point::MoveKept);
         self.state.flash_error(format!(
-            "can't detach {shown}: its session {name} didn't start ({why}); \
-             it stays here, its tabs with it"
+            "can't detach {shown}: its session {name} didn't start ({why})"
         ));
     }
 
@@ -440,7 +439,7 @@ mod tests {
                 "a ^d pressed for the slow :detach detaches the whole spyc"
             );
             let shown = app.flash_text().unwrap_or_default().to_string();
-            assert!(shown.contains("^d again detaches spyc"), "{shown:?}");
+            assert!(shown.contains("^d again detaches"), "{shown:?}");
             assert!(!app.input_held_for_handover(Some(&ctrl_d())));
         });
     }

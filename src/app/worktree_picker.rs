@@ -711,7 +711,7 @@ impl App {
 
     fn say_column_moved(&mut self) {
         self.state
-            .flash_info("W l: the column moved while its worktrees were read; press W l again");
+            .flash_info("W l: the column moved; press W l again");
     }
 
     /// Open the picker on the list to come, if the user is where it was asked,

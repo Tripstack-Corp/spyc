@@ -128,9 +128,7 @@ fn offer_text(who: &str, installed: &str, available: &str, overwrites_edits: boo
         format!("installed {installed}, available {available}")
     };
     if overwrites_edits {
-        format!(
-            "{who} 'spyc' is out of date ({why}) — but you have local edits an update would REPLACE. Update anyway?"
-        )
+        format!("{who} 'spyc' is out of date ({why}). Update it and lose your edits?")
     } else {
         format!("{who} 'spyc' is out of date ({why}). Update it?")
     }
@@ -910,11 +908,7 @@ mod tests {
     fn an_offer_over_local_edits_says_they_would_be_replaced() {
         for (installed, available) in [("2.2.0-CURRENT", "2.2.0-CURRENT"), ("2.1.1", "2.2.0")] {
             let text = offer_text("codex skill", installed, available, true);
-            assert!(
-                text.contains("local edits an update would REPLACE"),
-                "{text}"
-            );
-            assert!(text.ends_with("Update anyway?"), "{text}");
+            assert!(text.ends_with("Update it and lose your edits?"), "{text}");
         }
     }
 }

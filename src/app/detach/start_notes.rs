@@ -79,9 +79,8 @@ impl App {
                 && std::mem::take(&mut self.runtime.handover_state.spent_ctrl_d)
                 && ctrl_d;
             if spent {
-                self.state.flash_info(
-                    "detach: that wait has ended, so ^d did nothing; ^d again detaches spyc",
-                );
+                self.state
+                    .flash_info("detach: the wait had ended; ^d again detaches");
             }
             return spent || self.takes_for_the_wait(key);
         }

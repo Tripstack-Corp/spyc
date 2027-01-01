@@ -440,8 +440,7 @@ impl App {
         let name = display_name(archive);
         if kept {
             self.state.flash_info(format!(
-                "saved more than once while {name} was written: the last save is pending, \
-                 an earlier one is kept (:events says where)"
+                "{name}: the last save is pending, an earlier one is kept (:events)"
             ));
         } else if let Some((was, inner)) = was.last() {
             self.state.flash_info(added_again(archive, was, inner));

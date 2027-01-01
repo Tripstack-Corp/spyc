@@ -37,7 +37,7 @@ impl App {
                 "^a j, then Esc,"
             };
             self.state.flash_error(format!(
-                "quick select labels the live pane: press {leave} to leave the scrollback first"
+                "quick select needs the live pane: press {leave} first"
             ));
             return;
         }

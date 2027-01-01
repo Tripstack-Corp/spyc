@@ -94,7 +94,7 @@ fn over_the_scrollback_ctrl_a_u_says_how_to_leave_it() {
             quick_select(app);
             assert!(app.view.quick_select.is_none(), "an unseen picker opened");
             let flash = app.flash_text().unwrap_or_default().to_owned();
-            assert!(flash.contains("scrollback"), "{flash}");
+            assert!(flash.contains("needs the live pane"), "{flash}");
             assert!(flash.contains("Esc"), "{flash}");
             assert_eq!(flash.contains("^a j"), !first.is_empty(), "{flash}");
             for key in first {

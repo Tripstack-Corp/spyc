@@ -111,8 +111,7 @@ impl App {
         if now.as_ref().map(claim::generation) != Some(claim::generation(&seen)) {
             taken.give_up();
             self.state.flash_error(format!(
-                "{name} wasn't taken over: it was saved again since you were asked. \
-                 `spyc -r` asks again"
+                "{name} wasn't taken over: it has changed. `spyc -r` asks again"
             ));
             return Vec::new();
         }

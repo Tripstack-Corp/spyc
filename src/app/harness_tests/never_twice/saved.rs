@@ -154,13 +154,14 @@ fn a_restore_of_a_save_taken_mid_restart_runs_one_copy() {
             note_running(dir.path(), &mut most);
             app.apply_pane_starts();
             starts(dir.path()).len() > 2
-                || format!(
-                    "{}{}",
-                    held_text(&mut app),
-                    app.flash_text().unwrap_or_default()
+                || says_refused(
+                    &format!(
+                        "{}{}",
+                        held_text(&mut app),
+                        app.flash_text().unwrap_or_default()
+                    )
+                    .replace('\n', ""),
                 )
-                .replace('\n', "")
-                .contains("nothing was started")
         });
         for _ in 0..20 {
             std::thread::sleep(Duration::from_millis(100));
@@ -224,7 +225,7 @@ fn a_save_taken_before_a_new_jars_welcome_restores_checked() {
         let _started = Ends(all.clone());
         let _later_jars = Ends(jars());
         assert_eq!(all, vec![first], "the restore started unchecked: {shown}");
-        assert!(shown.contains("nothing was started"), "{shown}");
+        assert!(says_refused(&shown), "{shown}");
     });
 }
 
@@ -321,13 +322,14 @@ fn a_restart_of_a_tab_restored_from_a_save_before_its_welcome_refuses() {
             note_running(dir.path(), &mut most);
             app.apply_pane_starts();
             starts(dir.path()).len() > 1
-                || format!(
-                    "{}{}",
-                    held_text(&mut app),
-                    app.flash_text().unwrap_or_default()
+                || says_refused(
+                    &format!(
+                        "{}{}",
+                        held_text(&mut app),
+                        app.flash_text().unwrap_or_default()
+                    )
+                    .replace('\n', ""),
                 )
-                .replace('\n', "")
-                .contains("nothing was started")
         });
         for _ in 0..20 {
             std::thread::sleep(Duration::from_millis(100));
@@ -354,7 +356,7 @@ fn a_restart_of_a_tab_restored_from_a_save_before_its_welcome_refuses() {
         )
         .replace('\n', "");
         assert!(
-            said.contains("restart: nothing was started;")
+            said.contains("can't restart: ")
                 && said.contains(&asked.display().to_string())
                 && said.contains("^a x"),
             "the refusal names neither the jar the start asked for ({}) nor the way out: {said}",
@@ -441,7 +443,7 @@ fn a_landing_from_before_a_crash_never_lands_on_the_restored_tab() {
             app.apply_pane_starts();
             let shown = held_text(&mut app).replace('\n', "");
             starts(dir.path()).len() > 1
-                || shown.contains("nothing was started")
+                || says_refused(&shown)
                 || shown.contains("starts it again")
         });
         let shown = held_text(&mut app).replace('\n', "");
@@ -449,7 +451,7 @@ fn a_landing_from_before_a_crash_never_lands_on_the_restored_tab() {
         let _started = Ends(all.clone());
         let _later_jars = Ends(jars());
         assert_eq!(all, vec![first], "the restore started unchecked: {shown}");
-        assert!(shown.contains("nothing was started"), "{shown}");
+        assert!(says_refused(&shown), "{shown}");
     });
 }
 
@@ -486,6 +488,6 @@ fn a_mid_start_save_naming_no_program_restores_checked() {
             vec![first],
             "a restore of a mid-start save that names nothing started a copy: {shown}"
         );
-        assert!(shown.contains("nothing was started"), "{shown}");
+        assert!(says_refused(&shown), "{shown}");
     });
 }

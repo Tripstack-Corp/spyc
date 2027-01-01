@@ -333,6 +333,12 @@ fn a_start_whose_connection_fails_is_saved_as_any_failed_start() {
     assert_eq!(running_programs(&world).len(), 1, "{}", r.tail());
 }
 
+/// Whether `a` has said since `from` that nothing was started.
+fn refuses(a: &Spyc, from: usize) -> bool {
+    let said = shown_since(a, from);
+    said.contains("nothingwasstarted") || said.contains("can'trestart:")
+}
+
 /// The tab of a failed start whose program has ended says that `^a R` starts it,
 /// and it does: one copy.
 #[test]
@@ -347,9 +353,7 @@ fn a_restart_after_a_failed_start_starts_the_tab() {
     // The next jar stands nowhere.
     std::fs::remove_file(world.root.join("p/owner-acts")).unwrap();
     let before = f.a.seen.lock().unwrap().len();
-    restart_tab(&f.a, || {
-        world.starts().len() > 1 || shown_since(&f.a, before).contains("nothingwasstarted")
-    });
+    restart_tab(&f.a, || world.starts().len() > 1 || refuses(&f.a, before));
     assert_eq!(world.starts().len(), 2, "{}", f.a.tail());
     assert_eq!(running_programs(&world).len(), 1, "{}", f.a.tail());
 }
@@ -365,9 +369,7 @@ fn a_restart_beside_what_a_failed_start_left_keeps_it_named() {
     f.kill_jar();
     std::fs::remove_file(world.root.join("p/owner-acts")).unwrap();
     let from = f.a.seen.lock().unwrap().len();
-    restart_tab(&f.a, || {
-        world.starts().len() > 1 || shown_since(&f.a, from).contains("nothingwasstarted")
-    });
+    restart_tab(&f.a, || world.starts().len() > 1 || refuses(&f.a, from));
     let (said, kill) = (shown_since(&f.a, from), format!("kill{}", f.program));
     assert!(said.contains(&kill), "{}", f.a.tail());
     f.saves_a_focus(&world);
@@ -386,9 +388,7 @@ fn a_restart_beside_what_a_failed_start_left_keeps_it_named() {
 /// it says that none was. What it said.
 fn restarts(world: &World, f: &Failed, n: usize) -> String {
     let from = f.a.seen.lock().unwrap().len();
-    restart_tab(&f.a, || {
-        world.starts().len() > n || shown_since(&f.a, from).contains("nothingwasstarted")
-    });
+    restart_tab(&f.a, || world.starts().len() > n || refuses(&f.a, from));
     shown_since(&f.a, from)
 }
 

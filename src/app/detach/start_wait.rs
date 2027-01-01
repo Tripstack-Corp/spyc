@@ -296,7 +296,7 @@ impl App {
                     what.said(),
                     what.helps(leaving)
                 ),
-                None => format!("{verb}: waited {secs} s, a question open; spyc stays: ask again"),
+                None => format!("{verb}: waited {secs} s with a question open; ask again"),
             });
             return true;
         }

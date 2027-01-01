@@ -162,8 +162,7 @@ impl App {
         // A mark kept in spyc's own file can be cleared whoever names the host now.
         if self.is_marked_by_a_file(name) || (named.contains_key(name) && (on || !kept_here)) {
             self.state.flash_error(format!(
-                "remote: your own configuration names {said}: production = {on} under \
-                 [remote.hosts.{said}] there says it"
+                "remote: set production = {on} under [remote.hosts.{said}] in your config file"
             ));
             return;
         }

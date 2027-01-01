@@ -116,7 +116,7 @@ impl App {
         let (command, cwd) = match profile.fork_mode() {
             ForkMode::Branch(_) if entry.info.wraps_agent() => {
                 self.state.flash_info(format!(
-                    "fork: this tab runs {} through its own command, and spyc adds no flags to a wrapper",
+                    "fork: can't fork {} when a wrapper starts it",
                     profile.name()
                 ));
                 return;
