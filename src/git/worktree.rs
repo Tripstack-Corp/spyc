@@ -723,8 +723,7 @@ fn refuse_if_anothers(path: &Path, admin_dir: &Path) -> std::io::Result<()> {
     let holds_it = admin_dir_of(first).is_ok_and(|theirs| same(&theirs, admin_dir));
     if holds_it && !same(first, path) {
         return Err(std::io::Error::other(format!(
-            "'{}' is a copy of the worktree {}, which would lose its place in the repository: \
-             delete the copy as any other folder",
+            "'{}' is a copy of the worktree {}: delete it like any other folder",
             path.display(),
             first.display()
         )));

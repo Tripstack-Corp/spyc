@@ -74,8 +74,7 @@ impl AppState {
         let start = self.active_project().start_dir.clone();
         if let Some(taken) = self.anchored_elsewhere(&start) {
             self.flash_error(format!(
-                "PROJECT_HOME not cleared: it would fall back to the start dir {}, which is \
-                 already {taken}",
+                "PROJECT_HOME not cleared: the start dir {} is already {taken}",
                 start.display()
             ));
             return;

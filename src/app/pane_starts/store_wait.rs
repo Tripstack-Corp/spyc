@@ -63,7 +63,7 @@ impl App {
         }
         self.runtime.jar_upgrades.store_wait_said = true;
         self.state.flash_info(format!(
-            "spyc-jar hasn't started after {} s: tabs and ! commands wait for it, and start once it does",
+            "spyc-jar hasn't started after {} s: tabs and ! commands are waiting",
             STORE_NOTICE_AFTER.as_secs()
         ));
         true

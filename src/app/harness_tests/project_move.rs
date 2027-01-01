@@ -63,7 +63,7 @@ fn the_only_project_open_isnt_detached() {
         let mut app = App::test_app(std::fs::canonicalize(tmp.path()).unwrap());
         app.detach_project("");
         let flash = app.flash_text().unwrap_or_default().to_string();
-        assert!(flash.contains("only project open"), "{flash}");
+        assert!(flash.contains("it's the only one open"), "{flash}");
         assert_eq!(app.state.open_projects().count(), 1);
         assert_eq!(saved_files(&tmp.path().join("state")), 0);
     });

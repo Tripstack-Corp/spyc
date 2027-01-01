@@ -276,8 +276,7 @@ impl App {
         } else if let Has::Another(pid) = found.jar.has() {
             let pid = pid.map_or_else(String::new, |pid| format!(" (pid {pid})"));
             self.state.flash_info(format!(
-                "{name} is open in another spyc{pid}, whose session can't be asked for it: \
-                 leave that spyc first"
+                "{name} is open in another spyc{pid}; leave that one first"
             ));
         } else {
             self.leaves_the_picker();

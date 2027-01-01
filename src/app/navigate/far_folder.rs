@@ -421,7 +421,7 @@ impl App {
         // here: its `..` can lead to a folder of this machine.
         let Some((host, there)) = far_path::split(&mark.dir) else {
             self.state.flash_error(format!(
-                "mark '{letter}' names no folder on a host: m{letter} sets it anew"
+                "mark '{letter}' names no folder on a host; m{letter} sets it"
             ));
             return Some(Vec::new());
         };

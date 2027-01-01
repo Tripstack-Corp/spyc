@@ -151,7 +151,7 @@ fn asked(app: &mut App) -> String {
 fn starts_another_only_when_asked(scene: &Scene, app: &mut App, why: &str) {
     let question = asked(app);
     assert!(question.contains(why), "{question}");
-    assert!(question.contains("another copy"), "{question}");
+    assert!(question.contains("Start another copy"), "{question}");
     app.handle_key(key('n')).expect("answer n");
     assert!(!tabs(app).active().starting());
     left_alone(scene, app, "^a R");
@@ -231,7 +231,7 @@ fn a_take_back_on_another_machine_of_that_name_starts_nothing() {
         comes_to(&mut app, "has no record of this tab's program");
         left_alone(scene, &mut app, "has no record of this tab's program");
         assert!(alive(first));
-        assert!(asked(&mut app).contains("another copy"));
+        assert!(asked(&mut app).contains("Start another copy"));
         app.handle_key(key('n')).expect("answer n");
         // Closed, what it may have left is said.
         app.close_active_tab_now();
@@ -364,7 +364,7 @@ fn a_yes_to_another_copy_takes_back_one_found_running() {
         std::fs::remove_dir_all(records(scene)).expect("what the question left");
         std::fs::rename(&aside, records(scene)).expect("the records, back");
         back_again(&socket);
-        assert!(asked(&mut app).contains("another copy"));
+        assert!(asked(&mut app).contains("Start another copy"));
         app.handle_key(key('y')).expect("answer y");
         lands_jarred(&mut app);
         assert_eq!(scene.start(1), first, "not taken back");
@@ -515,7 +515,7 @@ fn a_question_older_than_what_the_start_found_starts_nothing() {
             let said = app.flash_text().unwrap_or_default();
             assert!(said.contains(key), "no word of the question: {said}");
             left_alone(scene, &mut app, &pid);
-            assert!(asked(&mut app).contains("another copy"));
+            assert!(asked(&mut app).contains("Start another copy"));
             std::mem::forget(app);
         }
 

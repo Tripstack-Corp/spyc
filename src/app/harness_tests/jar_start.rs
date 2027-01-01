@@ -451,7 +451,7 @@ fn a_tab_whose_jar_ends_unanswered_fails_having_run_nothing_and_a_restart_starts
         // A verdict either way: the restart starts the program, or refuses.
         eventually("the restart to start the program or refuse", || {
             app.drain_pane_output();
-            ran.exists() || screen(&mut app).contains("restart: nothing was started")
+            ran.exists() || super::never_twice::says_refused(&screen(&mut app))
         });
         assert!(ran.exists(), "nothing had run: {}", screen(&mut app));
         end(&mut app);

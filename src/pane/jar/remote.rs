@@ -541,8 +541,7 @@ impl FarStart<'_> {
                     self.say(
                         &mut said,
                         format!(
-                            "Its program may be running on {}: {why}. Nothing is started until \
-                             {} says; asking it again…",
+                            "Its program may still run on {}: {why}. Asking {} again…",
                             self.tab.host, self.tab.host
                         ),
                     );

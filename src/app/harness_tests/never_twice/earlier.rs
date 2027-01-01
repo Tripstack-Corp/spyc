@@ -159,13 +159,14 @@ fn a_restart_after_a_jar_that_ended_unwelcomed_starts_no_second_copy() {
         eventually("the restart to start or say why it didn't", || {
             app.apply_pane_starts();
             starts(dir.path()).len() > 1
-                || format!(
-                    "{}{}",
-                    held_text(&mut app),
-                    app.flash_text().unwrap_or_default()
+                || says_refused(
+                    &format!(
+                        "{}{}",
+                        held_text(&mut app),
+                        app.flash_text().unwrap_or_default()
+                    )
+                    .replace('\n', ""),
                 )
-                .replace('\n', "")
-                .contains("nothing was started")
         });
         let shown = format!(
             "{} | flash: {}",

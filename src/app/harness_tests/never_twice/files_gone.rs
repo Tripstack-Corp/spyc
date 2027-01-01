@@ -173,7 +173,7 @@ fn a_restart_refused_as_its_jar_cant_be_reached_promises_nothing_r_wont_do() {
         app.apply_pane_starts();
         let flash = app.flash_text().unwrap_or_default();
         assert!(
-            flash.contains("can't be reached") && flash.contains("nothing was started"),
+            flash.contains("can't restart: ") && flash.contains("can't be reached"),
             "{flash}"
         );
         assert_eq!(

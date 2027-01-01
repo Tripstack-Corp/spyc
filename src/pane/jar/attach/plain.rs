@@ -137,7 +137,7 @@ fn in_its_own_jar(session: &Manifest) -> anyhow::Result<Running> {
     let name = &session.name;
     let shown = spyc_jar::clean::shown_name(name);
     crate::stderr_capture::say(format_args!(
-        "spyc: {shown}'s spyc has ended, as when its terminal closes: taking the session over"
+        "spyc: {shown}'s spyc has ended: taking the session over"
     ));
     super::super::shutdown::free_ended(&this_users_sessions(), name);
     let exe = crate::paths::installed_spyc()?;
@@ -178,8 +178,7 @@ fn handed_over(session: &Manifest) -> anyhow::Result<Running> {
     let owner = here.and_then(|jar| client_of(&jar).ok().flatten());
     anyhow::ensure!(
         owner.and_then(|o| u32::try_from(o).ok()) != Some(pid),
-        "this shell runs in a tab of {shown}, which would show inside itself here: take it from \
-         a terminal outside it"
+        "this shell is inside {shown}; attach from another terminal"
     );
     let asked = crate::mcp::ask_detach(pid, session.id, &this_terminal(), || {
         crate::stderr_capture::say(format_args!(

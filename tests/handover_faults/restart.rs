@@ -62,8 +62,8 @@ fn an_attach_while_the_session_is_between_spycs_waits_for_the_new_one() {
 }
 
 /// What `spyc attach` says, words run together, while it waits for the
-/// session's spyc.
-const WAITING: &str = "waitingfor";
+/// session's spyc: that it upgrades, by its own word, or that it may.
+const WAITING: &str = "ing:waiting";
 
 /// What it asks before it upgrades the session's spyc.
 const ASKED: &str = "Upgradeit?[Y/n]";
@@ -532,7 +532,7 @@ fn a_spyc_that_lost_its_socket_isnt_said_to_be_restarting() {
     };
     let shown = squeezed(&at.text());
     assert!(
-        !shown.contains("isrestarting"),
+        !shown.contains("isupgrading"),
         "spyc attach said a spyc that runs on is restarting: {}",
         said(&at)
     );

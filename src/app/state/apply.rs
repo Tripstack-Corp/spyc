@@ -360,9 +360,7 @@ impl AppState {
                 if self.cur().git.info.is_none() {
                     self.flash_error("not in a git repository");
                 } else if other_inside {
-                    self.flash_error(
-                        "the other column is open inside this worktree — navigate it away first",
-                    );
+                    self.flash_error("the other column is in this worktree; move it out first");
                 } else {
                     let dir = target.display().to_string();
                     self.mode = Mode::Prompting(Prompt::simple(

@@ -417,8 +417,7 @@ impl App {
             n => format!(" (+{n} more)"),
         };
         self.state.flash_error(format!(
-            "closed {} to make room, and with it the copy an editor had of {}{more}: \
-             if that is still open, save it elsewhere",
+            "closed {} to make room; save any open edit of {}{more} elsewhere",
             super::display_name(&first.archive),
             first.name.to_string_lossy(),
         ));

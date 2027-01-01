@@ -77,7 +77,7 @@ fn the_hooks_come_too_late_for_a_start_already_begun() {
         lands_or_ends(&mut app, dir.path(), 2);
         let all = starts(dir.path());
         let _started = Ends(all.clone());
-        assert!(said.contains("on its next turn"), "{said}");
+        assert!(said.contains("its next turn picks the hooks up"), "{said}");
         assert_eq!(all.len(), 2, "{said}");
     });
 }

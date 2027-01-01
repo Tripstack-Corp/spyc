@@ -320,8 +320,7 @@ impl App {
             Ok(saved) => saved,
             Err(tab) => {
                 self.state.flash_error(format!(
-                    "project {label} not reopened: its tab {tab} is still being ended; try again \
-                     in a moment"
+                    "project {label}: tab {tab} is still ending; try again in a moment"
                 ));
                 return;
             }

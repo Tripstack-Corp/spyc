@@ -314,7 +314,7 @@ fn restart(app: &mut App) -> bool {
         app.handle_key(key('y')).expect("answer y");
     }
     let said = app.flash_text().unwrap_or_default();
-    assert!(!said.contains("nothing was started"), "refused: {said}");
+    assert!(!super::never_twice::says_refused(said), "refused: {said}");
     asked
 }
 

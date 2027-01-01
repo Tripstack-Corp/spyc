@@ -72,7 +72,7 @@ fn a_tab_starts_again_while_its_jar_ends(point: &str, by: By) {
         });
         eventually("the tab to show its program or say why not", || {
             app.apply_pane_starts();
-            starts(dir.path()).len() > 1 || all_shown(&mut app).contains("nothing was started")
+            starts(dir.path()).len() > 1 || says_refused(&all_shown(&mut app))
         });
         let shown = all_shown(&mut app);
         assert_eq!(

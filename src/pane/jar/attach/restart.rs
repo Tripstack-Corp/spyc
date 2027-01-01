@@ -103,7 +103,7 @@ impl Wait {
         self.until = now + UPGRADE_WAIT;
         if !std::mem::replace(&mut self.said, true) {
             crate::stderr_capture::say(format_args!(
-                "spyc: the session's spyc is restarting for an upgrade: waiting for it (^C stops waiting)"
+                "spyc: the session is upgrading: waiting (^C stops)"
             ));
         }
         if now >= self.slow_at && !std::mem::replace(&mut self.said_slow, true) {

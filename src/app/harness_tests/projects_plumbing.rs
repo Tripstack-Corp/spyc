@@ -256,7 +256,7 @@ fn a_refused_clear_says_where_it_would_fall_back() {
         app.make_active(x);
         let _ = app.state.dispatch_command("project clear");
         let flash = app.flash_text().unwrap_or_default().to_string();
-        assert!(flash.contains("fall back"), "{flash}");
+        assert!(flash.contains("the start dir"), "{flash}");
         assert!(flash.contains(&t.x_home.display().to_string()), "{flash}");
     });
 }

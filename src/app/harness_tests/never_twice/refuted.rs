@@ -143,13 +143,14 @@ fn after_a_refused_hello(restore: bool) {
         eventually("the start to start or say why it didn't", || {
             app.apply_pane_starts();
             starts(dir.path()).len() > 1
-                || format!(
-                    "{}{}",
-                    held_text(&mut app),
-                    app.flash_text().unwrap_or_default()
+                || says_refused(
+                    &format!(
+                        "{}{}",
+                        held_text(&mut app),
+                        app.flash_text().unwrap_or_default()
+                    )
+                    .replace('\n', ""),
                 )
-                .replace('\n', "")
-                .contains("nothing was started")
         });
         let shown = format!(
             "{} | flash: {}",

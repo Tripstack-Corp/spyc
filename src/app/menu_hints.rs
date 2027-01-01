@@ -118,8 +118,7 @@ pub(super) fn cmd_hints(app: &mut App, args: &str) -> Vec<Effect> {
         "reset" => {
             app.state.hints_off = false;
             app.state.learned.forget();
-            app.state
-                .flash_info("hints: every count forgotten; the menus name their keys again");
+            app.state.flash_info("hints: counts reset");
             vec![Effect::SaveLearned(app.state.learned.clone())]
         }
         _ => {

@@ -42,10 +42,15 @@ fn outlived_its_spyc(app: &mut App, dir: &Path) -> (i32, SavedTab) {
 /// What the active tab holds once `why` is there: a stand-in's text comes
 /// through its reader thread, after the start has landed.
 fn says(app: &mut App, why: &str) -> String {
-    let mut patience = crate::patience::Patience::new(format!("the tab to say {why:?}"));
+    says_what(app, why, |shown| shown.contains(why))
+}
+
+/// Until the active tab shows `what`, as `found` reads it: what it shows.
+fn says_what(app: &mut App, what: &str, found: impl Fn(&str) -> bool) -> String {
+    let mut patience = crate::patience::Patience::new(format!("the tab to say {what:?}"));
     loop {
         let shown = held_text(app).replace('\n', "");
-        if shown.contains(why) {
+        if found(&shown) {
             return shown;
         }
         patience.tick(|| format!("it shows {shown:?}"));
@@ -56,13 +61,16 @@ fn says(app: &mut App, why: &str) -> String {
 /// What a tab whose start failed for want of a place says.
 const NO_PLACE: &str = "no place for the tab's jar";
 
-/// What a tab whose start looked first and refused says.
-const REFUSED: &str = "nothing was started";
+/// Until the active tab says that its start looked first and refused: what it
+/// shows.
+fn refused(app: &mut App) -> String {
+    says_what(app, "that nothing was started", says_refused)
+}
 
 /// The tab's start looked before it asked for a place, and refused, starting
 /// nothing beside `first`: what the tab shows.
 fn failed_beside(app: &mut App, dir: &Path, first: i32) -> String {
-    let shown = says(app, REFUSED);
+    let shown = refused(app);
     assert!(!shown.contains(NO_PLACE), "it asked for a place: {shown}");
     assert_eq!(starts(dir), vec![first], "premise: nothing started");
     assert!(runs(first), "premise: the program runs");
@@ -114,7 +122,7 @@ fn restart_fails(app: &mut App, dir: &Path) {
             !tabs(app).active().starting()
         });
     });
-    says(app, REFUSED);
+    refused(app);
 }
 
 /// Nothing started beside `first`, which runs on; `shown` says what did.
@@ -270,10 +278,7 @@ fn names_nobody_after(
         still_one_copy(dir.path(), first, &shown);
         assert_ne!(state, SavedProgramState::Ended);
         for text in [&said, &shown] {
-            assert!(
-                text.contains("can't be restarted") && text.contains("^a x"),
-                "{text}"
-            );
+            assert!(says_no_restart(text) && text.contains("^a x"), "{text}");
         }
     });
 }
@@ -368,7 +373,7 @@ fn a_restore_whose_jar_went_running_a_newer_program_starts_no_copy() {
             vec![first, second],
             "a copy started beside the newer program: {shown}"
         );
-        assert!(shown.contains("can't be restarted"), "{shown}");
+        assert!(says_no_restart(&shown), "{shown}");
         let state = saved_now(&mut app).program_state;
         assert_ne!(state, SavedProgramState::Ended, "{shown}");
         let shown = restart_shows(&mut app, dir.path(), 2);

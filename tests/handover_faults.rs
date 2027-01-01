@@ -2173,6 +2173,21 @@ fn squeezed(text: &str) -> String {
         .collect()
 }
 
+/// Whether `text`, as [`squeezed`] leaves it, says that no `^a R` will start the
+/// tab: a refusal that a later one may get past is none of these, but for the one
+/// that lasts while something of the tab runs.
+fn says_no_restart(text: &str) -> bool {
+    [
+        "can'tberestarted",
+        "can'trestart:spycdidn'tsee",
+        "can'trestart:spycdoesn'tknow",
+        "can'trestart:thistabwasstillstarting",
+        "can'trestart:somethingrunsunder",
+    ]
+    .iter()
+    .any(|said| text.contains(said))
+}
+
 /// #1549: an `:attach` takes back every tab whose jar still names the giving
 /// spyc as its owner when it asks. The giver has closed its connection but the
 /// jar hasn't said so yet; the taker waits on the jar's word that the giver

@@ -148,9 +148,8 @@ impl App {
             return None;
         };
         if self.state.open_projects().nth(1).is_none() {
-            self.state.flash_error(
-                "detach project: it's the only project open, and ^d detaches all of spyc",
-            );
+            self.state
+                .flash_error("detach project: it's the only one open (^d detaches spyc)");
             return None;
         }
         Some(id)
@@ -420,8 +419,7 @@ impl App {
             return false;
         };
         self.state.flash_error(format!(
-            "attach project: {name}'s project {open} is open here too; \
-             `:attach tab {name}` brings its tabs into the project in view"
+            "attach project: {open} is open here too; try `:attach tab {name}`"
         ));
         true
     }

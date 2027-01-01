@@ -492,7 +492,7 @@ fn a_session_isnt_taken_from_inside_itself() {
         read = std::fs::read_to_string(&said).unwrap_or_default();
         read.ends_with("1\n")
     });
-    assert!(read.contains("this shell runs in"), "{read:?}");
+    assert!(read.contains("this shell is inside"), "{read:?}");
     assert!(runs(old.spyc) && session_jars(&dirs).is_empty());
     old.term.quit_spyc();
 }

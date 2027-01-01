@@ -637,7 +637,7 @@ fn hooks_on_bang_leaves_a_shell_tab_running_claude_alone() {
             app.settle_events();
             let mut events = app.state.events.iter();
             assert!(
-                events.any(|e| e.text.contains("isn't restarted")),
+                events.any(|e| e.text.contains("its next turn picks the hooks up")),
                 "{:?}",
                 app.flash_text()
             );

@@ -1055,7 +1055,11 @@ fn a_take_over_of_a_session_saved_again_since_the_question_is_refused() {
         elsewhere::set(&path, "epoch_secs", (at + 5).into());
         press(&mut app, KeyCode::Char('t'));
         assert!(
-            !restored(&app) && app.flash_text().unwrap_or_default().contains("saved again"),
+            !restored(&app)
+                && app
+                    .flash_text()
+                    .unwrap_or_default()
+                    .contains("it has changed"),
             "it took over a session saved again since the question: {:?}",
             app.flash_text()
         );
@@ -1649,7 +1653,7 @@ fn a_dropped_take_over_says_spyc_r_restores_it() {
         let dropped = app.state.pending_sessions.is_none();
         send_signal(stopped, rustix::process::Signal::CONT);
         assert!(
-            said.contains("dropped") && said.contains("spyc -r"),
+            said.contains("not taken over") && said.contains("spyc -r"),
             "a dropped take-over doesn't say so, or that `spyc -r` restores it: {said:?}"
         );
         assert!(

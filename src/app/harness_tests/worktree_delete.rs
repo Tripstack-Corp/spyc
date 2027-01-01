@@ -108,7 +108,7 @@ fn a_column_elsewhere_in_the_worktree_keeps_it() {
             .focus = state::Side::Left;
         let _ = app.apply(&Action::WorktreeDelete);
         let said = app.flash_text().unwrap_or_default();
-        assert!(said.contains("navigate it away"), "{said:?}");
+        assert!(said.contains("move it out first"), "{said:?}");
         assert!(matches!(app.state.mode, Mode::Normal), "nothing is asked");
     });
 }

@@ -175,13 +175,13 @@ impl App {
             && crate::pane::jar::attach::named_elsewhere(sessions, &name, own.as_deref())
         {
             self.state.flash_error(format!(
-                "name: another session goes by {name}; `spyc attach {name}` reaches it"
+                "name: {name} is in use; `spyc attach {name}` reaches it"
             ));
             return;
         }
         if self.name_saved_elsewhere(&name) {
             self.state.flash_error(format!(
-                "name: a saved session goes by {name}; `spyc -r` restores it under that name"
+                "name: a saved session is called {name}; `spyc -r` restores it"
             ));
             return;
         }

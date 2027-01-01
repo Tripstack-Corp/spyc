@@ -288,7 +288,7 @@ impl App {
             self.close_active_tab_now();
         } else if confirmed {
             self.state
-                .flash_info("the tab it asked about is no longer in front: nothing closed");
+                .flash_info("nothing closed: that tab is no longer in front");
         } else {
             self.view.needs_full_repaint = true;
         }
@@ -408,7 +408,7 @@ impl App {
             self.restart_active_tab_now();
         } else if confirmed {
             self.state
-                .flash_info("the tab it asked about is no longer in front: nothing restarted");
+                .flash_info("nothing restarted: that tab is no longer in front");
         } else {
             self.far_restart_turned_down();
             self.view.needs_full_repaint = true;
@@ -458,9 +458,8 @@ impl App {
     /// The question about `agent` closed with no answer.
     fn put_off_consent(&mut self, agent: crate::state::sessions::AgentKind) {
         let name = crate::wiring::name(agent);
-        self.state.flash_info(format!(
-            "{name} not set up — spyc asks again next time (`:hooks on {name}`)"
-        ));
+        self.state
+            .flash_info(format!("{name} not set up; `:hooks on {name}` does it"));
         self.view.needs_full_repaint = true;
     }
 

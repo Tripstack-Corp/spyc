@@ -315,7 +315,7 @@ fn a_claude_tab_with_no_conversation_restarts_fresh_and_says_so() {
             assert_eq!(resumes(&app, 0), None);
             let flash = app.flash_text().unwrap_or_default();
             assert!(
-                flash.contains("fresh"),
+                flash.contains("with a new conversation"),
                 "the flash says it starts fresh: {flash}"
             );
         });

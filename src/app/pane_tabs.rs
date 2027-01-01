@@ -102,7 +102,7 @@ impl App {
         }
         if self.active_tab_shell_and_suspended().0 {
             self.state
-                .flash_info("a shell tab keeps ^z for its own jobs: type ^z in the shell");
+                .flash_info("^z belongs to the shell here: type it at the prompt");
             return Vec::new();
         }
         self.toggle_pane_suspend()

@@ -184,7 +184,7 @@ fn a_tab_restored_from_a_mid_start_save_never_promises_a_restart() {
         saved.jar_program = None;
         let shown = restored(&mut app, dir.path(), &saved, 1);
         assert!(
-            bare(&shown).contains("can'tberestarted") && !bare(&shown).contains("^aRstarts"),
+            super::says_no_restart(&shown) && !bare(&shown).contains("^aRstarts"),
             "{shown}"
         );
     });

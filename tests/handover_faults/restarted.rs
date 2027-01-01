@@ -124,7 +124,7 @@ fn saved_as(world: &World, state: &str, s: &Spyc) {
 /// Wait until `r`, a `-r` spyc, shows its one tab ended: `n` programs have
 /// started in all, and none runs.
 fn left_ended(world: &World, n: usize, r: &Spyc) {
-    let refused = || squeezed(&r.text()).contains("can'tberestarted");
+    let refused = || says_no_restart(&squeezed(&r.text()));
     eventually(
         "the -r spyc shows the tab ended, refuses it or starts a program",
         || {
@@ -427,7 +427,7 @@ fn a_crash_after_a_save_between_a_restarts_mark_and_its_jar_starts_the_tab_again
     crash(&mut a);
     drop(held);
     let r = restored(&world);
-    let refused = || squeezed(&r.text()).contains("can'tberestarted");
+    let refused = || says_no_restart(&squeezed(&r.text()));
     eventually(
         "the -r spyc starts the tab, or refuses to",
         || world.starts().len() > 1 || refused(),
@@ -498,7 +498,7 @@ fn a_tab_quit_as_it_starts_starts_again(point: &str, ran: usize) {
     let left = running_programs(&world);
     assert!(left.is_empty(), "the quit left the programs {left:?}");
     let r = restored(&world);
-    let refused = || squeezed(&r.text()).contains("can'tberestarted");
+    let refused = || says_no_restart(&squeezed(&r.text()));
     eventually(
         "the -r spyc starts the tab, or refuses to",
         || world.starts().len() > ran || refused(),
@@ -591,7 +591,7 @@ fn comes_back_ended(world: &World, name: &str, n: usize) {
 /// The `-r` spyc `r` has the tab running, one copy of it, its program the
 /// `nth` started.
 fn runs_as_the_start(world: &World, r: &Spyc, nth: usize) {
-    let refused = || squeezed(&r.text()).contains("can'tberestarted");
+    let refused = || says_no_restart(&squeezed(&r.text()));
     let runs = || {
         world.jars().iter().any(|s| {
             pid_of(s, "owner_pid") == Some(r.pid())
@@ -826,7 +826,7 @@ fn a_crash_as_a_restart_asks_a_jar_that_goes_starts_nothing() {
     let mut world = World::new();
     kill_now(crashed_as_it_asks(&mut world));
     let r = restored(&world);
-    let refused = || squeezed(&r.text()).contains("can'tberestarted");
+    let refused = || says_no_restart(&squeezed(&r.text()));
     eventually(
         "the -r spyc refuses the tab, or starts its program",
         || refused() || world.starts().len() > 1,
@@ -872,7 +872,7 @@ fn a_crash_in_a_restart_whose_jar_an_older_spyc_asked_starts_no_second_program()
     );
     assert!(alive(second), "premise: the program outlives its jar");
     let r = restored(&world);
-    let refused = || squeezed(&r.text()).contains("can'tberestarted");
+    let refused = || says_no_restart(&squeezed(&r.text()));
     eventually(
         "the -r spyc refuses the tab, or starts another program",
         || refused() || world.starts().len() > 2,
@@ -962,7 +962,7 @@ fn a_restore_crashed_with_its_jar_starts_no_second_copy(point: &str, log_stays: 
     r.type_keys(&[number]);
     eventually(
         "the next restore names what runs, or starts a program",
-        || squeezed(&r.text()).contains("can'tberestarted") || world.starts().len() > 2,
+        || says_no_restart(&squeezed(&r.text())) || world.starts().len() > 2,
         || r.tail(),
     );
     assert_eq!(running_programs(&world), vec![second], "{}", r.tail());

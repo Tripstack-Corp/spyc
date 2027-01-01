@@ -146,7 +146,7 @@ impl App {
         let project = self.state.active_project().config.pane.project_tabs.clone();
         match (arg.trim(), project) {
             ("" | "status", None) => self.state.flash_info(format!(
-                "startup tabs: {user} from your own config; this project declares none"
+                "startup tabs: {user} from your config, none from this project"
             )),
             ("" | "status", Some(p)) => {
                 let answer = match tab_consent::consent_for(&p.source, &p.tabs) {
@@ -162,7 +162,7 @@ impl App {
             }
             ("forget", None) => self
                 .state
-                .flash_info("startup tabs: this project declares none — nothing to forget"),
+                .flash_info("startup tabs: this project declares none"),
             ("forget", Some(p)) => {
                 let shown = crate::paths::display_tilde(&p.source);
                 if tab_consent::forget(&p.source) {

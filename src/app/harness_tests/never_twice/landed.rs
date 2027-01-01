@@ -27,9 +27,10 @@ fn watched(app: &mut App, dir: &Path, before: usize) -> (Vec<i32>, Vec<i32>) {
         note_running(dir, &mut most);
         app.apply_pane_starts();
         starts(dir).len() > before
-            || format!("{}{}", held_text(app), app.flash_text().unwrap_or_default())
-                .replace('\n', "")
-                .contains("nothing was started")
+            || says_refused(
+                &format!("{}{}", held_text(app), app.flash_text().unwrap_or_default())
+                    .replace('\n', ""),
+            )
     });
     for _ in 0..20 {
         std::thread::sleep(Duration::from_millis(100));

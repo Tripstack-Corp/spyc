@@ -791,8 +791,10 @@ fn a_restart_that_panics_on_its_worker_leaves_no_second_copy() {
     let started = world.starts().len();
     let from = a.text().len();
     restart_tab(&a, || {
+        let said = squeezed(&a.text()[from..]);
         world.starts().len() > started
-            || squeezed(&a.text()[from..]).contains("restart:nothingwasstarted")
+            || said.contains("restart:nothingwasstarted")
+            || said.contains("can'trestart:")
     });
     assert_eq!(world.starts().len(), started + 1, "{}", a.tail());
     runs_only_its_own(&world, a.pid(), TABS, &mut seen);

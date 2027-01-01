@@ -1134,7 +1134,7 @@ fn a_tab_whose_take_back_found_its_jar_gone_promises_no_restart() {
         app.restart_active_tab();
         let flash = app.flash_text().unwrap_or_default().to_string();
         assert!(
-            flash.contains("nothing was started") && !tabs(app).active().starting(),
+            super::never_twice::says_refused(&flash) && !tabs(app).active().starting(),
             "premise: ^a R refuses the tab: {flash:?}"
         );
         assert!(

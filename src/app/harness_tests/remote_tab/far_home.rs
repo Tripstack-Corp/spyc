@@ -256,7 +256,7 @@ fn tab_offers_only_what_the_list_has() {
                 on.app.state.flash = None;
                 assert_eq!(at(on, word), word);
                 assert!(
-                    on.said().contains("only the names in this folder"),
+                    on.said().contains("only knows the names in this folder"),
                     "{word}: {}",
                     on.said()
                 );

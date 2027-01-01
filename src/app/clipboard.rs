@@ -668,9 +668,7 @@ impl super::App {
     /// out loud.
     pub(super) fn end_copies(&self) {
         if self.runtime.copies.turns.end() {
-            crate::stderr_capture::say(
-                "spyc: the last copy may not be on the clipboard: it wasn't done yet",
-            );
+            crate::stderr_capture::say("spyc: the last copy may not be on the clipboard");
         }
     }
 

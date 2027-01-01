@@ -98,7 +98,7 @@ fn a_save_made_as_a_restore_waits_names_the_program_to_look_for() {
         let shown = restored(&mut app, dir.path(), &waiting, 1);
         eventually("the tab to start", || {
             app.apply_pane_starts();
-            starts(dir.path()).len() > 1 || held_text(&mut app).contains("can't be restarted")
+            starts(dir.path()).len() > 1 || says_no_restart(&held_text(&mut app))
         });
         let all = starts(dir.path());
         let _started = Ends(all.clone());
@@ -484,7 +484,7 @@ fn a_tab_restored_as_its_jar_goes_between_two_looks_starts_again() {
         });
         eventually("its program to start, or the tab to say why not", || {
             app.drain_pane_output();
-            starts(dir.path()).len() > 1 || held_text(&mut app).contains("nothing was started")
+            starts(dir.path()).len() > 1 || says_refused(&held_text(&mut app))
         });
         let all = starts(dir.path());
         let _started = Ends(all.clone());

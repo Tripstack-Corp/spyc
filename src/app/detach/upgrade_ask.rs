@@ -58,7 +58,7 @@ impl App {
         let at = now.path.display();
         if ask.looking.as_ref() == Some(now) {
             self.state.flash_info(format!(
-                "upgrade: the spyc installed at {at} hasn't said its version yet; spyc waits for it"
+                "upgrade: waiting for the version of the spyc at {at}"
             ));
             return false;
         }

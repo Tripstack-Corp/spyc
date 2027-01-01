@@ -93,7 +93,7 @@ impl Session {
     /// Whether spyc's clock ended the wait for the answer, as on a machine
     /// that stood still: the test then says nothing.
     fn clock_ran_out(&self) -> bool {
-        self.events().contains("wasn't known to be written")
+        self.events().contains("answer not confirmed")
     }
 
     fn events(&self) -> String {

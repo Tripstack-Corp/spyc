@@ -73,7 +73,7 @@ fn comes_back_in_its_jar(change: impl Fn(&mut serde_json::Value)) {
     let program = crashed_past_its_save(&world);
     change_saved_tab(&world, change);
     let r = restored(&world);
-    let refused = || squeezed(&r.text()).contains("can'tberestarted");
+    let refused = || says_no_restart(&squeezed(&r.text()));
     let owned = || {
         world.jars().iter().any(|s| {
             pid_of(s, "program_pid") == Some(program) && pid_of(s, "owner_pid") == Some(r.pid())

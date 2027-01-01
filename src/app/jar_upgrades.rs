@@ -298,15 +298,13 @@ impl App {
                 if std::mem::replace(&mut ups.newer_said, true) {
                     return false;
                 }
-                self.state.flash_info(format!(
-                    "{shown}: its jar runs {jar}, newer than this spyc's {build}, and stays on it"
-                ));
+                self.state
+                    .flash_info(format!("{shown}: its jar runs {jar}, newer than {build}"));
                 true
             }
             Looked::Short(UpgradeAnswer::Busy(why)) if late => {
-                self.state.flash_info(format!(
-                    "{shown}: its jar stays on its build: {why}; the next spyc asks it again"
-                ));
+                self.state
+                    .flash_info(format!("{shown}: its jar stays on its build: {why}"));
                 true
             }
             Looked::Short(UpgradeAnswer::Busy(why)) => {
@@ -320,7 +318,7 @@ impl App {
                 ups.settled.insert(id);
                 // The reason first: a status line may show no more (#2564).
                 self.state.flash_info(format!(
-                    "{shown}'s jar not upgraded: {}; busy {} times when asked, it stays on its build; the next spyc asks it again",
+                    "{shown}'s jar not upgraded: {}; busy {} times",
                     counted(&tries),
                     tries.len()
                 ));
@@ -357,7 +355,7 @@ impl App {
         let held = "no other jar is asked until it answers";
         match runs {
             Runs::Old => self.state.flash_info(format!(
-                "{shown}: its jar {quiet} and runs its old build still; the next spyc asks it again"
+                "{shown}: its jar {quiet} and still runs its old build"
             )),
             Runs::New => self.state.flash_error(format!(
                 "{shown}: its jar runs the new build but {quiet}; {held}"
@@ -371,9 +369,8 @@ impl App {
     /// Ask no jar again this session, and say why.
     fn stop_jar_upgrades(&mut self, shown: &str, why: &str) {
         self.runtime.jar_upgrades.stopped = Some(why.to_string());
-        self.state.flash_error(format!(
-            "jar upgrade stopped: {shown}'s jar: {why}; no other jar is asked, and each runs on the build it has"
-        ));
+        self.state
+            .flash_error(format!("jar upgrade stopped at {shown}: {why}"));
     }
 }
 
@@ -914,7 +911,9 @@ mod tests {
         );
         let said = app.flash_text().unwrap_or_default().to_string();
         assert!(
-            said.contains("tab-a") && said.contains("answer") && said.contains("next spyc"),
+            said.contains("tab-a")
+                && said.contains("hasn't answered")
+                && said.contains("still runs its old build"),
             "{said}"
         );
     }
@@ -935,7 +934,7 @@ mod tests {
         for (runs, says) in [(Runs::New, "runs the new build"), (Runs::Unknown, "can't")] {
             for (answer, then) in [
                 (Looked::Upgraded("next".into()), "its jar runs next now"),
-                (busy(), "no safe point; the next spyc asks it again"),
+                (busy(), "its jar stays on its build: no safe point"),
             ] {
                 let dir = tempfile::tempdir().unwrap();
                 let mut app = App::test_app(dir.path().to_path_buf());
@@ -995,7 +994,7 @@ mod tests {
             let mut app = App::test_app(dir.path().to_path_buf());
             let said = landed(&mut app, "a", looked.clone());
             assert_eq!(app.runtime.jar_upgrades.may_look(), goes_on, "{looked:?}");
-            let stopped = said.contains("jar upgrade stopped: tab-a's jar");
+            let stopped = said.contains("jar upgrade stopped at tab-a");
             assert_eq!(stopped, !goes_on, "{looked:?}: {said}");
         }
     }
@@ -1016,7 +1015,7 @@ mod tests {
         }
         let said = app.flash_text().unwrap_or_default().to_string();
         assert!(
-            said.contains("tab-a") && said.contains("busy 4 times") && said.contains("next spyc"),
+            said.contains("tab-a's jar not upgraded") && said.contains("busy 4 times"),
             "{said}"
         );
         assert!(said.contains(&format!("{ended} (3 times)")), "{said}");
@@ -1038,18 +1037,14 @@ mod tests {
     /// #2564: a refusal, late or not, says nothing of a build the other jars
     /// run on: some may have upgraded meanwhile.
     #[test]
-    fn a_refusal_after_another_jar_upgraded_says_only_that_no_other_is_asked() {
+    fn a_refusal_after_another_jar_upgraded_says_nothing_of_the_others_builds() {
         let dir = tempfile::tempdir().unwrap();
         let mut app = App::test_app(dir.path().to_path_buf());
         landed(&mut app, "a", Looked::Silent(Runs::Old));
         landed(&mut app, "b", Looked::Upgraded("next".into()));
         let refused = Looked::Short(UpgradeAnswer::Refused("not this one".into()));
         let said = landed(&mut app, "a", refused);
-        assert!(said.contains("not this one"), "{said}");
-        assert!(
-            !said.contains("run on their build") && said.contains("no other jar is asked"),
-            "{said}"
-        );
+        assert_eq!(said, "jar upgrade stopped at tab-a: not this one");
     }
 
     /// #1780: a jar whose check of the new binary ran past its limit

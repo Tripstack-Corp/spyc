@@ -163,7 +163,7 @@ fn unreached_gone(spec: &Spec, socket: &Path, earlier: Earlier) -> anyhow::Resul
     starts_after_it(spec);
     if let Some(watch) = watch {
         watch.say(if earlier.shown_ended().is_err() {
-            "Its program has ended, and what it left still runs; waiting for its jar to go."
+            "Its program has ended but left something running; waiting for its jar to go."
         } else if spec.only_back {
             "Its program has ended; ^a R can start it again once its jar has gone."
         } else {

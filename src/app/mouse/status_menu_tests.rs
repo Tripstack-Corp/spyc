@@ -897,7 +897,10 @@ fn a_name_another_running_session_goes_by_is_refused() {
             run_renames(&mut app, fx);
             assert_eq!(app.state.session_name.as_deref(), Some(SESSION), "{taken}");
             let flash = app.flash_text().unwrap_or_default();
-            assert!(flash.contains("another session goes by"), "{flash}");
+            assert!(
+                flash.contains(&format!("{} is in use", taken.to_uppercase())),
+                "{flash}"
+            );
         }
         let fx = app.dispatch_command("name clove");
         run_renames(&mut app, fx);

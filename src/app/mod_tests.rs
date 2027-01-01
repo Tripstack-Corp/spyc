@@ -144,10 +144,10 @@ mod guard_tests {
             ("commands.rs", "name", "unsetenv"),
             // The name a session has: one that runs, or one the user gave it.
             ("dispatch.rs", "name", "session name: "),
-            ("moved_start.rs", "name", "its session "),
+            ("moved_start.rs", "name", " didn't start ("),
             ("moved_tab.rs", "name", "detaching tab "),
             ("project_move.rs", "name", "detaching project "),
-            ("project_move.rs", "name", "'s project "),
+            ("project_move.rs", "name", " is open here too"),
             ("project_move.rs", "name", "attach tab: "),
             ("project_move.rs", "name", " is this session"),
             ("project_move.rs", "name", " is already on its way here"),

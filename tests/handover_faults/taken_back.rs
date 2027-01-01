@@ -63,7 +63,7 @@ fn a_quit_before_the_tabs_are_back_leaves_them_to_start_again() {
     assert_eq!(world.starts().len(), TABS, "a program started again");
     std::fs::write(&w.go, "").unwrap();
     let r = restored(&world);
-    let refused = || squeezed(&r.text()).contains("can'tberestarted");
+    let refused = || says_no_restart(&squeezed(&r.text()));
     eventually(
         "spyc -r starts each tab's program again, or refuses to",
         || world.starts().len() == 2 * TABS || refused(),
