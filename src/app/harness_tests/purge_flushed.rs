@@ -73,7 +73,9 @@ fn a_purge_whose_flush_fails_keeps_the_entry_and_says_so() {
             }
             failures += 1;
             assert_eq!(done.stay, 1, "{how}");
-            assert!(done.said.contains("flushed"), "{how}");
+            // Before the trash has it, and once it is there.
+            let whys = ["can't be flushed", "may not be on the disk yet"];
+            assert!(whys.iter().any(|why| done.said.contains(why)), "{how}");
         }
         assert!(
             failures >= 2,
