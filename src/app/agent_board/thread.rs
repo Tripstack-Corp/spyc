@@ -259,7 +259,7 @@ impl App {
             return;
         }
         let title = format!(
-            "#{}, all that {} wrote \u{2014} y copies it, s saves it, q back",
+            "#{}, all that {} wrote (y copies it, s saves it, q goes back)",
             post.number, post.agent
         );
         let lines = post.body.split('\n').map(str::to_owned).collect();
@@ -286,7 +286,7 @@ impl App {
         };
         let number = thread.posts[0].number;
         let question =
-            format!("Take #{number}{answers} off the board of {label}, for good? [Y/n] ");
+            format!("Take #{number}{answers} off the board of {label}, for good? [y/N] ");
         let newest = thread.posts.last().map_or(root, |post| post.number);
         let thread = TakeOff {
             whose,
@@ -300,11 +300,11 @@ impl App {
         ));
     }
 
-    /// The question's answer: `y` or Enter takes the thread off and closes its
+    /// The question's answer: `y` takes the thread off and closes its
     /// page, anything else leaves it.
     pub(in crate::app) fn handle_board_take_off_key(&mut self, key: KeyEvent) -> Vec<Effect> {
         let asked = std::mem::replace(&mut self.state.mode, Mode::Normal);
-        let yes = matches!(key.code, KeyCode::Char('y' | 'Y') | KeyCode::Enter);
+        let yes = matches!(key.code, KeyCode::Char('y' | 'Y'));
         let Mode::Prompting(Prompt {
             kind: PromptKind::BoardTakeOffConfirm(thread),
             ..

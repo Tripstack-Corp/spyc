@@ -439,7 +439,7 @@ views you closed.
 | `S` / `C` | (in the task viewer) Pause / continue the task |
 | `:pause [N]` / `:resume [N]` | Pause / continue the newest task, or task N |
 | `:task-drop [N]` | Take a task off the list: one that ended, or one marked `detached`, which spyc lost touch with. That one's program runs on. To get in touch with it again, use `:resume` or `C` |
-| `:task-to-pane [N]` | Move a running task to a new pane tab |
+| `:task-to-pane [N]` | Move a running task to a new tab |
 | `:pane-to-task [N]` | Move the active tab, or tab N, to the background tasks |
 | `gp` | Open the view you closed last |
 | `:bprev` / `:bnext` | Previous / next view you closed. `:bnext` needs an open pager, where `:` goes to a line, so use `]b` there |
@@ -676,7 +676,7 @@ iTerm2 keeps a plain right click for its own menu, so hold Ctrl there
 | A file row | Its menu, as `.` does, with the cursor moved there |
 | The pane, while its program runs | The active tab's menu, as `^a .` does, with the keyboard in the pane |
 | A pane tab | That tab's menu, and goes to the tab |
-| The pane divider, off the tabs | The `pane tabs` menu: new, next and previous tab, zoom, grow, shrink. The keyboard goes to the pane |
+| The pane divider, off the tabs | The `tabs` menu: new, next and previous tab, zoom, grow, shrink. The keyboard goes to the pane |
 | The background tasks' tags, or `bg:` | The `tasks` menu: the task viewer, and each task to bring back (`:fg N`) |
 | The split's divider | The `split` menu: height, go to a column, dim, close |
 | The agent strip | The `agent strip` menu: its size, and where its figures come from |

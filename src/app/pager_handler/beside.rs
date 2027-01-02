@@ -242,7 +242,7 @@ impl App {
     fn say_given_up(&mut self, given_up: Option<Beside>) {
         let Some(beside) = given_up else { return };
         let file = crate::paths::display_tilde(&beside.path);
-        self.state.flash_info(format!("gave up opening {file}"));
+        self.state.flash_info(format!("cancelled opening {file}"));
     }
 
     /// Land the read numbered `number`, if a place beside still waits for it.

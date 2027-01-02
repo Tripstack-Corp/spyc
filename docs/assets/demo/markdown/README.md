@@ -103,7 +103,7 @@ Recording:
 - **`get text of sess` returns the WHOLE SCROLLBACK** (617 lines for a 50-row
   window), and `contents` is identical. Assertions silently match stale output
   from earlier beats. Slice the last `rowCount` paragraphs.
-- **Never assert on a spyc flash message** — `pane exited` fades before the poll
+- **Never assert on a spyc flash message** — `this tab's program has ended` fades before the poll
   sees it. Assert the persistent divider (`── exited`) instead.
 - **`vim -n`**, no swap file. A stale `.swp` from an interrupted run opens vim on
   its `E325` recovery prompt and silently breaks every later beat.
@@ -179,6 +179,6 @@ Worse, the mermaid beat asserted on `mermaid diagram` — and **passed on spyc's
 refusal**, `no mermaid diagram in view`. The beat was opening `HANDBOOK.md`, which
 has no fence at all, and filming a plain page of text while reporting green. That
 string occurs in three places: the refusal, the rendered placeholder block
-(`▣ mermaid diagram — i: view in terminal …`), and the image overlay. Only the
+(`▣ mermaid diagram (i: view in terminal …`), and the image overlay. Only the
 overlay means a diagram is on screen, so the assertion is `c theme` — a verb the
 overlay offers only for a mermaid origin, and which cannot match anything else.

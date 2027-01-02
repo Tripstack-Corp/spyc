@@ -355,7 +355,7 @@ pub(super) fn inside_spyc_here() -> Option<String> {
 /// neither says so.
 fn inside_spyc(pane: Option<&std::ffi::OsStr>, jar: Option<&Path>) -> Option<String> {
     if pane.is_some_and(|p| !p.is_empty()) {
-        return Some("this shell runs in a spyc pane (`SPYC_PANE_ID` is set)".into());
+        return Some("this shell runs in a spyc tab (`SPYC_PANE_ID` is set)".into());
     }
     let jar = jar.filter(|j| !j.as_os_str().is_empty())?;
     match socket_state(jar) {
@@ -496,8 +496,7 @@ fn upgrade_first(
     answer_wait: Duration,
     session: &Path,
 ) -> anyhow::Result<()> {
-    let socket =
-        crate::mcp::socket_path_for(pid).context("no state directory for spyc's socket")?;
+    let socket = crate::mcp::socket_path_for(pid).context("no state folder for spyc's socket")?;
     let made = |path: &Path| {
         use std::os::unix::fs::MetadataExt;
         std::fs::symlink_metadata(path)
@@ -1686,7 +1685,7 @@ mod tests {
                 "an upgrade whose send failed was taken for a refusal: {e:#}"
             );
         }
-        let unsent = anyhow::anyhow!("no state directory for spyc's socket");
+        let unsent = anyhow::anyhow!("no state folder for spyc's socket");
         assert_eq!(
             out_of_reach(&unsent, socket, pid),
             Some(OutOfReach::Unbound),

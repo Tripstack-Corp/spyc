@@ -114,7 +114,7 @@ pub const fn refusal(action: &Action) -> Option<&'static str> {
         // A project's home and start dir are real directories: the worktree
         // tools and every new tab start there.
         A::Project(crate::keymap::ProjectAction::SetHomeHere) | A::SetStartDirHere => {
-            "archive: a project's home and start dir can't be inside an archive"
+            "archive: a project's home and start folder can't be inside an archive"
         }
 
         _ => return None,

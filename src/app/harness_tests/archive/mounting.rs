@@ -523,7 +523,7 @@ fn a_mount_with_something_to_report_still_reports_it() {
             .as_ref()
             .expect("the note survives the clear");
         assert!(
-            flash.text.contains("differ only by case"),
+            flash.text.contains("only by case"),
             "it is the note, not the in-flight message: {}",
             flash.text
         );
@@ -595,9 +595,7 @@ fn copying_a_directory_into_an_archive_is_refused_rather_than_flattened() {
 
         let flash = app.state.flash.as_ref().map(|f| f.text.clone());
         assert!(
-            flash
-                .as_deref()
-                .is_some_and(|f| f.contains("not directories")),
+            flash.as_deref().is_some_and(|f| f.contains("not folders")),
             "the user is told why, not left with a silent loss: {flash:?}"
         );
         assert!(

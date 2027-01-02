@@ -169,7 +169,8 @@ impl App {
         let pane = match self.start_far_pane(&far, why, &info.command, size) {
             Ok(pane) => pane,
             Err(e) => {
-                self.state.flash_error(format!("pane: {e:#}"));
+                self.state
+                    .flash_error(format!("couldn't start the tab: {e:#}"));
                 return false;
             }
         };
@@ -179,7 +180,7 @@ impl App {
         self.state.active_project_mut().focus = state::Focus::Pane;
         if why == Why::New {
             self.state
-                .flash_hint(format!("pane: {label} (^W k for list)"));
+                .flash_hint(format!("tab: {label} (^W k for list)"));
         }
         true
     }
@@ -210,7 +211,7 @@ impl App {
         info.relabel(label);
         let host = far.host.clone();
         let shown = spyc_jar::clean::shown_name(&info.shown_label());
-        let said = format!("pane: restarted {shown} on {host}");
+        let said = format!("restarted {shown} on {host}");
         info.when_started = vec![(said, true)];
         info.far = Some(far.pass_on());
         // A host no longer in the configuration is said by the start.
@@ -473,7 +474,8 @@ impl App {
                 true
             }
             Err(e) => {
-                self.state.flash_error(format!("pane: {e:#}"));
+                self.state
+                    .flash_error(format!("couldn't start the tab: {e:#}"));
                 false
             }
         }

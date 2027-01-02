@@ -106,7 +106,7 @@ fn the_other_lists_columns_have_names() {
     for (list, names) in [
         (
             "programs",
-            &["program", "who has it", "project", "directory"][..],
+            &["program", "who has it", "project", "folder"][..],
         ),
         ("worktrees", &["branch", "commit", "updated", "folder"][..]),
         ("sessions", &["session", "saved", "project"][..]),

@@ -265,8 +265,8 @@ impl Action {
     /// The tab moves' arm of [`Self::describe`], which is at its length pin.
     pub(super) const fn describe_tab_move(&self) -> &'static str {
         match self {
-            Self::PaneTabMoveLeft => "move pane tab left",
-            _ => "move pane tab right",
+            Self::PaneTabMoveLeft => "move tab left",
+            _ => "move tab right",
         }
     }
 
@@ -282,8 +282,8 @@ impl Action {
     /// The pipes' arm of [`Self::describe`], which is at its length pin.
     pub(super) const fn describe_pipe(&self) -> &'static str {
         match self {
-            Self::PanePipeContent => "pipe file contents to pane",
-            _ => "pipe inventory contents to pane",
+            Self::PanePipeContent => "pipe file contents to the tab",
+            _ => "pipe inventory contents to the tab",
         }
     }
 

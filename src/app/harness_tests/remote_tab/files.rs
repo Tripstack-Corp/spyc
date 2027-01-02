@@ -283,7 +283,7 @@ fn esc_ends_a_read_and_a_lost_link_is_said() {
         assert_eq!(notice, "opening (Esc gives up): a.rs on rf-esc");
         let esc = Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         assert!(app.held_for_folder(&esc));
-        assert_eq!(said(&app), "gave up opening a.rs on rf-esc");
+        assert_eq!(said(&app), "cancelled opening a.rs on rf-esc");
         assert!(app.state.pane_focused(), "the pane lost the keys");
         // Why it ended, since its time limit would end it too.
         let mut ended = Vec::new();
@@ -295,7 +295,7 @@ fn esc_ends_a_read_and_a_lost_link_is_said() {
             FileOutcome::FolderOpened { read, .. } => read.as_ref().err().cloned(),
             _ => None,
         });
-        assert_eq!(why.as_deref(), Some("given up"));
+        assert_eq!(why.as_deref(), Some("cancelled"));
         app.runtime.file_results.put_back(ended);
         app.apply_file_outcomes();
         assert!(app.view.project().pager.is_none());

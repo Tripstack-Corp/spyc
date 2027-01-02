@@ -199,7 +199,7 @@ const OTHER_MODE_SECTIONS: &[&str] = &["## Pager"];
 /// Help sections of the same kind, plus the ones that aren't key bindings.
 const OTHER_MODE_HELP: &[&str] = &[
     "Inventory view (inside i)",
-    "Capture mode (! / !!) — substitution & runtime keys",
+    "Capture mode (! / !!): substitution & runtime keys",
     "Claim marks (left of a row)",
     "Divider glyphs",
     "CLI Flags",

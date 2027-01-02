@@ -24,6 +24,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
+use went::{went_before, went_line};
+
+mod went;
 
 /// Where one spyc's jars are started and found.
 #[derive(Debug, Clone)]
@@ -200,7 +203,7 @@ pub(super) fn prepare_dirs(dirs: &[PathBuf]) -> anyhow::Result<()> {
 /// Where this user's jars' tokens are kept, by their sockets' names.
 pub fn tokens_dir() -> anyhow::Result<PathBuf> {
     Ok(crate::state::state_root()
-        .context("no state directory for jar tokens")?
+        .context("no state folder for jar tokens")?
         .join("jar-tokens"))
 }
 
@@ -230,7 +233,7 @@ pub fn start_store() -> anyhow::Result<bool> {
         .context("where spyc runs from")?
         .with_file_name("spyc-jar");
     let root = crate::state::state_root()
-        .context("no state directory for the jar store")?
+        .context("no state folder for the jar store")?
         .join("jar-bin");
     let dirs = socket_dirs(
         std::env::var_os("XDG_RUNTIME_DIR"),
@@ -276,7 +279,7 @@ pub use crate::state::private::private_dir;
 pub fn trusted_dir(dir: &Path) -> anyhow::Result<()> {
     let base = dir
         .parent()
-        .with_context(|| format!("{} is no directory of jars", dir.display()))?;
+        .with_context(|| format!("{} isn't a folder of jars", dir.display()))?;
     private_dir(base)?;
     private_dir(dir)
 }
@@ -287,7 +290,7 @@ pub fn trusted(socket: &Path) -> anyhow::Result<()> {
     trusted_dir(
         socket
             .parent()
-            .with_context(|| format!("{} is in no directory", socket.display()))?,
+            .with_context(|| format!("{} isn't in a folder", socket.display()))?,
     )?;
     let meta = socket
         .symlink_metadata()
@@ -347,7 +350,7 @@ pub fn trusted_now(socket: &Path) -> anyhow::Result<()> {
     trusted_dir(
         socket
             .parent()
-            .with_context(|| format!("{} is in no directory", socket.display()))?,
+            .with_context(|| format!("{} isn't in a folder", socket.display()))?,
     )
 }
 
@@ -850,20 +853,6 @@ fn asides_of(socket: &Path) -> Vec<u32> {
     found
 }
 
-/// The line the newest record set aside carries when older ones went to keep
-/// the bound, its count first.
-const WENT: &str = " older record(s) deleted, to keep no more than";
-
-/// How many records the one at `record` says went before it, in [`WENT`]'s words or 3.0's.
-fn went_before(record: &Path) -> u64 {
-    std::fs::read_to_string(record)
-        .unwrap_or_default()
-        .lines()
-        .filter(|l| l.contains(" older record(s) "))
-        .find_map(|l| l.strip_prefix("spyc: ")?.split(' ').next()?.parse().ok())
-        .unwrap_or(0)
-}
-
 /// Set aside the record a gone jar left at `socket`, with its mark, before
 /// a new jar starts there (#1427): a tab's next jar takes the same socket,
 /// and its good end removes only its own record. Where it went, if there was
@@ -892,7 +881,7 @@ pub(super) fn set_record_aside(socket: &Path) -> Option<PathBuf> {
         let _ = std::fs::OpenOptions::new()
             .append(true)
             .open(&aside)
-            .and_then(|mut f| writeln!(f, "spyc: {went}{WENT} {ASIDE_AT_MOST}."));
+            .and_then(|mut f| writeln!(f, "{}", went_line(went)));
     }
     Some(aside)
 }

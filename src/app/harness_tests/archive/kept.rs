@@ -945,7 +945,7 @@ fn a_change_saved_before_the_question_is_asked_again_is_kept() {
             Mode::Prompting(up) => up.prefix.clone(),
             Mode::Normal => String::new(),
         };
-        assert!(asked.starts_with("1 archive(s) have"), "{asked}");
+        assert!(asked.starts_with("1 archive has"), "{asked}");
         assert!(!asked.contains("the copy"), "{asked}");
         yes(app);
         app.run_teardown();

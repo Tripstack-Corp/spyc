@@ -220,8 +220,10 @@ impl App {
                 .collect();
             self.state.col_mut(side).pending_ghosts.extend(names);
         }
-        self.state
-            .flash_info(format!("removing {} item(s)…", paths.len()));
+        self.state.flash_info(format!(
+            "removing {}…",
+            crate::words::counted(paths.len(), "item")
+        ));
         vec![Effect::Graveyard(GraveyardOp::Archive { paths })]
     }
 
@@ -270,11 +272,14 @@ impl App {
             return Vec::new();
         }
         if entries.is_empty() {
-            self.state.flash_info("graveyard: nothing to purge");
+            self.state
+                .flash_info("graveyard: nothing to move to the system trash");
             return Vec::new();
         }
-        self.state
-            .flash_info(format!("purging {} item(s) to trash…", entries.len()));
+        self.state.flash_info(format!(
+            "moving {} to the system trash…",
+            crate::words::counted(entries.len(), "item")
+        ));
         vec![Effect::Graveyard(GraveyardOp::PurgeAll { entries })]
     }
 
@@ -393,7 +398,7 @@ impl App {
         if confirmed {
             self.request_mount_then(&path, true, then)
         } else {
-            self.state.flash_info("archive: not mounted");
+            self.state.flash_info("archive: it isn't open");
             Vec::new()
         }
     }
@@ -557,7 +562,7 @@ impl App {
             KeyCode::Esc => {
                 self.seed_startup_tabs(
                     &user_tabs,
-                    Some("project startup tabs skipped — asks again next launch"),
+                    Some("project startup tabs skipped; spyc asks again at the next launch"),
                 );
             }
             _ => {

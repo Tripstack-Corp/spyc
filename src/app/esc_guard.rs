@@ -153,7 +153,7 @@ impl App {
             target: PaneTarget::Active,
             input: PaneInput::Bytes(vec![ESC]),
             on_ok: None,
-            err_prefix: Some("send failed"),
+            err_prefix: Some("couldn't send to the tab"),
         }]
     }
 

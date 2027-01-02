@@ -338,9 +338,9 @@ class Smoke:
 
     def open_pane(self):
         self.key("Ctrl+a", "c")
-        self.wait("pane command:", 5000)
+        self.wait("tab command:", 5000)
         self.key("Enter")
-        self.wait("pane cwd:", 5000)
+        self.wait("tab folder:", 5000)
         self.key("Enter")
         self.wait("Vim: Insert", 30000)
 

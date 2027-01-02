@@ -67,8 +67,7 @@ impl App {
             .as_ref()
             .map(|t| t.active_info().id.clone())
         else {
-            self.state
-                .flash_error("no pane tab — open an agent with ^a c first");
+            self.state.flash_error("no tab is open (^a c opens one)");
             return Vec::new();
         };
         let has_pending = self

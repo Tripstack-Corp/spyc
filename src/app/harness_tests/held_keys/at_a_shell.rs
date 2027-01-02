@@ -228,7 +228,7 @@ fn what_a_starting_tab_holds_isnt_said_to_be_sent() {
         assert!(app.open_pane_tab_in("cat", dir.path()));
         let sends = |app: &mut App| {
             let input = PaneInput::Bytes(b"a-path ".to_vec());
-            let sent = Some("sent 1 path(s) to pane".to_string());
+            let sent = Some("sent 1 path to the tab".to_string());
             app.execute_pane_input(PaneTarget::Active, input, sent, None);
             flash(app)
         };
@@ -242,7 +242,7 @@ fn what_a_starting_tab_holds_isnt_said_to_be_sent() {
         let sent = sends(&mut app);
         end(&mut app);
         assert!(held.starts_with("held for the tab's program"), "{held}");
-        assert_eq!(sent, "sent 1 path(s) to pane");
+        assert_eq!(sent, "sent 1 path to the tab");
     });
 }
 

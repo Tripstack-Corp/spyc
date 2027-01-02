@@ -23,7 +23,7 @@ fn at_its_removal(
     spyc.wait_drawn(&dirs.mark());
     spyc.wait_drawn(name);
     spyc.type_keys(b"R");
-    wait_shown(&spyc, "it asks", "(y/N)");
+    wait_shown(&spyc, "it asks", "[y/N]");
     spyc.type_keys(b"y");
     (spyc, held_at(pauses.join(point)))
 }

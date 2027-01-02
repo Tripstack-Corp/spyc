@@ -98,7 +98,7 @@ fn an_unknown_conversation_is_said_once_its_agent_starts_again() {
             let landed = |app: &mut App| !tabs(app).active().starting();
             runs_until(app, "its pane to land", landed);
             eventually("it started again", || starts(dir).len() == 2);
-            assert!(said(app).contains("1 tab(s) start fresh"), "{}", said(app));
+            assert!(said(app).contains("1 tab starts fresh"), "{}", said(app));
             let noted = app.state.events.take_pending();
             let one = |e: &str| e.contains(": started fresh: ");
             assert_eq!(noted.iter().filter(|e| one(&e.text)).count(), 1);

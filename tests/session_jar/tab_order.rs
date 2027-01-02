@@ -56,7 +56,7 @@ fn an_order_of_tabs_is_kept_over_a_detach_an_upgrade_and_a_quit() {
     plain.wait_drawn(&dirs.mark());
     for (i, name) in ["aa", "bb", "cc"].into_iter().enumerate() {
         plain.type_keys(b"\x01c");
-        wait_shown(&plain, "pane command:");
+        wait_shown(&plain, "tab command:");
         plain.type_keys(b"\r");
         wait_shown(&plain, &format!("[{}]", i + 1));
         plain.type_keys(b"\x01r");

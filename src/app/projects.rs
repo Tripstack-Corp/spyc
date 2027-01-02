@@ -53,8 +53,11 @@ impl App {
             ProjectAction::ByIndex(n) => {
                 let to = usize::from(n).checked_sub(1).and_then(|i| ids.get(i));
                 if to.is_none() {
-                    self.state
-                        .flash_error(format!("no project {n}: {} are open", ids.len()));
+                    self.state.flash_error(format!(
+                        "no project {n} ({} {})",
+                        crate::words::there(ids.len()),
+                        ids.len()
+                    ));
                 }
                 to.copied()
             }
@@ -346,15 +349,21 @@ impl App {
         )];
         if !opened.held.is_empty() {
             parts.push(format!(
-                "{} tab(s) start fresh: another agent has their conversations open",
-                opened.held.len()
+                "{} {} open",
+                crate::words::counted(opened.held.len(), "tab"),
+                crate::words::plural(
+                    opened.held.len(),
+                    "starts fresh: another agent has its conversation",
+                    "start fresh: another agent has their conversations"
+                )
             ));
         }
         parts.extend(self.fresh_starts());
         let unopened = self.state.active_project().deferred_tabs.len();
         if unopened > 0 {
             parts.push(format!(
-                "{unopened} tab(s) not opened, kept saved (session info says why)"
+                "{} not opened, kept saved (session info says why)",
+                crate::words::counted(unopened, "tab")
             ));
         }
         parts.extend(opened.problem);

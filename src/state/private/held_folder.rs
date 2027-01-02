@@ -36,7 +36,7 @@ pub struct HeldFolder {
 pub fn edit_folder() -> io::Result<HeldFolder> {
     let root = crate::state::state_root().ok_or_else(|| {
         super::refused(anyhow::anyhow!(
-            "no state directory to hold an editor's copy in"
+            "no state folder to hold an editor's copy in"
         ))
     })?;
     let path = root.join("edits").join(format!(
@@ -46,7 +46,7 @@ pub fn edit_folder() -> io::Result<HeldFolder> {
     ));
     let fd = super::walk(&path, true)?.ok_or_else(|| {
         super::refused(anyhow::anyhow!(
-            "{} isn't under the state directory",
+            "{} isn't under the state folder",
             path.display()
         ))
     })?;

@@ -33,9 +33,15 @@ pub fn several(kinds: &[AgentKind]) -> Option<String> {
     }
     ways.sort_unstable();
     (!kinds.is_empty()).then(|| {
+        let n = kinds.len();
         format!(
-            "{} tab(s) start fresh: spyc doesn't know their conversations ({} opens one)",
-            kinds.len(),
+            "{} {} ({} opens one)",
+            crate::words::counted(n, "tab"),
+            crate::words::plural(
+                n,
+                "starts fresh: spyc doesn't know its conversation",
+                "start fresh: spyc doesn't know their conversations"
+            ),
             ways.join(" or ")
         )
     })

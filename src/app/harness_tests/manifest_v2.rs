@@ -691,7 +691,7 @@ fn a_project_out_of_views_unopened_tabs_are_counted() {
         app.land_starting_tabs();
 
         let flash = app.flash_text().unwrap_or_default().to_owned();
-        assert!(flash.contains("1 tab(s) not opened"), "{flash}");
+        assert!(flash.contains("1 tab not opened"), "{flash}");
         let theirs = homed_at(&app, &other);
         assert_eq!(
             app.as_project(theirs, |app| app.state.active_project().deferred_tabs.len()),
@@ -1143,7 +1143,7 @@ fn restoring_a_running_manifest_makes_a_copy_whose_agents_start_fresh() {
         );
         let flash = app.flash_text().unwrap_or_default().to_owned();
         assert!(
-            !flash.contains("tab(s) start fresh"),
+            !flash.contains(" fresh: "),
             "the copy says it once: {flash}"
         );
     });
@@ -1342,8 +1342,8 @@ fn a_conversation_another_running_spyc_holds_starts_fresh() {
         assert_eq!(claim_owners(&app), ["my-owner"], "no claim of theirs");
         let flash = app.flash_text().unwrap_or_default().to_owned();
         assert!(
-            flash.contains("2 tab(s) start fresh: another spyc has their conversations")
-                && flash.contains("1 tab(s) start fresh: spyc doesn't know"),
+            flash.contains("2 tabs start fresh: another spyc has their conversations")
+                && flash.contains("1 tab starts fresh: spyc doesn't know"),
             "{flash}"
         );
     });

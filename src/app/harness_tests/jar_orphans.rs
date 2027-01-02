@@ -432,7 +432,7 @@ fn the_question_to_end_them_counts_only_programs_still_running() {
 
         let running = ask_to_end(&mut app, vec![orphan("build", false)]);
         assert!(
-            running.starts_with("End 1 program(s) left by another spyc: build"),
+            running.starts_with("End 1 program left by another spyc: build"),
             "{running}"
         );
         assert!(!running.contains("ended"), "{running}");
@@ -444,7 +444,7 @@ fn the_question_to_end_them_counts_only_programs_still_running() {
 
         let mixed = ask_to_end(&mut app, vec![orphan("build", false), orphan("test", true)]);
         assert!(
-            mixed.starts_with("End 1 program(s) left by another spyc: build"),
+            mixed.starts_with("End 1 program left by another spyc: build"),
             "an ended program is counted among those to end: {mixed}"
         );
         assert!(
@@ -457,7 +457,7 @@ fn the_question_to_end_them_counts_only_programs_still_running() {
         );
         let (_, said) = yes(&mut app);
         assert!(
-            said.starts_with("jars: ending 1 program(s) no spyc owned"),
+            said.starts_with("jars: ending 1 program no spyc owned"),
             "`Y` counts what the question didn't: {said}"
         );
 
@@ -1045,7 +1045,7 @@ fn the_question_about_ended_jars_offers_to_end_nothing_on_screen() {
             asked_to_discard(&mut app, found);
             let shown = on_screen(&mut app);
             assert!(
-                shown.contains("┌ spyc — "),
+                shown.contains("┌ spyc: "),
                 "premise: the question about the ended jar is drawn:\n{shown}"
             );
             assert!(
@@ -1053,7 +1053,7 @@ fn the_question_about_ended_jars_offers_to_end_nothing_on_screen() {
                 "the question about jars whose programs have ended offers to end them:\n{shown}"
             );
             assert!(
-                shown.contains(&format!("┌ spyc — {title}"))
+                shown.contains(&format!("┌ spyc: {title}"))
                     && shown.contains("[Y] shift-y discards"),
                 "the title doesn't say what the question asks ({title}):\n{shown}"
             );
@@ -1081,7 +1081,7 @@ fn the_question_about_a_running_program_offers_to_end_it_on_screen() {
             asked_to_discard(&mut app, found);
             let shown = on_screen(&mut app);
             assert!(
-                shown.contains("┌ spyc — end their programs? ")
+                shown.contains("┌ spyc: end their programs? ")
                     && shown.contains("[Y] shift-y ends them"),
                 "the question to end a program still running ({jars} jar(s)) doesn't say so:\n{shown}"
             );

@@ -1352,7 +1352,7 @@ fn mcp_create_worktree_works_while_the_column_is_inside_an_archive() {
         app.state.active_project_mut().left.listing.dir = archive.clone();
         assert!(
             !archive.is_dir(),
-            "the premise: the column is somewhere that is not a directory"
+            "the premise: the column is somewhere that isn't a folder"
         );
 
         let resp = app.execute_mcp_command(crate::mcp_cmd::McpCommand::CreateWorktree {

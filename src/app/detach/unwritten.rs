@@ -61,8 +61,8 @@ pub struct AskedOver {
 /// The question whether to `verb`, `what` being lost.
 pub(in crate::app) fn leave_question(what: Option<&str>, verb: &str) -> String {
     what.map_or_else(
-        || format!("{NOTHING_LOST} — {verb}? [y/N] "),
-        |what| format!("{what} — {verb} anyway? [y/N] "),
+        || format!("{NOTHING_LOST}; {verb}? [y/N] "),
+        |what| format!("{what}; {verb} anyway? [y/N] "),
     )
 }
 

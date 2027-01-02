@@ -191,7 +191,7 @@ fn a_click_on_the_menus_close_row_asks_about_a_program_that_may_still_run() {
         }
         let label = drawn_at(&mut app, "[1]? vite");
         right_click(&mut app, label);
-        let row = row_at(&mut app, "close pane tab");
+        let row = row_at(&mut app, "close tab");
         click(&mut app, row);
 
         let Mode::Prompting(asked) = &app.state.mode else {
@@ -247,7 +247,7 @@ fn a_mount_confirms_y_and_n_take_a_click() {
         let at = choice(&mut app, 'n');
         click(&mut app, at);
         assert!(prompting(&app).is_none(), "`n` answered it");
-        assert_eq!(flash(&app).as_deref(), Some("archive: not mounted"));
+        assert_eq!(flash(&app).as_deref(), Some("archive: it isn't open"));
 
         ask_to_mount(&mut app, tmp);
         let at = choice(&mut app, 'y');

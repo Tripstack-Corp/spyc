@@ -25,7 +25,7 @@ fn a_session_attached_from_its_own_tab_lets_that_terminal_go_and_says_why() {
         over.display()
     ));
     outside.type_keys(b"\x01c");
-    outside.wait_for("the new tab's prompt", "pane command:");
+    outside.wait_for("the new tab's prompt", "tab command:");
     // The prompt offers `claude`: rubbed out first.
     outside.type_keys(b"\x7f\x7f\x7f\x7f\x7f\x7f");
     outside.type_keys(format!("{nested}\r").as_bytes());

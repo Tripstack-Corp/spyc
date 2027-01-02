@@ -433,7 +433,7 @@ impl App {
         let mut want = Want {
             focus: mark.focus.clone(),
             on_ok: Some(format!("jumped to mark '{letter}'")),
-            ..Want::new(mark.dir.clone(), Seek::Folder, "jump failed")
+            ..Want::new(mark.dir.clone(), Seek::Folder, "couldn't jump there")
         };
         let named = Named {
             typed: None,

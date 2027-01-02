@@ -109,7 +109,7 @@ fn a_move_says_what_it_couldnt_give_in_one_line() {
     let op = asked(&mut app, 'M', "d", &elsewhere.at);
     let done = nothing_is_given(|| run_file_op(op));
     let said = said(&mut app, done);
-    assert!(said.starts_with("moved 1 item(s) to "), "{said}");
+    assert!(said.starts_with("moved 1 item to "), "{said}");
     let (_, without) = said.split_once("; not kept: ").expect(&said);
     let (group, attributes) = without.split_once(", ").expect(&said);
     assert!(group.starts_with("the group of "), "{said}");
@@ -183,6 +183,6 @@ fn a_move_that_keeps_all_says_no_more() {
     let op = asked(&mut app, 'M', "a", &elsewhere.at);
     let done = run_file_op(op);
     let said = said(&mut app, done);
-    let want = format!("moved 1 item(s) to {}", elsewhere.at.display());
+    let want = format!("moved 1 item to {}", elsewhere.at.display());
     assert_eq!(said, want);
 }

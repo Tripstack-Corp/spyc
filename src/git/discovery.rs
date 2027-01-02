@@ -29,7 +29,7 @@ pub fn open(root: &Path) -> anyhow::Result<gix::Repository> {
     gix::open(root).with_context(|| {
         let lost = match std::env::current_dir() {
             Ok(_) => "",
-            Err(_) => " with spyc's own working directory gone",
+            Err(_) => " with the folder spyc runs in gone",
         };
         format!("opening the git repository at {}{lost}", root.display())
     })

@@ -280,7 +280,7 @@ impl AppState {
                     path: self.active_project().start_dir.clone(),
                     focus: None,
                     on_ok: None,
-                    err_prefix: "jump to start failed",
+                    err_prefix: "couldn't jump to the start folder",
                 }]);
             }
             Action::Project(crate::keymap::ProjectAction::JumpHome) => {
@@ -290,7 +290,7 @@ impl AppState {
                             path: dir,
                             focus: None,
                             on_ok: None,
-                            err_prefix: "jump to project home failed",
+                            err_prefix: "couldn't jump to the project home",
                         }]);
                     }
                     None => self.flash_error("PROJECT_HOME not set (gP to set, :project)"),
@@ -305,7 +305,7 @@ impl AppState {
                         path: root,
                         focus: None,
                         on_ok: None,
-                        err_prefix: "jump to worktree root failed",
+                        err_prefix: "couldn't jump to the worktree root",
                     }]);
                 }
                 None => self.flash_error("not in a git repository"),
@@ -321,10 +321,10 @@ impl AppState {
                         path: prev,
                         focus: None,
                         on_ok: None,
-                        err_prefix: "jump back failed",
+                        err_prefix: "couldn't jump back",
                     }]);
                 }
-                None => self.flash_error("no previous directory"),
+                None => self.flash_error("no previous folder"),
             },
 
             // -- Info --
@@ -365,7 +365,7 @@ impl AppState {
                     let dir = target.display().to_string();
                     self.mode = Mode::Prompting(Prompt::simple(
                         PromptKind::WorktreeDeleteConfirm(target),
-                        format!("remove worktree {dir}? (y/N): "),
+                        format!("remove worktree {dir}? [y/N] "),
                     ));
                 }
             }
@@ -376,7 +376,7 @@ impl AppState {
             // -- Reserved keys (flash a hint instead of doing something
             //    unintended; the actual feature is on the roadmap) --
             Action::MacroRecordReserved => {
-                self.flash_info("q reserved for future macro recording — Q or :q to quit");
+                self.flash_info("q is kept for recording macros later; Q or :q quits");
             }
 
             // -- Everything else stays in App --
@@ -436,7 +436,7 @@ impl AppState {
         };
         Effect::FileOp(FileOp::LongList {
             paths,
-            title: format!("long listing — {}", self.asked_dir().display()),
+            title: format!("long listing: {}", self.asked_dir().display()),
         })
     }
 }

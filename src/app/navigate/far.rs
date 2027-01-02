@@ -463,7 +463,7 @@ impl App {
     ) -> Want {
         let host = &seek.host;
         let shown = match &seek.sought {
-            Sought::Newest(_) => format!("the path the pane printed, on {host}"),
+            Sought::Newest(_) => format!("the path the tab printed, on {host}"),
             Sought::This(names) => {
                 let path = names.last().map_or("", String::as_str);
                 format!(

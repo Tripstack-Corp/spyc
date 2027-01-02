@@ -304,7 +304,7 @@ pub fn ask(
 /// Why `host`, given `wait` to answer, left nothing to read.
 pub(super) fn unanswered(ended: Ended, host: &str, wait: Duration) -> anyhow::Error {
     match ended {
-        Ended::NotWanted => anyhow!("given up"),
+        Ended::NotWanted => anyhow!("cancelled"),
         Ended::TooMuch => {
             anyhow!("nothing was read: {host} sent too much")
         }

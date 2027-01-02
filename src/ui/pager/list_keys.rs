@@ -333,8 +333,8 @@ impl ListKeys {
     /// The folders gone to with `J`.
     pub const JUMPS: Self = Self::one(
         &[&[
-            key("Enter", "go", "Goes to the directory."),
-            key("x", "delete", "Deletes the directory from the history."),
+            key("Enter", "go", "Goes to the folder."),
+            key("x", "delete", "Deletes the folder from the history."),
             MOVE,
             HELP,
             CLOSE,

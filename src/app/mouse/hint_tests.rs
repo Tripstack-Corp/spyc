@@ -528,7 +528,7 @@ fn a_menu_row_names_the_key_as_the_user_bound_it() {
         app.state.refresh_listing();
         // Each as its first line reads.
         let blame = Action::GitBlame.describe();
-        let (diff, edit) = ("git diff HEAD (staged", "enter dir / editor on file");
+        let (diff, edit) = ("git diff HEAD (staged", "enter folder / editor on file");
         assert!(Action::GitDiff.describe().starts_with(diff));
         assert!(Action::EnterOrEdit.describe().starts_with(edit));
 

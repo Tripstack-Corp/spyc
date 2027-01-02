@@ -263,7 +263,7 @@ fn a_ctrl_d_starts_no_ended_tab_again() {
     a.type_keys(format!("!echo bang >> {}; sleep 1\r", ran.display()).as_bytes());
     eventually(
         "the capture's pager says it has ended",
-        || starting_tab::drawn_since(&a.seen, from).contains("EOF—exit0"),
+        || starting_tab::drawn_since(&a.seen, from).contains("EOF:exit0"),
         || a.tail(),
     );
     let from = a.seen.lock().unwrap().len();

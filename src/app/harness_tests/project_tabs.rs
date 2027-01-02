@@ -213,7 +213,7 @@ fn the_quit_confirm_counts_a_tab_in_another_project() {
         app.request_quit();
         assert_eq!(
             app.flash_text(),
-            Some("1 running process — press again to quit")
+            Some("1 running process; press again to quit")
         );
     });
 }
@@ -800,7 +800,7 @@ fn notification_line(effects: &[Effect]) -> Option<String> {
     effects.iter().find_map(|effect| match effect {
         Effect::Notify { system, osc9, .. } => system
             .as_ref()
-            .map(|(summary, body)| format!("{summary} — {body}"))
+            .map(|(summary, body)| format!("{summary}: {body}"))
             .or_else(|| osc9.clone()),
         _ => None,
     })
@@ -820,7 +820,7 @@ fn a_notification_names_its_project_when_several_are_open() {
         app.make_active(t.y);
         let (_, effects) = app.settle_agent_activity(now, &mut RunCtx::for_test());
         let line = notification_line(&effects).expect("a notification");
-        assert_eq!(line, "claude in xproj needs you — xproj: tab 1 is blocked");
+        assert_eq!(line, "claude in xproj needs you: xproj: tab 1 is blocked");
     });
 }
 
@@ -837,7 +837,7 @@ fn with_one_project_the_notification_reads_as_before() {
         });
         let (_, effects) = app.settle_agent_activity(now, &mut RunCtx::for_test());
         let line = notification_line(&effects).expect("a notification");
-        assert_eq!(line, "claude needs you — tab 1 is blocked");
+        assert_eq!(line, "claude needs you: tab 1 is blocked");
     });
 }
 

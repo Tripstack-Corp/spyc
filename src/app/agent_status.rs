@@ -1543,11 +1543,11 @@ mod tests {
         );
         assert_eq!(
             super::notification_text(&named, Done),
-            ("claude in web finished".into(), "web: tab 2 — done".into())
+            ("claude in web finished".into(), "web: tab 2: done".into())
         );
         assert_eq!(
             super::notification_text(&who("claude", 2), Done),
-            ("claude finished".into(), "tab 2 — done".into())
+            ("claude finished".into(), "tab 2: done".into())
         );
     }
 

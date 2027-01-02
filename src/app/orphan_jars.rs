@@ -719,13 +719,16 @@ fn offer_text(found: &[Orphan], held: &[Orphan]) -> String {
         ("", "")
     } else if found.iter().any(|o| o.ended) {
         ("", ", ending any program still running")
+    } else if found.len() == 1 {
+        (", its program still running", ", ending its program")
     } else {
         (", their programs still running", ", ending their programs")
     };
+    let them = crate::words::plural(found.len(), "it", "them");
     format!(
-        "{} jar(s) left by another spyc{running}: {}. Restore them here, or discard \
-         them{ending}?{left}",
-        found.len(),
+        "{} left by another spyc{running}: {}. Restore {them} here, or discard \
+         {them}{ending}?{left}",
+        crate::words::counted(found.len(), "jar"),
         names.join(", ")
     )
 }
@@ -772,10 +775,11 @@ fn discard_text(found: &[Orphan]) -> (OrphanDiscard, String) {
     (
         OrphanDiscard::Programs,
         format!(
-            "End {} program(s) left by another spyc: {}? Unfinished work is lost.{ended} Y \
-             (shift-y) ends them; any other key doesn't.",
-            running.len(),
-            all_with_sessions(&running)
+            "End {} left by another spyc: {}? Unfinished work is lost.{ended} Y (shift-y) \
+             ends {}; any other key doesn't.",
+            crate::words::counted(running.len(), "program"),
+            all_with_sessions(&running),
+            crate::words::plural(running.len(), "it", "them")
         ),
     )
 }
@@ -794,11 +798,12 @@ fn discard_flash(found: &[Orphan]) -> String {
     } else {
         "whose programs had ended"
     };
+    let ending = crate::words::counted(running, "program");
     match (running, ended) {
         (0, _) => format!("jars: discarding {jars} no spyc owned {whose}"),
-        (n, 0) => format!("jars: ending {n} program(s) no spyc owned"),
-        (n, _) => {
-            format!("jars: ending {n} program(s) no spyc owned, and discarding {jars} {whose}")
+        (_, 0) => format!("jars: ending {ending} no spyc owned"),
+        (_, _) => {
+            format!("jars: ending {ending} no spyc owned, and discarding {jars} {whose}")
         }
     }
 }
@@ -1125,16 +1130,13 @@ mod tests {
             ..orphan("test", "make test", "", "")
         };
         let all_run = offer_text(std::slice::from_ref(&running), &[]);
-        assert!(
-            all_run.contains("their programs still running"),
-            "{all_run}"
-        );
+        assert!(all_run.contains("its program still running"), "{all_run}");
         let one_ended = offer_text(&[running, ended], &[]);
         assert!(!one_ended.contains("still running:"), "{one_ended}");
         assert!(!one_ended.contains("ending their programs"), "{one_ended}");
         assert!(one_ended.contains("test, its program ended"), "{one_ended}");
         assert!(
-            one_ended.starts_with("2 jar(s) left by another spyc: "),
+            one_ended.starts_with("2 jars left by another spyc: "),
             "{one_ended}"
         );
     }

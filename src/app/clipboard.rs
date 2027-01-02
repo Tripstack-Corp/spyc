@@ -176,8 +176,11 @@ impl App {
         vec![Effect::SendToPane {
             target: PaneTarget::Active,
             input: PaneInput::Paths(paths),
-            on_ok: Some(format!("sent {count} path(s) to pane")),
-            err_prefix: Some("send failed"),
+            on_ok: Some(format!(
+                "sent {} to the tab",
+                crate::words::counted(count, "path")
+            )),
+            err_prefix: Some("couldn't send to the tab"),
         }]
     }
 
@@ -195,7 +198,7 @@ impl App {
             target: PaneTarget::Active,
             input: PaneInput::Bytes(vec![prefix.byte()]),
             on_ok: None,
-            err_prefix: Some("send failed"),
+            err_prefix: Some("couldn't send to the tab"),
         }]
     }
 
@@ -205,7 +208,7 @@ impl App {
     /// it's looking at.
     pub fn pipe_content_to_pane(&mut self, use_inventory: bool) -> Vec<Effect> {
         if self.runtime.project().pane_tabs.is_none() {
-            self.state.flash_error("no pane open");
+            self.state.flash_error("no tab is open (^a c opens one)");
             return Vec::new();
         }
         if !use_inventory && self.refused_while_opening() {
@@ -364,7 +367,9 @@ impl App {
     pub fn run_and_flash(&mut self, result: std::io::Result<()>, success_msg: String) {
         match result {
             Ok(()) => self.state.flash_info(success_msg),
-            Err(e) => self.state.flash_error(format!("error: {e:#}")),
+            Err(e) => self
+                .state
+                .flash_error(format!("couldn't change permissions: {e:#}")),
         }
     }
 }
@@ -868,7 +873,7 @@ mod paste_tests {
                 // not just the wake.
                 assert_eq!(
                     app.flash_text(),
-                    Some("paste ignored (11 chars) — open `:` or `^\\` to paste")
+                    Some("paste ignored (11 chars); open `:` or `^\\` to paste")
                 );
             });
         });

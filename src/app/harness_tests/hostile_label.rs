@@ -536,7 +536,7 @@ fn a_flash_from_another_project_names_it_cleaned() {
         assert!(flash(&app).ends_with(": done"), "premise: {}", flash(&app));
         shown_cleaned(&flash(&app));
 
-        app.drop_landing(other, "pipe dropped");
+        app.drop_landing(other, "nothing was sent");
         shown_cleaned(&flash(&app));
         app.state.note_flash_drawn();
 
@@ -578,8 +578,8 @@ fn a_joiner_inside_a_name_shows_as_it_is() {
         let flash = |app: &App| app.flash_text().unwrap_or_default().to_owned();
         app.land_in(other, |app| app.state.flash_info("done"));
         raw.push((flash(&app), format!("{JOINED}: done")));
-        app.drop_landing(other, "pipe dropped");
-        raw.push((flash(&app), format!("{JOINED}: pipe dropped")));
+        app.drop_landing(other, "nothing was sent");
+        raw.push((flash(&app), format!("{JOINED}: nothing was sent")));
         app.state.note_flash_drawn();
         app.remove_test_project(other);
         app.land_closed(other, |app| app.state.flash_info("done"));

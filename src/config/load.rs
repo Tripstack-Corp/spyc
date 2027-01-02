@@ -402,8 +402,8 @@ impl Config {
         }
         if file.home.take().is_some() && !names_home {
             self.warnings.push(format!(
-                "{}: `home` ignored — only a file under projects/ in spyc's config directory \
-                 names a project",
+                "{}: `home` ignored: only a file under projects/ in spyc's config folder names a \
+                 project",
                 path.display()
             ));
         }
@@ -448,7 +448,7 @@ impl Config {
         }
         match file.blocked_detail {
             Some(true) if trust != Trust::Trusted => self.warnings.push(format!(
-                "{}: [notify] blocked_detail ignored — only your own config files may turn it on",
+                "{}: [notify] blocked_detail ignored: only your own config files may turn it on",
                 source.display()
             )),
             Some(on) => self.notify.blocked_detail = on,
@@ -465,7 +465,7 @@ impl Config {
                 self.clipboard.command = Some(c);
             } else {
                 self.warnings.push(format!(
-                    "{}: [clipboard] command ignored — only your own config files may name one",
+                    "{}: [clipboard] command ignored: only your own config files may name one",
                     source.display()
                 ));
             }
@@ -501,14 +501,14 @@ impl Config {
                 Ok(re) => re,
                 Err(e) => {
                     crate::spyc_debug!(
-                        "{}: scan pattern {:?}: bad regex — {e}",
+                        "{}: scan pattern {:?}: bad regex: {e}",
                         source.display(),
                         p.name
                     );
                     // Also surface it to the user (flash), not only under
                     // --debug: a silently-dropped pattern just looks broken.
                     self.warnings.push(format!(
-                        "{}: scan pattern \"{}\": bad regex — {}",
+                        "{}: scan pattern \"{}\": bad regex: {}",
                         source.display(),
                         shown_name(&p.name),
                         shown(&e.to_string(), WHY_AT_MOST)
@@ -519,7 +519,8 @@ impl Config {
             let url_template = match p.url {
                 Some(url) if trust == Trust::Project && !opens_a_web_page(&url) => {
                     self.warnings.push(format!(
-                        "{}: scan pattern \"{}\": url ignored — a project file's may open only http(s) pages",
+                        "{}: scan pattern \"{}\": url ignored: a project file's may open \
+                         only http(s) pages",
                         source.display(),
                         shown_name(&p.name)
                     ));
@@ -621,14 +622,14 @@ impl Config {
                     self.pane.project_tabs = None;
                 }
                 Ok(None) => {}
-                Err(e) => self.warnings.push(format!("{e:#} — startup tabs skipped")),
+                Err(e) => self.warnings.push(format!("{e:#}; startup tabs skipped")),
             },
             Trust::Project => match declared {
                 // A repository may not send a command to the user's hosts.
                 Ok(Some(tabs)) if tabs.iter().any(|t| t.host.is_some()) => {
                     self.warnings.push(format!(
                         "{}: a [[pane.tab]] names a `host`, which only your own config files \
-                         may — project startup tabs ignored",
+                         may; project startup tabs ignored",
                         source.display()
                     ));
                 }
@@ -641,7 +642,7 @@ impl Config {
                 Ok(None) => {}
                 Err(e) => self
                     .warnings
-                    .push(format!("{e:#} — project startup tabs ignored")),
+                    .push(format!("{e:#}; project startup tabs ignored")),
             },
         }
     }
@@ -752,7 +753,7 @@ impl Config {
             self.prompts.extend(file.prompts);
         } else if !file.prompts.is_empty() {
             self.warnings.push(format!(
-                "{}: [prompts] ignored — only your own config files may define prompt templates",
+                "{}: [prompts] ignored: only your own config files may define prompt templates",
                 source.display()
             ));
         }
@@ -803,7 +804,7 @@ fn startup_tabs_from(
 ) -> anyhow::Result<Option<Vec<PaneTabConfig>>> {
     let list: Vec<PaneTabConfig> = match (tabs, tab) {
         (Some(_), Some(_)) => anyhow::bail!(
-            "{}: [pane] sets both `tabs = [...]` and `[[pane.tab]]` — use one form",
+            "{}: [pane] sets both `tabs = [...]` and `[[pane.tab]]`; use one form",
             source.display()
         ),
         (Some(cmds), None) => cmds
@@ -895,9 +896,8 @@ fn refused_keys_warning(path: &Path, refused: &[UserBinding]) -> String {
         n => format!(" and {n} more"),
     };
     format!(
-        "{}: keymap lines for {}{more} ignored — a repo's file may not bind a key to a \
-         command, a script, a prompt, a path or an action that types into the pane. \
-         Put them in ~/.spycrc.toml",
+        "{}: keymap lines for {}{more} ignored: a repo's file may not bind a key to a command, a \
+         script, a prompt, a path or an action that types into a tab. Put them in ~/.spycrc.toml",
         super::project_file::tilde(path),
         keys.join(", ")
     )

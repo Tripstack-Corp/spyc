@@ -254,27 +254,27 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
     (
         "src/fs/atomic.rs",
         "",
-        "the atomic write itself, for a file of the user's outside the state directory, each caller listed here (cwd_file, skill, wiring, and context with no state directory); its temporary file is tempfile's 0600; no private state reaches it (no_private_state_reaches_the_atomic_write): state::private::write is that",
+        "the atomic write itself, for a file of the user's outside the state directory, each caller listed here (cwd_file, skill, wiring, and context with no state folder); its temporary file is tempfile's 0600; no private state reaches it (no_private_state_reaches_the_atomic_write): state::private::write is that",
     ),
     (
         "src/pane/ssh_agent.rs",
         "",
-        "the per-tab SSH agent links, in the runtime directory the jars' place makes 0700 and checks with private_dir",
+        "the per-tab SSH agent links, in the runtime folder the jars' place makes 0700 and checks with private_dir",
     ),
     (
         "src/mcp/far.rs",
         "UnixListener::bind(path)",
-        "a remote tab's door, beside its forwards in the runtime directory, which private_dir has checked, and made 0600",
+        "a remote tab's door, beside its forwards in the runtime folder, which private_dir has checked, and made 0600",
     ),
     (
         "src/pane/jar/place.rs",
         "",
-        "the jars' socket directories in the runtime directory, and the one the forwards to other hosts' jars listen in, made 0700 and checked with private_dir, and a failed jar's record there",
+        "the jars' socket directories in the runtime folder, and the one the forwards to other hosts' jars listen in, made 0700 and checked with private_dir, and a failed jar's record there",
     ),
     (
         "src/context.rs",
         "crate::fs::write_atomic_unsynced(path",
-        "the context file with no state directory, SPYC_CONTEXT's direct mode, beside the launch directory's files: write_atomic_unsynced's 0600 file put in place whole",
+        "the context file with no state folder, SPYC_CONTEXT's direct mode, beside the launch directory's files: write_atomic_unsynced's 0600 file put in place whole",
     ),
     (
         "src/state/mod.rs",
@@ -304,7 +304,7 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
     (
         "src/proc_group/boot.rs",
         "tempfile::tempdir()",
-        "a unit test's boot record with no state directory pinned, in the test's own temporary directory",
+        "a unit test's boot record with no state folder pinned, in the test's own temporary directory",
     ),
     (
         "src/fork_lock.rs",
@@ -354,7 +354,7 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
     (
         "crates/spyc-jar/src/jar/mod.rs",
         "",
-        "the jar's socket folder in the runtime directory, 0700 and checked with private_dir, and its socket bound there again when a cleaner removed it",
+        "the jar's socket folder in the runtime folder, 0700 and checked with private_dir, and its socket bound there again when a cleaner removed it",
     ),
     (
         "crates/spyc-jar/src/cli.rs",

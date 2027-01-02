@@ -250,7 +250,7 @@ fn a_preview_an_agents_list_displaced_still_comes_back_by_itself() {
         assert!(has_b(on), "premise: {}", on.said());
         press(on, "^s x");
         assert_eq!(preview(on).as_ref(), Some(&file));
-        assert_eq!(on.said(), "second commander closed — preview restored");
+        assert_eq!(on.said(), "column b closed; the preview is back");
         press_and_land(on, "^s r");
         assert_eq!(on.said(), PREVIEW_OPEN);
         assert_eq!(preview(on).as_ref(), Some(&file), "nothing changed");
@@ -288,7 +288,7 @@ fn nothing_changes_where_there_is_nothing_to_open() {
         land_all(on);
         let before = look(on);
         press_and_land(on, "^s r");
-        assert_eq!(on.said(), "right column has a commander (^s x to close)");
+        assert_eq!(on.said(), "column b has a file list (^s x closes it)");
         assert_eq!(look(on), before);
     });
 }
@@ -337,7 +337,7 @@ fn a_list_that_was_in_an_archive_opens_beside_it() {
         press(on, "^s x");
         press_and_land(on, "^s r");
         assert!(has_b(on), "{}", on.said());
-        let said = "b was inside pkg.zip — reopened beside it";
+        let said = "b was inside pkg.zip; reopened beside it";
         assert_eq!(on.said(), said);
         let now = look(on);
         assert_eq!(now.dir, list);
@@ -514,7 +514,7 @@ fn a_displaced_preview_comes_back_from_under_a_list_that_never_opened() {
         press(on, "^a a ^s x");
         assert!(!has_b(on));
         assert_eq!(preview(on), Some(file), "{}", on.said());
-        assert_eq!(on.said(), "second commander closed — preview restored");
+        assert_eq!(on.said(), "column b closed; the preview is back");
     });
 }
 

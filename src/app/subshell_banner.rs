@@ -9,7 +9,7 @@
 
 /// Printed as the subshell's first line and reused as the window title while
 /// it runs — `run_child_in_foreground` sets both from this one string.
-pub const MARKER: &str = "🌶️ spyc subshell — exit or ^D to return";
+pub const MARKER: &str = "🌶️ spyc subshell: exit or ^D returns";
 
 /// The line to write right after `suspend_tui`, which leaves the cursor home
 /// on a cleared screen: [`MARKER`] in reverse video, padded with spaces to the

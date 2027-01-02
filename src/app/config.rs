@@ -217,7 +217,7 @@ impl App {
         // saved, not only under --debug.
         match problems {
             None => {
-                let text = format!("reloaded {count} config file(s)");
+                let text = format!("reloaded {}", crate::words::counted(count, "config file"));
                 self.state.flash_info(text);
             }
             Some(problems) => self.state.flash_error(problems),

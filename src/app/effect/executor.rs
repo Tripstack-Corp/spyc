@@ -256,7 +256,7 @@ impl App {
                 },
             );
             self.state
-                .flash_error(format!("{label} is {still}: signal failed: {e:#}"));
+                .flash_error(format!("{label} is {still}: couldn't signal it: {e:#}"));
         }
     }
 
@@ -406,7 +406,7 @@ impl App {
             .and_then(|dir| crate::fs::saved::save_new(&dir, "spyc_output", &content));
         let msg = match saved {
             Ok(path) => format!("saved: {}", path.display()),
-            Err(e) => format!("save failed: {e}"),
+            Err(e) => format!("couldn't save: {e}"),
         };
         self.set_active_pager_flash(msg);
     }

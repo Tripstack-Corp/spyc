@@ -44,7 +44,7 @@ decompressing all of it, so it extracts the members as it reads.
 - `:archive cancel` stops one that is taking too long.
 
 spyc asks before it extracts a lot, or from an archive that grows a great deal: `logs.tar.gz:
-extracting 3.1 GB — mount anyway? [Y/n]`. The question waits while another one or a prompt is
+extracting 3.1 GB; open it anyway? [Y/n]`. The question waits while another one or a prompt is
 open, and while you type in a pane: `logs.tar.gz waits to ask before it opens`. If you are in
 another project when it would come, spyc says so there, and you open the archive again. A key
 you typed before it showed doesn't answer it.
@@ -86,7 +86,7 @@ the full list:
 - encrypted members
 - damaged members. A `.tar` that is damaged part of the way, or cut short, is
   listed up to that place. spyc doesn't open a damaged `.tar.gz` or `.tar.zst`.
-- data that belongs to no member, such as a second archive joined to the first
+- data that belongs to no item, such as a second archive joined to the first
 - an index that spyc cut short because it reached its limit
 
 ## Read a member
@@ -311,7 +311,7 @@ spyc doesn't write an archive when that would lose a member. These are read-only
   the same place, such as `a/b` and `a//b`, or a file `a` and a directory `a/`.
 - an archive with a member that spyc skipped for an unsafe path
 - an archive with a damaged member, or a tar that is cut short
-- an archive with data that belongs to no member, such as a second archive joined
+- an archive with data that belongs to no item, such as a second archive joined
   to it or the signature of an `.apk`
 - an archive with more members than `[archive] max_entries`
 - a tar with a hardlink, a device node or a sparse file
@@ -353,7 +353,7 @@ real file first. So each level needs disk space for a full copy of that archive.
 - Writing the inner archive makes a pending change in the outer one. spyc says so,
   and `:archive write` there puts it back.
 - You can write the outer archive only once the inner one is unmounted. spyc says how:
-  `unmount bundle.zip first — :cd sub/bundle.zip, then :archive unmount`. That is the
+  `close bundle.zip first: :cd sub/bundle.zip, then :archive unmount`. That is the
   path you opened it at, also when you renamed or removed its folder since. If the
   path doesn't fit on the screen, `:archive list` shows it.
 - While spyc reads an inner one, it doesn't write, unmount, move or delete the outer

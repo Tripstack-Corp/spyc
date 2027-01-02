@@ -293,7 +293,9 @@ fn without_a_pane_each_refusal_names_the_key_that_opens_one() {
             assert!(run(&mut app).is_empty(), "{what}");
             let said = app.flash_text().unwrap_or_default();
             assert!(
-                said.contains("no pane open") && said.contains("^a c") && !said.contains("Ctrl-"),
+                said.contains("no tab is open (^a c opens one)")
+                    && said.contains("^a c")
+                    && !said.contains("Ctrl-"),
                 "{what}: {said}"
             );
         }

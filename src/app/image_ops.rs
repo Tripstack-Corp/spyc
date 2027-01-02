@@ -501,7 +501,7 @@ pub fn viewer_scratch_path(name: &str) -> Result<PathBuf, String> {
         // aren't readable by other local users while they sit here.
         crate::state::private::temp_dir("spyc-view-")
             .map(tempfile::TempDir::keep)
-            .map_err(|e| format!("create scratch dir: {e:#}"))
+            .map_err(|e| format!("couldn't create a scratch folder: {e:#}"))
     })
     .as_ref()
     .map(|dir| dir.join(name))

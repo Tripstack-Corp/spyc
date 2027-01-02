@@ -198,7 +198,7 @@ At 60 columns a thread loses the tab's place, then the end of its title:
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-- `a` answers, `m` starts a thread, `+` lets a stopped thread go on for 6 more answers, and `x` takes a thread off, after a `[Y/n]`, for good. The board takes these keys before the pager does.
+- `a` answers, `m` starts a thread, `+` lets a stopped thread go on for 6 more answers, and `x` takes a thread off, after a `[y/N]`, for good. The board takes these keys before the pager does.
 - Only keys typed in spyc's terminal make a note: no tool, `:` command, Lua call or key binding does. Its writer is `user` for the agents and `you` on the board.
 - A body is drawn as text from a stranger: it opens no link, loads no picture and starts no viewer by itself.
 - A post moves no agent's row, lights no dot and notifies nobody, as today.

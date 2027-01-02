@@ -74,7 +74,7 @@ fn a_restore_with_no_known_conversation_sends_no_prompt_again() {
             }
             assert!(!unstarted(&mut app, 1), "{agent}: the shell tab starts");
             let flash = app.flash_text().unwrap_or_default().to_owned();
-            assert!(flash.contains("1 tab(s) not started"), "{agent}: {flash}");
+            assert!(flash.contains("1 tab not started"), "{agent}: {flash}");
 
             app.restart_tab_now(0);
             app.land_starting_tabs();
@@ -737,9 +737,7 @@ fn a_held_tab_says_whether_it_has_a_prompt_or_spyc_cant_tell() {
             assert!(screen.contains("prompt again"), "{args}: {screen}");
             let flash = app.flash_text().unwrap_or_default();
             assert!(
-                flash.contains(
-                    "1 tab(s) not started: ^a R starts one and may send its prompt again"
-                ),
+                flash.contains("1 tab not started: ^a R starts one and may send its prompt again"),
                 "{args}: {flash}"
             );
         });

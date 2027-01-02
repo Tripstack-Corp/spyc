@@ -302,7 +302,7 @@ fn esc_gives_an_image_up() {
             ctrl_v(&mut app);
             says(&mut app, "still sending an image");
             press(&mut app, KeyCode::Esc, KeyModifiers::NONE);
-            says(&mut app, "gave up");
+            says(&mut app, "cancelled");
             assert!(!on_screen(&mut app, notice), "it is still said");
             held.go();
             held.remove();
@@ -404,7 +404,7 @@ fn esc_gives_an_image_up_before_it_is_read() {
         with_image(Some((bytes(9_000), (30, 100))), || {
             ctrl_v(&mut app);
             press(&mut app, KeyCode::Esc, KeyModifiers::NONE);
-            says(&mut app, "gave up");
+            says(&mut app, "cancelled");
             landed(&mut app);
         });
         round(&mut app);

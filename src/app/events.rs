@@ -333,10 +333,10 @@ pub(super) fn cmd_events(app: &mut App, _args: &str) -> Vec<Effect> {
 /// The pager for `log`: one line an event, as `spyc events` prints it
 /// (`crate::state::event_log::shown`).
 fn events_view(log: &EventLog, session: &str) -> PagerView {
-    let mut title = format!("events \u{2014} {session}");
+    let mut title = format!("events: {session}");
     let _ = match log.len() {
-        1 => write!(title, " \u{2014} 1 event"),
-        n => write!(title, " \u{2014} {n} events"),
+        1 => write!(title, ", 1 event"),
+        n => write!(title, ", {n} events"),
     };
     let mut text = String::new();
     for event in log.iter() {

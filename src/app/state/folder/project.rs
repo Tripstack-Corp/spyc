@@ -103,7 +103,7 @@ impl ProjectSeek {
             let dir = crate::fs::real_path(path)
                 .with_context(|| format!("opening {}", path.display()))?;
             if !crate::fs::folder_is_there(&dir) {
-                bail!("{} is not a directory", dir.display());
+                bail!("{} isn't a folder", dir.display());
             }
             let has_it = |p: &&OpenAt| p.anchor == dir || p.start == dir;
             let closed = self.closed.into_iter().filter(|(_, real)| *real == dir);
@@ -116,7 +116,7 @@ impl ProjectSeek {
             });
         };
         let Some(at) = opens_at(&saved) else {
-            bail!("its directories are gone");
+            bail!("its folders are gone");
         };
         let dir = crate::fs::real_path(at).with_context(|| format!("opening {}", at.display()))?;
         let (anchor, start) = crate::app::projects::saved_dirs(&saved);

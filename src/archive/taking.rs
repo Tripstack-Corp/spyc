@@ -118,7 +118,7 @@ pub fn taking(mount: &ArchiveMount, shown: &str) -> Taking {
             }
         }
         taking.unsure = if index.truncated {
-            Some("the archive has more members than spyc lists ([archive] max_entries)")
+            Some("the archive has more items than spyc lists ([archive] max_entries)")
         } else if index.damaged {
             Some("the archive is damaged, and entries after the damage aren't listed")
         } else {

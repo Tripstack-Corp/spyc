@@ -360,13 +360,13 @@ pub struct AppState {
     pub last_search: Option<String>,
     pub last_captured_cmd: Option<String>,
     pub history: History,
-    /// Command history for the "pane command:" prompt (`^a c`). Holds
+    /// Command history for the "tab command:" prompt (`^a c`). Holds
     /// only the *commands* the user launched tabs with — never the
-    /// directories entered at the follow-up "pane cwd:" step, which
+    /// directories entered at the follow-up "tab folder:" step, which
     /// live in [`Self::pane_cwd_history`]. Sharing one bucket polluted
     /// the command browse with directory paths.
     pub pane_history: History,
-    /// Destination history for the "pane cwd:" prompt — previously-used
+    /// Destination history for the "tab folder:" prompt — previously-used
     /// working directories, so Up/Down recalls them without mixing into
     /// the command history above.
     pub pane_cwd_history: History,
@@ -810,7 +810,7 @@ impl AppState {
     /// `` ` `` jump target.
     pub fn flash_start_dir(&mut self) {
         let dir = self.active_project().start_dir.display().to_string();
-        self.flash_info(format!("start dir: {dir}"));
+        self.flash_info(format!("start folder: {dir}"));
     }
 
     /// Set the active project's focus to `Pane` when `want_pane`, else back

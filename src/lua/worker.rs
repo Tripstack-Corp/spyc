@@ -149,7 +149,7 @@ impl LuaWorker {
 
     /// Queue a job. Returns an error string if the worker thread is gone.
     pub fn submit(&self, job: LuaJob) -> Result<(), &'static str> {
-        self.job_tx.send(job).map_err(|_| "lua worker unavailable")
+        self.job_tx.send(job).map_err(|_| "lua isn't available")
     }
 
     /// Whether a job is currently executing.
@@ -229,7 +229,7 @@ fn run<W: Fn()>(
             report_setup_failure(
                 job_rx,
                 outcomes,
-                &format!("lua: API setup failed: {e}"),
+                &format!("lua: couldn't set up spyc's functions: {e}"),
                 wake,
             );
             return;
@@ -296,7 +296,7 @@ fn run<W: Fn()>(
                     Err(e) => run_job(&mut || LuaOutcome {
                         requests: Vec::new(),
                         registrations: Vec::new(),
-                        error: Some(format!("lua: reload failed: {e}")),
+                        error: Some(format!("lua: couldn't reload: {e}")),
                         from_load: true,
                         stopped: false,
                     }),
@@ -370,7 +370,7 @@ fn run_file(
             return LuaOutcome {
                 requests: Vec::new(),
                 registrations: Vec::new(),
-                error: Some(format!("lua: cannot read {}: {e}", path.display())),
+                error: Some(format!("lua: can't read {}: {e}", path.display())),
                 from_load: false,
                 stopped: false,
             };
@@ -408,7 +408,7 @@ fn run_load(lua: &Lua, bridge: &SharedBridge, init_path: &Path, snapshot: Snapsh
             return LuaOutcome {
                 requests: Vec::new(),
                 registrations: Vec::new(),
-                error: Some(format!("lua: cannot read {}: {e}", init_path.display())),
+                error: Some(format!("lua: can't read {}: {e}", init_path.display())),
                 from_load: true,
                 stopped: false,
             };

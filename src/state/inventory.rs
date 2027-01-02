@@ -174,7 +174,7 @@ impl Inventory {
     /// inventory kept a path that stopped existing when the session did.
     pub fn yank_as(&mut self, read: &Path, record_as: &Path) -> Result<(), String> {
         let Some(dir) = inventory_dir() else {
-            return Err("no state directory".into());
+            return Err("no state folder".into());
         };
         let meta = std::fs::metadata(read)
             .map_err(|e| format!("can't read {}: {e}", record_as.display()))?;
@@ -235,7 +235,7 @@ impl Inventory {
             .get(id)
             .ok_or_else(|| "item not found".to_string())?;
         let Some(dir) = inventory_dir() else {
-            return Err("no state directory".to_string().into());
+            return Err("no state folder".to_string().into());
         };
         use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
         let src = dir.join(format!("{id}.dat"));

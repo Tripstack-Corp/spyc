@@ -269,7 +269,7 @@ fn a_picture_on_its_way_says_how_far_it_is() {
         assert!(row.contains("Esc gives up"), "{row}");
         assert!(row.contains(&on.named("srv/slow.png")), "{row}");
         on.keys("\u{1b}");
-        assert!(on.said().starts_with("gave up opening"), "{}", on.said());
+        assert!(on.said().starts_with("cancelled opening"), "{}", on.said());
         held.go();
         held.remove();
         on.app.land_open_folders();

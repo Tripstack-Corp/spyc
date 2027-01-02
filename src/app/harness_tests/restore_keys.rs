@@ -100,8 +100,8 @@ fn a_second_p_restores_nothing_and_says_so() {
             said.iter().filter(says).count()
         };
         let refused = [
-            "restore failed: it has left the graveyard already",
-            "restore failed: it is being restored already",
+            "couldn't restore: it has left the graveyard already",
+            "couldn't restore: it is being restored already",
         ];
         assert_eq!(count(&refused), 1, "{said:?}");
         assert_eq!(count(&["restored a.txt (cwd)"]), 1, "{said:?}");
@@ -120,7 +120,7 @@ fn a_restore_that_cant_be_made_says_why_and_keeps_the_entry() {
         assert_eq!(press(app, 'p'), 1);
         until_landed(app, 1);
         let said = app.flash_text().unwrap_or_default();
-        assert!(said.starts_with("restore failed: "), "{said}");
+        assert!(said.starts_with("couldn't restore: "), "{said}");
         assert!(said.contains("already exists"), "{said}");
         assert_eq!(std::fs::read_to_string(&there).unwrap(), "mine");
         assert_eq!(app.state.cur().rows.len(), 1);

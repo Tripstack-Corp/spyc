@@ -52,7 +52,7 @@ impl App {
                 view.search_push_char(c);
             }
         } else {
-            view.flash = Some("paste ignored — press `/` to search".into());
+            view.flash = Some("paste ignored; press `/` to search".into());
         }
     }
 
@@ -784,7 +784,7 @@ mod tests {
         assert!(fx.is_empty(), "no effects: {fx:?}");
         assert_eq!(
             pager(&app).flash.as_deref(),
-            Some("paste ignored — press `/` to search")
+            Some("paste ignored; press `/` to search")
         );
     }
 
@@ -881,7 +881,7 @@ mod tests {
             v.task_id = Some(7);
         }
         app.handle_pager_key(ch('S'));
-        assert_eq!(pager(&app).flash.as_deref(), Some("no task with id 7"));
+        assert_eq!(pager(&app).flash.as_deref(), Some("no task #7"));
         assert!(
             app.state.flash.is_none(),
             "occluded surface: {:?}",

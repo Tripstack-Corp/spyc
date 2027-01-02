@@ -74,7 +74,7 @@ fn a_delete_typed_ahead_is_not_of_another_file() {
             land_all(on);
             assert!(has_b(on), "{what}: {}", on.said());
             assert_eq!(on.asked_to_delete(), None, "{what}");
-            assert!(on.said().contains("dropped"), "{what}: {}", on.said());
+            assert!(on.said().contains("wasn't done"), "{what}: {}", on.said());
         });
     }
     with_list(|on, list| {

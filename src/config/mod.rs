@@ -161,7 +161,7 @@ impl std::str::FromStr for ColorMode {
             "truecolor" | "true" | "24bit" | "rgb" => Ok(Self::TrueColor),
             "256" | "ansi256" | "8bit" => Ok(Self::Ansi256),
             other => Err(format!(
-                "unknown color mode {other:?} (expected auto|truecolor|256)"
+                "unknown colour mode {other:?} (expected auto|truecolor|256)"
             )),
         }
     }

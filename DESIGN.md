@@ -283,7 +283,7 @@ rather than create a new modal type.
   The pop-up of a click on a claim mark is a menu of these lines alone, so it
   has `j` and `k` for `↓` and `↑`.
 - **Menu hint** — once a row fires by a click or `Enter`, the prompt row
-  names its key (`^a n  next pane tab`), in front of the action's own
+  names its key (`^a n  next tab`), in front of the action's own
   message when it has one; a row that opens the `:` line names nothing, as
   the line shows its command. The hint fades for an action once the user has
   fired it by its key three times (`[ui] menu_hints`); a click never counts,

@@ -29,7 +29,7 @@ impl PathMap {
                 pairs.push((there, local));
             } else {
                 unusable.push(format!(
-                    "{there:?} = {here:?} isn't two directories from `/`, with no `..`"
+                    "{there:?} = {here:?} isn't two folders from `/`, with no `..`"
                 ));
             }
         }

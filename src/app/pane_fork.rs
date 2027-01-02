@@ -139,7 +139,7 @@ impl App {
                     super::session::tab_conversation(entry, &claimed, claude_home.as_deref())
                 else {
                     self.state.flash_info(format!(
-                        "fork: nothing to branch yet — this {} tab has no saved conversation",
+                        "fork: nothing to branch yet; this {} tab has no saved conversation",
                         profile.name()
                     ));
                     return;

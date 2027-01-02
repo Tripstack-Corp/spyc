@@ -268,7 +268,7 @@ fn a_user_who_has_come_to_the_project_is_told_its_folder_failed() {
         on.app.make_active(y);
         slow.fail();
         land_all(on);
-        assert!(on.said().contains("navigate failed"), "{:?}", on.said());
+        assert!(on.said().contains("couldn't go there"), "{:?}", on.said());
     });
 }
 

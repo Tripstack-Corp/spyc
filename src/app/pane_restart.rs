@@ -35,12 +35,12 @@ impl Restart {
     pub(super) fn note(&self, command: &str) -> String {
         let cmd = spyc_jar::clean::shown_name(command);
         match (self.agent, self.resumes, &self.fresh_because) {
-            (true, true, _) => format!("pane: restarted {cmd}, resuming its conversation"),
-            (true, false, Some(why)) => format!("pane: restarted {cmd}, fresh: {why}"),
+            (true, true, _) => format!("restarted {cmd}, resuming its conversation"),
+            (true, false, Some(why)) => format!("restarted {cmd}, fresh: {why}"),
             (true, false, None) => {
-                format!("pane: restarted {cmd} with a new conversation")
+                format!("restarted {cmd} with a new conversation")
             }
-            (false, ..) => format!("pane: restarted {cmd}"),
+            (false, ..) => format!("restarted {cmd}"),
         }
     }
 }
@@ -511,7 +511,7 @@ impl App {
             }
             Err(e) => {
                 self.state
-                    .flash_error(format!("pane respawn failed: {e:#}"));
+                    .flash_error(format!("couldn't restart the tab: {e:#}"));
                 false
             }
         }

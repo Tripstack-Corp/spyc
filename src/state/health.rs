@@ -175,12 +175,16 @@ fn check_paired_dir(
 
     if corrupt_json > 0 {
         warnings.push(format!(
-            "{label}: removed {corrupt_json} corrupt metadata file(s)"
+            "{label}: removed {}",
+            crate::words::counted(corrupt_json, "corrupt metadata file")
         ));
     }
     if removed > corrupt_json {
         let orphans = removed - corrupt_json;
-        warnings.push(format!("{label}: cleaned up {orphans} orphaned file(s)"));
+        warnings.push(format!(
+            "{label}: cleaned up {}",
+            crate::words::counted(orphans, "orphaned file")
+        ));
     }
 
     (removed, total_bytes)
@@ -231,7 +235,7 @@ fn check_marks(path: &Path, warnings: &mut Vec<String>) {
         return;
     }
     if toml::from_str::<toml::Value>(&text).is_err() {
-        warnings.push("marks.toml is corrupt — marks will be empty this session".into());
+        warnings.push("marks.toml is corrupt; marks will be empty this session".into());
     }
 }
 
@@ -259,7 +263,8 @@ fn check_sessions(dir: &Path, warnings: &mut Vec<String>) {
 
     if corrupt > 0 {
         warnings.push(format!(
-            "sessions: removed {corrupt} corrupt session file(s)"
+            "sessions: removed {}",
+            crate::words::counted(corrupt, "corrupt session file")
         ));
     }
 }
@@ -286,8 +291,8 @@ fn warn_on_graveyard_size(total_bytes: u64, warnings: &mut Vec<String>) {
     // graveyard, growing the thing the warning is about. `Z` (purge all) is the
     // key meant, and it only exists once you are inside the view.
     warnings.push(format!(
-        "graveyard is using {mb} MB of {cap_mb} MB — oldest entries auto-move to \
-         the system trash above the cap; `:graveyard` then `Z` clears it now"
+        "graveyard is using {mb} MB of {cap_mb} MB; above that the oldest entries move to the \
+         system trash (`:graveyard` then `Z` clears it now)"
     ));
 }
 
@@ -312,7 +317,7 @@ fn check_learned(path: &Path, warnings: &mut Vec<String>) {
         && crate::state::Learned::parse(&text).is_err()
     {
         warnings.push(format!(
-            "menu hints: corrupt {} — the menus name every key again",
+            "menu hints: corrupt {}; the menus name every key again",
             path.display()
         ));
     }

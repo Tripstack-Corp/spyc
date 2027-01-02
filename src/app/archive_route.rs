@@ -251,7 +251,7 @@ fn classify(
             }
             if !outside.is_empty() {
                 return Verdict::Refuse(
-                    "archive: select members or files, not both — they delete differently",
+                    "archive: select items or files, not both; they delete differently",
                 );
             }
             let changes = members
@@ -265,7 +265,7 @@ fn classify(
                 })
                 .collect::<Vec<_>>();
             if changes.is_empty() {
-                Verdict::Refuse("archive: no such member")
+                Verdict::Refuse("archive: no such item")
             } else {
                 Verdict::Record(changes)
             }
@@ -302,7 +302,7 @@ const COPY_WITHIN: &str = "archive: copy out first, then in";
 
 /// The refusal for a copy in where a copy on disk fails: several files to one
 /// name, or one to a name already taken.
-const INTO_A_DIR_OR_A_NEW_NAME: &str = "archive: copy into a directory, or one file to a new name";
+const INTO_A_DIR_OR_A_NEW_NAME: &str = "archive: copy into a folder, or one file to a new name";
 
 /// The refusal for a copy in to a name the journal can't record an addition
 /// under.
@@ -311,10 +311,10 @@ const UNDER_OWN_NAMES: &str = "archive: copy files in under their own names, the
 /// The refusal for a copy into a directory over a name a pending change holds:
 /// a delete would hide the copy, and a rename keeps the bytes of the member it
 /// shows under the name the archive stores.
-const HELD: &str = "archive: a pending change holds that name — :archive write first";
+const HELD: &str = "archive: a pending change holds that name; :archive write first";
 
 /// The refusal for a file copied over a directory, which fails on disk too.
-const OVER_A_DIRECTORY: &str = "archive: a directory has that name";
+const OVER_A_DIRECTORY: &str = "archive: a folder has that name";
 
 /// The refusal for a file copied over a link, which on disk writes wherever the
 /// link points.
@@ -323,15 +323,15 @@ const OVER_A_LINK: &str = "archive: a link has that name";
 /// The refusal for a copy over a member staged apart from its name because
 /// another's differs only in case: on some disks they are one file.
 const BUT_FOR_CASE: &str =
-    "archive: two members share that name but for case or an accent's form — rename one first";
+    "archive: two items share that name but for case or an accent's form; rename one first";
 
 /// The refusal for a copy into a directory of files from several folders that have
 /// one place there: the last would be all that was left.
 const TWO_OF_ONE_NAME: &str =
-    "archive: two of the files have one name — copy one, rename it, then copy the other";
+    "archive: two of the files have one name; copy one, rename it, then copy the other";
 
 /// The refusal for a put to a name already listed, as a put on disk refuses.
-const TAKEN: &str = "archive: that name is taken — a put doesn't overwrite";
+const TAKEN: &str = "archive: that name is taken; a put doesn't overwrite";
 
 /// A `%` copy fan-out, answered pair by pair as [`FileOp::Copy`] is. Its
 /// sources stay where they are, so no pair is ever journaled as a rename, and a
@@ -360,7 +360,7 @@ fn copy_out<'a>(sources: impl IntoIterator<Item = &'a PathBuf>, mounts: &Mounts)
 /// The refusal for a move across the boundary, which is a copy plus a delete, in
 /// one of two orders, with two different failure halves. The user can do both steps
 /// deliberately.
-const MOVE_ACROSS: &str = "archive: move in or out isn't a single step — copy, then delete";
+const MOVE_ACROSS: &str = "archive: moving in or out isn't a single step; copy, then delete";
 
 fn move_to(paths: &[PathBuf], dest: &Path, mounts: &Mounts) -> Verdict {
     let each: Vec<_> = paths.iter().map(|p| (p.as_path(), dest)).collect();
@@ -435,7 +435,7 @@ fn move_each(pairs: &[(PathBuf, PathBuf)], mounts: &Mounts) -> Verdict {
     if changes.len() == pairs.len() {
         Verdict::Record(changes)
     } else {
-        Verdict::Refuse("archive: rename members within the archive, not across it")
+        Verdict::Refuse("archive: rename items within the archive, not across it")
     }
 }
 
@@ -455,9 +455,7 @@ fn bring_in(
     // new archive against the same plan the children were already missing from.
     // Refusing beats a write-back that reports success and loses the contents.
     if paths.iter().any(|p| is_dir(p)) {
-        return Verdict::Refuse(
-            "archive: copy files in, not directories — the contents would be lost",
-        );
+        return Verdict::Refuse("archive: copy files in, not folders; the contents would be lost");
     }
     let Some((mount, shown)) = mounts.resolve(dest) else {
         return Verdict::Pass;
@@ -651,7 +649,7 @@ fn to_new_name(path: &Path, dest: &Path, mount: &ArchiveMount, shown: String) ->
     if dest.as_os_str().as_encoded_bytes().ends_with(b"/")
         || shown_kind(mount, parent) != Some(EntryKind::Dir)
     {
-        return Verdict::Refuse("archive: no such directory");
+        return Verdict::Refuse("archive: no such folder");
     }
     if claimed(mount, &shown) {
         return Verdict::Refuse(UNDER_OWN_NAMES);
@@ -702,15 +700,15 @@ fn rename_within(paths: &[PathBuf], dest: &Path, mounts: &Mounts) -> Verdict {
     // under its own name; anything else is a single rename to that exact name.
     let into_dir = mount.index.is_dir(&dest_inner);
     if !into_dir && paths.len() > 1 {
-        return Verdict::Refuse("archive: rename one member at a time, or into a directory");
+        return Verdict::Refuse("archive: rename one item at a time, or into a folder");
     }
     let mut changes = Vec::new();
     for path in paths {
         let Some((src_mount, from)) = mounts.member_of(path) else {
-            return Verdict::Refuse("archive: rename members within the archive, not across it");
+            return Verdict::Refuse("archive: rename items within the archive, not across it");
         };
         if src_mount.archive() != mount.archive() {
-            return Verdict::Refuse("archive: rename members within one archive");
+            return Verdict::Refuse("archive: rename items within one archive");
         }
         let to = if into_dir {
             let name = from.rsplit_once('/').map_or(from.as_str(), |(_, n)| n);
@@ -795,7 +793,7 @@ fn takes_container(paths: &[PathBuf], mounts: &Mounts) -> Option<Verdict> {
         // One is a change to a container, the other a change to what's inside
         // one: different recovery stories, so not in a single step.
         return Some(Verdict::Refuse(
-            "archive: select members or whole archives, not both",
+            "archive: select items or whole archives, not both",
         ));
     }
     Some(Verdict::TakesContainer(archives))
@@ -1169,7 +1167,7 @@ mod tests {
         else {
             panic!("a directory copy-in must be refused, not silently flattened");
         };
-        assert!(why.contains("not directories"), "{why}");
+        assert!(why.contains("not folders"), "{why}");
 
         // One directory in the selection is enough — the rest would land while its
         // contents were lost, which is the half-done outcome the refusals avoid.

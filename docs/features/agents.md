@@ -284,7 +284,7 @@ too, or from the start directory.
   and `^s r` then opens yours as it was.
 
 If a worktree is deleted in any other way, a column that shows it goes to `PROJECT_HOME`, or
-to the nearest folder above that is still there. spyc says `directory not found, …`.
+to the nearest folder above that is still there. spyc says `folder not found; …`.
 
 ### Search
 

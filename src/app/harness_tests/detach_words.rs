@@ -68,7 +68,7 @@ fn a_quit_says_to_press_ctrl_d_twice() {
         types(app, key('Q'));
         insta::assert_snapshot!(
             row_with(app, "press again to quit"),
-            @"1 running process; ^d twice detaches and keeps all running — press again to quit"
+            @"1 running process; ^d twice detaches and keeps all running; press again to quit"
         );
         types(app, ctrl('d'));
         assert!(!detaches(app), "premise: one asks");

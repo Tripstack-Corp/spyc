@@ -109,7 +109,7 @@ impl App {
     }
 
     /// Tell the user a result from `origin` was dropped because it would have
-    /// acted on the project in view; `what` says which (`"pipe dropped"`).
+    /// acted on the project in view; `what` says which (`"nothing was sent"`).
     pub(super) fn drop_landing(&mut self, origin: ProjectId, what: &str) {
         if let Some(project) = self.state.project(origin) {
             let label = spyc_jar::clean::shown_name_joined(&project.label());

@@ -39,7 +39,7 @@ use super::{App, RunCtx, Wake};
 const TITLE: &str = "git worktrees";
 
 /// [`TITLE`] of a list whose rows aren't in the order of their times.
-const TITLE_UNSORTED: &str = "git worktrees — not by time";
+const TITLE_UNSORTED: &str = "git worktrees, not by time";
 
 /// The key that puts the rows in the order of their times.
 pub(super) const SORT_KEY: char = 's';
@@ -640,7 +640,7 @@ impl App {
             }
             if key.code == KeyCode::Esc && key.modifiers.is_empty() {
                 self.runtime.pickers.worktree_rows.coming = None;
-                self.state.flash_info("W l: given up");
+                self.state.flash_info("W l: cancelled");
                 return true;
             }
         }

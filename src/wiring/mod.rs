@@ -326,7 +326,7 @@ impl FilePart<'_> {
 
 /// A JSON codec's `None` (not a JSON object) as a refusal.
 fn json_object(removal: Option<Removal>) -> Result<Removal, String> {
-    removal.ok_or_else(|| "refusing to edit — not a JSON object".to_string())
+    removal.ok_or_else(|| "refusing to edit: not a JSON object".to_string())
 }
 
 /// Whether an MCP entry's command runs spyc, by any path.

@@ -156,7 +156,7 @@ fn a_restore_that_stops_leaves_no_claim() {
         let _ = app.restore_session(&session);
         let said = app.flash_text().unwrap_or_default().to_owned();
         assert!(
-            said.contains("session dir gone"),
+            said.contains("session folder gone"),
             "premise: the restore stopped: {said:?}"
         );
         assert_eq!(claims(), Vec::<String>::new(), "it kept its claim");

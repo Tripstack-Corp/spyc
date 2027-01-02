@@ -1782,7 +1782,7 @@ fn a_record_says_how_many_went_before_it_in_either_wording() {
     let dir = tempfile::tempdir().unwrap();
     let record = dir.path().join("j.sock.1.log");
     for (says, went) in [
-        (format!("spyc: 5{WENT} {ASIDE_AT_MOST}."), 5),
+        (went_line(5), 5),
         (
             "spyc: 7 older record(s) set aside at this socket went, to keep no more than 64."
                 .to_owned(),

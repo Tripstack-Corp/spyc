@@ -71,12 +71,15 @@ impl App {
         }
         let next_gen = self.state.cur().list_generation.wrapping_add(1);
         self.state.cur_mut().list_generation = next_gen;
-        self.state
-            .flash_info(format!("[mcp] picked {total} file(s)"));
+        self.state.flash_info(format!(
+            "[mcp] picked {}",
+            crate::words::counted(total, "file")
+        ));
         self.write_context();
         McpResponse::Ok {
             message: format!(
-                "picked {total} file(s), {} total",
+                "picked {}, {} total",
+                crate::words::counted(total, "file"),
                 self.state.cur().picks.len()
             ),
         }
@@ -92,7 +95,7 @@ impl App {
         self.state.flash_info("[mcp] picks cleared");
         self.write_context();
         McpResponse::Ok {
-            message: format!("cleared {count} pick(s)"),
+            message: format!("cleared {}", crate::words::counted(count, "pick")),
         }
     }
 }

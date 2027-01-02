@@ -29,7 +29,7 @@ starts the harpoon keys, and `z` empties the inventory.
 | `map <KEY> unix <command...>` | runs a shell command; `%` is the selection |
 | `map <KEY> command <:cmd...>` | runs a `:` command, such as `graveyard` |
 | `map <KEY> lua <name>` | runs [the script](lua.md) `~/.config/spyc/lua/<name>.lua` |
-| `map <KEY> prompt <name>` | types the [`[prompts]`](../../CONFIGURATION.md#prompt-templates--prompts) template `<name>` into the active pane tab |
+| `map <KEY> prompt <name>` | types the [`[prompts]`](../../CONFIGURATION.md#prompt-templates--prompts) template `<name>` into the active tab |
 | `map <KEY> patternpick =<glob>` | picks the files that match a glob |
 | `map <KEY> jump =<path>` | takes the file list to a directory |
 | `map <KEY> <action>` | does an action, by its [name](#action-names) |
@@ -153,7 +153,7 @@ same names, except `set_mark` and `jump_mark`. It can't give a value, so
 | `jump_project_home` | go to the project home |
 | `jump_worktree_root` | go to the root of the focused column's worktree or repo |
 | `set_project_home_here` | make the current directory the project home |
-| `project_open` | open a directory as a project (`Space n`) |
+| `project_open` | open a folder as a project (`Space n`) |
 | `project_close` | close the project in view (`Space x`) |
 | `project_list` | list the open projects, to go to one (`Space j`) |
 | `project_attention` | go to the agent that needs you, in any project (`Space !`, `^a !`) |
@@ -188,12 +188,12 @@ same names, except `set_mark` and `jump_mark`. It can't give a value, so
 | `toggle_pane_zoom` | zoom what has the keyboard, the pane or a column, and back |
 | `pane_scroll_enter` | scroll the pane's history |
 | `pane_scroll_save` | save the pane's scrollback |
-| `pane_new_tab` | open a new pane tab |
-| `pane_new_tab_ask_cwd` | open a new pane tab, asking for its directory |
-| `pane_close_tab` | close the pane tab |
+| `pane_new_tab` | open a new tab |
+| `pane_new_tab_ask_cwd` | open a new tab, asking for its folder |
+| `pane_close_tab` | close the tab |
 | `pane_tab_by_index =N` | go to pane tab `N` (1 to 9) |
-| `pane_next_tab` | go to the next pane tab |
-| `pane_prev_tab` | go to the previous pane tab |
+| `pane_next_tab` | go to the next tab |
+| `pane_prev_tab` | go to the previous tab |
 | `pane_last_tab` | go to the pane tab you were in last |
 | `pane_tab_move_left` | move the pane tab one place left |
 | `pane_tab_move_right` | move the pane tab one place right |
@@ -245,5 +245,5 @@ same names, except `set_mark` and `jump_mark`. It can't give a value, so
 | `reopen_last_buffer` | open the pager you closed last |
 | `find_file` | find a file by name |
 | `context_menu` | open the menu for the entry under the cursor |
-| `pane_context_menu` | open the menu for the active pane tab |
+| `pane_context_menu` | open the menu for the active tab |
 | `noop` | nothing: what `unmap` binds |

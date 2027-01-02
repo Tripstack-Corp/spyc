@@ -18,7 +18,7 @@ use super::{App, Deadline, Effect, RunCtx};
 pub(super) const LEARNED_AS: &str = "pane_history_page_up";
 
 /// What the hint says.
-pub(super) const HINT: &str = "Shift-PgUp: this pane's history, as ^a v";
+pub(super) const HINT: &str = "Shift-PgUp: this tab's history, as ^a v";
 
 /// How long the hint shows.
 pub(super) const HINT_FOR: Duration = Duration::from_secs(2);

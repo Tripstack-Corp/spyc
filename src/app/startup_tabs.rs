@@ -155,7 +155,8 @@ impl App {
                     Consent::Unasked => "not yet answered (asks at launch)",
                 };
                 self.state.flash_info(format!(
-                    "startup tabs: {} declares {} — {answer}; {user} from your own config (`:startup-tabs forget` to be asked again)",
+                    "startup tabs: {} declares {}: {answer}; {user} from your own config \
+                     (`:startup-tabs forget` to be asked again)",
                     crate::paths::display_tilde(&p.source),
                     p.tabs.len()
                 ));
@@ -167,7 +168,7 @@ impl App {
                 let shown = crate::paths::display_tilde(&p.source);
                 if tab_consent::forget(&p.source) {
                     self.state.flash_info(format!(
-                        "startup tabs: forgot the answer for {shown} — asks at next launch"
+                        "startup tabs: forgot the answer for {shown}; spyc asks at the next launch"
                     ));
                 } else {
                     self.state
@@ -218,9 +219,9 @@ impl App {
             Plan::AskProject => {
                 if let Some(p) = project {
                     let question = format!(
-                        "{} wants to open {} startup tab(s). Run these commands?",
+                        "{} wants to open {}. Run these commands?",
                         crate::paths::display_tilde(&p.source),
-                        p.tabs.len()
+                        crate::words::counted(p.tabs.len(), "startup tab")
                     );
                     self.state.mode = Mode::Prompting(Prompt::simple(
                         PromptKind::ProjectTabsConsent {
@@ -309,18 +310,18 @@ impl App {
         self.state.active_project_mut().focus = state::Focus::FileList;
         let lead = note.map_or_default(|n| format!("{n}; "));
         let summary = format!(
-            "{lead}opened {opened}/{} startup tab(s) — ^a 1..9 to jump",
-            tabs.len()
+            "{lead}opened {opened}/{} (^a 1..9 to jump)",
+            crate::words::counted(tabs.len(), "startup tab")
         );
         let mut problems = Vec::new();
         if !bad_cwds.is_empty() {
             problems.push(format!(
-                "not a directory, opened in the default cwd: {}",
+                "not a folder, opened in the default one: {}",
                 bad_cwds.join(", ")
             ));
         }
         if opened < tabs.len() {
-            problems.push(format!("{} failed to spawn", tabs.len() - opened));
+            problems.push(format!("{} didn't start", tabs.len() - opened));
         }
         if problems.is_empty() {
             self.state.flash_info(summary);
@@ -446,7 +447,7 @@ mod app_tests {
             app.land_starting_tabs();
             let flash = app.flash_text().unwrap_or_default();
             let shown = flash
-                .split_once("default cwd: ")
+                .split_once("default one: ")
                 .and_then(|(_, rest)| rest.strip_suffix(')'))
                 .unwrap_or_else(|| panic!("no cwd named: {flash}"));
             assert!(shown.ends_with("/the-last-component"), "{shown}");
@@ -754,8 +755,7 @@ mod tests {
             tab(&format!("sh -c '{}'", "z".repeat(90)), Some("../elsewhere")),
             tab("zsh", None),
         ];
-        let question =
-            "~/src/repo/.spycrc.toml wants to open 3 startup tab(s). Run these commands?";
+        let question = "~/src/repo/.spycrc.toml wants to open 3 startup tabs. Run these commands?";
         for width in [20, 40, 64] {
             let rows = consent_lines(question, &tabs, width);
             for row in &rows {

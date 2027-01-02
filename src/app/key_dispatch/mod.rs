@@ -167,9 +167,8 @@ impl App {
             && self.view.quick_select.is_none()
             && self.view.project().pager.is_none()
         {
-            self.state.flash_info(
-                "^C is not a quit binding — use Q (or :q) to quit, Esc to cancel modes",
-            );
+            self.state
+                .flash_info("^C doesn't quit; Q or :q does (Esc cancels a mode)");
             return Ok(Vec::new());
         }
 
@@ -239,7 +238,7 @@ impl App {
                         return self.dispatch_key_action(Action::PaneToggleSuspend, key.code);
                     }
                     PaneKeyAction::EatSuspended => {
-                        self.state.flash_info("pane suspended — ^z to resume");
+                        self.state.flash_info("tab suspended; ^z resumes it");
                         return Ok(Vec::new());
                     }
                     PaneKeyAction::Forward => {}
@@ -534,7 +533,7 @@ impl App {
                         p.buffer.push_str(&clean);
                     }
                 } else if let Mode::Prompting(ref mut p) = self.state.mode {
-                    p.suggestion = Some("paste dropped: one key answers this".to_owned());
+                    p.suggestion = Some("not pasted: one key answers this".to_owned());
                 }
                 self.follow_search();
                 Vec::new()
@@ -587,7 +586,7 @@ impl App {
                 // so flash rather than silently drop.
                 let n = text.chars().count();
                 self.state.flash_info(format!(
-                    "paste ignored ({n} chars) — open `:` or `^\\` to paste"
+                    "paste ignored ({n} chars); open `:` or `^\\` to paste"
                 ));
                 Vec::new()
             }

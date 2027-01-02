@@ -157,7 +157,7 @@ impl Seek {
             Self::Lists => {
                 if !path.exists() {
                     let name = path.file_name().unwrap_or(path.as_os_str());
-                    bail!("gone — {}", name.to_string_lossy());
+                    bail!("gone: {}", name.to_string_lossy());
                 }
                 Place::listing(path)
             }
@@ -205,7 +205,7 @@ impl Bases {
             }
         }
         let Some(found) = crate::app::navigate::find_path_ref(lines, &bases) else {
-            bail!("no path reference found in pane output");
+            bail!("no path found in the tab's output");
         };
         spyc_debug!("gf: found path={:?}, line={:?}", found.path, found.line);
         self.showing(found, None)
@@ -249,13 +249,13 @@ fn homeward(gone: &Path, home: Option<PathBuf>) -> Place {
         return Place::folder(gone.to_path_buf());
     }
     let (path, said) = if let Some(home) = home.filter(|home| home.is_dir()) {
-        let said = "directory not found, returning to project home".to_owned();
+        let said = "folder not found; back to the project home".to_owned();
         (home, said)
     } else {
         let above = gone.ancestors().find(|above| above.is_dir());
         let above = above.unwrap_or_else(|| Path::new("/")).to_path_buf();
         let shown = crate::paths::display_tilde(&above);
-        (above, format!("directory not found, moved to {shown}"))
+        (above, format!("folder not found; moved to {shown}"))
     };
     Place::Folder {
         path,

@@ -219,7 +219,7 @@ fn a_folder_under_the_cursor_comes_out_whole() {
             opened(kind, members, |fx| {
                 fx.copy("in", "");
                 assert_eq!(tree(&fx.out()), whole, "{kind}: {}", fx.told());
-                assert!(fx.told().starts_with("copied 1 item(s)"), "{}", fx.told());
+                assert!(fx.told().starts_with("copied 1 item"), "{}", fx.told());
             });
         }
     }
@@ -242,7 +242,7 @@ fn a_folder_has_the_mode_the_archive_gives_it() {
     for kind in KINDS {
         opened(kind, &members, |fx| {
             fx.copy("shut", "");
-            assert!(fx.told().starts_with("copied 1 item(s)"), "{}", fx.told());
+            assert!(fx.told().starts_with("copied 1 item"), "{}", fx.told());
             for (at, mode) in [
                 ("shut", 0o700),
                 ("shut/open", 0o755),
@@ -281,7 +281,7 @@ fn picked_folders_and_files_come_out_whole() {
             pick(&mut fx.app, &archive, &["in", "other", "top.txt"]);
             fx.copy_selected("");
             assert_eq!(tree(&fx.out()), whole, "{kind}: {}", fx.told());
-            assert!(fx.told().starts_with("copied 3 item(s)"), "{}", fx.told());
+            assert!(fx.told().starts_with("copied 3 items"), "{}", fx.told());
         });
     }
 }
@@ -389,7 +389,7 @@ fn an_open_nested_archive_is_yanked() {
         fx.app.state.focus_on_path(&bundle);
         let effects = fx.app.apply(&Action::Take).unwrap();
         settle(&mut fx.app, effects);
-        assert_eq!(fx.told(), "yanked 1 file(s) to inventory");
+        assert_eq!(fx.told(), "yanked 1 file to the inventory");
     });
 }
 

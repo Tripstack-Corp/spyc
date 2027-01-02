@@ -50,7 +50,7 @@ impl App {
             TaskStatus::Crashed(msg) => format!("error: {msg} ({elapsed}s)"),
         };
         view.title = format!(
-            "{} [task #{id}] {} — {status_text}",
+            "{} [task #{id}] {}: {status_text}",
             status_glyph(&task.status),
             spyc_jar::clean::shown_name(&task.cmd_display)
         );

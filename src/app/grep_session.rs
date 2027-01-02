@@ -69,20 +69,23 @@ impl PagerStream for GrepStream {
         // Refresh the title with the running count + status.
         let mut suffix = if complete {
             if self.capped {
-                format!(" — {} matches (cap; refine pattern)", self.count)
+                format!(
+                    ": {} matches (the most shown; narrow the pattern)",
+                    self.count
+                )
             } else {
-                format!(" — {} matches", self.count)
+                format!(": {} matches", self.count)
             }
         } else {
-            format!(" — {} matches — scanning…", self.count)
+            format!(": {} matches, scanning…", self.count)
         };
         // The title may be cut, and the last line be out of sight.
         if let Some(words) = self.passed.so_far().words().filter(|_| complete) {
-            suffix = format!("{suffix} — {words}");
+            suffix = format!("{suffix}; {words}");
             view.lines.push_back(Line::raw(words));
         }
         let root_label = crate::paths::display_tilde(&self.root);
-        view.title = format!("grep — \"{}\" — {root_label}{suffix}", self.pattern);
+        view.title = format!("grep \"{}\" in {root_label}{suffix}", self.pattern);
         if complete {
             view.streaming = false;
             DrainOutcome::Finished
@@ -116,7 +119,7 @@ impl App {
         let passed_by = passed.clone();
         self.spawn_pager_stream(
             PagerStreamMount::Overlay {
-                title: format!("grep — \"{pat}\" — scanning…"),
+                title: format!("grep \"{pat}\": scanning…"),
                 // Lock the gutter to the cap so it doesn't widen as results
                 // stream in (otherwise visible text shifts right each time the
                 // count crosses a power of 10: 9→10, 99→100, …).

@@ -7,8 +7,8 @@ use crate::keymap::Action;
 
 use super::{AppState, Side};
 
-const NO_GIT_CHANGES: &str = "no git changes in this directory";
-const NO_PICKS: &str = "no picks in this directory";
+const NO_GIT_CHANGES: &str = "no git changes in this folder";
+const NO_PICKS: &str = "no picks in this folder";
 
 /// The first row `hit` accepts, walking from `cursor` `forward` or back and
 /// wrapping around the list. The cursor's own row is tried last, so a walk
@@ -264,7 +264,7 @@ impl AppState {
             path: mark.dir,
             focus: mark.focus,
             on_ok: Some(format!("jumped to mark '{letter}'")),
-            err_prefix: "jump failed",
+            err_prefix: "couldn't jump there",
         }]
     }
 }

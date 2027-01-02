@@ -180,7 +180,7 @@ fn a_quit_whose_save_fails_says_so_and_keeps_the_older_file() {
         app.end_tasks_at_quit();
         let said = app.exit_summary.clone().unwrap_or_default();
         assert!(
-            said.starts_with("session NOT saved (") && said.contains("Is a directory"),
+            said.starts_with("session not saved:") && said.contains("Is a directory"),
             "the failure isn't said: {said:?}"
         );
         assert!(session_exists(ID), "the older file went: {said:?}");
@@ -193,7 +193,7 @@ fn a_quit_whose_save_fails_says_so_and_keeps_the_older_file() {
 fn a_quit_removes_a_session_that_only_ever_had_the_task_it_ended() {
     let (left, said) = quit_after(|_, _| {});
     assert!(left.is_none(), "an empty session stays in the list: {said}");
-    assert_eq!(said, "no session saved — what it had to restore has ended");
+    assert_eq!(said, "no session saved: what it had to restore has ended");
 }
 
 /// #2619: a background task that ended by itself leaves the session empty, as
@@ -278,7 +278,7 @@ fn quit_after_a_task_ended_by_itself(did: Did) -> (Option<Manifest>, String) {
 fn a_quit_after_its_only_task_ended_by_itself_leaves_no_session() {
     let (left, said) = quit_after_a_task_ended_by_itself(|_, _| {});
     assert!(left.is_none(), "an empty session stays in the list: {said}");
-    assert_eq!(said, "no session saved — what it had to restore has ended");
+    assert_eq!(said, "no session saved: what it had to restore has ended");
     for (what, did) in KEEPS {
         let (left, said) = quit_after_a_task_ended_by_itself(*did);
         assert!(left.is_some(), "{what}: the file is gone: {said:?}");

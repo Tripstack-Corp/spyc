@@ -23,7 +23,7 @@ impl App {
             })
         else {
             if !matches!(then, PaneTextSink::JumpDefault) {
-                self.state.flash_error("no pane open");
+                self.state.flash_error("no tab is open (^a c opens one)");
             }
             return;
         };
@@ -53,8 +53,8 @@ impl App {
                     self.state.flash_error(match kind {
                         PaneTextKind::Visible
                         | PaneTextKind::Pickable(_)
-                        | PaneTextKind::LastLines(_) => "pane is empty",
-                        PaneTextKind::Scrollback(_) => "pane scrollback is empty",
+                        | PaneTextKind::LastLines(_) => "the tab is empty",
+                        PaneTextKind::Scrollback(_) => "the tab's scrollback is empty",
                     });
                 } else {
                     let ok = ok.success(&text);

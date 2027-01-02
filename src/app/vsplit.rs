@@ -51,7 +51,7 @@ pub(super) fn opening_vsplit(mode: crate::config::VsplitMode) -> state::VSplit {
 const KEPT_CLOSED: usize = 16 * 1024 * 1024;
 
 /// Said where a preview can't open beside a second commander.
-const HAS_COMMANDER: &str = "right column has a commander (^s x to close)";
+const HAS_COMMANDER: &str = "column b has a file list (^s x closes it)";
 
 /// Said as a preview closes.
 const PREVIEW_CLOSED: &str = "preview closed (^s r opens it again)";
@@ -227,7 +227,7 @@ impl App {
         // is the one closed last.
         self.b_is_theirs();
         if !self.state.close_second() {
-            self.state.flash_info("no second commander");
+            self.state.flash_info("column b isn't open");
             return;
         }
         // Drop any `V`/`D` overlay open in `b` along with its column — otherwise
@@ -257,7 +257,7 @@ impl App {
             // fs-watch reload no-ops on a stashed preview, so re-read it now.
             self.kick_preview_reload();
             self.state
-                .flash_info("second commander closed — preview restored");
+                .flash_info("column b closed; the preview is back");
             return;
         }
         let p = self.state.active_project_mut();

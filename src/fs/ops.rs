@@ -600,7 +600,7 @@ fn reject_self_or_nested(src: &Path, dst: &Path, verb: &str) -> io::Result<()> {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             format!(
-                "cannot {verb}: '{}' is inside '{}'",
+                "can't {verb}: '{}' is inside '{}'",
                 dst.display(),
                 src.display()
             ),
@@ -611,7 +611,7 @@ fn reject_self_or_nested(src: &Path, dst: &Path, verb: &str) -> io::Result<()> {
 
 fn are_one_file(src: &Path, dst: &Path, verb: &str) -> io::Error {
     let (src, dst) = (src.display(), dst.display());
-    let why = format!("cannot {verb}: '{src}' and '{dst}' are the same file");
+    let why = format!("can't {verb}: '{src}' and '{dst}' are the same file");
     io::Error::new(io::ErrorKind::InvalidInput, why)
 }
 
@@ -747,7 +747,7 @@ fn dispatch_selection(
             let Some(name) = src.file_name() else {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
-                    format!("cannot {verb}: source has no file name"),
+                    format!("can't {verb}: source has no file name"),
                 ));
             };
             one(src, &dest.join(name), copies)?;
@@ -823,9 +823,9 @@ pub fn file_type_label(path: &Path) -> String {
     let ft = md.file_type();
     if ft.is_dir() {
         return if super::not_here::is_away(path, &md) {
-            "directory, not on this Mac: opening it downloads its names".to_string()
+            "folder, not on this Mac: opening it downloads its names".to_string()
         } else {
-            "directory".to_string()
+            "folder".to_string()
         };
     }
     if ft.is_symlink() {

@@ -144,7 +144,7 @@ impl App {
         let mut lines = vec![String::new(), "tasks not taken back (kept saved):".into()];
         lines.extend(tasks.iter().map(|t| {
             let command = crate::app::capture_starts::at_quit::shown(&t.cmd_display);
-            format!("  {command} — {KEPT}")
+            format!("  {command} ({KEPT})")
         }));
         lines
     }

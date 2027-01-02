@@ -9,10 +9,12 @@ use ratatui::{
 };
 
 use super::display_pad_right;
-use crate::keymap::live_key::first_key;
+use crate::keymap::UserKeymap;
 use crate::keymap::view_keys::{KeyView, Shown};
-use crate::keymap::{Action, BoundAction, Resolver, ResolverOutcome, UserKeymap};
 use crate::ui::theme::Theme;
+use taken::taken_note;
+
+mod taken;
 
 struct Section {
     title: &'static str,
@@ -28,15 +30,15 @@ const SECTIONS: &[Section] = &[
         rows: &[
             (
                 "GLOBAL",
-                "Space (or ^a Space from the pane) — worktree, project, session",
+                "Space (or ^a Space from the pane): worktree, project, session",
             ),
             (
                 "FRAME",
-                "letter / g / H / [ ] chords — the file view (git, picks, sort, …)",
+                "letter / g / H / [ ] chords: the file view (git, picks, sort, …)",
             ),
             (
                 "PANE",
-                "^a (^w) prefix — the pty pane + split (tabs, focus, zoom, send)",
+                "^a (^w) prefix: the pane and split (tabs, focus, zoom, send)",
             ),
             ("(hold a prefix)", "which-key popup lists what completes it"),
             (
@@ -50,8 +52,8 @@ const SECTIONS: &[Section] = &[
         rows: &[
             ("Space w l|n|d", "worktree: list / new / delete"),
             ("Space p", "jump to PROJECT_HOME (overall project)"),
-            ("Space P", "set PROJECT_HOME to current directory"),
-            ("Space n", "open a directory as a project"),
+            ("Space P", "set PROJECT_HOME to the current folder"),
+            ("Space n", "open a folder as a project"),
             ("Space x", "close the project in view"),
             ("Space j", "list the projects, and reopen a closed one"),
             ("Space Space", "go to the project you were in last"),
@@ -95,14 +97,15 @@ const SECTIONS: &[Section] = &[
         rows: &[
             (
                 "Enter",
-                "enter dir / open file in the in-app pager (an image previews full-screen; or double-click it)",
+                "enter folder / open file in the in-app pager (an image previews full-screen; or \
+                 double-click it)",
             ),
             (
                 "e  v",
-                "enter dir / editor ($EDITOR) on file (suspends TUI)",
+                "enter folder / editor ($EDITOR) on file (suspends TUI)",
             ),
-            ("V", "open $EDITOR in top pane (bottom pane stays visible)"),
-            ("D", "open in pager (top pane, bottom pane stays visible)"),
+            ("V", "open $EDITOR at the top (the pane stays visible)"),
+            ("D", "open in pager (at the top, the pane stays visible)"),
             (
                 ".",
                 "menu for the entry under the cursor (↑↓←→ Enter pick a row, Esc closes; or right-click it)",
@@ -111,11 +114,11 @@ const SECTIONS: &[Section] = &[
             ("Esc", "give up on a folder that is slow to open"),
             (
                 "~  Home",
-                "go to home directory ($HOME; in a list on a host, there)",
+                "go to home folder ($HOME; in a list on a host, there)",
             ),
             (
                 "J",
-                "jump to a path (~, $VAR; ? history; offers the pane's last path)",
+                "jump to a path (~, $VAR; ? history; offers the tab's last path)",
             ),
             (
                 "F",
@@ -124,7 +127,7 @@ const SECTIONS: &[Section] = &[
         ],
     },
     Section {
-        title: "Picks (per-directory)",
+        title: "Picks (per folder)",
         rows: &[
             ("t", "toggle pick on cursor entry"),
             ("T", "pick by glob pattern (prompt)"),
@@ -136,28 +139,28 @@ const SECTIONS: &[Section] = &[
     Section {
         title: "Inventory & yank",
         rows: &[
-            ("y y", "yank file(s) into inventory cache"),
+            ("y y", "yank files into the inventory"),
             (
                 "y f",
                 "yank absolute path of entry or picks to clipboard (on a host, host:/path)",
             ),
             (
                 "y d",
-                "yank absolute path of the column's directory (on a host, host:/path)",
+                "yank absolute path of the column's folder (on a host, host:/path)",
             ),
-            ("y p", "yank visible pane output to clipboard"),
+            ("y p", "yank the tab's visible output to clipboard"),
             ("y P", "yank last typed prompt to clipboard"),
-            ("y a", "yank full pane scrollback to clipboard"),
+            ("y a", "yank the tab's full scrollback to clipboard"),
             (
                 ":yank-lines N",
-                "yank the pane's newest N lines to clipboard",
+                "yank the tab's newest N lines to clipboard",
             ),
             (
                 ":copy-answer",
                 "copy the agent's last answer to clipboard, as it wrote it",
             ),
             ("Y", "remove cursor file from inventory"),
-            ("p", "put inventory files to current dir"),
+            ("p", "put inventory files in the current folder"),
             ("i", "toggle inventory view"),
             ("z", "clear inventory (moves to graveyard)"),
         ],
@@ -168,7 +171,7 @@ const SECTIONS: &[Section] = &[
             ("t  Space", "tag/untag items for partial put"),
             ("p", "put tagged (or all) to cwd"),
             ("x  d", "remove item (to graveyard)"),
-            ("ESC  i", "return to directory view"),
+            ("ESC  i", "return to the folder"),
         ],
     },
     Section {
@@ -181,8 +184,14 @@ const SECTIONS: &[Section] = &[
             (":undo", "restore most-recent removal to original path"),
             ("p", "(in view) restore cursor entry to cwd"),
             ("P", "(in view) restore cursor entry to original path"),
-            ("dd  x", "(in view) purge cursor entry to system trash"),
-            ("Z", "(in view) purge ALL entries to system trash (confirm)"),
+            (
+                "dd  x",
+                "(in view) move the entry under the cursor to the system trash",
+            ),
+            (
+                "Z",
+                "(in view) move every entry to the system trash (confirm)",
+            ),
         ],
     },
     Section {
@@ -192,7 +201,7 @@ const SECTIONS: &[Section] = &[
             ("o", "toggle mask 2 (build artifacts by default)"),
             (
                 "=",
-                "limit — glob (! picks, git/g git changes, h harpoon, empty clears)",
+                "limit: glob (! picks, git/g git changes, h harpoon, empty clears)",
             ),
         ],
     },
@@ -210,9 +219,9 @@ const SECTIONS: &[Section] = &[
             ),
             ("R  /  dd", "remove selection (confirm with y)"),
             ("Ndd", "remove cursor + N-1 entries below (e.g. 4dd)"),
-            ("+", "make a new directory (prompt)"),
+            ("+", "make a new folder (prompt)"),
             ("O", "create new file in $EDITOR (prompt)"),
-            ("L", "long listing; a directory's tree of sizes"),
+            ("L", "long listing; a folder's tree of sizes"),
             (":filetype", "the detected type of the selection"),
             (":chmod", "chmod +x on selection"),
         ],
@@ -220,34 +229,43 @@ const SECTIONS: &[Section] = &[
     Section {
         title: "Marks",
         rows: &[
-            ("m{a-z}", "set mark at current dir + cursor"),
+            ("m{a-z}", "set mark at current folder + cursor"),
             ("'{a-z}", "jump to mark (chdir + focus)"),
-            ("''", "jump back to previous directory (cd -)"),
+            ("''", "jump back to previous folder (cd -)"),
             (":marks", "list the marks"),
-            ("`", "jump to starting dir (set with gS or :startdir)"),
+            ("`", "jump to start folder (set with gS or :startdir)"),
         ],
     },
     Section {
         title: "Harpoon (per-worktree pinned files, max 9)",
         rows: &[
-            ("Ha", "append cursor file/dir to harpoon"),
-            ("Hx", "remove cursor file/dir from harpoon"),
+            (
+                "Ha",
+                "append the file or folder under the cursor to harpoon",
+            ),
+            (
+                "Hx",
+                "remove the file or folder under the cursor from harpoon",
+            ),
             ("H1..H9", "jump to harpoon slot N (chdir + focus)"),
             ("Hh", "open harpoon menu (j/k, K/J reorder, dd delete)"),
-            ("=h", "limit listing to harpoon (incl. ancestor dirs)"),
+            ("=h", "limit listing to harpoon (and the folders above)"),
         ],
     },
     Section {
         title: "Project home & session",
         rows: &[
             ("g w", "jump the focused column to its worktree / repo root"),
-            ("g P", "set PROJECT_HOME to current directory"),
-            ("g S", "set start dir (target of `) to current directory"),
+            ("g P", "set PROJECT_HOME to the current folder"),
+            (
+                "g S",
+                "set start folder (target of `) to the current folder",
+            ),
             (
                 ":project [.|<path>|clear|config|name [NEW]]",
                 "manage PROJECT_HOME; config: its own config file; name: its name",
             ),
-            (":startdir [.|<path>]", "manage start directory"),
+            (":startdir [.|<path>]", "manage the start folder"),
             (
                 ":order [N]",
                 "move this project to place N; bare: the order",
@@ -275,14 +293,16 @@ const SECTIONS: &[Section] = &[
             (":date", "show date/time (UTC)"),
             ("g V", "show spyc version (also :version)"),
             ("I", "session info (pid, rss, counts)"),
-            ("C", "toggle colors / mono"),
+            ("C", "toggle colours / mono"),
             (
                 ":archive",
-                "archive mount: info / list / write / discard / unmount / cancel (Enter on an archive mounts it)",
+                "open archives: info / list / write / discard / unmount / cancel (Enter on an \
+                 archive opens it)",
             ),
             (
                 ":activity",
-                "toggle activity monitor; :activity transparent|solid → overlay style; :activity dump → per-pane dot-status (why-status) report + MCP connections in a pager",
+                "toggle activity monitor; :activity transparent|solid → overlay style; :activity \
+                 dump → each tab's dot-status (why-status) report + MCP connections in a pager",
             ),
             (
                 ":setenv [-p] NAME=VALUE",
@@ -308,9 +328,9 @@ const SECTIONS: &[Section] = &[
         ],
     },
     Section {
-        title: "Pane path references",
+        title: "Paths in a tab's output",
         rows: &[
-            ("g f", "jump to file path in pane output"),
+            ("g f", "jump to file path in the tab's output"),
             ("g F", "jump + open pager at line number"),
             (
                 "J <host>:<path>",
@@ -323,7 +343,7 @@ const SECTIONS: &[Section] = &[
         rows: &[
             ("g d", "git diff HEAD (staged + unstaged + new)"),
             ("g D", "git diff --cached (staged changes only)"),
-            ("g u", "git diff (unstaged — what changed since you staged)"),
+            ("g u", "git diff (unstaged: what changed since you staged)"),
             (
                 "g m",
                 "git diff since the branch left its base (+ uncommitted)",
@@ -353,21 +373,23 @@ const SECTIONS: &[Section] = &[
         title: "Split pane (^a prefix, ^w also works)",
         rows: &[
             ("^\\  F10  ^a \\", "toggle the bottom pane (claude)"),
-            ("F9", "open pane with claude --resume"),
+            ("F9", "open a tab with claude --resume"),
             ("^a j / ^a k", "focus pane (down) / list (up)"),
             ("^a n  ^a ]", "next tab"),
             ("^a p  ^a [", "prev tab"),
             (
                 "^a c",
-                "new pane tab (prompt for command; opens in the project home, or on a host in the folder shown)",
+                "new tab (prompt for command; opens in the project home, or on a host in the \
+                 folder shown)",
             ),
             (
                 "^a C",
-                "new pane tab (prompt for command + cwd; on a host, :path is one here)",
+                "new tab (prompt for command + folder; on a host, :path is one here)",
             ),
             (
                 "^a K  ^a x",
-                "close active pane tab, ending its program (confirms if that still runs, or may: a tab with ?)",
+                "close active tab, ending its program (confirms if that still runs, or may: a \
+                 tab with ?)",
             ),
             ("^a 1..9", "switch to tab N"),
             ("^a ^a", "jump to last-active tab"),
@@ -390,11 +412,13 @@ const SECTIONS: &[Section] = &[
             ),
             (
                 ":hooks [on|on!|off|ask] [agent]",
-                "wire claude/codex/agy into spyc (asked once per agent); on! also restarts+resumes a claude pane",
+                "wire claude/codex/agy into spyc (asked once per agent); on! also \
+                 restarts+resumes a claude tab",
             ),
             (
                 ":startup-tabs [forget]",
-                "where launch's pane tabs come from; forget re-asks about a project .spycrc.toml's list",
+                "where launch's tabs come from; forget re-asks about a project .spycrc.toml's \
+                 list",
             ),
             (
                 ":mouse on|off|auto",
@@ -410,13 +434,14 @@ const SECTIONS: &[Section] = &[
             ),
             (
                 ":skill",
-                "agent skill (claude, codex and agy skills dirs): status | update [replace [AGENT]] | remove | ask",
+                "agent skill (claude, codex and agy skills folders): status | update [replace \
+                 [AGENT]] | remove | ask",
             ),
             (
                 "^a +  ^a -",
                 "grow / shrink the focused split (pane height / vsplit width)",
             ),
-            ("^a z", "zoom the active region — list or bottom pane"),
+            ("^a z", "zoom the active region: list or bottom pane"),
             (
                 "^s |  ^a |",
                 "vertical split: open / close (cursor-file preview)",
@@ -427,16 +452,20 @@ const SECTIONS: &[Section] = &[
             ),
             (
                 "^s f  ^a f",
-                "vertical split: flip height — full-height / top-only ([layout] vsplit_mode)",
+                "vertical split: flip height, full-height / top-only ([layout] vsplit_mode)",
             ),
             ("^a a  ^a h", "focus column a (left)"),
             ("^a b  ^a l", "focus column b (right)"),
             ("^a d", "toggle the fade on what lacks the keys"),
-            ("^s n", "open a second file-commander (at PROJECT_HOME)"),
-            ("^s x", "close the second file-commander"),
+            (
+                "^s n",
+                "open a second file list, column b (at PROJECT_HOME)",
+            ),
+            ("^s x", "close column b"),
             (
                 "^a v",
-                "scroll pane history in the in-app pager (/ ? n/N, :N, V, ^v, y; T swaps capture/transcript, t toggles transcript tool calls; H transcript help)",
+                "scroll the tab's history in the in-app pager (/ ? n/N, :N, V, ^v, y; T swaps \
+                 capture/transcript, t toggles transcript tool calls; H transcript help)",
             ),
             (
                 "Shift-PgUp",
@@ -444,7 +473,7 @@ const SECTIONS: &[Section] = &[
             ),
             (
                 ":dump-scrollback",
-                "write the active tab's scrollback to spyc-scrollback.txt in the state dir",
+                "write the active tab's scrollback to spyc-scrollback.txt in the state folder",
             ),
             (
                 "^a t",
@@ -456,7 +485,7 @@ const SECTIONS: &[Section] = &[
             ),
             (
                 "^a .",
-                "menu for the active pane tab (or right-click the pane or a tab label)",
+                "menu for the active tab (or right-click the pane or a tab label)",
             ),
             (
                 "^a g",
@@ -464,23 +493,25 @@ const SECTIONS: &[Section] = &[
             ),
             (
                 "^a s",
-                "send selection paths to the pane (relative to its cwd; dirs end in /; on a host, host:/path)",
+                "send selection paths to the tab (relative to its cwd; folders end in /; on a \
+                 host, host:/path)",
             ),
             (
                 "^a ↓",
-                "send a literal ^a to the pane (e.g. so Claude receives it)",
+                "send a literal ^a to the tab (e.g. so Claude receives it)",
             ),
             (
                 "^w ^w  ^w ↓",
-                "send a literal ^w to the pane (a shell's word erase); [pane] ctrl_w_prefix = false sends a focused pane every ^w",
+                "send a literal ^w to the tab (a shell's word erase); [pane] ctrl_w_prefix = \
+                 false sends a focused tab every ^w",
             ),
             (
                 "^a Esc",
-                "send a plain Esc to the pane, past the Claude vim-mode Esc guard",
+                "send a plain Esc to the tab, past the Claude vim-mode Esc guard",
             ),
             ("^a !", "go to the agent that needs you, in any project"),
-            ("^a P", "pipe file contents of selection to pane"),
-            ("^a i", "pipe inventory file contents to pane"),
+            ("^a P", "pipe file contents of selection to the tab"),
+            ("^a i", "pipe inventory file contents to the tab"),
             (
                 "^a >",
                 "send the lines held for a shell that would run them",
@@ -488,13 +519,13 @@ const SECTIONS: &[Section] = &[
             ("^a Del", "drop the lines held for a shell"),
             (
                 "^z",
-                "suspend/resume the pane's child (💤); shell ^z forwards as usual",
+                "suspend/resume the tab's program (💤); shell ^z forwards as usual",
             ),
-            ("Ctrl+J", "newline in pane (multi-line input)"),
+            ("Ctrl+J", "newline in the tab (multi-line input)"),
         ],
     },
     Section {
-        title: "Pane default command (^a c)",
+        title: "A new tab's default command (^a c)",
         rows: &[(
             "resolves",
             "$SPYC_PANE_CMD env → [pane] default_command in .spycrc.toml → \"claude\"",
@@ -508,15 +539,15 @@ const SECTIONS: &[Section] = &[
                 "capture output → pager (PTY-backed; sudo/ssh prompts work)",
             ),
             ("!!", "repeat last captured command"),
-            ("!?", "history editor — vi-edit, /search, :N jump, ^D del"),
+            ("!?", "history editor: vi-edit, /search, :N jump, ^D del"),
             (
                 "Esc ? / Esc Space",
                 "open the prompt's history editor mid-prompt in !, ; or : (Normal mode)",
             ),
-            (";", "interactive → runs in top pane (top, vim, htop, less)"),
+            (";", "interactive → runs at the top (top, vim, htop, less)"),
             (
                 "$",
-                "drop into $SHELL in current dir (sets SPYC_SUBSHELL=1)",
+                "drop into $SHELL in the current folder (sets SPYC_SUBSHELL=1)",
             ),
             (
                 ":",
@@ -524,20 +555,21 @@ const SECTIONS: &[Section] = &[
             ),
             (
                 ":lua",
-                "status|on|off|reload — engine control (init.lua: spyc.map/spyc.command/spyc.on events)",
+                "status|on|off|reload: engine control (init.lua: spyc.map/spyc.command/spyc.on \
+                 events)",
             ),
             (
                 ":prompt",
-                "<name> — type a [prompts] template into the pane (bare: list them)",
+                "<name>: type a [prompts] template into the tab (bare: list them)",
             ),
         ],
     },
     Section {
-        title: "Capture mode (! / !!) — substitution & runtime keys",
+        title: "Capture mode (! / !!): substitution & runtime keys",
         rows: &[
             (
                 "%",
-                "cursor file (or all picks if any), shell-quoted, relative to the column's dir",
+                "cursor file (or all picks if any), shell-quoted, relative to the column's folder",
             ),
             ("%%", "literal percent sign"),
             (
@@ -555,7 +587,7 @@ const SECTIONS: &[Section] = &[
         title: "Background tasks & buffer history",
         rows: &[
             ("^Z", "(in ! pager) send running task to the background"),
-            (":fg", "resume the most-recent backgrounded task"),
+            (":fg", "resume the most recent background task"),
             (":fg N", "resume task #N specifically"),
             (
                 "g B",
@@ -604,13 +636,13 @@ const SECTIONS: &[Section] = &[
             ),
             (
                 ":tab @<host> [cmd]",
-                "a pane tab whose program runs on that host",
+                "a tab whose program runs on that host",
             ),
             (
                 ":tab [cmd]",
-                "in a folder on a host: a pane tab there, in that folder",
+                "in a folder on a host: a tab there, in that folder",
             ),
-            (":pause / :pause N", "pause a backgrounded task (SIGSTOP)"),
+            (":pause / :pause N", "pause a background task (SIGSTOP)"),
             (":resume / :resume N", "resume a paused task (SIGCONT)"),
             (
                 ":task-drop / :task-drop N",
@@ -618,11 +650,11 @@ const SECTIONS: &[Section] = &[
             ),
             (
                 ":task-to-pane / :task-to-pane N",
-                "promote a backgrounded task to a new pane tab",
+                "turn a background task into a new tab",
             ),
             (
                 ":pane-to-task / :pane-to-task N",
-                "demote a pane tab (active or numbered) to a background task",
+                "turn a tab (active or numbered) into a background task",
             ),
             (
                 ":start-held",
@@ -688,7 +720,7 @@ const SECTIONS: &[Section] = &[
                 "[N?]",
                 "task #N's exit is unknown: its jar lost or never learned it",
             ),
-            ("[SCROLL]", "lower pane is in scrollback view (^a v)"),
+            ("[SCROLL]", "the tab is in scrollback view (^a v)"),
             ("[ZOOM]", "the active region is zoomed (^a z)"),
         ],
     },
@@ -771,15 +803,15 @@ const SECTIONS: &[Section] = &[
                 "shutdown [NAME]",
                 "end a session that runs in a jar of its own, with its tabs and tasks",
             ),
-            (
-                "--jars",
-                "list your jars: each pane's program and its owner",
-            ),
+            ("--jars", "list your jars: each tab's program and its owner"),
             (
                 "--install-agents",
                 "wire claude, codex and agy into spyc (--remove-agents undoes it)",
             ),
-            ("-d --debug", "write owner-only debug log in the state dir"),
+            (
+                "-d --debug",
+                "write owner-only debug log in the state folder",
+            ),
             ("-h --help", "show usage"),
             ("-V --version", "show version"),
             ("spyc --help", "the rest of the flags"),
@@ -792,8 +824,8 @@ const SECTIONS: &[Section] = &[
 const NOT_THE_LISTS: [&str; 7] = [
     "Key tiers",
     "Inventory view (inside i)",
-    "Pane default command (^a c)",
-    "Capture mode (! / !!) — substitution & runtime keys",
+    "A new tab's default command (^a c)",
+    "Capture mode (! / !!): substitution & runtime keys",
     "Claim marks (left of a row)",
     "Divider glyphs",
     "CLI Flags",
@@ -886,43 +918,6 @@ pub fn build_lines(
     }
 
     out
-}
-
-/// What a row for `keys` adds when a binding of the user's took one of them,
-/// or the first key of a chord: which, so the row isn't read as still true.
-fn taken_note(keys: &str, user: &UserKeymap) -> String {
-    let (mut rebound, mut unbound) = (Vec::new(), Vec::new());
-    // Alternatives are two spaces apart, some with a slash between, which is
-    // the search key where it stands alone.
-    let alternatives: Vec<&str> = keys.split("  ").collect();
-    for one in &alternatives {
-        if *one == "/" && alternatives.len() > 1 {
-            continue;
-        }
-        let Some((written, press)) = first_key(one) else {
-            continue;
-        };
-        let Some(bound) = user.find(&press) else {
-            continue;
-        };
-        let default = Resolver::new().feed(press, &UserKeymap::default());
-        match bound {
-            BoundAction::Plain(a) if default == ResolverOutcome::Action(a.clone()) => {}
-            BoundAction::Plain(Action::Noop) => unbound.push(written),
-            _ => rebound.push(written),
-        }
-    }
-    // One chord key can begin several of them.
-    unbound.dedup();
-    rebound.dedup();
-    let note = |verb: &str, keys: &[&str]| {
-        if keys.is_empty() {
-            String::new()
-        } else {
-            format!(" (you {verb} {})", keys.join(", "))
-        }
-    };
-    note("rebound", &rebound) + &note("unbound", &unbound)
 }
 
 /// Widest key string across all built-in rows plus the user's custom

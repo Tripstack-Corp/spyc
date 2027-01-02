@@ -164,15 +164,15 @@ impl FindPicker {
         let scan_suffix = if self.walk_complete {
             ""
         } else {
-            " — scanning…"
+            ", scanning…"
         };
         let far = self.there.as_ref();
         let whose = far.map_or_default(FarFind::whose);
         let missing = self.passed.so_far().words();
         let missing = missing.or_else(|| far?.words());
-        let missing = missing.map_or_default(|words| format!(" — {words}"));
+        let missing = missing.map_or_default(|words| format!("; {words}"));
         format!(
-            "find{whose} — \"{}\" — {pos}/{shown} of {total}{scan_suffix}{missing}",
+            "find{whose} \"{}\": {pos}/{shown} of {total}{scan_suffix}{missing}",
             self.query
         )
     }

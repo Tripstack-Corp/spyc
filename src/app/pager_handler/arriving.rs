@@ -230,7 +230,7 @@ impl App {
         });
         let mut seek = self.file_seek(path, column.or(Some(term_w)));
         seek.asked.for_pager = true;
-        seek.a_folder = Some("D: cannot page a directory");
+        seek.a_folder = Some("D: can't show a folder in the pager");
         seek
     }
 

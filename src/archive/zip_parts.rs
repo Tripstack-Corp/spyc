@@ -46,7 +46,7 @@ const NEWLINE: &[u8] = b"\n";
 /// What a write says when the file isn't what it was as the write began.
 const CHANGED: &str = "the zip has changed";
 
-const NO_RECORD: &str = "a new member has no record";
+const NO_RECORD: &str = "a new item has no record";
 
 const fn u16_at(bytes: &[u8], at: usize) -> u16 {
     u16::from_le_bytes([bytes[at], bytes[at + 1]])
@@ -427,7 +427,7 @@ impl NewZip {
         pos: usize,
         renamed: Option<&Renamed>,
     ) -> Result<()> {
-        let part = parts.parts.get(pos).context("a member is gone")?;
+        let part = parts.parts.get(pos).context("an item is gone")?;
         let directory = At {
             file,
             at: part.record,

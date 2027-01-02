@@ -82,7 +82,7 @@ fn summary(effects: &[Effect]) -> Option<String> {
         } => Some(summary.clone()),
         Effect::Notify {
             osc9: Some(line), ..
-        } => line.split(" — ").next().map(String::from),
+        } => line.split(": ").next().map(String::from),
         _ => None,
     })
 }

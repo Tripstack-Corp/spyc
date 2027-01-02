@@ -128,7 +128,7 @@ fn esc_gives_up_a_mark_that_is_slow() {
         on.keys("\u{1b}");
         assert_eq!(
             on.said(),
-            format!("gave up opening {}", on.named("srv")),
+            format!("cancelled opening {}", on.named("srv")),
             "the user is told what"
         );
         held.go();

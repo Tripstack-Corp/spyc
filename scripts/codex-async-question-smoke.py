@@ -88,10 +88,10 @@ def run(smoke, binary):
     smoke.cli("record","start",str(output/"session.cast"),"--format","cast")
     smoke.wait("🌶️",15000)
     def open_pane(number):
-        smoke.key("Ctrl+a","c");smoke.wait("pane command:",5000);smoke.key("Ctrl+u")
+        smoke.key("Ctrl+a","c");smoke.wait("tab command:",5000);smoke.key("Ctrl+u")
         smoke.cli("type",shlex.join([str(launcher),str(number)]));smoke.key("Enter")
-        smoke.wait("pane cwd:",5000);smoke.key("Enter");smoke.wait("READY_"+str(number),10000)
-        if "spyc — agent status" in smoke.capture("startup-"+str(number)):
+        smoke.wait("tab folder:",5000);smoke.key("Enter");smoke.wait("READY_"+str(number),10000)
+        if "spyc: agent status" in smoke.capture("startup-"+str(number)):
             smoke.key("n")
         return json.loads((output/("pane-"+str(number)+".json")).read_text())
     def send(command, expected):

@@ -346,7 +346,8 @@ impl App {
                 pane
             }
             Err(e) => {
-                self.state.flash_error(format!("pane spawn failed: {e:#}"));
+                self.state
+                    .flash_error(format!("couldn't start the tab: {e:#}"));
                 return false;
             }
         };

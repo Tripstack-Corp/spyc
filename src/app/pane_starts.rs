@@ -810,7 +810,8 @@ impl App {
                 match stand_in {
                     Ok(pane) => pane,
                     Err(e) => {
-                        self.state.flash_error(format!("pane: {e:#}"));
+                        self.state
+                            .flash_error(format!("couldn't start the tab: {e:#}"));
                         return;
                     }
                 }

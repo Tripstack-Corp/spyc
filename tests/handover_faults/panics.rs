@@ -257,8 +257,8 @@ fn an_input_reader_panic_leaves_a_captures_jar_running() {
     // follows the names: once drawn so far, it names every jar it offers.
     let offer = || {
         let shown = squeezed(&r.text()).replace('\u{2502}', "");
-        let from = shown.find("jar(s)leftbyanotherspyc")?;
-        let to = from + shown[from..].find("Restorethemhere")?;
+        let from = shown.find("leftbyanotherspyc")?;
+        let to = from + shown[from..].find("Restore")?;
         Some(shown[from..to].to_string())
     };
     let mut offered = None;

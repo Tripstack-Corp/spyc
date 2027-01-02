@@ -52,7 +52,7 @@ fn path(socket: &Path) -> Option<PathBuf> {
 /// to say there. A cwd file that can't be told is an error once the rest is left, and
 /// none is said: the session's spyc would write its own terminal's.
 pub fn name_terminal(socket: &Path, said: &Said) -> anyhow::Result<()> {
-    let file = path(socket).context("no state directory for it")?;
+    let file = path(socket).context("no state folder for it")?;
     let mut text = format!("{}\n{}", std::process::id(), said.named.to_text());
     if let Some(line) = &said.line {
         text.extend([SAYS, line, "\n"]);

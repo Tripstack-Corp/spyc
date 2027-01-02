@@ -285,7 +285,7 @@ pub(in crate::app) fn build_far_view(
     };
     if let Some(small) = left.take_if(|left| left.is_small()) {
         small.finish(&mut view, wanted);
-        anyhow::ensure!(wanted.strong_count() > 0, "given up");
+        anyhow::ensure!(wanted.strong_count() > 0, "cancelled");
     }
     let mut title = format!("{host}:{}", named.display());
     // What the builder adds: a hex dump, text that isn't UTF-8 or is plain.

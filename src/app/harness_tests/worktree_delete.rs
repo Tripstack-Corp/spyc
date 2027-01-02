@@ -78,7 +78,7 @@ fn w_d_names_the_worktree_and_leaves_for_the_main_checkout() {
             let (repo, tree) = repository(root);
             let mut app = app_in(&tree.join(from).components().collect::<PathBuf>());
             let _ = app.apply(&Action::WorktreeDelete);
-            let asked = format!("remove worktree {}? (y/N): ", tree.display());
+            let asked = format!("remove worktree {}? [y/N] ", tree.display());
             assert_eq!(question(&app), asked, "from {from:?}");
             app.state.mode = Mode::Normal;
 

@@ -232,7 +232,7 @@ pub fn stream_mount_telling(
     let mut printing = print::Printing::new(file);
     let reader = decompressed(BufReader::new(&mut printing), format)?;
     private::make_dir(staging_root)
-        .with_context(|| format!("creating staging dir {}", staging_root.display()))?;
+        .with_context(|| format!("creating staging folder {}", staging_root.display()))?;
 
     let mut written: u64 = 0;
     let mut tar = tar_parts::open(reader);
@@ -290,7 +290,7 @@ pub fn stream_mount_telling(
         written = written.saturating_add(wrote);
         if written > budget {
             bail!(
-                "over the {} extract budget — raise [archive] extract_budget_mb to mount it",
+                "over the {} extract budget; raise [archive] extract_budget_mb to open it",
                 crate::fs::ops::format_size(budget)
             );
         }
@@ -780,7 +780,7 @@ fn contained_dest(staging_root: &Path, inner: impl AsRef<Path>) -> Result<PathBu
     // as a side effect of `create_parent`. Creating it here keeps that, and it is
     // the one directory in the walk we know is ours rather than the archive's.
     private::make_dir(staging_root)
-        .with_context(|| format!("creating staging dir {}", staging_root.display()))?;
+        .with_context(|| format!("creating staging folder {}", staging_root.display()))?;
     let root = std::fs::canonicalize(private::held_path(staging_root))
         .with_context(|| format!("resolving staging root {}", staging_root.display()))?;
 
@@ -815,7 +815,7 @@ fn contained_dest(staging_root: &Path, inner: impl AsRef<Path>) -> Result<PathBu
                 // A file where a directory is needed. Legal only as the last
                 // component — that's the member itself being replaced.
                 if parts.peek().is_some() {
-                    bail!("{shown}: {} is not a directory", next.display());
+                    bail!("{shown}: {} isn't a folder", next.display());
                 }
                 cur = next;
             }
@@ -840,7 +840,7 @@ fn contained_dest(staging_root: &Path, inner: impl AsRef<Path>) -> Result<PathBu
             Some(false) => bail!("{shown}: resolves outside the staging root"),
             None => match probe.parent() {
                 Some(p) => probe = p,
-                None => bail!("{shown}: cannot resolve a containing directory"),
+                None => bail!("{shown}: can't find the folder it is in"),
             },
         }
     }

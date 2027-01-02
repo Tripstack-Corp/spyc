@@ -744,7 +744,7 @@ mod tests {
             GatedInit::start_slow(&mut app);
             let no = crossterm::event::KeyCode::Char('n').into();
             let _ = app.handle_lua_runaway_confirm_key(no);
-            assert_eq!(app.flash_text(), Some("lua: ':slow' aborted"), "premise");
+            assert_eq!(app.flash_text(), Some("lua: ':slow' cancelled"), "premise");
             init.reload(&mut app);
             app.state.flash = None;
             let _ = wait_and_drain(&mut app, &rx);

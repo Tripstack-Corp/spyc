@@ -56,7 +56,7 @@ pub(super) fn told(
     let (title, lines, fits) = match said {
         Said::Rows(rows) => {
             let lines = far_tell::lines(host, question, rows);
-            (format!("long listing — {folder}"), lines, true)
+            (format!("long listing: {folder}"), lines, true)
         }
         Said::Types(types) => {
             if let ([name], [label]) = (&question.names[..], &types[..]) {
@@ -68,7 +68,7 @@ pub(super) fn told(
             let lines = names
                 .zip(types)
                 .map(|(name, label)| format!("{name}: {label}"));
-            (format!("file types — {folder}"), lines.collect(), false)
+            (format!("file types: {folder}"), lines.collect(), false)
         }
         // `App::open_far_tree` asks for them.
         Said::Sizes(_) => bail!("{host} told of sizes, which weren't asked for"),

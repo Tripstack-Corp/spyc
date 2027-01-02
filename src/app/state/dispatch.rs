@@ -28,7 +28,10 @@ impl AppState {
             }
             "h" | "harpoon" => {
                 if self.cur().harpoon_filter_set.is_empty() {
-                    self.flash_error("harpoon empty (no repo/PROJECT_HOME) — nothing to filter");
+                    self.flash_error(
+                        "harpoon is empty (no repo or PROJECT_HOME); nothing to \
+                         filter",
+                    );
                     return false;
                 }
                 self.cur_mut().temp_filter = Some("h".to_string());
@@ -36,7 +39,7 @@ impl AppState {
             }
             "git" | "g" => {
                 if self.cur().git.files.is_empty() {
-                    self.flash_error("not in a git repo (or no changes)");
+                    self.flash_error("not in a git repository (or no changes)");
                     return false;
                 }
                 self.cur_mut().temp_filter = Some("git".to_string());
@@ -345,12 +348,12 @@ impl AppState {
                 let (question, cwd_default) = there.map_or_else(
                     || {
                         let root = self.pane_cwd_for(crate::config::NewTabCwd::WorktreeRoot);
-                        ("pane cwd: ".to_string(), root.display().to_string())
+                        ("tab folder: ".to_string(), root.display().to_string())
                     },
                     |(host, folder)| {
                         let host = spyc_jar::clean::shown_name(&host);
                         let folder = folder.to_string_lossy().into_owned();
-                        (format!("pane cwd on {host}: "), folder)
+                        (format!("tab folder on {host}: "), folder)
                     },
                 );
                 let mut p = Prompt::shell(PromptKind::PaneNewTabCwd, question);
@@ -468,7 +471,7 @@ impl AppState {
             }
             Some(name) => Some(CommandResult::Post(vec![Effect::NameSession { name }])),
             None => {
-                self.flash_error("name: empty after normalization");
+                self.flash_error("name: use at least one letter from a to z, or a number");
                 Some(CommandResult::Handled)
             }
         }

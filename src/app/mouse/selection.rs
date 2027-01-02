@@ -1331,7 +1331,7 @@ mod tests {
 
     /// Dragging part of a live FLASH copies the fragment but echoes the whole
     /// message, so the message survives being copied from. Reported from a real
-    /// drag over `directory not found, returning to project home`: the echo
+    /// drag over `directory not found, back to the project home`: the echo
     /// replaced the line with the fragment, and because the highlight holds
     /// COLUMNS the surviving text appeared to jump left under it.
     ///
@@ -1346,7 +1346,7 @@ mod tests {
         let tmp = tempfile::tempdir().expect("tempdir").keep();
         crate::state::with_state_root(&tmp, || {
             let mut app = App::test_app(tmp.clone());
-            let whole = "directory not found, returning to project home";
+            let whole = "folder not found; back to the project home";
             app.state.flash_info(whole);
             // Hit-testing resolves the layout from `term_size` (the resize handler
             // keeps it current in production), so it must match the frame drawn.
@@ -1360,7 +1360,7 @@ mod tests {
                 rows.iter()
                     .find(|r| {
                         crate::ui::line_select::text_between_columns(&r.line, 0, usize::MAX)
-                            .contains("returning to project")
+                            .contains("back to the project")
                     })
                     .map(|r| r.y)
                     .expect("the flash row was recorded")
@@ -1372,20 +1372,20 @@ mod tests {
                 row: flash_y,
                 modifiers: KeyModifiers::NONE,
             };
-            // The reported drag: from "found" (col 14) to just past "project".
+            // The reported drag: from "found" (col 11) to just past "project".
             app.begin_chrome_selection(
-                at(MouseEventKind::Down(MouseButton::Left), 14),
+                at(MouseEventKind::Down(MouseButton::Left), 11),
                 std::time::Instant::now(),
             );
-            app.extend_chrome_selection(at(MouseEventKind::Drag(MouseButton::Left), 41));
+            app.extend_chrome_selection(at(MouseEventKind::Drag(MouseButton::Left), 36));
             let effects =
-                app.finish_chrome_selection(at(MouseEventKind::Up(MouseButton::Left), 41));
+                app.finish_chrome_selection(at(MouseEventKind::Up(MouseButton::Left), 36));
 
             let [Effect::CopyToClipboard { text, ok }] = effects.as_slice() else {
                 panic!("expected one clipboard copy, got {effects:?}");
             };
             assert_eq!(
-                text, "found, returning to project",
+                text, "found; back to the project",
                 "the clipboard still gets exactly the dragged columns"
             );
             let crate::app::effect::ClipMsg::StatusLine { whole_row } = ok else {
@@ -1596,7 +1596,7 @@ mod tests {
         crate::state::with_state_root(&tmp, || {
             let mut app = App::test_app(tmp.clone());
             app.state
-                .flash_info("directory not found, returning to project home");
+                .flash_info("folder not found; back to the project home");
             app.view.term_size = (100, 24);
 
             let mut terminal = Terminal::new(TestBackend::new(100, 24)).expect("backend");

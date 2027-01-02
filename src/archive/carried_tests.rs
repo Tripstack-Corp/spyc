@@ -445,7 +445,7 @@ fn refused_zips() -> Vec<(&'static str, Zip, &'static str)> {
                     ..ab()
                 }
             },
-            "no member",
+            "no item",
         ),
         (
             "a zip in front, counted in the places",
@@ -456,7 +456,7 @@ fn refused_zips() -> Vec<(&'static str, Zip, &'static str)> {
                     ..ab()
                 }
             },
-            "no member",
+            "no item",
         ),
         (
             "data after the end",
@@ -466,7 +466,7 @@ fn refused_zips() -> Vec<(&'static str, Zip, &'static str)> {
                     ..ab()
                 }
             },
-            "no member",
+            "no item",
         ),
         (
             "data before the directory",
@@ -476,7 +476,7 @@ fn refused_zips() -> Vec<(&'static str, Zip, &'static str)> {
                     ..ab()
                 }
             },
-            "no member",
+            "no item",
         ),
         (
             "a member the end doesn't count",
@@ -536,7 +536,7 @@ fn a_zip_with_one_name_twice_shows_the_last_and_says_so() {
     assert_eq!(indexed.facts.duplicates, 2);
     assert_eq!(indexed.index.get("a.txt").unwrap().size, 13);
     let notes = scan::warnings(&indexed.facts, &indexed.index);
-    assert_eq!(notes, ["2 duplicate member name(s) — showing the last"]);
+    assert_eq!(notes, ["2 duplicate item names; showing the last"]);
 }
 
 /// A renamed member is the same member: only its name is another.
@@ -833,11 +833,7 @@ fn refused_tars() -> Vec<(&'static str, Vec<u8>, &'static str)> {
             with(file(".spyc/a", b"2")),
             "unsafe",
         ),
-        (
-            "a hard link",
-            with(link("hard", b'1', "a.txt")),
-            "hardlinks",
-        ),
+        ("a hard link", with(link("hard", b'1', "a.txt")), "hardlink"),
         ("a device", with(entry("null", b'3', b"")), "device"),
         ("a pipe", with(entry("pipe", b'6', b"")), "device"),
         (
@@ -855,7 +851,7 @@ fn refused_tars() -> Vec<(&'static str, Vec<u8>, &'static str)> {
         (
             "a second tar after the end",
             { [tar_of(&[a()]), tar_of(&[file("b.txt", b"beta")])].concat() },
-            "no member",
+            "no item",
         ),
         (
             "one member more than spyc lists",
@@ -905,7 +901,7 @@ fn a_tar_with_something_a_write_would_drop_is_not_written() {
     assert_refused([(
         "pkg.tar.gz: data after the end".to_string(),
         [gzip(&whole), b"a signature".to_vec()].concat(),
-        "no member",
+        "no item",
     )]);
 }
 
@@ -953,7 +949,7 @@ fn two_archives_joined_are_not_written() {
         let (name, first) = packed(&a, format);
         let joined = [first, packed(&b, format).1].concat();
         let why = written_with(name, &joined, add_a_file).unwrap_err();
-        assert!(why.contains("no member"), "{name}: {why}");
+        assert!(why.contains("no item"), "{name}: {why}");
     }
 }
 

@@ -60,9 +60,9 @@ def main():
 
     def open_pane():
         key("Ctrl+a", "c")
-        wait("pane command:")
+        wait("tab command:")
         key("Enter")
-        wait("pane cwd:")
+        wait("tab folder:")
         key("Enter")
         wait("PIPE_READER_READY" if args.scenario == "pipe" else
              "OUTPUT_FIREHOSE" if args.scenario == "firehose" else "NON_READING_CHILD_READY")

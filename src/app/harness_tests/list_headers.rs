@@ -55,7 +55,7 @@ const LISTS: [List; 14] = [
     WORKTREES,
     list(
         "worktrees_not_by_time",
-        "git worktrees \u{2014} not by time",
+        "git worktrees, not by time",
         worktrees_not_by_time,
     ),
     list("sessions", "sessions", sessions),

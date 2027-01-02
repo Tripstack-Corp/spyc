@@ -2170,7 +2170,7 @@ mod history_bucket_tests {
     #[test]
     fn pane_command_and_cwd_use_distinct_buckets() {
         // The bug this guards: both pane prompts shared one bucket, so
-        // directories typed at "pane cwd:" leaked into the "pane
+        // directories typed at "tab folder:" leaked into the "pane
         // command:" Up/Down browse.
         assert_eq!(
             history_bucket_for(&PromptKind::PaneNewTabCmd { ask_cwd: false }),
@@ -2285,13 +2285,13 @@ mod eof_marker_tests {
     #[test]
     fn exit_zero_renders_with_tail() {
         let line = eof_marker_line("exit 0");
-        assert_eq!(flat(&line), "[EOF — exit 0]");
+        assert_eq!(flat(&line), "[EOF: exit 0]");
     }
 
     #[test]
     fn killed_status_renders() {
         let line = eof_marker_line("killed (12s)");
-        assert_eq!(flat(&line), "[EOF — killed (12s)]");
+        assert_eq!(flat(&line), "[EOF: killed (12s)]");
     }
 
     #[test]

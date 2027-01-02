@@ -684,7 +684,7 @@ impl ClipMsg {
     /// user never sees.
     pub(in crate::app) fn success(&self, text: &str) -> String {
         match self {
-            Self::PaneLines => format!("yanked {} lines from pane", text.lines().count()),
+            Self::PaneLines => format!("yanked {} lines from the tab", text.lines().count()),
             Self::Scrollback => format!("yanked {} lines (full scrollback)", text.lines().count()),
             Self::SinglePath => {
                 let preview: String = text.chars().take(80).collect();
@@ -739,11 +739,10 @@ impl SigOk {
         matches!(self, Self::Pause(_))
     }
 
-    /// The status-bar success flash, byte-identical to the former inline
-    /// `pause_task` / `resume_task` sites (note the U+2014 em-dash).
+    /// What the status line says once the signal went.
     fn message(&self) -> String {
         match self {
-            Self::Pause(id) => format!("task #{id} paused — :resume to continue"),
+            Self::Pause(id) => format!("task #{id} paused; :resume continues it"),
             Self::Resume(id) => format!("task #{id} resumed"),
         }
     }
@@ -1096,15 +1095,15 @@ mod tests {
         // `text.lines().count()`).
         assert_eq!(
             ClipMsg::PaneLines.success("a\nb\nc"),
-            "yanked 3 lines from pane"
+            "yanked 3 lines from the tab"
         );
         assert_eq!(
             ClipMsg::PaneLines.success("a\nb\n"),
-            "yanked 2 lines from pane"
+            "yanked 2 lines from the tab"
         );
         assert_eq!(
             ClipMsg::PaneLines.success("solo"),
-            "yanked 1 lines from pane"
+            "yanked 1 lines from the tab"
         );
     }
 
@@ -1180,9 +1179,9 @@ mod tests {
     /// drag highlight kept its columns while the text under it got shorter.
     #[test]
     fn clip_status_line_echo_keeps_the_message_it_was_taken_from() {
-        let whole = "directory not found, returning to project home";
+        let whole = "folder not found; back to the project home";
         // Columns 14..41 of that message — the reported drag.
-        let fragment = "found, returning to project";
+        let fragment = "found; back to the project";
         assert_eq!(
             ClipMsg::StatusLine {
                 whole_row: Some(whole.to_string())
@@ -1285,7 +1284,7 @@ mod tests {
     #[test]
     fn sig_pause_message_state_and_id() {
         let s = super::SigOk::Pause(7);
-        assert_eq!(s.message(), "task #7 paused — :resume to continue");
+        assert_eq!(s.message(), "task #7 paused; :resume continues it");
         assert!(s.paused(), "STOP success sets paused = true");
         assert_eq!(s.task_id(), 7);
     }
@@ -1297,15 +1296,5 @@ mod tests {
         assert_eq!(s.message(), "task #42 resumed");
         assert!(!s.paused(), "CONT success sets paused = false");
         assert_eq!(s.task_id(), 42);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn sig_pause_uses_em_dash_not_ascii_hyphen() {
-        // U+2014 EM DASH — pins the exact separator (the inline site used
-        // it; a refactor to " - " would be a silent byte divergence).
-        let m = super::SigOk::Pause(1).message();
-        assert!(m.contains('\u{2014}'), "must contain the em-dash U+2014");
-        assert!(!m.contains(" - "), "must not be an ASCII ' - '");
     }
 }

@@ -171,7 +171,7 @@ fn summary() -> String {
             format!("{}: {state}", wiring::name(kind))
         })
         .collect();
-    format!("{} — `:hooks on|off|ask [agent]`", each.join(" · "))
+    format!("{} (`:hooks on|off|ask [agent]`)", each.join(" · "))
 }
 
 impl App {
@@ -347,9 +347,9 @@ impl App {
         };
         if finds.hooks {
             self.flag_wiring_restart(outcome.kind);
-            let _ = write!(text, " — restart {name} to load them");
+            let _ = write!(text, "; restart {name} to load them");
         } else if in_a_shell {
-            let _ = write!(text, " — restart {name} to find spyc's tools");
+            let _ = write!(text, "; restart {name} to find spyc's tools");
         }
         if !installing {
             let waiting = &mut self.runtime.wiring.to_tell;

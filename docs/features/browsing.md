@@ -128,7 +128,7 @@ marker, though Git still has it by the old name. Its diff and its blame (`gd`, `
 
 - **`]g`** and **`[g`** go to the next and the previous file or directory
   with a marker, and round from the end to the start. With none, spyc says
-  `no git changes in this directory`.
+  `no git changes in this folder`.
 - **`:why-git`** shows how each column's markers were last brought up to date. Use it the
   moment they look wrong. For a file with no marker, `git check-ignore -v FILE` names the
   rule that ignores it. If the repository's disk doesn't answer, the report waits for it, and
@@ -336,7 +336,7 @@ copies of files, to put down somewhere else later.
 - **`^T`** picks everything shown, or drops all picks when everything is picked.
 - **`]p`** and **`[p`** go to the next and the previous pick, and round from the end to the
   start. They pass over a pick that a filter or a mask hides. With none to go to, spyc
-  says `no picks in this directory`.
+  says `no picks in this folder`.
 
 On a Mac, a file that another program renames only by case, `notes` to `Notes`, stays picked.
 If `Notes` is another file, which came where `notes` was, the pick ends.
@@ -445,14 +445,14 @@ add a line such as `map f command filetype` to `keymap`, as above.
 ### Remove files
 
 `R` asks first, and counts the files in the directories you picked:
-`remove 2 file(s) + 1 dir(s) (recursive, 40 file(s))? (y/N):`. While it counts a large
+`remove 2 files, and 1 folder with 40 files in it? [y/N]`. While it counts a large
 directory it says `counting its files…`. `y` removes the same files, counted or not. On a
 disk that doesn't answer it says so until the disk does. The count stops when you answer.
 
 What you remove goes to the [graveyard](#graveyard--soft-delete-recovery). `:undo` and
 `:graveyard` bring it back. A read-only folder of yours goes too, and comes back read-only. What
 is in a folder you can't write to stays. A folder there keeps all that is in it: spyc asks before
-it takes anything out, says `NOT removed` and why.
+it takes anything out, says `not removed` and why.
 
 If something in a folder can't be removed, the rest of it may be gone by then. spyc says so and
 names the folder. All of it is in the graveyard. `:undo` can't put it back while that folder is
@@ -568,7 +568,7 @@ leaves the old file as it was and no part of the new one.
   left as it is. So when a `c` or an `M` fails partway, you can make it again.
 - The file's other hard links keep the old text.
 - If a link there leads back to what you copy, nothing is copied. spyc says
-  `are the same file` or `cannot copy onto its own source`, with both paths.
+  `are the same file` or `can't copy onto its own source`, with both paths.
 - A link that you copy is made again as a link, and replaces nothing. If the same link is
   there, it stays. spyc refuses to put it where anything else is.
 
@@ -629,7 +629,7 @@ before it removes any here, so that it waits for the disk once and not for each.
   make a failed `M` again.
 - **A group or attributes that couldn't be kept** don't stop the move. spyc says so once at
   its end, with the first file and how many more there are:
-  `moved 3 item(s) to /media/usb; not kept: the group of src/a.txt and 11 more`. `c` says it
+  `moved 3 items to /media/usb; not kept: the group of src/a.txt and 11 more`. `c` says it
   too, for a file it replaced whose group you may not give.
 - **What was left out stays here,** and so does all of the folder it is in:
   `all of src is kept`. The rest of that folder is on the other disk too.
@@ -953,7 +953,7 @@ there too, with `no answer from its disk`. If you pick it, it opens once the dis
 ### A folder that is removed
 
 When the folder a column shows is removed, the column goes to `PROJECT_HOME`, or to the
-nearest folder above that is still there. The prompt row says `directory not found, …`. The
+nearest folder above that is still there. The prompt row says `folder not found; …`. The
 same goes for a folder that a file has taken the place of, or a link that leads nowhere. If a
 link to another folder has, the column shows what is in that one.
 

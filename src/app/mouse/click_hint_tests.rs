@@ -130,7 +130,7 @@ fn click_tab_row(app: &mut App, row: &str) -> Vec<Effect> {
     click(app, at)
 }
 
-const SUSPEND: &str = "suspend / resume pane tab";
+const SUSPEND: &str = "suspend / resume tab";
 
 /// The pane's own `^z` counts toward its hint's fade, as every key-fired
 /// action does: after three presses a click on the menu's suspend row still
@@ -165,7 +165,7 @@ fn the_panes_ctrl_z_counts_toward_its_hint_fading() {
     });
 }
 
-const RESTART: &str = "restart pane tab command";
+const RESTART: &str = "restart the tab's command";
 
 /// `^a R` restarts the tab, after a confirm while it runs, which `Esc`
 /// declines.

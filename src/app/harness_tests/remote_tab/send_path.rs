@@ -55,7 +55,7 @@ fn line(on: &mut Column, got: &std::path::Path) -> String {
 /// What `^a s` types into the active tab.
 fn sent(on: &mut Column, got: &std::path::Path) -> String {
     chord(on, 's');
-    assert_eq!(on.said(), "sent 1 path(s) to pane");
+    assert_eq!(on.said(), "sent 1 path to the tab");
     line(on, got)
 }
 
@@ -377,7 +377,7 @@ fn the_menu_offers_the_path_and_the_contents_are_refused_in_their_own_words() {
         chord(on, 'P');
         assert_eq!(
             on.said(),
-            "can't send a file's contents from sp-menu to a pane: ^a s types its path"
+            "can't send a file's contents from sp-menu to a tab: ^a s types its path"
         );
         close(on);
     });

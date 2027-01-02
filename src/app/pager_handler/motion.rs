@@ -718,7 +718,7 @@ mod tests {
             app.handle_pager_motion(down(), 10);
             assert!(
                 app.view.project().scroll_pager.is_none(),
-                "a down-scroll with nowhere to go exits back to the live pane"
+                "a down-scroll with nowhere to go exits back to the live tab"
             );
         });
     }

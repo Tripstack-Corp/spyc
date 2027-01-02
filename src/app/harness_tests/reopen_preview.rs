@@ -269,7 +269,7 @@ fn a_preview_stays_closed_under_a_second_list() {
     with_preview((140, 40), |app, work| {
         app.open_second_commander_at(work);
         press(app, "^a h ^s r");
-        assert_eq!(said(app), "right column has a commander (^s x to close)");
+        assert_eq!(said(app), "column b has a file list (^s x closes it)");
         assert!(preview(app).is_none(), "nothing changed");
         press(app, "^s x");
         assert!(is_closed(app));

@@ -282,7 +282,7 @@ mod tests {
         let size = crate::fs::ops::format_size(2048);
         let want = format!("not on this Mac: opening it downloads {size}");
         assert_eq!(label(&file), want);
-        assert!(label(&dir).starts_with("directory, not on this Mac"));
+        assert!(label(&dir).starts_with("folder, not on this Mac"));
         let long = long();
         for shown in ["a.txt (not on this Mac)", "d/ (not on this Mac)"] {
             assert!(long.contains(shown), "{long}");

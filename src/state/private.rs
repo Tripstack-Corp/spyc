@@ -83,7 +83,7 @@ fn untrusted(dir: &Path, why: Untrusted, uid: u32) -> anyhow::Error {
             anyhow::Error::from(e).context(format!("look at {}", dir.display()))
         }
         Untrusted::NotADirectory => anyhow::anyhow!(
-            "{} isn't a directory (a link?), so spyc won't use it",
+            "{} isn't a folder (a link?), so spyc won't use it",
             dir.display()
         ),
         Untrusted::NotAFile => {
@@ -233,7 +233,7 @@ fn step(at: &OwnedFd, name: &std::ffi::OsStr, path: &Path, create: bool) -> io::
                 .map(|st| st.st_uid);
             return Err(refused(match owner {
                 Ok(owner) => anyhow::anyhow!(
-                    "{} isn't a directory (a link?), made by {}; spyc doesn't trust it",
+                    "{} isn't a folder (a link?), made by {}; spyc doesn't trust it",
                     path.display(),
                     owner_name(owner)
                 ),
@@ -270,7 +270,7 @@ fn walk(dir: &Path, create: bool) -> io::Result<Option<OwnedFd>> {
     for part in below.components() {
         let std::path::Component::Normal(name) = part else {
             return Err(refused(anyhow::anyhow!(
-                "{} leaves the state directory; spyc doesn't use it",
+                "{} leaves the state folder; spyc doesn't use it",
                 dir.display()
             )));
         };

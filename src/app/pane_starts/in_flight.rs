@@ -147,7 +147,11 @@ impl App {
             }
             if !std::mem::replace(&mut said, true) {
                 let leave = leaves_far(&far);
-                let what = format!("{waiting} tab(s) still starting, to end them{leave}");
+                let what = format!(
+                    "{} still starting, to end {}{leave}",
+                    crate::words::counted(waiting, "tab"),
+                    crate::words::plural(waiting, "it", "them")
+                );
                 self.say_it_waits("quit", &what);
             }
             let began = std::time::Instant::now();
@@ -539,7 +543,7 @@ impl App {
                 |s| crate::pane::pty_host::ProgramEnd::of(s).to_string(),
             );
             self.state
-                .note_event(&format!("quit: {shown}, still starting, ended — {how}"));
+                .note_event(&format!("quit: {shown}, still starting, ended: {how}"));
         }
     }
 

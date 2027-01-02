@@ -605,7 +605,7 @@ impl App {
         let s = if n == 1 { "" } else { "s" };
         let at = crate::paths::display_tilde(tree);
         self.state.note_event(&format!(
-            "dropped {n} claim{s} in the removed worktree {at}"
+            "released {n} claim{s} in the removed worktree {at}"
         ));
     }
 

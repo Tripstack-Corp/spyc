@@ -112,7 +112,7 @@ impl End {
             n => Some(format!("{n} folders couldn't be read")),
         };
         let said: Vec<String> = cut.into_iter().chain(shut).collect();
-        (!said.is_empty()).then(|| said.join(" — "))
+        (!said.is_empty()).then(|| said.join("; "))
     }
 
     fn written(self) -> String {

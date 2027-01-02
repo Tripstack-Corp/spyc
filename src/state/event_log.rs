@@ -370,7 +370,7 @@ const FOLLOW_POLL: std::time::Duration = std::time::Duration::from_millis(250);
 pub fn print_cli(name: Option<&str>, last: Option<usize>, follow: bool) -> anyhow::Result<()> {
     use anyhow::Context as _;
     let dir = super::state_root()
-        .context("no state directory: spyc keeps no event logs")?
+        .context("no state folder: spyc keeps no event logs")?
         .join("events");
     let name = if let Some(name) = name {
         name.to_string()

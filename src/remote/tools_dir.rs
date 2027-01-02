@@ -142,7 +142,7 @@ fn readable(said: &UnixStream, wait: Duration) -> bool {
     poll(&mut [PollFd::new(said, PollFlags::IN)], Some(&wait)).is_ok_and(|n| n > 0)
 }
 
-const MAKING: &str = "making a directory for spyc's tools";
+const MAKING: &str = "making a folder for spyc's tools";
 
 impl Drop for ToolsDir {
     /// End the script's `ssh`, this process's unreaped child: the far side

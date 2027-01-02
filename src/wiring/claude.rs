@@ -53,7 +53,7 @@ fn with_hooks<R>(env: &Env, f: impl FnOnce(&FilePart) -> R) -> R {
     let with = |existing: Option<&str>| {
         crate::mcp::merged_status_hooks_json(existing, &env.spyc)
             .and_then(|text| statusline::settings_with(&text, &env.spyc))
-            .ok_or_else(|| "refusing to overwrite — not a JSON object".to_string())
+            .ok_or_else(|| "refusing to overwrite: not a JSON object".to_string())
     };
     f(&FilePart {
         path: config_dir(env).join("settings.json"),

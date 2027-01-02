@@ -42,7 +42,7 @@ fn save_picture(dir: std::io::Result<std::path::PathBuf>, iv: &ImageView) -> Str
     });
     match result {
         Ok(p) => format!("saved: {}", p.display()),
-        Err(e) => format!("save failed: {e:#}"),
+        Err(e) => format!("couldn't save: {e:#}"),
     }
 }
 
@@ -190,7 +190,7 @@ impl App {
             ImageOrigin::File { path } => {
                 iv.flash = Some(match open::that_detached(path) {
                     Ok(()) => "opened in external viewer".to_string(),
-                    Err(e) => format!("open failed: {e:#}"),
+                    Err(e) => format!("couldn't open it: {e:#}"),
                 });
                 Vec::new()
             }
@@ -212,7 +212,7 @@ impl App {
                         },
                     ) {
                         Ok(p) => format!("opened {p}"),
-                        Err(e) => format!("open failed: {e}"),
+                        Err(e) => format!("couldn't open it: {e}"),
                     },
                 );
                 Vec::new()
@@ -238,7 +238,7 @@ impl App {
         if let Some(prev) = self.view.project_mut().pager.take() {
             self.view.project_mut().pager_history.push(prev);
         }
-        let title = format!("{} \u{2014} base64", iv.origin.label());
+        let title = format!("{}: base64", iv.origin.label());
         let mut view = crate::ui::pager::PagerView::new_plain(&title, lines);
         view.far = iv.origin.far().cloned();
         self.view.project_mut().pager = Some(view);

@@ -27,7 +27,7 @@ fn with_parts<R>(env: &Env, f: impl FnOnce(&FilePart, &FilePart, &FilePart) -> R
     let dir = dir(env);
     let hooks_with = |existing: Option<&str>| {
         crate::mcp::merged_agy_status_hooks_json(existing, &env.spyc)
-            .ok_or_else(|| "refusing to overwrite — not a JSON object".to_string())
+            .ok_or_else(|| "refusing to overwrite: not a JSON object".to_string())
     };
     let hooks = FilePart {
         path: dir.join("hooks.json"),
@@ -50,7 +50,7 @@ fn with_parts<R>(env: &Env, f: impl FnOnce(&FilePart, &FilePart, &FilePart) -> R
     };
     let sl_with = |existing: Option<&str>| {
         statusline::settings_with_stack(existing.unwrap_or("{}"), &env.spyc)
-            .ok_or_else(|| "refusing to overwrite — not a JSON object".to_string())
+            .ok_or_else(|| "refusing to overwrite: not a JSON object".to_string())
     };
     let sl = FilePart {
         path: settings_path(env),

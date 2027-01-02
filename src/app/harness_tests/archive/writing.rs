@@ -193,7 +193,7 @@ fn an_archive_with_a_skipped_member_mounts_read_only_and_says_so() {
         );
         match &mount.capability {
             crate::archive::Capability::ReadOnly(why) => assert!(
-                why.contains("unsafe paths"),
+                why.contains("1 item had an unsafe path"),
                 "the reason has to be the one assess derived: {why}"
             ),
             crate::archive::Capability::ReadWrite => panic!("expected ReadOnly, got ReadWrite"),
@@ -237,7 +237,7 @@ fn a_read_only_mount_refuses_to_be_written() {
         if let Some(mount) = app.state.mounts.get_mut(&archive) {
             mount.journal.delete("README.md");
             mount.capability =
-                crate::archive::Capability::ReadOnly("2 duplicate member name(s)".to_string());
+                crate::archive::Capability::ReadOnly("2 duplicate item names".to_string());
         }
         let before = std::fs::read(&archive).unwrap();
 

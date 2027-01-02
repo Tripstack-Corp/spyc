@@ -42,7 +42,7 @@ impl InTheWay {
         Some(Self {
             at: as_listed(dst, src),
             verb,
-            said: format!("cannot {verb} '{name}': '{at}' is there already{kind}"),
+            said: format!("can't {verb} '{name}': '{at}' is there already{kind}"),
             kind,
         })
     }
@@ -66,7 +66,7 @@ impl InTheWay {
             at: as_listed(at, src),
             verb,
             said: format!(
-                "cannot {verb} '{name}': '{}' is there already{kind}",
+                "can't {verb} '{name}': '{}' is there already{kind}",
                 brief(at)
             ),
             kind,
@@ -130,7 +130,7 @@ pub fn as_listed(at: &Path, beside: &Path) -> PathBuf {
 /// Why `count` files can't go to `dst`, which is no folder, or isn't there.
 pub(super) fn several_to(count: usize, dst: &Path, verb: &str) -> String {
     let at = brief(dst);
-    format!("cannot {verb} {count} files to '{at}': it isn't a folder")
+    format!("can't {verb} {count} files to '{at}': it isn't a folder")
 }
 
 impl fmt::Display for InTheWay {

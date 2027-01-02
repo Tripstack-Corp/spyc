@@ -36,7 +36,7 @@ impl BoardConfig {
         let on = file.agents_read?;
         if on && !self.agents_read && trust == Trust::Project {
             return Some(format!(
-                "{}: [board] agents_read ignored — only your own config files may turn it on",
+                "{}: [board] agents_read ignored: only your own config files may turn it on",
                 source.display()
             ));
         }

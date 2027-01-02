@@ -261,7 +261,7 @@ fn put(
     let mut file = match private::open_file(&dest, OFlags::EXCL) {
         Ok(file) => file,
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-            left.push(Left::new(at, "another member has its name"));
+            left.push(Left::new(at, "another item has its name"));
             return Ok(());
         }
         Err(e) => return no_file(e, at, left),

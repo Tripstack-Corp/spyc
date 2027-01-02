@@ -220,13 +220,13 @@ fn a_key_at_an_exited_tab_promises_no_restart_beside_what_may_run() {
             "premise: nothing ran in it"
         );
         assert!(
-            said.contains("`^a R` to restart,"),
+            said.contains("`^a R` restarts it,"),
             "it never had a program: {said:?}"
         );
         app.open_tab_outside_a_jar("true", dir.path());
         let said = said_at_a_key(&mut app);
         assert!(
-            said.contains("`^a R` to restart,"),
+            said.contains("`^a R` restarts it,"),
             "its end was seen: {said:?}"
         );
     });
@@ -273,6 +273,6 @@ fn said_at_a_key(app: &mut App) -> String {
     app.state.flash = None;
     app.handle_key(key('x')).unwrap();
     let said = app.flash_text().unwrap_or_default().to_string();
-    assert!(said.contains("pane exited"), "premise: {said:?}");
+    assert!(said.contains("this tab's"), "premise: {said:?}");
     said
 }

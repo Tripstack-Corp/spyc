@@ -164,7 +164,7 @@ fn a_disk_that_never_answers_holds_one_count() {
         assert_eq!(out, 1, "counts that wait on the disk");
         drop(held);
         let mut patience = crate::patience::Patience::new("the count of the question up");
-        while !says(app).contains("1 file(s)") {
+        while !says(app).contains("1 file") {
             patience.tick(|| says(app));
             app.apply_graveyard_outcomes();
             std::thread::sleep(Duration::from_millis(5));
@@ -200,7 +200,7 @@ fn a_question_about_another_disk_is_counted_while_one_does_not_answer() {
         app.handle_key(key('n')).unwrap();
         ask(app, 1);
         let mut patience = crate::patience::Patience::new("the count on the disk that answers");
-        while !says(app).contains("0 file(s)") {
+        while !says(app).contains("0 files") {
             patience.tick(|| says(app));
             app.apply_graveyard_outcomes();
             std::thread::sleep(Duration::from_millis(5));

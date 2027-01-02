@@ -72,7 +72,7 @@ If you press `^C` or `^\` while the command's jar is still starting, the command
 or is ended at once.
 
 When the command ends, the title says how: `✓` for `exit 0`, `✗` for another exit code or a
-signal, and `?` when nobody knows. The last line says it too, such as `[EOF — exit 0]` or
+signal, and `?` when nobody knows. The last line says it too, such as `[EOF: exit 0]` or
 `signal 9`, unless you killed the command: then the title says `interrupted`.
 
 These endings have no exit code to show. They come with `?`, never as a success:
@@ -119,7 +119,7 @@ without the executable bit. For a program that needs the whole screen, use `;`.
 ### Open a shell: `$`
 
 `$` opens your shell in the current directory. `exit` or `^D` brings you back. It starts with
-the line `spyc subshell — exit or ^D to return` and sets the window's title. That line
+the line `spyc subshell: exit or ^D returns` and sets the window's title. That line
 scrolls away. For a reminder in every prompt, add one of these to your shell's own file:
 
 ```sh
@@ -342,7 +342,7 @@ runs on in the background while you do something else. **`:fg`** brings the newe
 and `:fg 2` task 2.
 
 spyc keeps the latest 1 MB of a task's output. When a task ends, spyc says so, with how it
-ended and how long it took: `task #N: cmd — exit 0 (43s)`.
+ended and how long it took: `task #N (cmd): exit 0 (43s)`.
 
 ### See how they are doing
 

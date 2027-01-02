@@ -80,7 +80,7 @@ pub const PROGRAMS: About = About {
              words, Enter says why it can't open it.",
         ),
         ("project", "The project it was started in."),
-        ("directory", "The directory it was started in."),
+        ("folder", "The folder it was started in."),
     ],
     more: &[MOVE],
 };
@@ -179,8 +179,8 @@ pub const WORKTREES: About = About {
         ("commit", "The commit it is on, in short."),
         (
             "updated",
-            "When a file git doesn't ignore last changed there, and how long ago. A \u{2026} is \
-             still being looked up, a ? couldn't be, and a \u{2014} has no directory.",
+            "When a file git doesn't ignore last changed there, and how long ago. A … is still \
+             being looked up, a ? couldn't be, and a — has no folder.",
         ),
         (
             "folder",
@@ -210,8 +210,8 @@ const SESSION_PARTS: &[(&str, &str)] = &[
     ("saved", "How long ago the session was saved."),
     (
         "project",
-        "The project's directory, its tabs and its agents' conversations, or the names of \
-         several projects.",
+        "The project's folder, its tabs and its agents' conversations, or the names of several \
+         projects.",
     ),
 ];
 
@@ -243,8 +243,8 @@ pub const HISTORY: About = About {
 
 pub const JUMPS: About = About {
     title: "Help: jump history",
-    shows: "The directories you went to with J, the last one first.",
-    parts: &[("1", "The number of the directory in the list.")],
+    shows: "The folders you went to with J, the last one first.",
+    parts: &[("1", "The number of the folder in the list.")],
     more: &[],
 };
 

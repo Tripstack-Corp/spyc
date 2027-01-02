@@ -14,7 +14,7 @@ fn parse(existing: Option<&str>) -> Result<DocumentMut, String> {
         Some(text) if !text.trim().is_empty() => text.parse::<DocumentMut>().map_err(|e| {
             let why = e.to_string();
             let why = why.lines().next().unwrap_or("").to_string();
-            format!("refusing to edit — not valid TOML ({why})")
+            format!("refusing to edit: not valid TOML ({why})")
         }),
         _ => Ok(DocumentMut::new()),
     }
@@ -53,12 +53,12 @@ fn mcp_with_spyc(existing: Option<&str>, command: &str) -> Result<String, String
             Item::Table(table)
         })
         .as_table_like_mut()
-        .ok_or_else(|| "refusing to edit — `mcp_servers` isn't a table".to_string())?;
+        .ok_or_else(|| "refusing to edit: `mcp_servers` isn't a table".to_string())?;
     let spyc = servers
         .entry("spyc")
         .or_insert(Item::Table(Table::new()))
         .as_table_like_mut()
-        .ok_or_else(|| "refusing to edit — `mcp_servers.spyc` isn't a table".to_string())?;
+        .ok_or_else(|| "refusing to edit: `mcp_servers.spyc` isn't a table".to_string())?;
     if spyc.get("command").and_then(Item::as_str) != Some(command) {
         spyc.insert("command", toml_edit::value(command));
     }

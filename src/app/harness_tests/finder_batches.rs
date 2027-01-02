@@ -198,7 +198,7 @@ fn what_changes_no_row_draws_what_a_new_pager_does() {
         app.runtime.find_picker.as_mut().unwrap().query = "module_00003".into();
         walk.send(batch(0, 10)).unwrap();
         app.drain_find_picker();
-        assert!(text(&draw(app)).contains("1/1 of 10 — scanning"));
+        assert!(text(&draw(app)).contains("1/1 of 10, scanning"));
         let same = |app: &mut App, says: &str, not: &str| {
             assert!(app.drain_find_picker());
             let kept = draw(app);
@@ -208,7 +208,7 @@ fn what_changes_no_row_draws_what_a_new_pager_does() {
             assert_eq!(kept, draw(app));
         };
         walk.send(batch(20_000, 256)).unwrap();
-        same(app, "1/1 of 266 — scanning", "EOF");
+        same(app, "1/1 of 266, scanning", "EOF");
         drop(walk);
         same(app, "1/1 of 266", "scanning");
         assert!(text(&draw(app)).contains("EOF"), "{}", text(&draw(app)));

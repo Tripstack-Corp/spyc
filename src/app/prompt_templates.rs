@@ -207,8 +207,8 @@ impl App {
                 vec![Effect::SendToPane {
                     target: PaneTarget::Active,
                     input,
-                    on_ok: Some(format!("prompt '{name}' typed — Enter sends it")),
-                    err_prefix: Some("prompt failed"),
+                    on_ok: Some(format!("prompt '{name}' typed; Enter sends it")),
+                    err_prefix: Some("couldn't type the prompt"),
                 }]
             }
             Err(why) => {

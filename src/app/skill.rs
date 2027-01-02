@@ -201,7 +201,7 @@ impl App {
         if more.is_empty() {
             let parts: Vec<String> = states.iter().map(|(h, _, s)| format!("{h}: {s}")).collect();
             self.state.flash_info(format!(
-                "spyc skill (v{embedded} available) — {} — `:skill update`",
+                "spyc skill (v{embedded} available): {} (`:skill update`)",
                 parts.join(", ")
             ));
             return;
@@ -231,7 +231,7 @@ impl App {
             ["update" | "install", "replace", agent] => match skill::Host::named(agent) {
                 Some(host) => self.start_skill_work(SkillOp::Replace(Some(host))),
                 None => self.state.flash_error(format!(
-                    "no agent '{agent}' has a spyc skill — {}",
+                    "no agent '{agent}' has a spyc skill; these do: {}",
                     skill::Host::ALL.map(skill::Host::label).join(" | ")
                 )),
             },
@@ -244,7 +244,8 @@ impl App {
             _ => {
                 let got = crate::shell::assignments::without_values(arg.trim());
                 self.state.flash_error(format!(
-                    "unknown :skill arg '{got}' — status | update [replace [AGENT]] | remove | ask"
+                    "unknown :skill arg '{got}'; use status, update [replace [AGENT]], remove or \
+                     ask"
                 ));
             }
         }
@@ -310,7 +311,7 @@ impl App {
                     "install"
                 };
                 self.state
-                    .flash_error(format!("skill {what} failed: {e:#}"));
+                    .flash_error(format!("couldn't {what} the skill: {e:#}"));
                 return;
             }
         };

@@ -125,7 +125,7 @@ impl Images {
         let new = format!("{kept}/i{}", random()?);
         let mut state = self.lock();
         if state.going.as_ref().is_none_or(|g| g.number != number) {
-            bail!("given up");
+            bail!("cancelled");
         }
         if let Some(dir) = state.dir.as_ref().filter(|dir| dir.is_in(kept)) {
             return Ok(dir.path.clone());
@@ -258,7 +258,7 @@ impl FarTab {
     pub fn put_image(&self, number: u64, image: &[u8]) -> anyhow::Result<String> {
         let images = &self.tools.images;
         let (host, hosts, machine) = (&self.host, ssh::hosts(), &self.machine());
-        let wanted = images.wanted(number).ok_or_else(|| anyhow!("given up"))?;
+        let wanted = images.wanted(number).ok_or_else(|| anyhow!("cancelled"))?;
         let Some((link, at)) = hosts.connected(machine) else {
             if hosts.is_cut_off(machine) {
                 let how = anyhow!(":remote connect {host} first");
@@ -269,7 +269,7 @@ impl FarTab {
         let new = format!("m{}", random()?);
         let kept = hosts
             .tools_dir(machine, &link, &at, &new)
-            .map_err(|e| anyhow!("{e}").context("it can't have a directory there"))?;
+            .map_err(|e| anyhow!("{e}").context("it can't have a folder there"))?;
         let dir = images.dir_in(&kept, number, host, &link)?;
         let (file, size) = (format!("{dir}/{}.png", random()?), image.len() as u64);
         let old = images.old_in(&dir, size);

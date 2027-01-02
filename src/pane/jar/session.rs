@@ -433,7 +433,7 @@ pub fn shown_name(socket: &Path) -> Option<String> {
 #[track_caller]
 pub fn write_name(socket: &Path, name: &str) -> anyhow::Result<()> {
     let Some(file) = name_path(socket) else {
-        anyhow::bail!("no state directory for the session's name");
+        anyhow::bail!("no state folder for the session's name");
     };
     // Its draft is `tempfile`'s, hidden, so the sweep reads no address in it.
     crate::state::private::write(&file, format!("{name}\n").as_bytes())

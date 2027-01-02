@@ -177,7 +177,7 @@ fn a_click_on_a_heading_does_nothing() {
         for (w, h) in [(100, 30), (60, 24), (160, 50)] {
             app.handle_resize(w, h);
             app.state.active_project_mut().focus = state::Focus::FileList;
-            for heading in [" Layout ", " Read the pane ", " Send to the pane "] {
+            for heading in [" Layout ", " Read the tab ", " Send to the tab "] {
                 open(app, &[ctrl('a')]);
                 let Some((x, y)) = at(app, heading) else {
                     continue;

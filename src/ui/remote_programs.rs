@@ -104,7 +104,7 @@ impl Programs {
         }
         let cells = |width: usize| if width > 0 { width + 2 } else { 0 };
         let columns = NAMES.into_iter().zip(widths.map(cells));
-        Some(ColumnNames::of(2, columns.chain([("directory", 1)])))
+        Some(ColumnNames::of(2, columns.chain([("folder", 1)])))
     }
 
     /// The rows drawn for `room` columns. Who has it comes before the directory,
@@ -178,7 +178,7 @@ mod tests {
         let names = programs.column_names(80).map(|n| n.line(0, 80).to_string());
         assert_eq!(
             names.as_deref(),
-            Some("  program     who has it              project  directory")
+            Some("  program     who has it              project  folder")
         );
         assert_eq!(programs.line_of("c"), Some(2));
         assert_eq!(programs.step(2, true), Some(2));

@@ -841,7 +841,7 @@ fn a_taken_tab_whose_conversation_isnt_known_starts_fresh_and_says_so() {
             }
             let flash = app.flash_text().unwrap_or_default().to_owned();
             assert!(
-                flash.contains("attached GIVEN's") && flash.contains("2 tab(s) start fresh"),
+                flash.contains("attached GIVEN's") && flash.contains("2 tabs start fresh"),
                 "{flash}"
             );
             assert_eq!(agent_argv(&elsewhere, "codex"), ["--no-daemon"]);

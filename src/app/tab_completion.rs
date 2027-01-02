@@ -436,7 +436,7 @@ impl App {
         let idx = ts.cycle_index % ts.matches.len();
         let completed = format!("{}{}{}", ts.buf_prefix, ts.word_base, ts.matches[idx]);
         ts.cycle_index = idx + 1;
-        let flash = format!("{} — {}/{}", ts.matches[idx], idx + 1, ts.matches.len());
+        let flash = format!("{} ({}/{})", ts.matches[idx], idx + 1, ts.matches.len());
         self.state.flash_info(flash);
         self.set_prompt_text(completed);
         true
@@ -538,8 +538,11 @@ impl App {
         } else {
             // Multiple frecency matches — fill best, set up cycling.
             let completed = format!("{buf_prefix}{}", names[0]);
-            self.state
-                .flash_info(format!("{} — 1/{} frecency", names[0], names.len()));
+            self.state.flash_info(format!(
+                "{} (1 of {}, most used first)",
+                names[0],
+                names.len()
+            ));
             let Mode::Prompting(ref mut prompt) = self.state.mode else {
                 return;
             };
@@ -603,7 +606,7 @@ fn cycle_hint(matches: &[String]) -> String {
             .collect::<Vec<_>>()
             .join("  ")
     };
-    format!("{shown}  — Tab to cycle")
+    format!("{shown}  (Tab shows the next)")
 }
 
 /// Longest common prefix of a slice of strings (byte-safe for UTF-8).
@@ -798,7 +801,7 @@ mod tests {
 
     #[test]
     fn joins_with_two_spaces_and_cycle_suffix() {
-        assert_eq!(cycle_hint(&v(&["a", "b"])), "a  b  — Tab to cycle");
+        assert_eq!(cycle_hint(&v(&["a", "b"])), "a  b  (Tab shows the next)");
     }
 
     #[test]
@@ -811,7 +814,7 @@ mod tests {
             !hint.contains("more"),
             "12 matches must not truncate: {hint}"
         );
-        assert!(hint.ends_with("  — Tab to cycle"));
+        assert!(hint.ends_with("  (Tab shows the next)"));
     }
 
     #[test]

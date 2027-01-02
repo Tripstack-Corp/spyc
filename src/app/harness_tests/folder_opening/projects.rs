@@ -82,7 +82,7 @@ fn a_project_that_never_answers_is_given_up_with_nothing_open() {
 
         on.press(KeyCode::Esc);
         assert!(
-            on.said().contains("gave up opening project"),
+            on.said().contains("cancelled opening project"),
             "{}",
             on.said()
         );
@@ -172,7 +172,7 @@ fn a_project_asked_for_from_the_pane_gives_the_keys_back() {
 /// keys typed for it.
 #[test]
 fn a_project_that_is_no_directory_takes_its_keys_with_it() {
-    for (name, why) in [("nowhere", "No such file"), ("o.txt", "is not a directory")] {
+    for (name, why) in [("nowhere", "No such file"), ("o.txt", "isn't a folder")] {
         with_loop(|on| {
             let path = on.other().join(name);
             space_n(on, &path);

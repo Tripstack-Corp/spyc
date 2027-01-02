@@ -63,7 +63,7 @@ impl App {
     /// What to read for the tab in view, or why it has no answer to read.
     fn answer_ask(&self) -> Result<AnswerAsk, String> {
         let tabs = self.runtime.project().pane_tabs.as_ref();
-        let tabs = tabs.ok_or("no pane open")?;
+        let tabs = tabs.ok_or("no tab is open (^a c opens one)")?;
         let (pane, info) = (tabs.active(), tabs.active_info());
         // Its folder and its session's id are the other host's.
         if let Some(far) = &info.far {

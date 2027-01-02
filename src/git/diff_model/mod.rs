@@ -1321,7 +1321,7 @@ mod tests {
             .unwrap();
         let said = String::from_utf8_lossy(&out.stdout);
         assert!(said.contains("1 passed"), "{said}");
-        assert!(said.contains("working directory gone"), "{said}");
+        assert!(said.contains("with the folder spyc runs in gone"), "{said}");
     }
 
     /// The read of [`a_diff_from_a_folder_that_is_gone_says_so`].

@@ -83,7 +83,7 @@ impl AppState {
         // partial listing isn't mistaken for the whole picture.
         if listing.truncated {
             self.flash_info(format!(
-                "listing capped at {} entries — directory has more",
+                "the list stops at {} entries; the folder has more",
                 crate::fs::listing::MAX_ENTRIES
             ));
         }

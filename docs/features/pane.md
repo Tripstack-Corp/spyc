@@ -1549,7 +1549,7 @@ A tab on this machine shows the same when its start takes long.
 ### A new tab from a folder on a host
 
 When the file list shows a folder on a host, `^a c` opens the tab there, in that folder. The
-question says where before you press `Enter`: `pane command on buildbox:~/src/app:`. From the
+question says where before you press `Enter`: `tab command on buildbox:~/src/app:`. From the
 pane, it goes by the column you were in last. The tab is a remote tab like any other, so spyc
 connects first if it has to, and what you type meanwhile goes to the program once it runs.
 

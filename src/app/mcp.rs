@@ -297,7 +297,7 @@ impl App {
             .entry("malformed".to_string())
             .or_insert(0) += 1;
         self.state.flash_error(format!(
-            "\u{26a0} MCP: dropped a malformed socket message ({detail}) — see mcp.log"
+            "\u{26a0} MCP: ignored a malformed socket message ({detail}); see mcp.log"
         ));
         crate::mcp_cmd::McpResponse::Ok {
             message: "noted".into(),

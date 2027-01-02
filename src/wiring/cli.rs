@@ -70,7 +70,11 @@ pub fn run_cli(installing: bool, list: &str) -> Result<()> {
         }
     }
     if refused > 0 {
-        bail!("{refused} part(s) were left alone; see above");
+        bail!(
+            "{} {} left alone; see above",
+            crate::words::counted(refused, "part"),
+            crate::words::plural(refused, "was", "were")
+        );
     }
     Ok(())
 }

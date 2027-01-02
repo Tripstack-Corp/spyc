@@ -41,7 +41,7 @@ pub fn settle_root_in(root: &Path, home: Option<&Path>) -> anyhow::Result<()> {
     settle_dir(root)?;
     let fd = open_root(root, false).with_context(|| {
         format!(
-            "can't start: spyc's state directory isn't yours: {}. Check who made it",
+            "can't start: spyc's state folder isn't yours: {}. Check who made it",
             root.display()
         )
     })?;
@@ -59,8 +59,7 @@ pub fn settle_root_in(root: &Path, home: Option<&Path>) -> anyhow::Result<()> {
                 .with_context(|| format!("look at {}", path.display()))?
                 .uid();
             anyhow::bail!(
-                "can't start: spyc's state directory holds a link: {}, made by {}. Check who made \
-                 it",
+                "can't start: spyc's state folder holds a link: {}, made by {}. Check who made it",
                 path.display(),
                 owner_name(owner)
             );
@@ -88,8 +87,8 @@ fn settle_parents(root: &Path, home: Option<&Path>) -> anyhow::Result<()> {
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
             Err(e) => return Err(e).with_context(|| format!("look at {}", dir.display())),
             Ok(meta) if meta.uid() != uid => anyhow::bail!(
-                "can't start: spyc's state directory isn't safe: {} above it belongs to {}, not \
-                 you (uid {uid}). Check who made it",
+                "can't start: spyc's state folder isn't safe: {} above it belongs to {}, not you \
+                 (uid {uid}). Check who made it",
                 dir.display(),
                 owner_name(meta.uid())
             ),
@@ -111,7 +110,7 @@ fn settle_dir(dir: &Path) -> anyhow::Result<()> {
     }
     private_dir(dir).with_context(|| {
         format!(
-            "can't start: spyc's state directory isn't yours: {}. Check who made it",
+            "can't start: spyc's state folder isn't yours: {}. Check who made it",
             dir.display()
         )
     })

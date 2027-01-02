@@ -144,7 +144,7 @@ fn in_its_own_jar(session: &Manifest) -> anyhow::Result<Running> {
     let cwd = (session.active().map(|p| p.anchor().to_path_buf()))
         .filter(|dir| crate::paths::is_there_within(crate::paths::QUICK, dir))
         .map_or_else(crate::paths::start_dir, Ok)
-        .context("this directory")?;
+        .context("this folder")?;
     let argv = crate::app::detach::taken_argv(&exe, session.id);
     let size = crossterm::terminal::size().map_or((24, 80), |(cols, rows)| (rows, cols));
     let program = Program(argv, Vec::new());

@@ -85,13 +85,13 @@ impl PagerAction {
     /// The row's label.
     pub const fn describe(self) -> &'static str {
         match self {
-            Self::Background => "background the capture",
+            Self::Background => "send it to the background",
             Self::Interrupt => "interrupt the command",
             Self::Kill => "kill the command",
             Self::Foreground => "bring it to the foreground",
             Self::Pause => "pause the task",
             Self::Continue => "continue the task",
-            Self::ToPane => "move it to a pane tab",
+            Self::ToPane => "move it to a tab",
             Self::Drop => "drop it from the list",
             Self::NextTask => "next task",
             Self::PrevTask => "previous task",
@@ -342,7 +342,7 @@ impl App {
             .signal_foreground(spyc_jar::proto::JarSignal::Kill);
         // ✗ — same non-clean-termination glyph the status bar uses.
         let title = format!(
-            "\u{2717} {} — interrupted",
+            "✗ {}: interrupted",
             spyc_jar::clean::shown_name(&capture.title)
         );
         if let Some(view) = self.view.view_of_capture(capture.pager) {

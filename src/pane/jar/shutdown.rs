@@ -123,8 +123,8 @@ pub fn run(name: Option<&str>, yes: bool) -> anyhow::Result<()> {
     }
     if !unwritten.named().is_empty() {
         crate::stderr_capture::say_text(format_args!(
-            "spyc: dropped the unwritten changes to these archives:\n{}Any archive changed after \
-             that list was made was kept; :events in the next spyc says where.\n",
+            "spyc: discarded the unwritten changes to these archives:\n{}Any archive changed \
+             after that list was made was kept; :events in the next spyc says where.\n",
             listed(unwritten.named())
         ));
     }

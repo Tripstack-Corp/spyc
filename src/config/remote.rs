@@ -72,7 +72,7 @@ impl RemoteConfig {
         }
         if trust != Trust::Trusted {
             warnings.push(format!(
-                "{}: [remote.hosts] ignored — only your own config files may name a remote host",
+                "{}: [remote.hosts] ignored: only your own config files may name a remote host",
                 source.display()
             ));
             return;

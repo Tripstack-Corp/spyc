@@ -122,7 +122,10 @@ fn why_status_with_no_pane_says_so_in_the_status_line() {
         let mut app = App::test_app(std::fs::canonicalize(tmp.path()).unwrap());
         app.dispatch_command("why-status");
         assert!(app.view.project().pager.is_none());
-        assert_eq!(app.flash_text(), Some("why-status: no pane open"));
+        assert_eq!(
+            app.flash_text(),
+            Some("why-status: no tab is open (^a c opens one)")
+        );
     });
 }
 

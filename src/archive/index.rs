@@ -193,7 +193,7 @@ impl Reject {
             Self::Empty => "empty name",
             Self::Traversal => "`..` path traversal",
             Self::Nul => "NUL in name",
-            Self::Reserved => "claims spyc's reserved staging directory",
+            Self::Reserved => "claims spyc's reserved staging folder",
         }
     }
 }

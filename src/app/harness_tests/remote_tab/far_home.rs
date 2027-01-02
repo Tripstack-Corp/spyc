@@ -345,11 +345,11 @@ fn the_home_there_waits_as_any_folder_does() {
         held.wait_began(|| on.scene.ssh.said());
         is_there(on, "srv", "it left before the host answered");
         on.keys("\u{1b}");
-        assert_eq!(on.said(), "gave up opening fh-slow:~");
+        assert_eq!(on.said(), "cancelled opening fh-slow:~");
         held.go();
         held.remove();
         on.app.land_open_folders();
-        is_there(on, "srv", "given up");
+        is_there(on, "srv", "cancelled");
         on.go("~/srv\n");
         is_there(on, "", "~");
         assert_eq!(on.under(), "srv/", "the search was for the new rows");
@@ -389,7 +389,7 @@ fn what_isnt_typed_is_this_machines() {
             on.run(then);
         };
         on.far();
-        on.app.navigate("~", "lua: navigate failed");
+        on.app.navigate("~", "lua: couldn't go there");
         landed(on, Vec::new());
         is_here(on, &home, "a script's navigate");
 

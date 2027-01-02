@@ -204,7 +204,7 @@ impl App {
                 .file_name()
                 .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
             self.state
-                .flash_info(format!("{name}: deleted — `gd` to view, `gr` to restore"));
+                .flash_info(format!("{name}: deleted; `gd` shows it, `gr` restores it"));
             return Vec::new();
         }
 

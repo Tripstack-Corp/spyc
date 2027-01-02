@@ -13,7 +13,7 @@ const ABOUT_MD: &str = include_str!("../../docs/ABOUT.md");
 impl super::App {
     /// Title used for the about pager. Also the resize handler's "about is
     /// open" probe, same as [`Self::HELP_TITLE`].
-    const ABOUT_TITLE: &'static str = "spyc — about";
+    const ABOUT_TITLE: &'static str = "spyc: about";
 
     /// Build and show the about pager. Called from `Action::About`, the
     /// `:about` command, and on terminal resize (markdown wrap points are baked

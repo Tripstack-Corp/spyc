@@ -98,12 +98,12 @@ const fn decide_scroll_source(s: ScrollSnapshot) -> ScrollSource {
 const fn flip_scroll_source(s: ScrollSnapshot) -> Result<ScrollSourcePick, &'static str> {
     match decide_scroll_source(s) {
         ScrollSource::Transcript if s.has_terminal_capture => Ok(ScrollSourcePick::Terminal),
-        ScrollSource::Transcript => Err("no terminal scrollback captured for this pane"),
+        ScrollSource::Transcript => Err("no terminal scrollback captured for this tab"),
         ScrollSource::Terminal | ScrollSource::AltScreenDeadEnd if s.has_transcript => {
             Ok(ScrollSourcePick::Transcript)
         }
         ScrollSource::Terminal | ScrollSource::AltScreenDeadEnd => {
-            Err("no agent transcript for this pane")
+            Err("no agent transcript for this tab")
         }
     }
 }
@@ -455,7 +455,7 @@ impl App {
                 // scrolling inside a fixed grid — old content lives in app
                 // memory, not the terminal — so spyc has nothing to show.
                 self.state
-                    .flash_info("scroll: alt-screen app — use its own scrollback / history keys");
+                    .flash_info("this program scrolls itself; use its own keys");
                 return false;
             }
             ScrollSource::Terminal => {}
@@ -554,7 +554,7 @@ impl App {
         if scrollback_rows == 0 {
             let hint = if spec.is_some() {
                 format!(
-                    "no terminal scrollback — `T` shows {}'s transcript instead",
+                    "no terminal scrollback; `T` shows {}'s transcript instead",
                     profile.name()
                 )
             } else {
@@ -613,8 +613,7 @@ impl App {
     pub fn open_thinking_history(&mut self) {
         self.view.history_key.pages_up = false;
         let Some(tabs) = self.runtime.project().pane_tabs.as_ref() else {
-            self.state
-                .flash_info("no pane tab — open an agy tab with ^a c first");
+            self.state.flash_info("no tab is open (^a c opens one)");
             return;
         };
         let active_info = tabs.active_info();
@@ -1130,7 +1129,7 @@ mod tests {
                 is_alt_screen: true,
                 ..BARE
             }),
-            Err("no terminal scrollback captured for this pane")
+            Err("no terminal scrollback captured for this tab")
         );
         // A plain child has no transcript to offer, on either screen.
         for alt in [false, true] {
@@ -1140,7 +1139,7 @@ mod tests {
                     has_terminal_capture: !alt,
                     ..BARE
                 }),
-                Err("no agent transcript for this pane"),
+                Err("no agent transcript for this tab"),
                 "is_alt_screen={alt}"
             );
         }
@@ -1157,7 +1156,7 @@ mod tests {
                 app.state
                     .flash
                     .as_ref()
-                    .is_some_and(|f| f.text.contains("no pane tab")),
+                    .is_some_and(|f| f.text.contains("no tab is open")),
                 "expected no-pane hint, got {:?}",
                 app.state.flash
             );

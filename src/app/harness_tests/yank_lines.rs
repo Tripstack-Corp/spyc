@@ -80,7 +80,7 @@ fn yank_lines_copies_the_newest_lines() {
                 app.flash_text() != Some("copying to the clipboard…")
             });
             let flash = app.flash_text().unwrap_or_default();
-            let want = format!("yanked {} lines from pane", 41 - first);
+            let want = format!("yanked {} lines from the tab", 41 - first);
             assert_eq!(flash, want, "`:{command}` in {rows} rows");
             crate::patience::until(
                 "the clipboard's command to end",
@@ -106,6 +106,9 @@ fn yank_lines_wants_a_number_and_a_pane() {
             assert!(flash.contains("how many lines"), "`:{command}`: {flash}");
         }
         run(&mut app, "yank-lines 5");
-        assert_eq!(app.flash_text().unwrap_or_default(), "no pane open");
+        assert_eq!(
+            app.flash_text().unwrap_or_default(),
+            "no tab is open (^a c opens one)"
+        );
     });
 }

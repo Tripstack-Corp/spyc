@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use super::App;
 
 /// How the exit summary's note of a cwd file not written starts.
-pub(super) const NOT_WRITTEN: &str = "cwd NOT written to";
+pub(super) const NOT_WRITTEN: &str = "cwd not written to";
 
 impl App {
     /// Where a confirmed quit writes the browsed directory: `--cwd-file`, else

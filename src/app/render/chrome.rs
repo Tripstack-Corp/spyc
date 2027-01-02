@@ -658,8 +658,9 @@ impl App {
             View::Graveyard => (
                 "<GRAVEYARD>".to_string(),
                 status_flags::Suffix::fixed(format!(
-                    "[{} item(s)]  (p: put cwd, P: restore orig, dd/x: trash, Z: trash all, ESC: return)",
-                    self.state.graveyard.len()
+                    "[{}]  (p: put cwd, P: restore orig, dd/x: system trash, Z: all to the \
+                     system trash, ESC: return)",
+                    crate::words::counted(self.state.graveyard.len(), "item")
                 )),
             ),
         }

@@ -137,7 +137,7 @@ impl Opening {
             return far.shown.clone();
         }
         match self.want.after {
-            After::Printed { .. } => "the path the pane printed".into(),
+            After::Printed { .. } => "the path the tab printed".into(),
             After::SentHome => "home, since this folder has gone".into(),
             After::Project(..) => {
                 format!("project {}", crate::paths::display_tilde(&self.want.path))
@@ -170,7 +170,7 @@ impl Opening {
 }
 
 /// Said when what waited for a folder won't be run.
-pub(in crate::app) const DROPPED: &str = "what you asked for while it opened was dropped";
+pub(in crate::app) const DROPPED: &str = "what you asked for while it opened wasn't done";
 
 /// What the openings of folders keep between them.
 #[derive(Default)]

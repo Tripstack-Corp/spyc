@@ -50,7 +50,7 @@ fn l_there_shows_the_table_it_shows_here() {
             on.on(name);
             on.go(keys);
             let (title, _, text) = paged(&on.app);
-            assert_eq!(title, format!("long listing — {}", on.named("srv")));
+            assert_eq!(title, format!("long listing: {}", on.named("srv")));
             assert_eq!(text.lines().collect::<Vec<_>>(), here(on, &[name]));
             assert_eq!(on_host(on), ("fl-table".into(), false));
             on.app.clear_pager();
@@ -261,7 +261,7 @@ fn esc_gives_up_the_count_of_a_tree() {
                     std::thread::sleep(Duration::from_millis(5));
                 }
                 let _ = gone.send(());
-                anyhow::bail!("given up")
+                anyhow::bail!("cancelled")
             },
         );
         assert!(is_gone.try_recv().is_err(), "premise: it is wanted");

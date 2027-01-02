@@ -235,7 +235,10 @@ impl AppState {
         self.marks.set(letter, Mark { dir, focus });
         match self.marks.save() {
             Ok(()) => self.flash_info(format!("mark '{letter}' set")),
-            Err(e) => self.flash_error(format!("mark saved in-memory only: {e:#}")),
+            Err(e) => self.flash_error(format!(
+                "the mark is lost when you quit; couldn't save \
+                 it: {e:#}"
+            )),
         }
     }
 

@@ -164,7 +164,7 @@ pub(super) fn project_list_open(app: &App) -> bool {
 /// a new project, and next and previous while several are open.
 const PROJECTS_ROWS: [&str; 4] = [
     "Space j  list the open projects",
-    "Space n  open a directory as a project",
+    "Space n  open a folder as a project",
     "Space ]  go to the next project",
     "Space [  go to the previous project",
 ];
@@ -356,7 +356,7 @@ fn the_lone_projects_menu_has_no_switch_or_close() {
         let rows = menu(&mut app, "alpha");
         assert!(offers(&rows, "Space p  jump to PROJECT_HOME"), "{rows:#?}");
         assert!(
-            offers(&rows, "Space P  set PROJECT_HOME to current dir"),
+            offers(&rows, "Space P  set PROJECT_HOME to current folder"),
             "{rows:#?}"
         );
         assert!(offers(&rows, PROJECTS_ROWS[0]), "{rows:#?}");
