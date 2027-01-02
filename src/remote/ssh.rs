@@ -41,12 +41,14 @@ use std::time::{Duration, Instant};
 
 use super::Failure;
 use super::behind::Behind;
+pub(super) use super::far_script::{ANSWER, Unrun, answer};
 use super::may_know::MayKnow;
 use super::own_session::{self, Leader, NoPlace, Place};
 use super::said::{self, gave_up, why_ended};
 use super::tools_dir::ToolsDir;
 use super::{control, given_up};
 use crate::pane::jar::steps::Steps;
+use given_up::Waits;
 
 /// How the master notices a dead link: a keepalive every `interval_secs`,
 /// given up after `count` unanswered.
@@ -69,7 +71,8 @@ impl Default for Alive {
 ///
 /// The program, any arguments before spyc's own, its environment (a
 /// variable with no value taken out), where the control sockets go, the
-/// keepalive, and whether spyc asks for compression (`super::may_know`).
+/// keepalive, whether spyc asks for compression (`super::may_know`), and how
+/// long a connect waits for what says nothing (`super::given_up`).
 /// [`Ssh::system`] is spyc's own: `ssh` on
 /// `PATH` as the user has it; a test hands its harness's configuration.
 #[derive(Debug, Clone)]
@@ -80,6 +83,7 @@ pub struct Ssh {
     pub control_dir: PathBuf,
     pub alive: Alive,
     pub compression: bool,
+    pub waits: Waits,
 }
 
 impl Ssh {
@@ -92,6 +96,7 @@ impl Ssh {
             control_dir,
             alive: Alive::default(),
             compression: true,
+            waits: Waits::default(),
         }
     }
 
@@ -413,7 +418,7 @@ impl Master {
         command.stdout(Stdio::null()).stderr(theirs);
         let place = Place::take().map_err(|why| {
             Failure::CantConnect(match why {
-                NoPlace::Full => format!("spyc keeps {} connections at most", own_session::MOST),
+                NoPlace::Full => own_session::full(),
                 NoPlace::Ending => "spyc is ending".into(),
             })
         })?;
@@ -532,7 +537,8 @@ impl Master {
     /// Whether the master answers `-O check`. ssh won't go to the
     /// background with no command to run, so a user's
     /// `ForkAfterAuthentication yes` would fail the check: it takes
-    /// [`FOREGROUND`], as the master does.
+    /// [`FOREGROUND`], as the master does. One that hangs is ended with the login's
+    /// time, or the master.
     fn check(&self, ssh: &Ssh) -> bool {
         let mut command = ssh.base_command();
         command
@@ -543,9 +549,13 @@ impl Master {
             .arg(&self.alias)
             .stdout(Stdio::null())
             .stderr(Stdio::null());
+        let mut over = || {
+            let over = Instant::now() >= self.until || !self.alive();
+            over.then(given_up::unwanted)
+        };
         crate::fork_lock::forking(|| command.spawn())
-            .and_then(|mut c| c.wait())
-            .is_ok_and(|s| s.code() == Some(0))
+            .and_then(|mut c| given_up::waited(&mut c, Some(&mut over)))
+            .is_ok_and(|how| how.is_ok_and(|s| s.code() == Some(0)))
     }
 
     /// Whether `link` goes through it.
@@ -583,14 +593,18 @@ impl Master {
                 .is_some_and(Leader::alive)
     }
 
+    /// Whether spyc ended it, or is about to.
+    pub(super) fn ended_here(&self) -> bool {
+        let process = self.process.lock().unwrap_or_else(PoisonError::into_inner);
+        process.is_none() || self.leaving.load(Ordering::SeqCst)
+    }
+
     /// Why the master no longer runs: spyc ended it, or what its `ssh` said
     /// last.
     fn why_gone(&self) -> String {
-        let ended = self
-            .process
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .is_none();
+        let process = self.process.lock().unwrap_or_else(PoisonError::into_inner);
+        let ended = process.is_none();
+        drop(process);
         if ended {
             return "spyc ended the connection while it logged in".into();
         }
@@ -634,8 +648,9 @@ impl Master {
     /// `input` as its standard input. A script holds no single quote: it
     /// goes to the far side's login shell inside one, whichever shell that is.
     /// Its output is what follows [`ANSWER`], so a greeting that shell's
-    /// start-up files print is no part of it. An `ssh` that fails itself (255) means the connection went, while
-    /// doing `step`.
+    /// start-up files print is no part of it. An `ssh` that fails itself (255) means the
+    /// connection went, while doing `step`; one that says nothing is ended at its limit
+    /// ([`Waits`]), or as soon as spyc ends the connection.
     pub fn run_far(
         &self,
         ssh: &Ssh,
@@ -643,132 +658,18 @@ impl Master {
         input: Option<File>,
         step: &'static str,
     ) -> Result<Ran, Failure> {
+        let mut silence = given_up::Silence::begins(step, ssh.waits, input.as_ref());
+        let mut over = || {
+            let ended = self.ended_here().then(|| Failure::Lost {
+                step,
+                said: String::new(),
+            });
+            ended.or_else(|| silence.no_answer())
+        };
         self.link(ssh)
-            .script_with(script, input, step)
+            .script_with(script, input, step, Some(&mut over))
             .map_err(|unrun| self.with_its_reason(unrun.into_failure()))
     }
-}
-
-/// Why a script on the far side gave no answer.
-#[derive(Debug)]
-pub enum Unrun {
-    /// It was never sent: this side failed first.
-    NotSent(String),
-    /// Its `ssh` ended with no answer: it may have run, or run on.
-    Cut(Failure),
-}
-
-impl Unrun {
-    pub fn into_failure(self) -> Failure {
-        match self {
-            Self::NotSent(why) => Failure::Other(why),
-            Self::Cut(failure) => failure,
-        }
-    }
-}
-
-impl Link {
-    /// [`Master::run_far`] through this link, `input` on the script's
-    /// standard input.
-    pub fn run_script(&self, script: &str, input: &[u8], step: &'static str) -> Result<Ran, Unrun> {
-        let input = crate::child_io::input(input)
-            .map_err(|e| Unrun::NotSent(format!("a file for ssh: {e}")))?;
-        self.script_with(script, Some(input), step)
-    }
-
-    /// Ask the master to add or cancel the forward `spec`.
-    pub fn ask_forward(&self, request: ForwardRequest, spec: ForwardSpec) -> Result<(), Failure> {
-        let mut command = self.forward_command(request, spec)?;
-        let (mut err, theirs) = crate::child_io::output()
-            .map_err(|e| Failure::Other(format!("a file for ssh: {e}")))?;
-        command.stdout(Stdio::null()).stderr(theirs);
-        let status = crate::fork_lock::forking(|| command.spawn())
-            .and_then(|mut c| c.wait())
-            .map_err(|e| Failure::Other(format!("run {}: {e}", self.program.display())))?;
-        drop(command);
-        if status.success() {
-            return Ok(());
-        }
-        let said = crate::child_io::written(&mut err, OUTPUT_MAX).unwrap_or_default();
-        Err(Failure::Lost {
-            step: "asking for a forward",
-            said: last_line(&String::from_utf8_lossy(&said)),
-        })
-    }
-
-    /// The `ssh` that runs `script` there in `/bin/sh`, its answer after the
-    /// line [`ANSWER`]; why not, for one that holds a single quote.
-    pub(super) fn script_command(&self, script: &str) -> Result<Command, String> {
-        if script.contains('\'') {
-            return Err(format!("a script with a quote: {script}"));
-        }
-        let mut command = self.far_command();
-        command.arg(format!("exec /bin/sh -c 'echo; echo {ANSWER}; {script}'"));
-        Ok(command)
-    }
-
-    fn script_with(
-        &self,
-        script: &str,
-        input: Option<File>,
-        step: &'static str,
-    ) -> Result<Ran, Unrun> {
-        let mut command = self.script_command(script).map_err(Unrun::NotSent)?;
-        let io = || -> std::io::Result<_> {
-            let (out, out_theirs) = crate::child_io::output()?;
-            let (err, err_theirs) = crate::child_io::output()?;
-            Ok((out, out_theirs, err, err_theirs))
-        };
-        let (mut out, out_theirs, mut err, err_theirs) =
-            io().map_err(|e| Unrun::NotSent(format!("files for ssh: {e}")))?;
-        command.stdout(out_theirs).stderr(err_theirs);
-        if let Some(input) = input {
-            command.stdin(input);
-        }
-        let status = crate::fork_lock::forking(|| command.spawn())
-            .map_err(|e| Unrun::NotSent(format!("run {}: {e}", self.program.display())))
-            .and_then(|mut c| {
-                given_up::waited(&mut c).map_err(|e| {
-                    Unrun::Cut(Failure::Other(format!(
-                        "wait for {}: {e}",
-                        self.program.display()
-                    )))
-                })
-            })?;
-        drop(command);
-        let read = |f: &mut File| {
-            String::from_utf8_lossy(&crate::child_io::written(f, OUTPUT_MAX).unwrap_or_default())
-                .into_owned()
-        };
-        let ran = Ran {
-            code: status.code(),
-            out: answer(&read(&mut out)).to_string(),
-            err: read(&mut err),
-        };
-        if ran.code == Some(255) || ran.code.is_none() {
-            return Err(Unrun::Cut(Failure::Lost {
-                step,
-                said: super::lost::words(status, &ran.err),
-            }));
-        }
-        Ok(ran)
-    }
-}
-
-/// The line a far script says before its answer.
-pub(super) const ANSWER: &str = "spyc-answers";
-
-/// What a far script said: all after its first [`ANSWER`] line. The whole
-/// output when there is none, for the failure to show.
-pub(super) fn answer(out: &str) -> &str {
-    let mut rest = out;
-    while let Some((line, after)) = rest.split_once('\n') {
-        if line == ANSWER {
-            return after;
-        }
-        rest = after;
-    }
-    out
 }
 
 /// Whether a program of this file name is ssh, its shell on another machine.
@@ -863,8 +764,13 @@ impl Hosts {
     /// was still asking its `ssh` what it knows would start one nothing ends.
     pub fn master(&self, ssh: &Ssh, name: &str, alias: &str) -> Result<Arc<Master>, Failure> {
         let _wanting = self.wanting_login(name);
+        let cuts = self.cuts(name);
         // Asked before the lock is taken, which the loop takes to end them.
-        let knows = MayKnow::of(ssh);
+        let knows = MayKnow::of(ssh, &|| {
+            !spyc_jar::client::rest::still_wanted()
+                || self.cuts(name) != cuts
+                || self.ended.load(Ordering::SeqCst)
+        });
         let mut masters = self.masters.lock().unwrap_or_else(PoisonError::into_inner);
         if self.ended.load(Ordering::SeqCst) {
             return Err(Failure::CantConnect("spyc is ending".into()));
@@ -873,6 +779,7 @@ impl Hosts {
         if self.is_cut_off(name) {
             return Err(Failure::CutOff);
         }
+        let knows = knows?;
         // A connect begun before the name moved goes nowhere (#2861).
         if self.goes_elsewhere(name, alias) {
             return Err(Failure::Other(format!(
@@ -1171,7 +1078,7 @@ mod tests {
         }
         let control = ssh.control_path("buildbox");
         // An older one ends at an option it doesn't know.
-        let knows = MayKnow::of(&ssh);
+        let knows = MayKnow::of(&ssh, &|| false).expect("its answer");
         let taken = read(&args_of(&ssh.master_command("buildbox", &control, knows)));
         for keyword in keywords {
             assert!(
@@ -1194,7 +1101,8 @@ mod tests {
                 ..Ssh::system(PathBuf::from("/run/user/1/spyc/ssh"))
             };
             let control = ssh.control_path("buildbox");
-            let args = args_of(&ssh.master_command("buildbox", &control, MayKnow::of(&ssh)));
+            let knows = MayKnow::of(&ssh, &|| false).expect("its answer");
+            let args = args_of(&ssh.master_command("buildbox", &control, knows));
             assert!(
                 args.iter().any(|a| a == "StdinNull=no"),
                 "premise: it knows the others: {args:?}"
@@ -1225,27 +1133,6 @@ mod tests {
             "names the directory and why: {said}"
         );
         assert!(!control_dir.exists(), "nothing made");
-    }
-
-    /// A script's answer is what follows its marker's line, whatever the far
-    /// shell printed first; the marker inside another line isn't one.
-    #[test]
-    fn an_answer_starts_after_the_markers_line() {
-        for greeting in [
-            "",
-            "Welcome\n",
-            "not ended by a line break",
-            "a spyc-answers\n",
-        ] {
-            let out = format!("{greeting}\n{ANSWER}\nuname=Linux\n\nuid=1\r\n");
-            assert_eq!(answer(&out), "uname=Linux\n\nuid=1\r\n", "{greeting:?}");
-        }
-        assert_eq!(
-            answer(&format!("\n{ANSWER}\n")),
-            "",
-            "a script that says nothing"
-        );
-        assert_eq!(answer("no such shell\n"), "no such shell\n");
     }
 
     /// A jump host's reason is shown, not that spyc's own `ssh` then found
@@ -1284,9 +1171,9 @@ mod tests {
     }
 
     /// A warning of ssh's, wherever it stands, isn't why it ended: the line
-    /// that says so is taken, and none when it only warned.
+    /// that says so is taken, and the last warning when it only warned.
     #[test]
-    fn a_warning_is_never_the_reason() {
+    fn a_warning_is_the_reason_only_where_nothing_else_is_said() {
         let warned = "Warning: Permanently added 'h' (ED25519) to the list of known hosts.\r\n\
                       ** WARNING: connection is not using a post-quantum key exchange algorithm.\r\n\
                       ** The server may need to be upgraded.\r\n";
@@ -1294,7 +1181,7 @@ mod tests {
         assert_eq!(why_ended(&format!("{warned}{closed}\r\n")), closed);
         let refused = "me@h: Permission denied (publickey).";
         assert_eq!(why_ended(&format!("{refused}\r\n{warned}")), refused);
-        assert_eq!(why_ended(warned), "");
+        assert_eq!(why_ended(warned), "** The server may need to be upgraded.");
     }
 
     /// The last line that says something is what a failure shows.

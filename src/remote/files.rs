@@ -15,6 +15,12 @@
 //! bytes, as for a file here ([`starts_as_picture`]): the host's word for it
 //! only says how much it was asked to send.
 //!
+//! A Mac may have a file in name only, and fetches it when it is read
+//! ([`crate::fs::not_here`]). Its flags say so before a byte is read, and the
+//! script says it first, on a line of its own, and then reads one byte, which
+//! brings the file. A fetch takes as long as it takes, so the wait has no limit
+//! until the file's own line comes. One that fails ends the script there.
+//!
 //! A start-up file of the login shell there (`.zshenv`, `.bashrc`) may read
 //! from the same input first. So the paths come after a line of the question's
 //! own, its mark, with [`SPARE`] empty lines before it for such a file to take,
@@ -34,11 +40,12 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow, bail};
 
+use crate::fs::not_here::{self, DATALESS};
 use crate::fs::ops::{format_size, starts_as_picture};
 use crate::state::transcript_images::MAX_IMAGE_BYTES;
 
-use super::Link;
 use super::ssh::{ANSWER, last_line};
+use super::{Link, Target};
 
 /// The most of a file that is read. Not the pager's own limit for a file here,
 /// which it can read in parts: this comes over a link, within [`READ_WAIT`], and
@@ -178,19 +185,40 @@ fn question(paths: &[&Path], mark: &str) -> Result<String> {
 /// `case` has them.
 const PICTURES: &str = "89504e47*|ffd8ff*|474946*|????????????????57454250";
 
+/// macOS's own `stat`, as another may come before it on the `PATH` whose words
+/// mean something else. A test puts one of its own there.
+const STAT: &str = if cfg!(test) { "stat" } else { "/usr/bin/stat" };
+
+/// The `stat` by which a host of `target` tells what it has in name only;
+/// `None` for one that has no such files.
+const fn stat_of(target: Target) -> Option<&'static str> {
+    match target {
+        Target::MacosAarch64 => Some(STAT),
+        Target::LinuxX86_64 | Target::LinuxAarch64 => None,
+    }
+}
+
 /// The script that reads paths after `mark` and answers of the first that is a
-/// file it can read, else of the first that is there at all.
+/// file it can read, else of the first that is there at all. With `stat` it says
+/// first that such a file has to be fetched there, and its size.
 ///
 /// It holds no single quote, backslash, `!` or line end, as the far user's own
 /// shell reads it first. `head` ends at the limit however the file grows.
-fn script(ask: Ask, mark: &str) -> String {
+fn script(ask: Ask, mark: &str, stat: Option<&str>) -> String {
+    let away = stat.map_or_else(String::new, |stat| {
+        format!(
+            "s=$({stat} -L -f \"%f %z\" \"$p\" 2>/dev/null); s=${{s:-0 0}}; \
+             if [ $((${{s%% *}} & {DATALESS})) -gt 0 ]; then echo \"$n a $u ${{s#* }}\"; \
+             head -c 1 < \"$p\" >/dev/null || exit 1; fi; "
+        )
+    });
     let read = match ask {
         Ask::WhatIsThere => "echo \"$n f $u\"; exit 0".to_string(),
         // One byte more than is kept tells that there are more. A host with no
         // `od` sends a picture as any other file. `$(wc)` has no quotes, as its
         // number may have spaces before it.
         Ask::Bytes => format!(
-            "case $(od -An -tx1 -N12 < \"$p\" 2>/dev/null | tr -cd 0-9a-f) in {PICTURES}) \
+            "{away}case $(od -An -tx1 -N12 < \"$p\" 2>/dev/null | tr -cd 0-9a-f) in {PICTURES}) \
              echo \"$n i $u\" $(wc -c < \"$p\"); exec head -c {} < \"$p\";; esac; \
              echo \"$n f $u\"; exec head -c {} < \"$p\"",
             LARGEST_PICTURE + 1,
@@ -215,10 +243,11 @@ fn script(ask: Ask, mark: &str) -> String {
 }
 
 /// What `host`, reached by `link`, has at the first of `paths` that is there.
-/// The wait ends once `wanted` has nobody holding it. `tell` hears how much of a
-/// picture has come.
+///
+/// The wait ends once `wanted` has nobody holding it. `tell` hears that the host
+/// has to fetch the file first, and how much of a picture has come.
 pub fn ask(
-    link: &Link,
+    (link, target): (&Link, Target),
     host: &str,
     paths: &[&Path],
     ask: Ask,
@@ -233,17 +262,28 @@ pub fn ask(
     }
     let mark = new_mark();
     let asked = question(paths, &mark)?;
-    let mut coming = Arriving::new(ask, &mark);
+    let stat = stat_of(target).filter(|_| ask == Ask::Bytes);
+    let mut coming = Arriving::new(ask, &mark, stat.map_or(0, |_| paths.len()));
     let mut look = |out: &File, now| {
+        let was_away = coming.away;
         let until = coming.look(out, now);
+        match coming.away {
+            Some(size) if was_away.is_none() => {
+                let path = coming.number.checked_sub(1).and_then(|at| paths.get(at));
+                let icloud = path.is_some_and(|path| not_here::is_icloud(path));
+                tell.hear(Progress::Fetching { size, icloud });
+            }
+            None if was_away.is_some() => tell.hear(Progress::Fetched),
+            _ => {}
+        }
         if let Some(so_far) = coming.worth_telling(now) {
-            tell.hear(so_far);
+            tell.hear(Progress::Picture(so_far));
         }
         until
     };
     let ran = run_until(
         link,
-        &script(ask, &mark),
+        &script(ask, &mark, stat),
         asked.as_bytes(),
         wanted,
         &mut look,
@@ -268,17 +308,26 @@ pub fn ask(
         ),
         (ended, _) => unanswered(ended, host, ask.wait()),
     })?;
+    let why = || {
+        spyc_jar::clean::shown(
+            &last_line(&String::from_utf8_lossy(&ran.err)),
+            spyc_jar::client::SHOWN_AT_MOST,
+        )
+    };
+    if let (Some(_), Some(path)) = (coming.away, at) {
+        bail!(
+            "{host}:{} isn't on that Mac and couldn't be fetched there: {}",
+            path.display(),
+            why()
+        );
+    }
     match read_reply(&ran.out, paths.len(), ask, &mark) {
         Ok(Reply {
             answer: Answer::File { at, .. } | Answer::Picture { at, .. },
             ..
         }) if ran.code != Some(0) && ask == Ask::Bytes => {
             let path = paths[at].display();
-            let why = spyc_jar::clean::shown(
-                &last_line(&String::from_utf8_lossy(&ran.err)),
-                spyc_jar::client::SHOWN_AT_MOST,
-            );
-            bail!("{host}:{path} couldn't be read: {why}")
+            bail!("{host}:{path} couldn't be read: {}", why())
         }
         Ok(Reply {
             answer: Answer::Picture { at, bytes, size },
@@ -357,9 +406,41 @@ pub struct Coming {
     pub size: u64,
 }
 
-/// Who hears how much of a picture has come, if anybody does.
+/// How far a read is that takes its time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Progress {
+    /// The host has to fetch the file first, this large: how far that is, it
+    /// doesn't say.
+    Fetching {
+        size: u64,
+        icloud: bool,
+    },
+    /// The host has it now.
+    Fetched,
+    Picture(Coming),
+}
+
+impl Progress {
+    /// What is being done, for the prompt row.
+    pub fn doing(self) -> String {
+        match self {
+            Self::Fetching { size, icloud } => {
+                let from = if icloud { " from iCloud" } else { "" };
+                let size = format_size(size);
+                format!("waiting for the host to fetch {size}{from}")
+            }
+            Self::Fetched => "opening".into(),
+            Self::Picture(Coming { came, size }) => {
+                let (came, size) = (format_size(came), format_size(size));
+                format!("opening, {came} of {size} so far")
+            }
+        }
+    }
+}
+
+/// Who hears how far a read is, if anybody does.
 #[derive(Default)]
-pub struct Tell(pub Option<Box<dyn Fn(Coming) + Send>>);
+pub struct Tell(pub Option<Box<dyn Fn(Progress) + Send>>);
 
 impl std::fmt::Debug for Tell {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -368,7 +449,7 @@ impl std::fmt::Debug for Tell {
 }
 
 impl Tell {
-    fn hear(&self, so_far: Coming) {
+    fn hear(&self, so_far: Progress) {
         if let Some(tell) = &self.0 {
             tell(so_far);
         }
@@ -380,32 +461,41 @@ impl Tell {
 struct Arriving<'a> {
     ask: Ask,
     mark: &'a str,
+    /// How many paths it may say have to be fetched first: none but of a Mac.
+    may_fetch: usize,
     /// The bytes that had come at the last look.
     len: u64,
     /// The script has said what is there.
     said: bool,
     /// The number of the path it is at, by the script's count from 1.
     number: usize,
+    /// The host has the file in name only and fetches it now, this large.
+    away: Option<u64>,
+    /// It has fetched it.
+    fetched: bool,
     /// It is a picture, whose bytes begin at `begins`.
     picture: Option<Coming>,
     begins: u64,
-    /// When the wait is over.
-    by: Duration,
+    /// When the wait is over; `None` while the host fetches the file.
+    by: Option<Duration>,
     /// What was told last, and when.
     told: Option<(Coming, Duration)>,
 }
 
 impl<'a> Arriving<'a> {
-    const fn new(ask: Ask, mark: &'a str) -> Self {
+    const fn new(ask: Ask, mark: &'a str, may_fetch: usize) -> Self {
         Self {
             ask,
             mark,
+            may_fetch,
             len: 0,
             said: false,
             number: 0,
+            away: None,
+            fetched: false,
             picture: None,
             begins: 0,
-            by: ask.wait(),
+            by: Some(ask.wait()),
             told: None,
         }
     }
@@ -417,10 +507,15 @@ impl<'a> Arriving<'a> {
             self.len = len;
             if !self.said {
                 self.read_what_is_said(out);
+                self.by = match self.away {
+                    Some(_) => None,
+                    None if self.fetched => Some(now + READ_WAIT),
+                    None => self.by,
+                };
             }
             if let Some(picture) = &mut self.picture {
                 picture.came = len.saturating_sub(self.begins).min(picture.size);
-                self.by = now + READ_WAIT;
+                self.by = Some(now + READ_WAIT);
             }
         }
         let most = match self.picture {
@@ -431,7 +526,7 @@ impl<'a> Arriving<'a> {
         };
         Until {
             most: most + 1 + NOISE,
-            by: Some(self.by),
+            by: self.by,
         }
     }
 
@@ -449,9 +544,16 @@ impl<'a> Arriving<'a> {
         if next_line(&mut rest) != Some(self.mark.as_bytes()) {
             return;
         }
-        let Some(line) = next_line(&mut rest) else {
+        let Some(mut line) = next_line(&mut rest) else {
             return;
         };
+        if let Some(ToFetch { number, size, .. }) = ToFetch::read(line, self.may_fetch) {
+            (self.number, self.away) = (number, Some(size));
+            let Some(after) = next_line(&mut rest) else {
+                return;
+            };
+            (line, self.away, self.fetched) = (after, None, true);
+        }
         self.said = true;
         self.begins = (head.len() - rest.len()) as u64;
         if let Some(said) = std::str::from_utf8(line).ok().and_then(Said::read) {
@@ -605,9 +707,45 @@ fn read_reply(out: &[u8], count: usize, ask: Ask, mark: &str) -> Result<Reply, N
         Some(line) if line == UNASKED.as_bytes() => return Err(NoReply::Unasked),
         _ => return Err(NoReply::Unusable),
     }
-    let said = next_line(&mut rest).and_then(|line| std::str::from_utf8(line).ok());
-    said.and_then(|said| answered(said, rest, count, ask))
-        .ok_or(NoReply::Unusable)
+    let first = next_line(&mut rest).ok_or(NoReply::Unusable)?;
+    let most = if ask == Ask::Bytes { count } else { 0 };
+    let fetched = ToFetch::read(first, most);
+    let line = match fetched {
+        Some(_) => next_line(&mut rest).ok_or(NoReply::Unusable)?,
+        None => first,
+    };
+    let said = std::str::from_utf8(line).map_err(|_| NoReply::Unusable)?;
+    let reply = answered(said, rest, count, ask).ok_or(NoReply::Unusable)?;
+    // Only the file that then comes is fetched for it.
+    let at = match reply.answer {
+        Answer::File { at, .. } | Answer::Picture { at, .. } => Some(at + 1),
+        _ => None,
+    };
+    let shut = reply.unreadable.map_or(0, |at| at + 1);
+    match fetched {
+        Some(told) if (Some(told.number), told.shut) != (at, shut) => Err(NoReply::Unusable),
+        _ => Ok(reply),
+    }
+}
+
+/// The script's line of a file that has to be fetched there first: its number,
+/// that of the first that can't be read, and its size.
+#[derive(Clone, Copy)]
+struct ToFetch {
+    number: usize,
+    shut: usize,
+    size: u64,
+}
+
+impl ToFetch {
+    /// `line` as one, about one of `count` paths.
+    fn read(line: &[u8], count: usize) -> Option<Self> {
+        let mut words = std::str::from_utf8(line).ok()?.split(' ');
+        let (number, kind) = (words.next()?.parse().ok()?, words.next()?);
+        let (shut, size) = (words.next()?.parse().ok()?, words.next()?.parse().ok()?);
+        let is_one = kind == "a" && (1..=count).contains(&number) && words.next().is_none();
+        is_one.then_some(Self { number, shut, size })
+    }
 }
 
 /// The script's own line of what is there, as it stands: the number of a path,
@@ -689,7 +827,7 @@ mod tests {
     fn the_scripts_hold_nothing_a_login_shell_would_read() {
         for ask in [Ask::WhatIsThere, Ask::Bytes] {
             for c in ['\'', '\\', '!', '\n'] {
-                let script = script(ask, &new_mark());
+                let script = script(ask, &new_mark(), Some(STAT));
                 assert!(!script.contains(c), "{c:?} in {script}");
             }
         }
@@ -792,15 +930,26 @@ mod tests {
     /// The script, run here by `far` on `input`, down a pipe as `sshd` gives it,
     /// once the shell `login` has run `start_up` on the same input.
     fn replies_after(
-        (login, start_up): (&[&str], &str),
+        login: (&[&str], &str),
         far: &[&str],
         input: &str,
         count: usize,
     ) -> Result<Reply, NoReply> {
+        let out = printed(login, far, input, None);
+        read_reply(&out, count, Ask::Bytes, MARK)
+    }
+
+    /// What the script prints, with `stat` to tell what isn't there.
+    fn printed(
+        (login, start_up): (&[&str], &str),
+        far: &[&str],
+        input: &str,
+        stat: Option<&str>,
+    ) -> Vec<u8> {
         use crate::fork_lock::Fork as _;
         use std::io::Write as _;
         use std::process::Stdio;
-        let script = script(Ask::Bytes, MARK);
+        let script = script(Ask::Bytes, MARK, stat);
         let far = far.join(" ");
         let mut child = std::process::Command::new(login[0])
             .args(&login[1..])
@@ -816,8 +965,7 @@ mod tests {
         let mut asks = child.stdin.take().unwrap();
         asks.write_all(input.as_bytes()).unwrap();
         drop(asks);
-        let ran = child.wait_with_output().unwrap();
-        read_reply(&ran.stdout, count, Ask::Bytes, MARK)
+        child.wait_with_output().unwrap().stdout
     }
 
     fn replies(input: &str, count: usize) -> Result<Reply, NoReply> {
@@ -864,6 +1012,117 @@ mod tests {
         assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
+    /// Every shell says that a file has to be fetched, by its flags, before it
+    /// reads any of it. One whose flags say something else, or can't be told,
+    /// is read as ever, and only a Mac is asked for them.
+    #[test]
+    fn every_shell_says_first_that_a_file_has_to_be_fetched() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, stat) = (dir.path().join("a b.txt"), dir.path().join("stat"));
+        std::fs::write(&path, "whole").unwrap();
+        let asked = question(&[&path], MARK).unwrap();
+        let mut wrong = Vec::new();
+        for (flags, away) in [
+            ("echo 1073741824 2048", true),
+            ("echo 1073741920 2048", true),
+            ("echo 524320 2048", false),
+            ("echo 0 2048", false),
+            ("exit 1", false),
+        ] {
+            let text = format!("#!/bin/sh\n[ -f \"$4\" ] || exit 1\n{flags} || exit 1\n");
+            crate::fork_lock::write_program(&stat, text).unwrap();
+            let said = if away { "1 a 0 2048\n" } else { "" };
+            let want = format!("{MARK}\n{said}1 f 0\nwhole");
+            for far in shells() {
+                let out = printed((&["/bin/sh"], ":"), far, &asked, stat.to_str());
+                if after_the_mark(&out) != Some(want.as_bytes()) {
+                    let out = String::from_utf8_lossy(&out).into_owned();
+                    wrong.push(format!("{far:?}, {flags}: {out:?}"));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+        for target in Target::ALL {
+            let is_mac = target == Target::MacosAarch64;
+            assert_eq!(stat_of(target).is_some(), is_mac, "{target}");
+        }
+        assert!(!script(Ask::Bytes, MARK, None).contains("stat"));
+    }
+
+    /// Of several paths the first that can be read is the one fetched, by its own
+    /// number, and no later one is read for it. A large picture comes whole.
+    #[test]
+    fn every_shell_fetches_the_first_of_several_and_no_other() {
+        let dir = tempfile::tempdir().unwrap();
+        let [gone, away, here] = ["gone", "it's,away", "here"].map(|name| dir.path().join(name));
+        let stat = dir.path().join("stat");
+        let text = "#!/bin/sh\ncase $4 in *,away) echo 1073741824 9;; *) echo 0 9;; esac\n";
+        crate::fork_lock::write_program(&stat, text).unwrap();
+        std::fs::write(&here, "here").unwrap();
+        let mut picture = b"\x89PNG\r\n\x1a\n".to_vec();
+        picture.resize(MOST as usize + 100, 7);
+        let size = picture.len() as u64;
+        let asked = question(&[&gone, &away, &here], MARK).unwrap();
+        let mut wrong = Vec::new();
+        for (bytes, said) in [
+            (&b"words"[..], "2 a 0 9\n2 f 0\n".to_string()),
+            (&picture, format!("2 a 0 9\n2 i 0 {size}\n")),
+        ] {
+            std::fs::write(&away, bytes).unwrap();
+            let want = [MARK.as_bytes(), b"\n", said.as_bytes(), bytes].concat();
+            for far in shells() {
+                let out = printed((&["/bin/sh"], ":"), far, &asked, stat.to_str());
+                if after_the_mark(&out) != Some(&want) {
+                    wrong.push(format!("{far:?}, {said:?}: {} bytes", out.len()));
+                }
+                let read = read_reply(&out, 3, Ask::Bytes, MARK).map(|reply| reply.answer);
+                let (at, bytes) = (1, bytes.to_vec());
+                let answer = if bytes.len() > 5 {
+                    Answer::Picture { at, bytes, size }
+                } else {
+                    let more = false;
+                    Answer::File { at, bytes, more }
+                };
+                if read != Ok(answer) {
+                    wrong.push(format!("{far:?}, {said:?}: read as another"));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// macOS's own `stat` has the words the script asks it for.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_systems_stat_tells_a_files_flags_and_size() {
+        use crate::fork_lock::Fork as _;
+        use std::os::macos::fs::MetadataExt as _;
+        let file = Path::new("/usr/bin/stat");
+        let ran = std::process::Command::new(file)
+            .args(["-L", "-f", "%f %z"])
+            .arg(file)
+            .fork_output()
+            .unwrap();
+        let md = file.metadata().unwrap();
+        assert_ne!(md.st_flags(), 0, "premise: the system marks its own files");
+        let want = format!("{} {}\n", md.st_flags(), md.len());
+        assert_eq!(String::from_utf8_lossy(&ran.stdout), want);
+    }
+
+    #[test]
+    fn the_words_say_what_the_host_does() {
+        let fetching = |icloud| Progress::Fetching { size: 2048, icloud }.doing();
+        let size = format_size(2048);
+        assert_eq!(
+            fetching(true),
+            format!("waiting for the host to fetch {size} from iCloud")
+        );
+        assert_eq!(
+            fetching(false),
+            format!("waiting for the host to fetch {size}")
+        );
+    }
+
     /// The host's word that a file is a picture gets it no more room in the
     /// pager, and one said to be none is still shown as one.
     #[test]
@@ -903,7 +1162,7 @@ mod tests {
         use std::io::{Seek as _, Write as _};
         let after = Duration::from_secs;
         let text = tempfile::tempfile().unwrap();
-        let mut wait = Arriving::new(Ask::Bytes, MARK);
+        let mut wait = Arriving::new(Ask::Bytes, MARK, 1);
         for secs in [1, 20, 29] {
             (&text)
                 .write_all(b"spyc-answers\nspyc-asks-1-2\n1 f 0\na")
@@ -915,7 +1174,7 @@ mod tests {
         }
 
         let out = tempfile::tempfile().unwrap();
-        let mut wait = Arriving::new(Ask::Bytes, MARK);
+        let mut wait = Arriving::new(Ask::Bytes, MARK, 1);
         (&out)
             .write_all(b"hello\nspyc-answers\nspyc-asks-1-2\n2 i 0 9")
             .unwrap();
@@ -942,14 +1201,74 @@ mod tests {
         );
 
         let out = tempfile::tempfile().unwrap();
-        let mut wait = Arriving::new(Ask::Bytes, MARK);
+        let mut wait = Arriving::new(Ask::Bytes, MARK, 1);
         let said = format!("spyc-answers\n{MARK}\n1 i 0 {}\n", LARGEST_PICTURE + 1);
         (&out).write_all(said.as_bytes()).unwrap();
         let until = wait.look(&out, after(0));
         assert_eq!(until.most, 1 + NOISE, "it goes on reading one too large");
-        let mut asks = Arriving::new(Ask::WhatIsThere, MARK);
+        let mut asks = Arriving::new(Ask::WhatIsThere, MARK, 0);
         assert_eq!(asks.look(&out, after(0)).most, 1 + NOISE);
         assert_eq!(asks.picture, None, "no bytes were asked for");
+    }
+
+    /// A file that its host has to fetch first may take as long as that takes.
+    /// Once it is there it has the time every answer has.
+    #[test]
+    fn the_wait_for_a_file_its_host_fetches_has_no_limit() {
+        use std::io::Write as _;
+        let after = Duration::from_secs;
+        for (what, limit) in [("1 f 0\na", MOST), ("1 i 0 90\na", LARGEST_PICTURE)] {
+            let out = tempfile::tempfile().unwrap();
+            let mut wait = Arriving::new(Ask::Bytes, MARK, 1);
+            let said = format!("spyc-answers\n{MARK}\n1 a 0 2048");
+            (&out).write_all(said.as_bytes()).unwrap();
+            assert_eq!(wait.look(&out, after(1)).by, Some(after(30)), "half a line");
+            (&out).write_all(b"\n").unwrap();
+            for secs in [2, 40, 4000] {
+                assert_eq!(wait.look(&out, after(secs)).by, None, "at {secs} s");
+            }
+            (&out).write_all(what.as_bytes()).unwrap();
+            let until = wait.look(&out, after(5000));
+            assert_eq!(until.by, Some(after(5030)), "{what:?}");
+            assert_eq!(until.most, limit + 1 + NOISE, "{what:?}");
+        }
+        // A host that has nothing to fetch, or none of that number, gets no
+        // more time by saying so.
+        for (line, may_fetch) in [("1 a 0 2048\n", 0), ("2 a 0 2048\n", 1)] {
+            let out = tempfile::tempfile().unwrap();
+            let mut wait = Arriving::new(Ask::Bytes, MARK, may_fetch);
+            let said = format!("spyc-answers\n{MARK}\n{line}");
+            (&out).write_all(said.as_bytes()).unwrap();
+            assert_eq!(wait.look(&out, after(1)).by, Some(after(30)), "{line:?}");
+        }
+    }
+
+    /// That a file is fetched first is no part of it, and is said of the file
+    /// that comes, once.
+    #[test]
+    fn an_answer_that_was_fetched_first_is_read_strictly() {
+        let read = |said: &[u8]| {
+            let out = [b"spyc-answers\nspyc-asks-1-2\n", said].concat();
+            read_reply(&out, 2, Ask::Bytes, MARK).map(|reply| reply.answer)
+        };
+        let file = |bytes: &[u8]| {
+            let (bytes, more) = (bytes.to_vec(), false);
+            Ok(Answer::File { at: 1, bytes, more })
+        };
+        assert_eq!(read(b"2 a 0 12\n2 f 0\nx"), file(b"x"));
+        assert_eq!(read(b"2 f 0\n2 a 0 12\nx"), file(b"2 a 0 12\nx"));
+        for lie in [
+            &b"2 a 0 12\n"[..],
+            b"2 a 0\n2 f 0\nx",
+            b"2 a 0 x\n2 f 0\nx",
+            b"2 a 0 12\n1 f 0\nx",
+            b"2 a 0 12\n2 a 0 12\n2 f 0\nx",
+            b"3 a 0 12\n3 f 0\nx",
+            b"2 a rubbish 12\n2 f 0\nx",
+            b"2 a 1 12\n2 f 0\nx",
+        ] {
+            assert_eq!(read(lie), Err(NoReply::Unusable), "{lie:?}");
+        }
     }
 
     /// What comes between a look at the answer and the count of its bytes isn't

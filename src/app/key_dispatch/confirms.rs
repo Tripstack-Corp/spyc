@@ -131,7 +131,7 @@ impl App {
             PromptKind::TakeSession => Self::handle_take_session_key,
             PromptKind::DisconnectHost(_) => Self::handle_disconnect_host_key,
             PromptKind::StartHeld { .. } => Self::handle_start_held_key,
-            PromptKind::OrphanJars => Self::handle_orphan_jars_key,
+            PromptKind::OrphanJars { .. } => Self::handle_orphan_jars_key,
             PromptKind::OrphanJarsDiscard { .. } => Self::handle_orphan_jars_discard_key,
             PromptKind::PipeConfirm { .. } => Self::handle_pipe_confirm_key,
             PromptKind::ReplaceConfirm(..) => Self::handle_replace_confirm_key,

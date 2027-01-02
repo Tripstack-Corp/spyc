@@ -6,6 +6,13 @@ use super::moves::Move::{self, *};
 use super::shrink::{holds, play, played};
 use super::world::{Slot, World, wait};
 
+/// A claude stopped as soon as it has started had asked for paste marks: what is
+/// pasted at it after an upgrade goes to it.
+#[test]
+fn a_line_pasted_at_a_claude_stopped_over_an_upgrade_goes_to_it() {
+    holds(&[OpenClaude, CtrlZ, Upgrade, Paste]);
+}
+
 /// A line pasted at a claude waits until it asks for paste marks, and is read
 /// once, also as its tab is taken back or handed over.
 #[test]
@@ -147,6 +154,23 @@ fn a_claude_whose_lease_ends_before_its_resume_is_typed_still_gets_it() {
     ]);
 }
 
+/// A claude started again, its spyc killed before it typed the `/resume`: the next
+/// one took the jar back as if the claude were in its conversation, and said
+/// nothing.
+#[test]
+fn a_claude_whose_spyc_is_killed_before_its_resume_is_typed_is_said_to_be_outside() {
+    holds(&[OpenClaude, Restart, SpycKilled, NextProject]);
+    holds(&[OpenClaude, Hold, Restart, Restart, SpycKilled]);
+    holds(&[OpenClaude, Restart, SpycKilled, SpycKilled]);
+}
+
+/// One that was typed it is not.
+#[test]
+fn a_claude_back_in_its_conversation_is_not_said_to_be_outside() {
+    holds(&[OpenClaude, SpycKilled, NextProject]);
+    holds(&[OpenClaude, Restart, ResumeTyped, SpycKilled, NextProject]);
+}
+
 /// A claude restarting as an upgrade in place is asked for: the upgrade waits
 /// until its `/resume` is typed, or the next spyc would find it running and
 /// type it none.
@@ -182,7 +206,11 @@ fn an_upgrade_before_a_reopened_claude_s_start_looks_says_what_to_type() {
     let named = (played.said.iter()).filter(|s| s.contains("/resume"));
     // Its label is the path it was run by, in the order's own directory.
     let named: Vec<_> = named.filter_map(|s| s.split_once("/slot0/")).collect();
-    assert_eq!(named.len(), 1, "{:#?}", played.said);
+    assert_eq!(named.len(), 2, "{:#?}", played.said);
+    // The next spyc finds that it did.
+    let found = "claude isn't in the conversation it was saved in: type /resume \
+                 c1a0de00-0000-4000-8000-000000000000 there";
+    assert!(named[1].1.contains(found), "{}", named[1].1);
     let (tab, said) = named[0];
     assert!(tab.starts_with("tab /"), "{tab}");
     assert_eq!(
@@ -320,9 +348,159 @@ fn a_tab_whose_restart_stopped_is_one_tab_in_both_sessions() {
     ]);
 }
 
+/// The restarted tab's start fails, having begun nothing: the session that has the
+/// id before starts the tab, and the one that has the new id takes that back.
+#[test]
+fn a_tab_whose_restart_never_began_is_one_tab_in_both_sessions() {
+    holds(&[OpenFails, Copied, RestartFails, CopyRestored, CopyRestored]);
+}
+
+/// The same after more restarts that began nothing, each with a new id, and
+/// after a restart that was refused.
+#[test]
+fn a_tab_whose_restarts_never_began_is_one_tab_in_both_sessions() {
+    holds(&[
+        OpenFails,
+        Copied,
+        RestartFails,
+        RestartFails,
+        RestartFails,
+        CopyRestored,
+        CopyRestored,
+    ]);
+    holds(&[
+        OpenFails,
+        Copied,
+        RestartRefused,
+        CopyRestored,
+        CopyRestored,
+    ]);
+}
+
+/// The same where a thread the restart needs wasn't to be had, whichever it is.
+#[test]
+fn a_tab_whose_restart_had_no_thread_is_one_tab_in_both_sessions() {
+    for left in 0..6 {
+        let restart = RestartWithThreads(left);
+        holds(&[OpenFails, Copied, restart, CopyRestored, CopyRestored]);
+        holds(&[
+            Open,
+            Copied,
+            Exits,
+            restart,
+            SpycKilled,
+            CopyRestored,
+            CopyRestored,
+        ]);
+    }
+}
+
+/// The same with the tab's own session restored before the other.
+#[test]
+fn a_tab_whose_restart_never_began_is_started_once_its_own_session_first() {
+    holds(&[
+        OpenFails,
+        Copied,
+        RestartFails,
+        SpycKilled,
+        CopyRestored,
+        CopyRestored,
+    ]);
+}
+
+/// The same with a `^d` or an `:upgrade` in place of a crash, on either side of
+/// the first restore.
+#[test]
+fn a_tab_whose_restart_never_began_is_one_tab_over_a_detach_and_an_upgrade() {
+    for leaves in [Detach, Upgrade] {
+        holds(&[
+            OpenFails,
+            Copied,
+            RestartFails,
+            leaves,
+            CopyRestored,
+            CopyRestored,
+        ]);
+        holds(&[
+            OpenFails,
+            Copied,
+            RestartFails,
+            CopyRestored,
+            leaves,
+            CopyRestored,
+        ]);
+    }
+}
+
+/// The restart that failed can be tried again, and starts the tab: the other
+/// session then takes that back.
+#[test]
+fn a_tab_whose_restart_never_began_starts_again() {
+    holds(&[
+        OpenFails,
+        Copied,
+        RestartFails,
+        Restart,
+        CopyRestored,
+        CopyRestored,
+    ]);
+}
+
+/// An agent that had run and ended, its restart failed: both sessions name its
+/// last program, and only one starts it again.
+#[test]
+fn an_agent_whose_restart_never_began_is_one_tab_in_both_sessions() {
+    holds(&[
+        OpenClaude,
+        Copied,
+        RestartFails,
+        CopyRestored,
+        Killed,
+        CopyRestored,
+        CopyRestored,
+    ]);
+}
+
 /// The restarted tab is a task as its spyc is killed: the other session, which
 /// names it by the id before, takes its program back.
 #[test]
 fn a_restarted_tab_made_a_task_isnt_started_by_the_other_session() {
     holds(&[Open, Copied, Restart, ToTask, CopyRestored]);
+}
+
+/// A tab made a task is a tab again after a crash, and is started again: a task's
+/// record doesn't say which tab it was, and the other session still names that.
+#[test]
+fn a_tab_that_was_a_task_over_a_crash_is_one_tab_in_both_sessions() {
+    for task in [
+        &[ToTask, SpycKilled, ToPane][..],
+        &[TaskAndBackOverACrash],
+        &[TaskAndBack],
+    ] {
+        let order = |then: &[Move]| [&[OpenClaude, Copied], task, then].concat();
+        holds(&order(&[Restart, CopyRestored]));
+        holds(&order(&[CopyRestored, Restart, CopyRestored]));
+        holds(&order(&[Restart, CopyRestored, CopyRestored]));
+    }
+}
+
+/// Three sessions name the tab, one of them by the id it had before its restart,
+/// and the spyc that restarted it closes it: the two others restored one after the
+/// other, only one of them starts it.
+#[test]
+fn a_restarted_tab_closed_since_is_one_tab_in_the_two_other_sessions() {
+    for restart in [Restart, RestartStops, RestartFails] {
+        holds(&[
+            OpenClaude,
+            Copied,
+            restart,
+            CopiedAgain,
+            Close,
+            // Each is a save, the close being over.
+            NextProject,
+            NextProject,
+            CopyRestored,
+            CopyRestored,
+        ]);
+    }
 }

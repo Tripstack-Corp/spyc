@@ -249,6 +249,13 @@ impl FarTab {
             .is_some_and(|dir| dir.is_in(&kept) && path.starts_with(&dir.path))
     }
 
+    /// That the user has disconnected the host, if so: no image goes there, and one that
+    /// came goes with the connection.
+    pub fn disconnected(&self) -> Option<anyhow::Error> {
+        let how = anyhow!(":remote connect {} first", self.host);
+        (ssh::hosts().is_cut_off(&self.machine())).then(|| how.context("you disconnected it"))
+    }
+
     /// Put `image`, paste `number`, on the tab's host: its path there. On a
     /// worker: it waits for the host for as long as the image is wanted. It
     /// never connects to one that isn't connected.
@@ -260,9 +267,8 @@ impl FarTab {
         let (host, hosts, machine) = (&self.host, ssh::hosts(), &self.machine());
         let wanted = images.wanted(number).ok_or_else(|| anyhow!("given up"))?;
         let Some((link, at)) = hosts.connected(machine) else {
-            if hosts.is_cut_off(machine) {
-                let how = anyhow!(":remote connect {host} first");
-                return Err(how.context("you disconnected it"));
+            if let Some(why) = self.disconnected() {
+                return Err(why);
             }
             bail!("not connected. Press the key again once the tab is back");
         };

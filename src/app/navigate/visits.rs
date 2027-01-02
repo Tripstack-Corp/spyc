@@ -81,7 +81,7 @@ impl App {
     }
 
     /// [`Self::finish_visits`], for a crash's end, given up after `most`, as
-    /// `App::finish_autosave_within` is.
+    /// `App::finish_saving_within` is.
     pub(in crate::app) fn finish_visits_within(&mut self, most: Duration) {
         let until = Instant::now() + most;
         self.settle_visits();

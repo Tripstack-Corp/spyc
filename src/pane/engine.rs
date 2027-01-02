@@ -25,6 +25,9 @@
 
 use super::modes::SharedModes;
 
+/// The rows of history a pane keeps above its screen, the newest.
+pub const HISTORY_ROWS: usize = 10_000;
+
 /// A colour in the model spyc's renderer consumes.
 ///
 /// Exactly the three cases `pane::widget` maps onto ratatui. An engine with a

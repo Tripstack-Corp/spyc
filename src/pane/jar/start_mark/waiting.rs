@@ -4,11 +4,12 @@ use std::path::PathBuf;
 
 use super::super::place::Place;
 use super::ours::{self, Writer};
-use super::{Start, Starter, changing, mark_held, path_in, read, remove};
+use super::{Start, Starter, changing, mark_held, path_in, read, remove, unbegun};
 use crate::pane::earlier::Forget;
 
 /// The mark of a start that hasn't gone to its jar ([`mark_waiting`]).
-#[must_use = "dropping it removes the mark, unless the start went on to begin something"]
+#[must_use = "dropping it removes the mark, unless the start went on to begin something, or a \
+              session names the tab by an id it had before"]
 pub struct Waiting {
     path: PathBuf,
     writer: Writer,
@@ -17,6 +18,8 @@ pub struct Waiting {
 
 impl Drop for Waiting {
     fn drop(&mut self) {
+        let links = |said: Starter| unbegun::links(&self.path, &said.start).is_some();
+        let links = read(&self.path).is_some_and(links);
         let _changing = changing();
         // SPYC-TRAP(start-keeps-to-its-mark): its own start's, gone to its jar, or
         // the tab's next one's.
@@ -28,6 +31,10 @@ impl Drop for Waiting {
         if super::super::store::given_up()
             && (self.watch.as_ref()).is_some_and(super::super::Watch::tab_stands)
         {
+            return;
+        }
+        // It says still that the tab is the one it was before (#2878).
+        if links {
             return;
         }
         // Another spyc may have written there since.

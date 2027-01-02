@@ -372,7 +372,8 @@ pub fn ignores_hangup() -> String {
 /// (`pid`), what it was started with (`args.PID`) and each line it reads
 /// (`heard.PID`), and ends on `exit`. With `stubborn` there it ignores the
 /// hangup and runs on until the directory goes. Run as `claude` it asks for
-/// paste marks, as claude does: a paste waits for that.
+/// paste marks, as claude does: a paste waits for that. It asks before it notes its
+/// start, or one stopped in between would never ask.
 pub fn notes_its_starts_and_lines() -> String {
     // At a hangup the cap goes at once, or a second of it would be left of the
     // program, its group its own for that.
@@ -381,9 +382,9 @@ pub fn notes_its_starts_and_lines() -> String {
 [ -e \"$d/stubborn\" ] && trap '' HUP
 printf '%s\\n' \"$*\" > \"$d/args.$$\" || exit 1
 : > \"$d/heard.$$\"
-echo $$ >> \"$d/pid\" || exit 1
 e=$(printf '\\033') || exit 1
 case $0 in (*/claude) printf '\\033[?2004h' || exit 1;; esac
+echo $$ >> \"$d/pid\" || exit 1
 while IFS= read -r l; do
 l=${l#\"${e}[201~\"}; l=${l#\"${e}[200~\"}
 printf '%s\\n' \"$l\" >> \"$d/heard.$$\" || exit 1
@@ -481,16 +482,22 @@ pub fn drops_a_terminal_that_stays_open(dir: &Path, deaf: bool) -> String {
     lets_go(dir, deaf, ": </dev/tty || exit 1; ", "HUP TERM")
 }
 
+/// The child of one that hears is started before the trap is set. A forked child
+/// has its shell's traps until it resets them, a moment later: a hangup in
+/// between is noted by the trap's handler and then dropped, and the child lives
+/// on, in dash, busybox's `sh` and bash alike. A deaf one's child is started
+/// after, as it inherits what is ignored.
 fn lets_go(dir: &Path, deaf: bool, first: &str, asks: &str) -> String {
     let (d, gone) = (dir.display(), until_gone(dir));
-    let at_hangup = if deaf {
-        String::new()
+    let child = format!("({gone}) </dev/null >/dev/null 2>&1 & c=$!");
+    let starts = if deaf {
+        format!("trap \"\" {asks}; {child}")
     } else {
-        format!("echo $$ >> {d}/asked || exit 1; exit 0")
+        format!("{child}; trap \"echo $$ >> {d}/asked || exit 1; exit 0\" {asks}")
     };
     let script = capped(&format!(
-        "{first}trap \"{at_hangup}\" {asks}; ({gone}) </dev/null >/dev/null 2>&1 & c=$!; \
-         exec </dev/null >/dev/null 2>&1; echo $$ $c >> {d}/let-go || exit 1; {gone}"
+        "{first}{starts}; exec </dev/null >/dev/null 2>&1; \
+         echo $$ $c >> {d}/let-go || exit 1; {gone}"
     ));
     sh_c(&script).replacen("sh", LETS_GO_SHELL, 1)
 }

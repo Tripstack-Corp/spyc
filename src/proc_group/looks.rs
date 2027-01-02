@@ -15,15 +15,15 @@ use super::{AS_LISTED, NONE_LISTED};
 /// fork. So a look that finds nothing is followed by another, until one lists
 /// no process that the look before it hadn't: each of those had ended by then,
 /// and one that has ended forks no more. No wait and no count of looks says
-/// that nothing runs: past [`LOOKS`] of them the leader is counted, as what
-/// may run on under its ids. So is it when a look can't list the processes, or
-/// can't read one for a reason of spyc's own, as with no file left to open:
+/// that nothing runs: past [`LOOKS`] of them it is [`Unsure`], and something may
+/// run on under the leader's ids. So is it when a look can't list the processes,
+/// or can't read one for a reason of spyc's own, as with no file left to open:
 /// what wasn't seen isn't known to have gone.
-pub(super) fn running_under(leader: u32, counts: impl Fn(u32) -> bool) -> Vec<u32> {
+pub(super) fn running_under(leader: u32, counts: impl Fn(u32) -> bool) -> Result<Vec<u32>, Unsure> {
     let mut before: Option<Vec<u32>> = None;
     for _ in 0..LOOKS {
         let Ok(Listed { members, unread }) = look(leader) else {
-            return vec![leader];
+            return Err(Unsure);
         };
         #[cfg(test)]
         as_listed();
@@ -32,18 +32,21 @@ pub(super) fn running_under(leader: u32, counts: impl Fn(u32) -> bool) -> Vec<u3
             .filter(|p| counts(*p))
             .collect();
         if !left.is_empty() {
-            return left;
+            return Ok(left);
         }
         let unlisted = members.is_empty() && unlisted_group(leader);
         let listed = [members, unread].concat();
         let known = |before: Vec<u32>| listed.iter().all(|p| before.contains(p));
         if !unlisted && before.is_some_and(known) {
-            return left;
+            return Ok(left);
         }
         before = Some(listed);
     }
-    vec![leader]
+    Err(Unsure)
 }
+
+/// No look found anything that runs, and none could say that nothing does.
+pub(super) struct Unsure;
 
 /// How many looks in a row may each list a process the one before hadn't,
 /// before [`running_under`] gives up on finding that nothing runs.

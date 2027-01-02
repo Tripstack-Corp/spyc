@@ -841,3 +841,30 @@ fn a_read_right_after_an_eviction_keeps_what_it_extracts() {
         assert!(staged.exists(), "the clean-up took the new read's files");
     });
 }
+
+/// A folder in an archive is said to be empty, but not while the archive is read
+/// again after a write, as its list may be an old one.
+#[test]
+fn an_archive_that_is_read_again_has_no_empty_folder() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let archive = dir.join("bare.zip");
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&archive).unwrap());
+        let options = zip::write::SimpleFileOptions::default();
+        zip.add_directory("bare", options).unwrap();
+        zip.finish().unwrap();
+        let mut app = App::test_app(dir);
+        mount_inline(&mut app, &archive, &tmp.path().join("staging"));
+        app.state.chdir(&archive.join("bare")).unwrap();
+        let says = |app: &mut App| {
+            let drawn = crate::app::harness_tests::clicks::drawn(app);
+            let cells = drawn.content.iter().map(ratatui::buffer::Cell::symbol);
+            let text: String = cells.collect();
+            text.contains("This folder is empty")
+        };
+        assert!(says(&mut app), "premise: it was read, and is empty");
+        app.state.mounts.take_to_read_again(&archive).unwrap();
+        assert!(!says(&mut app), "said while it is read again");
+    });
+}

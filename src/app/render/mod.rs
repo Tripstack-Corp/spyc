@@ -6,6 +6,7 @@
 //! the painting itself to child modules:
 //!   - `inner`    — the main draw pass (`render_inner`)
 //!   - `chrome`   — pane status-line, status-bar header, list-rows cache
+//!   - `no_rows`  — the words in a list that has no rows
 //!   - `other_column` — the other column's host, on the status bar
 //!   - `overlays` — harpoon menu + activity (`A`) monitor
 //!
@@ -38,6 +39,9 @@ mod ended;
 mod grid_settle_tests;
 mod inner;
 mod layout;
+mod no_rows;
+#[cfg(test)]
+mod no_rows_tests;
 mod other_column;
 #[cfg(test)]
 mod other_column_tests;

@@ -46,10 +46,10 @@ const ANSWERS: &[(&[u8], &[u8])] = &[
 ];
 
 /// What the shell says once spyc has ended.
-const ENDED: &str = "spyc-has-ended";
+pub const ENDED: &str = "spyc-has-ended";
 
 /// spyc on a PTY, started by a shell that keeps the terminal.
-struct Spyc {
+pub struct Spyc {
     child: Box<dyn portable_pty::Child + Send + Sync>,
     seen: Arc<Mutex<Vec<u8>>>,
     keys: Arc<Mutex<Box<dyn Write + Send>>>,
@@ -65,7 +65,7 @@ impl Spyc {
     /// spyc with `host` in its `[remote.hosts]` as `far`, every directory
     /// under `root`; its `ssh` the harness's, with the harness's
     /// configuration.
-    fn start(root: &Path, host: &SshHost) -> Self {
+    pub fn start(root: &Path, host: &SshHost) -> Self {
         Self::start_with_config(root, host, "")
     }
 
@@ -79,7 +79,7 @@ impl Spyc {
     /// [`Self::start_with_config`], its `ssh` running the shell lines
     /// `before` first, spyc the program at `spyc` with `vars` in its
     /// environment.
-    fn start_as(
+    pub fn start_as(
         root: &Path,
         host: &SshHost,
         lines: &str,
@@ -243,12 +243,12 @@ impl Spyc {
         String::from_utf8_lossy(&self.seen.lock().unwrap()).into_owned()
     }
 
-    fn type_keys(&self, keys: &[u8]) {
+    pub fn type_keys(&self, keys: &[u8]) {
         let mut w = self.keys.lock().unwrap();
         let _ = w.write_all(keys).and_then(|()| w.flush());
     }
 
-    fn wait_shown(&self, needle: &str) {
+    pub fn wait_shown(&self, needle: &str) {
         patience::until_seen(
             &format!("spyc to show {needle:?}"),
             Duration::from_millis(50),
@@ -266,7 +266,7 @@ impl Drop for Spyc {
 }
 
 /// A directory of the test's own, by its real path.
-fn scratch() -> (tempfile::TempDir, PathBuf) {
+pub fn scratch() -> (tempfile::TempDir, PathBuf) {
     use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::Builder::new()
         .prefix("rq")
@@ -301,7 +301,7 @@ pub fn end_by_pid(pids: &[u32]) {
 
 /// Ends, when dropped, each master spyc made under its directory that still
 /// runs, so a test that fails leaves none.
-struct EndsMasters<'a>(&'a Path);
+pub struct EndsMasters<'a>(pub &'a Path);
 
 impl Drop for EndsMasters<'_> {
     fn drop(&mut self) {

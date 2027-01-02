@@ -13,7 +13,7 @@ use crate::app::file_ops::{FileOp, FileOutcome};
 use crate::app::state::ProjectId;
 use crate::app::state::folder::{FolderAsked, FolderOpen};
 use crate::app::{App, Wake};
-use crate::remote::files::{Coming, Tell};
+use crate::remote::files::{Progress, Tell};
 
 /// The reads let out for one folder.
 const FOR_ONE_FOLDER: usize = 4;
@@ -95,7 +95,7 @@ impl App {
     }
 
     /// The read of `open`, which says so first if its file has to be downloaded,
-    /// and as it goes how much of a picture has come from another host.
+    /// and as it goes how far that of a file on another host is.
     pub(in crate::app) fn telling(&self, mut open: Box<FolderOpen>) -> FileOp {
         let (project, number) = (self.state.active, open.number);
         let results = || {
@@ -132,8 +132,9 @@ impl App {
         }
     }
 
-    /// This much has come of the picture that opening `number` reads.
-    pub(in crate::app) fn heard_coming(&mut self, number: u64, so_far: Coming) {
+    /// How far the read is of the file on another host that opening `number` waits
+    /// for.
+    pub(in crate::app) fn heard_coming(&mut self, number: u64, so_far: Progress) {
         for side in self.state.active_sides() {
             let opening = self.state.col_mut(side).opening.as_mut();
             if let Some(opening) = opening.filter(|o| o.is(number)) {

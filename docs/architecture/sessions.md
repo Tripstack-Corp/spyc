@@ -192,7 +192,8 @@ jar. A start whose mark can't be written doesn't go ahead, and says why: a save
 made as it starts may still name the program before it, which has ended, so
 after a crash `spyc -r` would start a second copy beside what it began
 (`a_start_that_cant_be_marked_begins_nothing`). A start that fails or panics
-before its jar is asked for its program removes it; one that succeeds keeps it until
+before its jar is asked for its program removes it, unless it is a restart's that
+links the tab's ids (`restarts-mark-outlives-its-save`, below); one that succeeds keeps it until
 a save of that spyc's session lists the jar (#1793), and a spyc that takes a
 jar back marks it the same way: a take-back counts as a change its next
 autosave writes, though nothing the session lists changed, and a take that
@@ -311,15 +312,64 @@ ran, and restored later it started a second one (#2540). So a save leaves the
 mark of a tab that had other ids before while another session's file names one of
 those (`OtherSaves`), and spyc goes on holding them for the tab's next
 restart, whose mark then says them too. It holds them whether or not a mark says
-them, as none does after a restart that failed, and a restored tab's stand-in
-reads them from the mark. The files are read once a save, as text: one
+them, and a restored tab's stand-in reads them from the mark. The files are read once a save, as text: one
 that can't be read or parsed counts as naming the tab. The mark goes with the first
-save made once no other file does, or once no tab of the session has its id.
+save made once no other file does, or once no tab of the session has its id, unless
+one other file names the tab by that id and one by an id before, as each would start
+the tab though it is closed here. One that a gone spyc left of a tab closed since goes
+with any spyc's save once no file has any of its ids.
 It outlives its jar's token, once the program has ended, and a tab made a task:
 each session would else start the tab again, one by the old id and one by the new.
-No saved session has
-a field for it, so a spyc that takes the mark at its own save, as every one
-before this did, loses the link as before.
+
+`^a R` gives the tab its new id however the start ends. One that began nothing
+left no mark, so nothing said that the two files named one tab: restored one
+after the other, each file's spyc killed, both started it (#2878). So the mark of
+such a start stays too, as of one that got no further, while a session's file
+names the tab by an id it had before (`start_mark/unbegun.rs`). One that no
+thread could be had for is marked so as it fails. Every read of the saved
+sessions gives the tab there its new id (`started_since::follow_ids`), whether
+or not the spyc that made the mark still runs, so that two `spyc -r` that
+restore the two sessions at once go to one jar. A tab whose program may run
+keeps the id it was saved by, as a restart is marked only once that program has
+ended. The mark says nothing of a program: what the save says of
+the last one still decides whether the tab starts. The mark of a tab closed since
+goes with the first save made once no file has any of its ids.
+
+<!-- SPYC-TRAP: restart-looks-elsewhere -->
+Two spycs can each have such a tab open. Where nothing of it runs in the first, what
+that spyc knows says only what it ran itself, so `^a R` there started a second program
+beside the other spyc's. Before such a start is marked, its worker reads the marks
+and the sessions for every id the tab had, those a mark ties to it included, and asks
+the jars nothing else tells of what they run (`start_mark/elsewhere.rs`). A program of
+another spyc's start that runs refuses the restart, and so does a start that names no
+program but may have begun one. A start that only waits for its jar reads as a restart that began nothing does,
+and refuses nothing. One whose spyc and jar have both gone refuses nothing either. A
+start that goes ahead has every one of those ids in its mark, so the other spyc's
+next restart finds it in turn. The refused tab takes back the id it had
+before `^a R`, as nothing would link a new one to the program that runs, and the next
+restore of the session would start the tab beside it. Until the look is done and the
+mark written, a save names the tab by that earlier id too (`Forget::saved_id`): with
+the new one on disk, the other spyc's next save would take its own mark, the one link
+between the two.
+
+What can't be asked says nothing. A jar whose lock is held and that gives no answer in
+time, and a mark or a session's file that names the tab and doesn't parse, refuse the
+restart and say what to do. A jar that no spyc has runs its program all the same.
+
+A task's record doesn't say which tab it was either. Its jar does (`pane_id`), so a
+spyc that takes a task back asks it, and the tab made of that task again has the id it
+had (`tasks/was_tab.rs`). With a new one, the next `^a R` ended the program under an id
+that nothing linked to another file's.
+
+A task's record names a jar and no program. So a save also leaves the mark of a tab,
+or of the task it was made, while another file names it by the id it has, unless it is
+a failed start's or of one that began nothing: with that jar dead and its program
+running on, nothing else keeps an older save of the tab from starting a second one
+(#2571). It goes once the tab's own save says that the program of that start ended:
+read into the older save, it would start a tab that one has as ended, or keep one
+from ever starting whose program ended before spyc could read which it was.
+No saved session has a field for a link, so a spyc that takes the mark at its
+own save, as every one before this did, loses it as before.
 
 <!-- SPYC-TRAP: waiting-start-marked -->
 The first jar of a session waits for the store to run `spyc-jar` once, however
@@ -449,6 +499,27 @@ can't be taken back. Guarded by
 `a_start_whose_jar_never_runs_gives_back_the_token_it_found`,
 `a_start_that_cant_keep_its_token_changes_nothing` and
 `a_starts_token_is_in_place_before_its_jar_runs`.
+
+<!-- SPYC-TRAP: jar-taken-first -->
+A take-back heeds that lock too. Once a start's jar is up, its token and its mark are
+on disk and it has no owner, so a second `spyc -r` of a session that names the tab
+could take the jar before the spyc that started it said hello. The jar then started
+the program for the second. The first was refused, killed the jar for it and gave back
+the token the second's jar went by. The program ended with the jar and the tab was
+`jar lost` in both, or the program ignored the hangup and ran on where no spyc could
+reach it (#2435). So a take-back reads the jar's token, then asks whether a start
+holds the lock (`start_token::under_way`), and while one does it leaves the jar
+alone, says so in its tab and looks again. The start that is welcomed has the program,
+and the other tab is `detached` and names that spyc. The start that fails, or whose
+tab closes, takes its jar with it, and the other tab starts nothing and says that
+nothing can tell what ran. The start whose spyc dies lets the lock go, and the other
+takes the jar. The token is read first as a start takes the lock before it writes its
+token: with the lock free after the read, that token is no unfinished start's.
+
+An older spyc doesn't look at the lock. A start that its jar refuses, as it has an
+owner, therefore leaves the jar with its token and its mark (`jar::taken_first`), and
+its tab is restored as one open in another spyc is. Guarded by the tests in
+`tests/handover_faults/taken_as_it_starts.rs`, which hold the first at `jar-spawned`.
 
 <!-- SPYC-TRAP: jar-look-reads-sessions-last -->
 The look asks each jar first, reads its mark next, and reads the running
@@ -740,7 +811,9 @@ earlier what this one has. While it can't be saved, the claim stays. The
 winner of a claim reads every saved session once it has won
 (`less_what_others_have`) and leaves each jar that a running spyc's names to
 it, not even starting an agent afresh: what the jars said may be older than
-that spyc's restore, and a jar still starting says nothing. It ends as a
+that spyc's restore, and a jar still starting says nothing. A tab goes by its id
+there too, as a spyc whose jars are in another folder has the tab's jar at
+another path (#2571). It ends as a
 `spyc -r` begun after that restore would. A tab that spyc only keeps for a later
 restore is marked unopened there; a task it keeps has no mark (#2339), so a task
 is left to it only when its jar said a live spyc owns it. That is safe where a
@@ -984,6 +1057,12 @@ every save of this session is made from, first waits for it to land
 wait for the save that follows is. A quit waits before it looks for the
 session's file, since the autosave may be making it. A save of another
 session's file (a moved project's) needs no wait: no autosave writes it.
+
+As the terminal closes, spyc waits five seconds at most, for the autosave in flight
+and then for a save of what changed since that one began or within its debounce, or
+of the same again where that one failed (`App::finish_saving_within`, #2534). What that save says is taken before spyc lets
+any jar go. An autosave given up may still land, so nothing is written after one.
+`SIGHUP` ends spyc at once and saves nothing.
 
 <!-- SPYC-TRAP: first-thread-syncs-no-save -->
 ## No save syncs on spyc's first thread

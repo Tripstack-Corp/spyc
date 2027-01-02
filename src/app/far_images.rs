@@ -345,6 +345,11 @@ impl App {
             let path = went.ok()?;
             return Some(Effect::Remote(Work::Image(ImageWork::Remove(paste, path))));
         }
+        // It may have come whole: the connection is still to end, and takes it along.
+        if let Some(why) = far.disconnected() {
+            self.image_failed(&far, &why.into());
+            return None;
+        }
         let lost = "the connection was lost. Press the key again once the tab is back";
         let text = match went {
             Ok(path) if far.image_is_there(&path) => path,

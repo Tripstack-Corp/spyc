@@ -16,6 +16,9 @@ use crate::ui::pager::PagerView;
 /// What ends the title of `^a t`'s view, which `r`, `T` and `t` tell apart by.
 const THINKING_TITLE: &str = " (thinking)";
 
+/// Said at the top of a terminal history that has lost its oldest lines.
+const HISTORY_FULL: &str = "[… the terminal keeps at most 10,000 lines: any older ones are gone …]";
+
 /// How long the terminal scrollback snapshot waits for in-flight pty bytes to
 /// land before taking it.
 ///
@@ -162,9 +165,12 @@ impl App {
         // The bottom scrollback lives in its own region slot now; the
         // top-region `view.pager` (a `D` doc, etc.) is App-level and persists
         // across tab switches untouched.
-        let Some(view) = self.view.project_mut().scroll_pager.take() else {
+        let Some(mut view) = self.view.project_mut().scroll_pager.take() else {
             return;
         };
+        if view.drop_held_keys() {
+            self.say_left_too_early();
+        }
         // If the stashed pager is backed by an in-flight stream, park the
         // stream by id so `drain_pager_stream` doesn't drop it while its pager
         // is off-screen (it id-gates against the *live* pager). Re-installed on
@@ -563,8 +569,30 @@ impl App {
             self.state.flash_info(hint);
             return;
         }
-        let lines = active.with_screen_mut(crate::ui::scrollback::lines_from_scrollback);
+        let mut lines = active.with_screen_mut(crate::ui::scrollback::lines_from_scrollback);
+        let lost = active.with_screen(crate::pane::PaneScreen::has_lost_rows);
+        if lost {
+            let style = ratatui::style::Style::default().fg(self.view.theme.status_suffix);
+            lines.insert(0, ratatui::text::Line::styled(HISTORY_FULL, style));
+        }
         self.mount_scroll_pager(format!(" {label} (history)"), lines);
+        if lost && let Some(view) = self.view.project_mut().scroll_pager.as_mut() {
+            // A copy leaves the word out.
+            view.display_only.add_line(0);
+        }
+    }
+
+    /// Put the history in view at its end now, as the next frame would: for a
+    /// key that comes before that frame.
+    pub(super) fn settle_history_tail(&mut self) {
+        let Some(rect) = self.frame_layout(self.window()).pane else {
+            return;
+        };
+        if let Some(view) = self.view.project_mut().scroll_pager.as_mut()
+            && view.pending_scroll_to_bottom.get()
+        {
+            view.settle_before_a_frame(rect);
+        }
     }
 
     /// Mount a lower-pane scroll/transcript pager from pre-built

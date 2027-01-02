@@ -198,7 +198,8 @@ gets its paste at once. So does one that spyc doesn't know as a shell.
 reads its startup files, though it has no line end. The terminal would cut it there and
 lose the Enter after it. It goes in once the shell is at its prompt. `dash` never reads
 any other way, so there it waits for `^a >`. Any other program that reads whole lines, such
-as `cat`, gets it at once, and spyc says that the terminal may have cut it.
+as `cat`, gets it at once, and spyc says that the terminal may have cut it. It says so too
+when you type a line that long.
 
 **When the lines go in by themselves:** once the shell asks for paste marks, and they go
 in marked.
@@ -424,9 +425,12 @@ can see that they work without waiting for an agent.
 
 **`^a v`** opens the tab's history in the [pager](pager.md): up to 10,000 lines of what
 the terminal showed or, for an agent, its transcript. The program runs on meanwhile, and
-what it prints is there the next time you open the history.
+what it prints is there the next time you open the history. Once the terminal's history is
+full, its first line says that any older lines are gone. A copy leaves that line out. In a
+wide pane that is sooner: one of 200 columns keeps some 5,500 lines.
 
-`Esc` goes back to the live tab. So does scrolling down past the end.
+`Esc` goes back to the live tab. So does scrolling down past the end. You can type ahead:
+keys that move or select wait for the first lines, and none of them goes to the program.
 
 **`Shift-PgUp`** opens the same history a page above the end, and `Shift-PgDn` then pages
 down it, leaving it past the end as `PgDn` does. A program that uses the key itself still
@@ -534,6 +538,8 @@ While older lines are still loading:
 - The bottom row says so when you are at the top.
 - A search that finds nothing says "so far", and goes to its hit once that has loaded,
   unless you move meanwhile.
+- `N`, or `n` after `?`, stays on the oldest match there is and says so. Press it again
+  once more has loaded.
 - Lines have no numbers.
 - `:N`, `y`, `Y`, `s` and `v` need the whole view, so they ask you to wait.
 - `g` goes to the oldest line there is, then on to the first message once that has
@@ -683,15 +689,35 @@ More: [Startup tabs](../../CONFIGURATION.md#startup-tabs--pane-tabs).
 
 **`:pane-info`**, or **info** in the tab's menu (`^a .`), shows in the pager:
 
+- spyc's own version and build
 - the tab's label and id, its project and its agent
-- the command spyc started, its process id (pid) and how long ago it started
-- its jar's socket and pid, if it is in one
-- the process now in front in the terminal, with its pid, command line and directory
+- the command spyc started, its process id (pid), how long ago it started and its version
+- its jar's socket, pid, version and build, if it is in one
+- the process now in front in the terminal, with its pid, command line, directory and version
 
 So a shell tab where you run `vim` shows the shell as started and `vim` in front. What
 spyc knows shows at once, and the rest follows. If a jar doesn't answer, the rest says
-`unknown` and why. An agent gets the same from the `get_pane_info` tool
-([agents](agents.md)).
+`unknown` and why.
+
+**Each version is that of the program that runs, not of the one installed now.** If Claude's
+is older than the one you installed, `^a R` in its tab starts the new one. A jar that is of
+another build than spyc says `not spyc's build`.
+
+spyc starts no program to ask its version, so an agent's can be `unknown`:
+
+- Claude keeps a record of its version, so it is nearly always known.
+- Codex gives one only in a conversation that began as it started. After you resume a
+  conversation or begin another, it is unknown. So is that of a Codex you start in a shell
+  without `--no-daemon`.
+- agy gives one in its status line, which spyc reads with its [hooks](agents.md) in place.
+- zot gives none. Nor can spyc tell the version of an agent on another host.
+
+When an agent gives none, spyc takes the one that the path of its file names, as Homebrew's
+`Caskroom/codex/0.180.0/bin/codex` does. Any other program has a version here only if its path
+names one so, as `/opt/node/v22.1.0/bin/node` does. A version that a slow disk keeps back for
+more than two seconds is `not known yet`: ask again.
+
+An agent gets the same from the `get_pane_info` tool ([agents](agents.md)).
 
 ### Restart a tab
 
@@ -952,6 +978,11 @@ long as that takes. No message says that a tab has started before its program ha
 `^a R` refuses and says why, and sends the program nothing, when:
 
 - another spyc has the jar. spyc asks at that moment, and names its pid.
+- the tab's program has ended or never started here, and another spyc runs the same tab,
+  as when two saved sessions name it. The tab says so and names the program's pid. End
+  it there, then `^a R` starts the tab here.
+- a file of spyc's names the tab and can't be read. The message names the file. Move it
+  away, then `^a R` starts the tab.
 - this spyc has no token for the jar
 - the jar doesn't answer
 - nothing can tell whether the jar runs
@@ -1106,7 +1137,8 @@ only the programs that still run, and names the ended ones apart. When none stil
 it asks whether to discard their jars.
 
 **spyc asks each jar again before it does anything,** for `r` and `d` alike, and leaves
-out a jar that another spyc has taken since. If none is left, the pop-up closes and says
+out a jar that another spyc has taken since. Until each has answered, the pop-up says that
+it is asking, and only `Esc` does anything. If none is left, the pop-up closes and says
 so. `r` also leaves a jar that another spyc has saved since, or whose session a `spyc -r`
 is restoring now, and names the spyc that has it. `Y` asks all of this once more before
 it ends any.
@@ -1219,8 +1251,10 @@ until it goes on. `^\` ends either wait.
 **`^d` twice detaches,** and so does one `^\` on a terminal without the kitty keyboard
 protocol, such as Terminal.app. Use `F10` there to open and close the pane. With the protocol, as
 in Ghostty and kitty, `^\` opens and closes the pane as usual. `^\` counts only as a key
-press of its own, or as the last thing you typed while it connected. A paste that holds
-the character reaches the program whole.
+press of its own, or as the last thing you typed while it connected. If it arrives together
+with another key, as can happen on a slow connection, both go to the program, and `^\`
+quits some programs. Press it again to detach. A paste that holds the character reaches
+the program whole.
 
 If you leave while a very large paste (tens of MB) still waits, because the program
 isn't reading, the last line says how much was left. It doesn't say how much was sent
@@ -1242,7 +1276,8 @@ directory there, `~/.local/state/spyc/jar-bin`, unless they are there already.
 
 The small `spyc-jar` (about 1.3 MB) goes first, and a tab can start as soon as it is there.
 `spyc` itself (about 40 MB) follows behind it, slowly enough to leave room for what you type.
-If the connection drops, the copy goes on from where it was once the host is back. What needs
+If the connection drops, or you disconnect the host with `D`, the copy goes on from where it was
+once the host is back. What needs
 `spyc` there waits for it, and says how much has come: a
 [folder on the host](#folders-on-a-host), `F`, `L` and the file type in one, and the list of
 programs in [`Space h`](#your-hosts-space-h). Each goes on by itself once the copy is there, and
@@ -1255,6 +1290,10 @@ spyc keeps one ssh connection to the host while it runs. It closes the connectio
 it quits, when its window closes or when a plain `kill` ends it. After a `kill -9` the
 connection stays until it drops, or until the next spyc on this machine connects to a
 host.
+
+**You can give up while it connects.** Press `Esc` in the file list, or `Esc` on the host in
+[`Space h`](#your-hosts-space-h). Then you can connect again at once. `:q` and `^d` don't wait for
+it either.
 
 ### If it doesn't connect
 
@@ -1271,6 +1310,13 @@ Otherwise it says one of these:
 - **`can't connect: no answer within 60 s`** and what ssh said last. If the login waits
   for you to approve it in a browser, the address is there. Run `ssh buildbox` once
   yourself to approve it, then connect again.
+- **`can't connect: ssh on this machine didn't answer within 30 s`**. spyc asks your `ssh`
+  which options it knows before it connects, and it hung. Try `ssh -V` yourself.
+- **`the host didn't answer within 60 s while …`**. The connection is up, but something
+  hangs on the host: a program spyc asked there, a disk or a start-up file of your shell.
+  spyc can't tell what the host did. As spyc sends its build, it waits 180 s after the last
+  of it went. Try again, or look at the host with `ssh buildbox`. The copy of `spyc` that follows
+  has the same 180 s, counted from the last of it that arrived. spyc tries that one again by itself.
 - **`the connection was lost while …`** and what ssh said, if it said why: the host
   stopped answering, say, or closed the connection. Try again.
 - **`the host ended spyc's command while …`**. The connection is up, but the host stopped
@@ -1340,6 +1386,7 @@ Other hosts
 | `Enter` | Lists what runs there |
 | `t` | Opens a tab there with your shell |
 | `c` | Connects to it |
+| `Esc` | While it connects, gives that up |
 | `D` | Disconnects it |
 | `a` | Adds a host: type its name, then what `ssh` is given for it. `Tab` completes that from [your ssh configuration](#names-from-your-ssh-configuration) |
 | `P` | Marks it as a [production host](#production-hosts), or clears the mark |
@@ -1709,7 +1756,15 @@ comes. After 30 seconds without the whole file, spyc stops by itself. It reads t
 of a file, and the title says so when there is more. A picture is read whole, up to 64 MB as
 here, and may take longer: the prompt row says how much of it has come, and spyc stops once
 nothing more has come for 30 seconds. One that is larger, cut short or broken isn't shown, and a
-message says why. A large file shows as soon as it has
+message says why.
+
+On a host that is a Mac, a file can be [in iCloud only](browsing.md#files-that-arent-on-your-mac).
+The host fetches it first when you open it. The prompt row then says
+`waiting for the host to fetch` with the file's size. The host doesn't say how far it is, so spyc
+doesn't either, and it waits for as long as the fetch takes. **`Esc`** gives up at once; the Mac may
+still finish the fetch. If the host can't fetch the file, spyc says so and shows its reason.
+
+A large file shows as soon as it has
 come, and gets its colours or its laid-out view behind, as
 [one here does](pager.md#a-large-file). A link is followed. A folder, a device, a pipe, a socket or a link that leads nowhere is named as
 that and not opened, and so is a path that isn't there. If a start-up file of your login
@@ -1831,8 +1886,9 @@ The folder that `^a C` asks for is read in the same way.
   its sizes, once the host has counted them. Until then the title says how many files it has
   counted, and `Esc` ends the count there too. After a minute or 2 million entries the host stops counting, and of a very
   large tree only the upper folders are listed: the view says so. **`:filetype`** says what the file
-  under the cursor is. Both only read, so nothing in these views deletes, edits or opens a file
-  there.
+  under the cursor is. Of a file that [isn't on the Mac](browsing.md#files-that-arent-on-your-mac)
+  they say `not on that Mac`, and `:filetype` how much there is to fetch. Both only read, so
+  nothing in these views deletes, edits or opens a file there.
 - **To come back here:** `:cd :~` or another path with the colon, `''`, a mark, `` ` `` for the
   start folder, or `Space p` for the project's home.
 - **`^s x` and `^s r`** close a second list that is on a host and open it there again, with its
@@ -1856,6 +1912,11 @@ The folder that `^a C` asks for is read in the same way.
   connect it. If spyc asks before it disconnects, it names the file lists that stay open.
 - **An agent's tools** don't read the host. `get_spyc_context` says which folder you look at, and
   a search needs a `root` of its own.
+
+On a host that is a Mac, a dim `⇣` after a name marks a file or a folder that
+[isn't on that Mac](browsing.md#files-that-arent-on-your-mac). To show the mark fetches nothing. If
+you go into such a folder, the host fetches the names in it, and spyc waits 30 seconds for them as
+for any folder. The mark goes once the file is there and the list is read again.
 
 The list is read when you go to a folder and never by itself. `:cd .` reads it again. While a
 folder is on its way the old one stays in the list, the prompt row says what it waits for and

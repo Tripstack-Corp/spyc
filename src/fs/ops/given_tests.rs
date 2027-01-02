@@ -215,6 +215,21 @@ fn a_copy_to_the_longest_path_that_fails_leaves_the_old_file() {
     }
 }
 
+/// As `browsing.md` says: open to all, where the old one was its owner's alone.
+#[test]
+fn a_file_that_replaces_one_has_the_mode_of_what_was_copied() {
+    for (its, old) in [(0o644, 0o600), (0o600, 0o644), (0o644, 0o755)] {
+        let tmp = tempdir().unwrap();
+        let (from, dest) = over_another(tmp.path());
+        mode(&from, its);
+        mode(&dest.join("a.txt"), old);
+        copy_selection_to(&[&from], &dest).unwrap();
+        let there = fs::metadata(dest.join("a.txt")).unwrap();
+        assert_eq!(there.permissions().mode() & 0o777, its, "over {old:o}");
+        assert_eq!(fs::read_to_string(dest.join("a.txt")).unwrap(), NEW);
+    }
+}
+
 /// What a killed spyc left, by way of a link to it or into it, isn't removed before it
 /// is copied.
 #[test]

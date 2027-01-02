@@ -80,6 +80,7 @@ pub fn listing_for(
         // can't tell which — so every listing in the mount says so, exactly as a
         // capped on-disk read does.
         truncated: index.truncated,
+        unseen: false,
         as_of: None,
     };
     // Match `Listing::read`, which hands back name-sorted entries; the caller

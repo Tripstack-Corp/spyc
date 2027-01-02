@@ -389,3 +389,154 @@ fn the_hint_waits_for_its_turn() {
         assert_eq!(app.flash_text(), Some(HINT), "then it is given");
     });
 }
+
+/// Keys typed right behind `^a v`, while the terminal's last output is still
+/// waited for, are the history's and not the program's (#2683).
+#[test]
+fn keys_right_behind_the_open_are_the_historys() {
+    with_history(|app| {
+        app.open_pane_scroll_pager();
+        assert!(app.runtime.pane_scroll_settle.is_some(), "premise");
+        let mut fx = Vec::new();
+        for c in "gVVjjy".chars() {
+            fx.extend(app.handle_key(key(c)).unwrap());
+        }
+        let to_pane = |e: &Effect| matches!(e, Effect::SendToPane { .. });
+        assert!(!fx.iter().any(to_pane), "{fx:?}");
+        let copied = fx.iter().find_map(|e| match e {
+            Effect::CopyToPagerClipboard { text, .. } => Some(text.as_str()),
+            _ => None,
+        });
+        let copied = copied.expect("a copy");
+        let lines = "captured line 1\ncaptured line 2\ncaptured line 3";
+        assert!(copied.ends_with(lines), "{copied}");
+    });
+}
+
+/// The first key behind `^a v` goes as far as it does in a history a frame has
+/// shown: by the pane's rows, not the window's (#2683).
+#[test]
+fn a_key_right_behind_the_open_goes_as_far_as_one_at_rest() {
+    use super::transcript_mermaid::screen;
+    let ctrl_b = KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL);
+    let page_up = KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE);
+    for typed in [key('k'), key('G'), page_up, ctrl_b, key('j')] {
+        with_history(|app| {
+            app.view.term_size = (80, 50);
+            let mut top_after = |at_rest: bool| {
+                app.open_pane_scroll_pager();
+                if at_rest {
+                    mount(app);
+                    screen(app);
+                }
+                app.handle_key(typed).unwrap();
+                screen(app);
+                let view = app.view.project().scroll_pager.as_ref();
+                let top = view.map(|view| view.scroll);
+                app.close_pane_scroll_pager();
+                app.state.active_project_mut().focus = state::Focus::Pane;
+                top
+            };
+            assert_eq!(top_after(false), top_after(true), "{typed:?}");
+        });
+    }
+}
+
+/// So it is with the keyboard in the list, which the history takes as it opens.
+#[test]
+fn keys_right_behind_the_open_from_the_list_are_the_historys() {
+    with_history(|app| {
+        app.state.active_project_mut().focus = state::Focus::FileList;
+        app.open_pane_scroll_pager();
+        app.handle_key(key('g')).unwrap();
+        let view = app.view.project().scroll_pager.as_ref();
+        assert_eq!(view.map(|view| view.scroll), Some(0));
+    });
+}
+
+/// A paste right behind `^a v` is the history's too, which says that it takes
+/// none: the program doesn't get it (#2683).
+#[test]
+fn a_paste_right_behind_the_open_is_the_historys() {
+    with_history(|app| {
+        app.open_pane_scroll_pager();
+        let fx = app.handle_paste("pasted".to_owned());
+        assert!(fx.is_empty(), "{fx:?}");
+        let view = app.view.project().scroll_pager.as_ref();
+        let said = view.expect("it opens").flash.as_deref();
+        assert!(said.is_some_and(|said| said.contains("paste ignored")));
+    });
+}
+
+/// With `[pane] ctrl_w_prefix = false`, `^w` is a key like any other, so it goes
+/// to the history as well, where the program would rub out a word (#2683).
+#[test]
+fn an_ordinary_ctrl_w_right_behind_the_open_is_the_historys() {
+    with_history(|app| {
+        let config = &mut app.state.active_project_mut().config;
+        config.pane.ctrl_w_prefix = false;
+        app.open_pane_scroll_pager();
+        let ctrl_w = KeyEvent::new(KeyCode::Char('w'), KeyModifiers::CONTROL);
+        let fx = app.handle_key(ctrl_w).unwrap();
+        assert!(fx.is_empty(), "{fx:?}");
+        assert!(app.view.project().scroll_pager.is_some(), "it opens");
+    });
+}
+
+/// `/`, `:` and `Esc` right behind `^a v` do in the history what they do at rest,
+/// and so does what is typed after them: the program gets none of it.
+#[test]
+fn a_search_a_jump_and_esc_right_behind_the_open_are_the_historys() {
+    for (typed, top, open) in [
+        ("?line 40\n", None, true),
+        (":1\n", Some(0), true),
+        ("\u{1b}", None, false),
+    ] {
+        with_history(|app| {
+            app.open_pane_scroll_pager();
+            for c in typed.chars() {
+                let code = match c {
+                    '\n' => KeyCode::Enter,
+                    '\u{1b}' => KeyCode::Esc,
+                    c => KeyCode::Char(c),
+                };
+                let fx = app
+                    .handle_key(KeyEvent::new(code, KeyModifiers::NONE))
+                    .unwrap();
+                let to_pane = |e: &Effect| matches!(e, Effect::SendToPane { .. });
+                assert!(!fx.iter().any(to_pane), "{typed:?}: {fx:?}");
+            }
+            let view = app.view.project().scroll_pager.as_ref();
+            assert_eq!(view.is_some(), open, "{typed:?}");
+            if let (Some(view), Some(top)) = (view, top) {
+                assert_eq!(view.scroll, top, "{typed:?}");
+            }
+            if typed.starts_with('?') {
+                let hit = view.and_then(crate::ui::pager::PagerView::current_match_line);
+                let hit = hit.map(|at| view.unwrap().lines[at].to_string());
+                assert_eq!(hit.as_deref(), Some("captured line 40"));
+            }
+        });
+    }
+}
+
+/// A key typed after a switch of tabs is the new tab's: the history that was on
+/// its way isn't opened for it.
+#[test]
+fn a_key_after_a_switch_of_tabs_is_the_new_tabs() {
+    with_history(|app| {
+        let dir = app.state.active_project().start_dir.clone();
+        let wake = app.make_pane_wake();
+        let context = app.view.project().context_path.clone();
+        let pane = crate::pane::Pane::spawn("cat", 24, 80, &dir, &context, wake).unwrap();
+        let info = crate::pane::tabs::TabInfo::new("cat", dir);
+        let tabs = app.runtime.project_mut().pane_tabs.as_mut().unwrap();
+        tabs.push(crate::pane::tabs::TabEntry::new(pane, info));
+        tabs.switch_to(0);
+        app.state.active_project_mut().focus = state::Focus::Pane;
+        app.open_pane_scroll_pager();
+        app.go_to_tab(|tabs| tabs.switch_to(1));
+        app.handle_key(key('x')).unwrap();
+        assert!(app.view.project().scroll_pager.is_none());
+    });
+}

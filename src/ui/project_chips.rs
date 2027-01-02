@@ -39,11 +39,13 @@ pub struct ProjectChip {
     pub active: bool,
 }
 
-/// Every open project's chip in switcher order, and the colour of the working
-/// glyph this frame, the tab dots' pulse.
+/// Every open project's chip in switcher order, the colour of the working
+/// glyph this frame, the tab dots' pulse, and the place of the chip whose
+/// label is held down to be dragged, if it is drawn as held (#2871).
 pub struct ProjectChips {
     pub chips: Vec<ProjectChip>,
     pub pulse: Color,
+    pub held: Option<usize>,
 }
 
 impl ProjectAttention {
@@ -206,13 +208,18 @@ impl ProjectChips {
     /// parting's own mark. The one in view is a tab
     /// in [`in_view`]'s colours, out to the spaces either side of it, its
     /// parting's or the bar's padding ([`ChipSpans::edges`]), entered and left
-    /// by [`TAB_EDGE`]s in colour.
+    /// by [`TAB_EDGE`]s in colour. The one held down to be dragged is drawn as
+    /// held ([`Theme::held_label`]) in place of that, as wide, its glyph on a
+    /// dark cell, since no glyph's colour reads on the amber.
     fn every_chip(&self, caps: LabelCaps, theme: &Theme) -> ChipSpans {
         let mut spans = ChipSpans::default();
         let last = self.chips.len().saturating_sub(1);
         let mut before = Style::default();
         for (i, chip) in self.chips.iter().enumerate() {
-            let pill = if chip.active {
+            let held = self.held == Some(i);
+            let pill = if held {
+                theme.held_label()
+            } else if chip.active {
                 in_view(theme)
             } else {
                 Style::default()
@@ -236,7 +243,11 @@ impl ProjectChips {
             spans.push(drawn, part);
             spans.push(Span::styled(" ", pill), part);
             let glyph = cell(chip.attention, self.pulse, theme);
-            spans.push(Span::styled(glyph.content, pill.patch(glyph.style)), part);
+            let under = match theme.held_glyph_bg() {
+                Some(bg) if held && chip.attention.is_some() => pill.bg(bg),
+                _ => pill,
+            };
+            spans.push(Span::styled(glyph.content, under.patch(glyph.style)), part);
             if i == last {
                 spans.edges[1] = pill;
             }
@@ -284,7 +295,8 @@ impl ProjectChips {
             .map_or(0, |c| super::display_width(&c.label))
     }
 
-    /// The project in view's label, in at most `cap` columns.
+    /// The project in view's label, in at most `cap` columns. It isn't drawn as
+    /// held: no other label shows, so there is none to drag it past.
     fn active_label(&self, cap: usize) -> ChipSpans {
         let mut spans = ChipSpans::default();
         if let Some(at) = self.chips.iter().position(|c| c.active) {
@@ -386,6 +398,7 @@ mod tests {
                 })
                 .collect(),
             pulse: Color::Red,
+            held: None,
         }
     }
 
@@ -422,6 +435,48 @@ mod tests {
         assert_eq!(at(10), "b…vo 2/4 ■");
         assert_eq!(at(9), "bravo ■");
         assert_eq!(at(0), "b…vo ■");
+    }
+
+    /// Each state's glyph in a held chip is drawn in its own colour on the dark
+    /// cell, the label beside it and an agentless chip's blank on the amber; in
+    /// mono all of it is reversed. The chip takes the columns it took unheld.
+    #[test]
+    fn a_held_chips_glyph_is_drawn_on_a_dark_cell() {
+        use ratatui::{buffer::Buffer, layout::Rect, text::Line, widgets::Widget};
+        let states = [Blocked, UnseenDone, Waiting, Working].map(Some);
+        for (mono, state) in [false, true]
+            .into_iter()
+            .flat_map(|mono| states.into_iter().chain([None]).map(move |s| (mono, s)))
+        {
+            let theme = Theme {
+                mono,
+                ..Theme::default()
+            };
+            let mut c = chips(&[("alpha", state, true), ("bravo", None, false)]);
+            let unheld = width(&c.spans(100, 100, &theme));
+            c.held = Some(0);
+            let spans = c.spans(100, 100, &theme);
+            let at = format!("mono {mono}, {state:?}");
+            assert_eq!(width(&spans), unheld, "{at}");
+            let mut buf = Buffer::empty(Rect::new(0, 0, 40, 1));
+            Line::from(spans.spans).render(buf.area, &mut buf);
+            let (label, mark) = (&buf[(0, 0)], &buf[(6, 0)]);
+            if mono {
+                for cell in [label, mark] {
+                    assert!(cell.modifier.contains(Modifier::REVERSED), "{at}");
+                }
+                continue;
+            }
+            assert_eq!(label.bg, theme.pick, "{at}");
+            let Some(state) = state else {
+                assert_eq!((mark.symbol(), mark.bg), (" ", theme.pick), "{at}");
+                continue;
+            };
+            let own = glyph(state, c.pulse, &theme);
+            assert_eq!(mark.symbol(), own.content, "{at}");
+            assert_eq!(Some(mark.fg), own.style.fg, "{at}");
+            assert_eq!(mark.bg, theme.cursor_bg_dim, "{at}");
+        }
     }
 
     /// Collapsed, the glyph is the others' most urgent; alone, only a block

@@ -10,7 +10,7 @@ use crate::app::route::{InputKind, InputSink, RouteSnapshot, route_input};
 use crate::app::{App, View, state};
 use crate::config::StatusPosition;
 use crate::keymap::Action;
-use crate::keymap::view_keys::{Does, GAP, KeyView, MARGIN, Shown, fitting};
+use crate::keymap::view_keys::{Does, GAP, KeyView, MARGIN, Shown, ViewKey, fitting};
 
 impl App {
     /// The view a plain key typed now would reach, from the router itself.
@@ -91,26 +91,27 @@ impl App {
         fitting(self.keys_shown(view), usize::from(width))
     }
 
-    /// Whether the status bar names the menu's key, beside a prompt row of
-    /// `width` cells: until a menu first opens, in a view that has one, and only
-    /// where the row's keys don't. A flash or a chord on the row changes
+    /// The menu's key as the status bar names it, beside a prompt row of `width`
+    /// cells: the view's own, as the user has it bound, until a menu first
+    /// opens, and only where the row's keys don't. A flash or a chord on the row changes
     /// nothing, so the bar doesn't shift as one comes and goes, and nor does it
     /// gain the key under a prompt or a pager over the frame, where `.` opens
     /// no menu.
-    pub(super) fn bar_names_the_menu_key(&self, width: u16) -> bool {
-        let names_it = |keys: &[Shown]| {
-            keys.iter().any(|(_, row)| {
+    pub(super) fn menu_key_on_the_bar(&self, width: u16) -> Option<String> {
+        let menu_key = |keys: Vec<Shown>| {
+            let opens_it = |row: &ViewKey| {
                 matches!(
                     row.does,
                     Does::Act(Action::ContextMenu | Action::PaneContextMenu)
                 )
-            })
+            };
+            let row = keys.into_iter().find(|(_, row)| opens_it(row));
+            row.map(|(key, _)| key)
         };
-        self.teaches_the_menu_key()
-            && self
-                .key_view()
-                .is_some_and(|view| names_it(&self.keys_shown(view)))
-            && !names_it(&self.row_keys(width))
+        if !self.teaches_the_menu_key() || menu_key(self.row_keys(width)).is_some() {
+            return None;
+        }
+        menu_key(self.keys_shown(self.key_view()?))
     }
 
     /// The idle prompt row's keys ([`Self::row_keys`]), drawn.

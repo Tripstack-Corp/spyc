@@ -60,6 +60,7 @@ mod frame;
 mod jar_fidelity;
 mod jar_snapshot;
 mod keys;
+mod lost_rows;
 pub use jar_snapshot::snapshot_decodes;
 mod reader;
 mod replies;
@@ -72,6 +73,23 @@ const MODE_GRAPHEME_CLUSTER: u16 = 2027;
 const MODE_SYNCHRONIZED_OUTPUT: u16 = 2026;
 /// What asks for pastes to be marked.
 const MARKS_ON: &[u8] = b"\x1b[?2004h";
+/// Where a write is stopped at: [`MARKS_ON`], and what clears the history, `ED 3`
+/// and a full reset.
+const STOPS: [&[u8]; 3] = [MARKS_ON, b"\x1b[3J", b"\x1bc"];
+
+/// The first of [`STOPS`] in `bytes`, and where it ends.
+fn first_stop(bytes: &[u8]) -> Option<(usize, &'static [u8])> {
+    let mut from = 0;
+    while let Some(next) = bytes[from..].iter().position(|b| *b == 0x1b) {
+        let at = from + next;
+        let stop = STOPS.into_iter().find(|s| bytes[at..].starts_with(s));
+        if let Some(stop) = stop {
+            return Some((at + stop.len(), stop));
+        }
+        from = at + 1;
+    }
+    None
+}
 
 /// The `unsafe` blocks below lean on two facts. `t` is live from `new`, which
 /// asserts it, to `Drop`. And the engine is `Send` but not `Sync`, so a `&self`
@@ -109,6 +127,8 @@ pub struct GhosttyScreen {
     /// A raw heap pointer, so moving the engine never moves what the callback's
     /// userdata points at.
     replies: *mut replies::Sink,
+    /// Says whether the history has lost rows.
+    oldest: lost_rows::OldestRow,
     /// How often a reader has gone through [`Self::with_frame`].
     #[cfg(test)]
     frame_reads: Cell<usize>,
@@ -711,27 +731,30 @@ impl Engine for GhosttyEngine {
         );
         let replies = Box::into_raw(Box::default());
         configure(t, scrollback_rows, replies);
+        let mut inner = GhosttyScreen {
+            t,
+            reader: new_reader(),
+            rows,
+            cols,
+            view: 0,
+            budget: scrollback_rows,
+            frame_valid: Cell::new(false),
+            frame_live: Cell::new(false),
+            synchronized: false,
+            replies,
+            oldest: lost_rows::OldestRow::new(),
+            #[cfg(test)]
+            frame_reads: Cell::new(0),
+        };
+        inner.note_lost_rows();
         Self {
-            inner: GhosttyScreen {
-                t,
-                reader: new_reader(),
-                rows,
-                cols,
-                view: 0,
-                budget: scrollback_rows,
-                frame_valid: Cell::new(false),
-                frame_live: Cell::new(false),
-                synchronized: false,
-                replies,
-                #[cfg(test)]
-                frame_reads: Cell::new(0),
-            },
+            inner,
             modes: SharedModes::default(),
         }
     }
 
     fn process(&mut self, bytes: &[u8]) {
-        self.write_and_note_askings(bytes);
+        self.write_noting(bytes);
         self.inner.synchronized = self.inner.mode(MODE_SYNCHRONIZED_OUTPUT);
         self.inner.invalidate();
         self.publish_modes();
@@ -815,20 +838,26 @@ impl GhosttyEngine {
         unsafe { ffi::ghostty_terminal_vt_write(self.inner.t, bytes.as_ptr(), bytes.len()) };
     }
 
-    /// Write `bytes`, and note each place in them that asks for pastes to be
-    /// marked: the modes at their end say neither how often, nor that marks
-    /// left on by one program were asked for by the next.
-    fn write_and_note_askings(&mut self, bytes: &[u8]) {
+    /// Write `bytes`, stopping after each of [`STOPS`] in them to note what their
+    /// end doesn't say: how often a program asked for pastes to be marked, and
+    /// that marks left on by one were asked for by the next; and that a history
+    /// with rows in it again was cleared on the way.
+    fn write_noting(&mut self, bytes: &[u8]) {
         let mut rest = bytes;
-        while let Some(at) = (rest.windows(MARKS_ON.len())).position(|w| w == MARKS_ON) {
-            let (before, after) = rest.split_at(at + MARKS_ON.len());
+        while let Some((end, stop)) = first_stop(rest) {
+            let (before, after) = rest.split_at(end);
             self.write(before);
-            if self.inner.bracketed_paste() {
-                self.modes.note_asked();
+            if stop == MARKS_ON {
+                if self.inner.bracketed_paste() {
+                    self.modes.note_asked();
+                }
+            } else {
+                self.inner.note_lost_rows();
             }
             rest = after;
         }
         self.write(rest);
+        self.inner.note_lost_rows();
     }
 
     /// Publish the modes: the last step of whatever may have changed one.
@@ -856,6 +885,7 @@ impl GhosttyScreen {
     pub fn set_size(&mut self, rows: u16, cols: u16) {
         // SAFETY: `t` is live.
         let _ = unsafe { ffi::ghostty_terminal_resize(self.t, cols, rows, 8, 16) };
+        self.note_lost_rows();
         self.rows = rows;
         self.cols = cols;
         self.view = 0;

@@ -22,6 +22,7 @@ mod program_state;
 mod prune;
 mod remote;
 mod resume_token;
+mod running;
 mod saved_path;
 mod spared;
 mod started_since;
@@ -42,8 +43,9 @@ pub use remote::SavedRemote;
 pub use resume_token::{
     extract_agy_resume_token, extract_claude_resume_token, extract_codex_resume_token, is_uuid,
 };
+pub use running::{running_claude_session, running_claude_version};
 pub use spared::kept_from_the_prune;
-pub use started_since::OtherSaves;
+pub use started_since::{OtherSaves, unparsed_naming};
 pub use vim::SavedVim;
 pub use words::{format_relative_time, short_id};
 
@@ -508,7 +510,7 @@ pub fn load_manifests_in(dir: &std::path::Path) -> Vec<Manifest> {
     };
     // SPYC-TRAP(restart-read-with-marks): each tab as its last start left it.
     // Marks before sessions: a mark goes only once a save says as much.
-    let starts = crate::pane::jar::start_mark::left_beside(dir);
+    let marks = crate::pane::jar::start_mark::beside(dir);
     let mut sessions: Vec<Manifest> = entries
         .into_iter()
         .filter(|e| e.path.extension().is_some_and(|ext| ext == "json"))
@@ -520,7 +522,8 @@ pub fn load_manifests_in(dir: &std::path::Path) -> Vec<Manifest> {
         })
         .collect();
     for session in &mut sessions {
-        started_since::follow(session, &starts);
+        started_since::follow(session, &marks.starts);
+        started_since::follow_ids(session, &marks.unbegun);
     }
     started_since::follow_each_other(&mut sessions);
     sessions.sort_by_key(|s| std::cmp::Reverse(s.epoch_secs));
@@ -602,21 +605,6 @@ pub fn find_claude_sessions(
             }
         })
         .collect()
-}
-
-/// The conversation that the claude whose process is `pid` has now, by its own
-/// record under `home`, which it keeps up as `/clear` and `/resume` change it.
-/// `None` for no such claude, or a record of one from before `since` (epoch
-/// secs), whose number another process has now.
-pub fn running_claude_session(home: &std::path::Path, pid: u32, since: u64) -> Option<String> {
-    /// The two starts are told by different clocks, in whole seconds.
-    const SKEW_SECS: u64 = 5;
-    crate::reads_here::reading();
-    let record = std::fs::read_to_string(home.join(format!("sessions/{pid}.json"))).ok()?;
-    let record: serde_json::Value = serde_json::from_str(&record).ok()?;
-    let started = record["startedAt"].as_u64()? / 1000;
-    let id = record["sessionId"].as_str().filter(|id| is_uuid(id))?;
-    (started + SKEW_SECS >= since).then(|| id.to_owned())
 }
 
 /// What a "session candidate" looks like to the picker — just enough

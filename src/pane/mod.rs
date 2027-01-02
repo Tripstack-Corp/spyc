@@ -675,7 +675,7 @@ impl Pane {
 fn rebuild_parser_preserving_size(p: &mut PaneEngine) {
     let (rows, cols) = engine::TerminalScreen::size(engine::Engine::screen(p));
     let modes = p.modes().clone();
-    *p = <PaneEngine as engine::Engine>::new(rows, cols, 10_000);
+    *p = <PaneEngine as engine::Engine>::new(rows, cols, engine::HISTORY_ROWS);
     p.publish_in(modes);
 }
 
@@ -965,6 +965,13 @@ impl Pane {
     /// Ends [`Self::hold_output`]: the drains see what was published.
     pub(crate) fn release_output(&mut self) {
         self.held_gen = None;
+    }
+
+    /// Whether the parser worker is done, so that the screen has all an ended
+    /// program printed. [`Self::is_closed`] says only that the last of it has come.
+    pub(crate) fn all_parsed(&self) -> bool {
+        let worker = self.worker.handle.as_ref();
+        worker.is_none_or(thread::JoinHandle::is_finished)
     }
 }
 

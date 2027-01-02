@@ -594,6 +594,100 @@ fn a_paste_holding_the_detach_byte_reaches_the_program_whole() {
     term.wait_shown("[detached]");
 }
 
+/// A jar whose program copies what it reads to `out`, its terminal raw, and a client
+/// attached to it whose first read is over.
+fn read_as_typed(out: &std::path::Path, env: &[(&str, &std::ffi::OsStr)]) -> (Jar, Attached) {
+    let program = format!(
+        "stty -echo; read l; stty raw; echo got=$l; exec cat > '{}'",
+        out.display()
+    );
+    let jar = Jar::start_running(&[], &program);
+    let mut term = Attached::owning(&jar, env);
+    term.type_keys(b"first\r");
+    term.wait_shown("got=first");
+    (jar, term)
+}
+
+/// #2914: a shell may ask the terminal where the cursor is with each prompt, and the
+/// answer can be read together with `^\`, or a part of it. The key detaches, and the
+/// program gets the answer.
+#[test]
+fn a_detach_key_read_with_the_terminals_answer_detaches() {
+    const CUT: &str = "attach-answer-cut";
+    for (before, with) in [
+        ("", "\x1b[24;80R\x1c"),
+        ("", "\x1c\x1b[24;80R"),
+        ("", "\x1b[24;80R\x1c\x1b[?62;22c"),
+        ("\x1b[24;", "80R\x1c"),
+        ("\x1c\x1b[24;", "80R"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("out");
+        let read = || std::fs::read_to_string(&out).unwrap_or_default();
+        let pauses = Pauses::new(&[CUT]);
+        let (_jar, mut term) = read_as_typed(&out, &pauses.env(CUT));
+        term.type_keys(before.as_bytes());
+        // The client waits for the rest, or has sent what there was.
+        let waits = before.starts_with('\x1c').then(|| pauses.reached(CUT));
+        if waits.is_none() {
+            let mut patience = patience::Patience::new("the program to get the answer's start");
+            while read() != before {
+                patience.tick(read);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        term.type_keys(with.as_bytes());
+        drop(waits);
+        let mut patience = patience::Patience::new("the client to leave");
+        while term.running() {
+            let got = read();
+            assert!(
+                !got.contains('\x1c'),
+                "the key went to the program: {got:?}"
+            );
+            patience.tick(|| term.shown());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        term.wait_shown("[detached]");
+        let answers = format!("{before}{with}").replace('\x1c', "");
+        let mut patience = patience::Patience::new("the program to get the answers");
+        while read().len() < answers.len() {
+            patience.tick(read);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(read(), answers);
+    }
+}
+
+/// `^\` read with a key goes to the program with it, as one in a paste does, whether the
+/// terminal answered beside them or not. An `Esc` behind it, which begins as an answer
+/// does, is a key when nothing follows.
+#[test]
+fn a_detach_key_read_with_another_key_goes_to_the_program() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out");
+    let read = || std::fs::read_to_string(&out).unwrap_or_default();
+    let (_jar, mut term) = read_as_typed(&out, &[]);
+    let mut typed = String::new();
+    for keys in [
+        "k\x1c",
+        "\x1ck",
+        "k\x1b[24;80R\x1c",
+        "\x1c\x1b",
+        "\x1b[200~\x1c\x1b[201~",
+    ] {
+        term.type_keys(keys.as_bytes());
+        typed.push_str(keys);
+        let mut patience = patience::Patience::new("the program to get the keys");
+        while read() != typed {
+            assert!(term.running(), "{keys:?} detached: {}", term.shown());
+            patience.tick(|| format!("{:?} of {typed:?}", read()));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+    term.detach();
+}
+
 /// A client stopped past the jar's deadline, as a computer's sleep can stop
 /// it, is dropped by the jar. Once it runs again it attaches again by
 /// itself, and what is typed then reaches the program; what was typed while

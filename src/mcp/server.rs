@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::{Value, json};
+use spyc_jar::awaited::AwaitedIdle;
 
 use crate::mcp_cmd::{McpCommand, McpRequest};
 
@@ -371,12 +372,26 @@ pub(super) fn run_proxy(
     jar: Option<&Path>,
 ) -> anyhow::Result<()> {
     proxy_from(
-        io::BufReader::new(io::stdin()),
+        io::BufReader::new(agent_input()),
         io::stdout().lock(),
         start,
         (pane_id, cwd, jar),
         PROXY_IO_TIMEOUT,
     )
+}
+
+/// What the agent says, on standard input. From a socket it waits in no read,
+/// which on macOS can miss the agent shutting its side. A pipe or a FIFO only
+/// closes, which a read hears, and macOS's `poll` never says the end of a FIFO.
+fn agent_input() -> Box<dyn io::Read + Send> {
+    use rustix::fs::{FileType, fstat};
+    let stdin = io::stdin();
+    let socket = fstat(&stdin).is_ok_and(|s| FileType::from_raw_mode(s.st_mode).is_socket());
+    if socket {
+        Box::new(AwaitedIdle(stdin))
+    } else {
+        Box::new(stdin)
+    }
 }
 
 /// [`run_proxy`] over any agent-side reader and writer, naming `pane_id` and
@@ -419,6 +434,45 @@ pub(super) fn socket_bind_error(err: std::io::Error, sock: &Path) -> anyhow::Err
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// What happens as the next socket this thread binds has just been bound.
+    pub(super) static AS_BOUND: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn as_bound() {
+    if let Some(step) = AS_BOUND.take() {
+        step();
+    }
+}
+
+/// Bind the MCP socket at `sock`, in a directory `state::private::make_dir` has
+/// made and checked, `0600`.
+///
+/// The umask stays as it is: it is the whole process's, so a narrower one would
+/// narrow the files that other threads make meanwhile (#2886). The socket has
+/// that umask's mode for a moment, and no other user reaches it then: its
+/// directory is this user's and `0700`, and a connect needs to enter it. Nor is
+/// a connection served until this has returned, or ever one of another user's
+/// ([`handle_connection_of`]).
+fn bind_owners_alone(sock: &Path) -> io::Result<UnixListener> {
+    use std::os::unix::fs::PermissionsExt;
+    // Through the state directory's held handle where the system can name it
+    // (`state::private::held_path`).
+    let at = crate::state::private::held_path(sock);
+    let listener = UnixListener::bind(&at)?;
+    #[cfg(test)]
+    as_bound();
+    // Nobody listens once this has failed, and a socket of a spyc that runs
+    // reads as a busy one's (`mcp-socket-gone-on-evidence`).
+    std::fs::set_permissions(&at, std::fs::Permissions::from_mode(0o600)).inspect_err(|_| {
+        let _ = crate::state::private::remove(sock);
+    })?;
+    Ok(listener)
+}
+
 /// Start the MCP server on a Unix domain socket. The socket path is
 /// `~/.local/state/spyc/mcp-<PID>.sock`. The server runs on a
 /// background thread and reads context from `ctx_path`. `cmd_tx` is the
@@ -445,14 +499,7 @@ pub fn start_socket_server(
     // Remove stale socket from a previous run.
     let _ = crate::state::private::remove(&sock);
 
-    // Restrict socket permissions to owner-only (0o700) so other users
-    // on a shared machine cannot connect and read files or mutate the TUI.
-    let old_umask = rustix::process::umask(rustix::fs::Mode::from_bits_truncate(0o077));
-    // Bound through the state directory's held handle where the system can
-    // name it (`state::private::held_path`).
-    let bind_result = UnixListener::bind(crate::state::private::held_path(&sock));
-    rustix::process::umask(old_umask);
-    let listener = bind_result.map_err(|e| socket_bind_error(e, &sock))?;
+    let listener = bind_owners_alone(&sock).map_err(|e| socket_bind_error(e, &sock))?;
 
     // Record the directory this spyc is rooted at, next to the socket, for
     // stdio discovery. Done before any connection is served.
@@ -538,9 +585,10 @@ pub(super) fn handle_connection_of(
         mcp_log("socket: refused a connection from another user");
         return Ok(());
     }
-    let mut reader = io::BufReader::new(stream.try_clone()?);
+    // Waiting in no read, which can miss the agent's end on macOS.
+    let mut reader = io::BufReader::new(AwaitedIdle(stream.try_clone()?));
     // Bound writes so a stalled client (proxy) can't wedge this server thread
-    // indefinitely. The read is intentionally left blocking — the loop waits
+    // indefinitely. The reader intentionally has no timeout — the loop waits
     // for the next request, which is idle for minutes between agent calls.
     let _ = stream.set_write_timeout(Some(PROXY_IO_TIMEOUT));
     let number = NEXT_CONNECTION.fetch_add(1, Ordering::Relaxed);

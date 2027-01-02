@@ -22,14 +22,13 @@ fn capture_runs_in_the_focused_columns_dir() {
 
         app.start_landed_capture("touch marker.txt", "touch", "!touch marker.txt");
 
-        // `touch` is near-instant; poll briefly for the spawned subprocess.
         let in_b = b.join("marker.txt");
-        for _ in 0..200 {
-            if in_b.exists() {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
+        crate::patience::until_seen(
+            "! to run in b (focused) → b/marker.txt",
+            std::time::Duration::from_millis(10),
+            || in_b.exists() || a.join("marker.txt").exists(),
+            || format!("in a: {}", a.join("marker.txt").exists()),
+        );
         assert!(in_b.exists(), "! ran in b (focused) → b/marker.txt");
         assert!(
             !a.join("marker.txt").exists(),
@@ -56,14 +55,13 @@ fn typed_shell_command_runs_in_the_focused_columns_dir() {
 
         app.dispatch_command(";touch marker.txt");
 
-        // `touch` is near-instant; poll briefly for the spawned subprocess.
         let in_b = b.join("marker.txt");
-        for _ in 0..200 {
-            if in_b.exists() {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
+        crate::patience::until_seen(
+            ":; to run in b (focused) → b/marker.txt",
+            std::time::Duration::from_millis(10),
+            || in_b.exists() || a.join("marker.txt").exists(),
+            || format!("in a: {}", a.join("marker.txt").exists()),
+        );
         assert!(in_b.exists(), ":; ran in b (focused) → b/marker.txt");
         assert!(
             !a.join("marker.txt").exists(),

@@ -12,8 +12,9 @@ use spyc::remote::{Failure, Hosts};
 use super::super::fork_lock::Fork as _;
 use super::super::ssh_host::SshHost;
 use super::super::{
-    Far, connect, connect_bounded, connect_through, fork_lock, holds_this_build, names_in,
-    patience, processes_naming, settled_entry, this_build, with_config,
+    Far, connect, connect_bounded, connect_through, fork_lock, holds_this_build,
+    holds_this_build_whole, names_in, patience, processes_naming, settled_entry, this_build,
+    this_build_whole, with_config,
 };
 use super::{ENDED, EndsMasters, Spyc, end_by_pid, masters_under, scratch};
 
@@ -205,7 +206,7 @@ fn a_store_swapped_for_a_link_during_the_push_is_refused() {
 }
 
 /// `:q` with a connect not yet at its login (its `ssh -V` still running):
-/// once spyc has gone, no master runs.
+/// that one is ended as spyc ends, and once spyc has gone no master runs.
 #[test]
 fn a_quit_before_the_login_leaves_no_master() {
     let Some(host) = SshHost::start() else { return };
@@ -213,7 +214,7 @@ fn a_quit_before_the_login_leaves_no_master() {
     let _ends = EndsMasters(&root);
     let (began, go) = (root.join("v.began"), root.join("v.go"));
     let before = format!(
-        "case \" $* \" in *\" -V \"*) : > '{}'; read _ < '{}';; esac",
+        "case \" $* \" in *\" -V \"*) echo $$ > '{}' || exit 1; read _ < '{}';; esac",
         began.display(),
         go.display(),
     );
@@ -246,9 +247,11 @@ fn a_quit_before_the_login_leaves_no_master() {
     patience::until_seen(
         "the connect to ask ssh what it knows",
         Duration::from_millis(20),
-        || began.exists(),
+        || std::fs::read_to_string(&began).is_ok_and(|pid| pid.ends_with('\n')),
         || format!("{:?}", spyc.text()),
     );
+    let asked = std::fs::read_to_string(&began).expect("its pid");
+    let asked: i32 = asked.trim().parse().expect("a pid");
     spyc.type_keys(b":q\r");
     // spyc has ended its masters and stops with its process still to go.
     spyc.wait_shown("\x1b[?1049l");
@@ -256,7 +259,7 @@ fn a_quit_before_the_login_leaves_no_master() {
         .write(true)
         .open(&fifo)
         .expect("spyc at its pause point");
-    fork_lock::write_file(&go, b"").expect("let ssh -V go");
+    assert!(!super::super::running::runs(asked), "ssh -V runs on");
     std::thread::sleep(Duration::from_secs(2));
     let during = masters_under(&root);
     std::io::Write::write_all(&mut held, b"x").expect("let spyc go");
@@ -477,7 +480,15 @@ fn two_spycs_readying_a_fresh_host_at_once_both_succeed() {
         let got = std::thread::scope(|s| {
             let running = [(&both[0], "one"), (&both[1], "two")].map(|(hosts, name)| {
                 let (ssh, alias) = (&far.ssh, far.host.client().host);
-                s.spawn(move || connect(hosts, ssh, name, alias, &this_build))
+                s.spawn(move || {
+                    // One copy that lasts, so that the second has one to wait for.
+                    let build = if round == 0 {
+                        this_build_whole
+                    } else {
+                        this_build
+                    };
+                    connect(hosts, ssh, name, alias, &build)
+                })
             });
             running.map(|r| r.join().unwrap())
         });
@@ -485,7 +496,12 @@ fn two_spycs_readying_a_fresh_host_at_once_both_succeed() {
             let ready = one
                 .as_ref()
                 .unwrap_or_else(|f| panic!("round {round}: {f}\n{}", far.host.said()));
-            assert!(holds_this_build(Path::new(&ready.entry)), "round {round}");
+            let holds = if round == 0 {
+                holds_this_build_whole
+            } else {
+                holds_this_build
+            };
+            assert!(holds(Path::new(&ready.entry)), "round {round}");
         }
         let mut left = settled_entry(&far);
         left.sort();

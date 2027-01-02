@@ -295,6 +295,52 @@ fn what_went_of_a_line_counts_for_the_rest_of_it() {
     });
 }
 
+/// A line typed on past what its terminal takes, once what was held of it has gone, is
+/// said to be cut, once; not one typed when the terminal is raw.
+#[test]
+fn a_line_typed_on_past_what_its_terminal_takes_is_said() {
+    let cuts = |app: &mut App| {
+        let events = app.state.events.take_pending();
+        events
+            .iter()
+            .filter(|e| e.text.contains("have cut"))
+            .count()
+    };
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = gated(dir.path());
+        let program = slow(dir.path(), "reader", "a", "");
+        assert!(app.open_pane_tab_in(&program, dir.path()));
+        types(&mut app, &"h".repeat(WHOLE - 100));
+        open_gate(dir.path());
+        all_land(&mut app);
+        is_up(dir.path(), "a");
+        let pane = tabs(&mut app).active_mut();
+        pane.landed_earlier(Duration::from_secs(2));
+        eventually("what was held to go", || {
+            pass(&mut app);
+            !tabs(&mut app).active().holds_input()
+        });
+        let mut said = vec![cuts(&mut app)];
+        // Up to the most, past it, and on.
+        for more in [100, 1, 50] {
+            types(&mut app, &"h".repeat(more));
+            pass(&mut app);
+            said.push(cuts(&mut app));
+        }
+        let flash = flash(&app);
+        go(dir.path(), "a");
+        is_raw(dir.path(), "a");
+        keys(&mut app, "\x15");
+        types(&mut app, &"r".repeat(WHOLE + 10));
+        pass(&mut app);
+        said.push(cuts(&mut app));
+        end_all(&mut app);
+        assert_eq!(said, [0, 0, 1, 0, 0], "{flash}");
+        assert!(flash.contains("cut"), "{flash}");
+    });
+}
+
 /// More early input than spyc's own queue takes at once waits in the tab for room
 /// there, and all of it goes in order. The jar's slowness is a `SIGSTOP`.
 #[test]
@@ -343,6 +389,36 @@ impl Rng {
     }
 }
 
+/// The most of a line that goes in though the program reads by the line: one that is
+/// held and longer waits for its terminal.
+const WHOLE: usize = if cfg!(target_os = "macos") {
+    1000
+} else {
+    4000
+};
+
+/// How much of `typed` stands on the line being typed.
+fn on_line(typed: &str) -> usize {
+    typed.len() - typed.rfind('\n').map_or(0, |at| at + 1)
+}
+
+/// Type `text` and note it in `typed`. What the tab holds can go between any two keys,
+/// as the wait ends or the jar answers, and from then on a key goes at once, as in any
+/// terminal. So each is looked at by itself, and an Enter ends the line where more of it
+/// would be cut.
+fn key_by_key(app: &mut App, text: &str, typed: &mut String) {
+    for c in text.chars() {
+        let pane = tabs(app).active();
+        let waits = pane.starting() || pane.holds_input();
+        if !waits && c != '\r' && on_line(typed) >= 900 {
+            keys(app, "\r");
+            typed.push('\n');
+        }
+        keys(app, c.encode_utf8(&mut [0; 4]));
+        typed.push(if c == '\r' { '\n' } else { c });
+    }
+}
+
 /// `read`, a line's end as the program gets it whatever its terminal made of it,
 /// and without a paste's marks.
 fn plain(read: &str) -> String {
@@ -363,8 +439,7 @@ fn one_order(seed: u64) -> Option<String> {
         let steps = 14;
         let (starts, waited, raw) = (rng.below(steps), rng.below(steps), rng.below(steps + 1));
         let mut log = format!("{seed}: {name}, starts {starts}, waited {waited}, raw {raw};");
-        // `on_line` bytes stand on the line being typed.
-        let (mut typed, mut on_line) = (String::new(), 0);
+        let mut typed = String::new();
         for step in 0..steps {
             if step == starts {
                 open_gate(dir.path());
@@ -379,19 +454,19 @@ fn one_order(seed: u64) -> Option<String> {
             if step == raw {
                 go(dir.path(), "a");
             }
-            let pane = tabs(&mut app).active();
-            // Past its early wait a key goes at once, as in any terminal: no line
-            // of them is longer than that takes.
-            let guarded = pane.starting() || pane.holds_input();
+            let (starting, holds) = {
+                let pane = tabs(&mut app).active();
+                (pane.starting(), pane.holds_input())
+            };
+            let guarded = starting || holds;
             let much = if guarded {
                 [3, 400, 1500][rng.below(3)]
             } else {
                 60
             };
-            if !guarded && on_line + 80 > 900 {
+            if !guarded && on_line(&typed) + 80 > 900 {
                 keys(&mut app, "\r");
                 typed.push('\n');
-                on_line = 0;
             }
             let mut text = format!("<{step}");
             while text.len() < much {
@@ -400,37 +475,42 @@ fn one_order(seed: u64) -> Option<String> {
             text.push('>');
             let what = rng.below(5);
             let _ = write!(log, " {step}:{what}x{}", text.len());
+            // A paste goes as one, so its line is whole only if nothing can let it go
+            // meanwhile (no program yet, or a line that waits for the terminal), or if
+            // it is short enough. Any other is typed.
+            let stands = on_line(&typed);
+            let whole = starting || (holds && stands > WHOLE) || stands + text.len() <= WHOLE;
             match what {
-                0 => paste(&mut app, &text),
-                1 if guarded => {
+                0 if whole => {
+                    paste(&mut app, &text);
+                    typed += &text;
+                }
+                1 if guarded && whole => {
                     text = text.replace('a', "\n");
                     paste(&mut app, &text);
+                    typed += &text;
                 }
-                2 => {
-                    text.push('\r');
-                    keys(&mut app, &text);
-                }
-                _ => keys(&mut app, &text),
+                2 => key_by_key(&mut app, &(text + "\r"), &mut typed),
+                _ => key_by_key(&mut app, &text, &mut typed),
             }
-            let text = plain(&text);
-            on_line = text
-                .rfind('\n')
-                .map_or(on_line + text.len(), |at| text.len() - at - 1);
-            typed += &text;
             pass(&mut app);
         }
         go(dir.path(), "a");
         is_raw(dir.path(), "a");
-        // Lines behind a command wait for the prompt after it, which this shell
-        // never comes to: the chord sends them.
-        pass(&mut app);
-        app.send_held_lines();
         types(&mut app, "!");
+        let mut sent = false;
         // It is the last to come: what isn't there by then was lost.
         let mut patience = crate::patience::Patience::new("the last key to be read");
         let mut read = String::new();
         while !read.ends_with('!') {
             pass(&mut app);
+            // Lines behind a command wait for the prompt after it, which this shell
+            // never comes to: the chord sends them, once the tab says it holds them,
+            // which isn't before it has read its jar's replay.
+            if !sent && tabs(&mut app).active().lines_held().is_some() {
+                app.send_held_lines();
+                sent = true;
+            }
             read = plain(&std::fs::read_to_string(dir.path().join("a")).unwrap_or_default());
             let pane = tabs(&mut app).active();
             patience.tick(|| {

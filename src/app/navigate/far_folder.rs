@@ -14,9 +14,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 
-use anyhow::{Result, bail};
+use anyhow::{Result, anyhow, bail};
 
-use super::far_told::{disconnected, shown_on, standing};
+use super::far_told::{shown_on, standing, unless_disconnected};
 use super::{After, FarFile, FarWant, Seek, Want};
 use crate::app::pager_handler::FarLook;
 use crate::app::state::Side;
@@ -68,6 +68,9 @@ pub(in crate::app) struct FarOpen {
     how: How,
     /// `None` where the user didn't name the host: it isn't connected then.
     named: Option<Named>,
+    /// The host was disconnected as the user took it off, so spyc doesn't know it. A
+    /// list of it may still be open.
+    taken_off: bool,
     look: FarLook,
     wanted: Weak<()>,
     tell: Tell,
@@ -112,13 +115,14 @@ impl FarOpen {
             path,
             how: How::Folder,
             named: None,
+            taken_off: false,
             look,
             wanted,
             tell: Tell::default(),
         }
     }
 
-    /// Have the read `tell` how much of a picture has come.
+    /// Have the read `tell` how far it is.
     pub(in crate::app) fn tells(&mut self, tell: Tell) {
         self.tell = tell;
     }
@@ -136,11 +140,10 @@ impl FarOpen {
             bail!(why);
         }
         let led = self.look_there();
-        // An answer lost by the user's own disconnect isn't one the link lost.
-        if led.is_err() && self.is_cut_off() {
-            return disconnected(&self.host);
+        if self.taken_off {
+            return led;
         }
-        led
+        unless_disconnected(&self.host, led)
     }
 
     /// Why the host isn't to be asked for what the user typed after its name.
@@ -161,7 +164,8 @@ impl FarOpen {
         // A file is the likelier, and an answer to that names a folder too.
         if self.how == How::OrFile && files::askable(&path) {
             let (host, paths) = (&self.host, [&*path]);
-            let ask = files::ask(&link, host, &paths, Ask::Bytes, &self.wanted, &self.tell)?;
+            let at = (&link, ready.target);
+            let ask = files::ask(at, host, &paths, Ask::Bytes, &self.wanted, &self.tell)?;
             return match ask.answer {
                 Answer::File { bytes, more, .. } => {
                     let (look, wanted) = (&self.look, &self.wanted);
@@ -186,17 +190,24 @@ impl FarOpen {
     /// The link to the host, made if the user named it.
     fn reach(&self) -> Result<(Link, Ready)> {
         let (hosts, host) = (ssh::hosts(), &self.host);
-        let Some(named) = &self.named else {
-            return standing(host);
-        };
-        let Some(way) = &named.way else {
+        let unknown = |typed: Option<&str>| {
             let said = |text: &str| spyc_jar::clean::shown_name(text);
             let not_here = |typed| format!("{} isn't here, and ", said(typed));
-            bail!(
+            anyhow!(
                 "{}spyc knows no host named {host}: :remote add {host} <ssh alias> adds one",
-                named.typed.as_deref().map_or_else(String::new, not_here),
+                typed.map_or_else(String::new, not_here),
                 host = said(host),
-            );
+            )
+        };
+        let Some(named) = &self.named else {
+            return if self.taken_off {
+                Err(unknown(None))
+            } else {
+                standing(host)
+            };
+        };
+        let Some(way) = &named.way else {
+            return Err(unknown(named.typed.as_deref()));
         };
         hosts.ask_for(host);
         super::super::remote_tabs::note_way(host, &way.alias, way.compression);
@@ -211,11 +222,6 @@ impl FarOpen {
             ),
             Err(why) => bail!("{host}: {why}"),
         }
-    }
-
-    /// Whether the user has disconnected the host.
-    fn is_cut_off(&self) -> bool {
-        ssh::hosts().is_cut_off(&self.host)
     }
 
     fn list(&self, link: &Link, ready: &Ready, path: &Path) -> Result<FarOpened> {
@@ -292,8 +298,11 @@ impl App {
             shown_on(&host, &path),
             wanted.clone(),
         ));
+        // What spyc knows is read from the disk, so only where it is in doubt.
+        let taken_off = ssh::hosts().is_cut_off(&host) && self.alias_of(&host).is_none();
         want.seek = Seek::FarFolder(Box::new(FarOpen {
             look: self.far_look(&host),
+            taken_off,
             host,
             path,
             how,

@@ -68,6 +68,7 @@ impl App {
         let asked = self.state.folders.asked;
         let effects = self.handle_input(ev)?;
         let sent = passes && only_typed(&effects);
+        ctx.typed_on = only_sent_on(&effects);
         if (effects.iter()).any(|effect| matches!(effect, Effect::SendToPane { .. })) {
             ctx.draw.typed(now);
         }
@@ -83,6 +84,15 @@ impl App {
             ctx.draw.mark(2);
         }
         Ok(())
+    }
+
+    /// Whether the key `ev` may be taken in the pass of one typed before it: a
+    /// program takes it, and it is no `Esc` or `^c`.
+    pub(super) fn follows_a_key(&self, ev: &Event) -> bool {
+        let Event::Key(key) = ev else {
+            return false;
+        };
+        self.may_pass_through(ev) && !PaneInput::Key(*key).ends_a_burst()
     }
 
     /// Whether `ev` is of the kinds a program takes, where it would take it.
@@ -123,6 +133,20 @@ impl App {
             || self.state.resolver.is_pending()
             || matches!(self.state.mode, Mode::Prompting(_))
     }
+}
+
+/// Whether `effects` only type at a program, and nothing that ends a burst.
+pub(super) fn only_sent_on(effects: &[Effect]) -> bool {
+    !effects.is_empty()
+        && effects.iter().all(|effect| {
+            matches!(
+                effect,
+                Effect::SendToPane {
+                    input: input @ (PaneInput::Key(_) | PaneInput::KeyRelease(_)),
+                    ..
+                } if !input.ends_a_burst()
+            )
+        })
 }
 
 /// Whether `effects` only type at a program, and no key that answers an agent

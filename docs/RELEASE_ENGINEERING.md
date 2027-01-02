@@ -491,6 +491,13 @@ are the source of truth — Actions *call them* so local and CI never drift.
     programs run: `macos` for the Mac's, `linux` for x86_64's, and `linux-arm`, on
     an arm64 runner, for those `linux` cross-built for aarch64. A build-info that
     names another commit than the tag's fails it.
+  - The `licences` job goes first: it runs `make licences`, for the notices of
+    everything built into any target's programs (`scripts/licence_notices.py`;
+    BUILD.md, "Licence notices"). The `macos` and `linux` builds embed them. Each
+    target's `spyc --licenses` must print that very file, aarch64's in `linux-arm`, or
+    its job fails. `pack` puts that one file, `THIRD-PARTY-LICENSES`, into every archive
+    beside `LICENSE`, and fails when it is missing, cut short, made from another
+    `Cargo.lock` or leaves a target out.
   - `pack` checks each file against its `SHA256SUMS`, packs the archives and
     reads them back; `publish` reads them again (`check`) before it writes
     `SHA256SUMS` and signs. A missing target or file, another commit's
@@ -506,8 +513,9 @@ are the source of truth — Actions *call them* so local and CI never drift.
   notes are `git cliff --unreleased --tag <tag>`, every commit since the last
   stable release.
 - **Publish:** create the GitHub Release, attach the three
-  `spyc-vN.M.P-<target>.tar.gz` (each holding `spyc` and `spyc-jar`, and the
-  other two targets' under `lib/spyc/targets`),
+  `spyc-vN.M.P-<target>.tar.gz` (each holding `spyc` and `spyc-jar`,
+  `LICENSE`, `README.md` and `THIRD-PARTY-LICENSES`, and the other two targets'
+  programs under `lib/spyc/targets`),
   `SHA256SUMS`, signatures. Then **dispatch** `homebrew.yml` + `apt.yml`: a
   GITHUB_TOKEN-created release does NOT fire their `on: release` triggers (GitHub
   blocks token events from cascading), so release.yml runs them via
@@ -583,7 +591,8 @@ are the source of truth — Actions *call them* so local and CI never drift.
   release's Linux tarballs, build
   `.deb`s (`make deb`, which fails on a tarball of a release from 3.0.0 on
   that has no `spyc-jar`, so the publish fails rather than ship a spyc that
-  starts no tab; `make deb-targets`, which fails on one from 3.1.0 on that
+  starts no tab, or on one from 3.1.0 on that has no
+  `THIRD-PARTY-LICENSES`; `make deb-targets`, which fails on one from 3.1.0 on that
   carries no other target), regenerate the apt index (`apt-ftparchive`), sign the
   `Release` file with the signing key, and deploy the archive to GitHub Pages as
   a **workflow artifact** — served at `https://tripstack-corp.github.io/spyc`,

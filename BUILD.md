@@ -192,6 +192,53 @@ other Linux one on Linux, which can't build the Mac's.
 already. Nothing sets a budget for an archive's size: it holds the six programs, each
 within its own, and the packing prints each archive's.
 
+### Licence notices
+
+`make licences` writes `dist/THIRD-PARTY-LICENSES`: every crate and library built into
+`spyc` and `spyc-jar`, for the three platforms together, with its licence and the
+licence's text. Each release archive carries it, and each `.deb` has it in
+`/usr/share/doc/<package>/copyright`, after spyc's own `LICENSE`. It uses no network, so
+run `cargo fetch --locked` first if cargo hasn't downloaded every crate, those of the
+other platforms included. The same `Cargo.lock` and Rust toolchain give the same file. It
+names that `Cargo.lock` by its SHA-256, and packing a release or a `.deb` refuses a file
+made from another one.
+
+`spyc --licenses` prints the same file. A release is built with it inside: `make licences`
+writes `dist/THIRD-PARTY-LICENSES.gz` too, and `build.rs` embeds the file that
+`SPYC_LICENCES` names. Any other build holds none, and the flag says where to find it. To
+build one that does:
+
+```sh
+make licences
+SPYC_LICENCES=$PWD/dist/THIRD-PARTY-LICENSES.gz make release
+```
+
+CI makes it on each pull request, and it fails, with the crate's name, when a new
+dependency:
+
+- ships no licence text: put the text in `scripts/licences` and name the crate, the file
+  and the reason in `NO_TEXT` in `scripts/licence_notices.py`;
+- holds C code or a compiled library: say whose it is in `NATIVE` there;
+- has no licence that `.config/deny.toml` allows.
+
+It fails too when Ghostty's pin moves, until someone reads the libraries and versions in
+the new pin's `build.zig.zon` and those under its `pkg/` and changes `LIBRARIES_READ_FOR`, and
+when syntect's themes
+aren't those of `THEMES`.
+
+libghostty-vt's archives hold more than Ghostty: Highway, simdutf, Wuffs, Zig's
+`compiler_rt`, uucode, Unicode's character tables and Bjoern Hoehrmann's UTF-8 tables.
+`ARCHIVED` and `IN_GHOSTTY` there say whose each part is. The texts of the last two are
+uucode's own copies, in `scripts/licences/unicode.txt` and `hoehrmann.txt`.
+
+musl's `COPYRIGHT` leaves some notices in its source files. They are in
+`scripts/licences/musl-sources.txt`, each text once, with its holders and the files each of them
+is named in. It says which copy of musl they were read in. A new
+Zig may bring another musl: when `release.yml` names one of another minor version, a
+script test fails until they are read again. musl is listed for the Mac too, as Zig's
+`compiler_rt`, in every libghostty-vt archive, has mathematics ported from it, and so is
+LLVM, for functions ported from its compiler-rt.
+
 ## Debian package
 
 `make deb` wraps a built Linux binary into a `.deb` (requires
@@ -203,6 +250,9 @@ make release-linux-x86 && make deb-x86    # → dist/spyc_<version>_amd64.deb
 make release-linux-arm && make deb-arm    # → dist/spyc_<version>_arm64.deb
 make deb                                  # both (binaries must already exist)
 ```
+
+A package needs the licence notices too: `make licences` first. An old file in `dist/`, made
+from another `Cargo.lock`, is refused.
 
 These are the same packages the release pipeline publishes to the
 `apt` repository — see

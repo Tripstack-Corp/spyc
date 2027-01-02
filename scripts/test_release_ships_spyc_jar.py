@@ -23,14 +23,17 @@ class ReleaseShipsSpycJar(unittest.TestCase):
             built.mkdir()
             for name in ("spyc", "spyc-jar"):
                 Path(built, name).write_text("#!/bin/sh\n", encoding="utf-8")
+            Path(built, "THIRD-PARTY-LICENSES").write_text("\nPARTS\n\nTEXTS\nEND\n", encoding="utf-8")
             r = subprocess.run(["make", "--no-print-directory", "_deb", "ARCH=amd64",
-                                f"SRC={built / 'spyc'}", "VERSION=9.9.9", f"DIST_DIR={d}/dist"],
+                                f"SRC={built / 'spyc'}", "VERSION=9.9.9", f"DIST_DIR={d}/dist",
+                                f"NOTICES={built}"],
                                cwd=ROOT, capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             listing = subprocess.run(["dpkg-deb", "-c", f"{d}/dist/spyc_9.9.9_amd64.deb"],
                                      capture_output=True, text=True, check=True).stdout
             self.assertIn("./usr/bin/spyc\n", listing)
             self.assertIn("./usr/bin/spyc-jar\n", listing)
+            self.assertIn("./usr/share/doc/spyc/copyright\n", listing)
 
     def test_a_deb_of_a_release_that_ships_spyc_jar_needs_it(self):
         """From 3.0.0 every release ships spyc-jar, and spyc without it runs

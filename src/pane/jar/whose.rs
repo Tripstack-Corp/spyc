@@ -67,6 +67,11 @@ impl Whose {
         self.pane.is_none()
     }
 
+    /// The tab it holds, or held before that was made a task.
+    pub fn into_tab(self) -> Option<String> {
+        self.pane
+    }
+
     /// Whether it says it isn't the jar of `pane`: it holds another tab, or
     /// none. One that hasn't been told its tab yet doesn't say so.
     pub fn isnt_of(&self, pane: &str) -> bool {

@@ -20,6 +20,37 @@ use crate::mcp_cmd::McpRequest;
 /// test instead of hanging the run.
 const REPLY_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// `body` as it goes over a connection.
+pub(super) fn framed(body: &str) -> Vec<u8> {
+    let mut framed = Vec::new();
+    send_message(&mut framed, body).expect("a write to memory");
+    framed
+}
+
+/// Send `bytes` from `peer` one at a time, each once the one before was read
+/// at the other end, until that end has `given_up`. `same` is a copy of that
+/// end, whose reads wait no longer: one made with nothing there fails.
+pub(super) fn read_byte_by_byte(
+    peer: &mut UnixStream,
+    same: &UnixStream,
+    bytes: &[u8],
+    mut given_up: impl FnMut() -> bool,
+) {
+    use std::io::Write as _;
+    same.set_nonblocking(true).expect("a read never waits");
+    for byte in bytes {
+        let wrote = peer.write_all(std::slice::from_ref(byte));
+        let mut ended = wrote.is_err();
+        crate::patience::until("a byte to be read", Duration::from_millis(1), || {
+            ended = ended || given_up();
+            ended || rustix::io::ioctl_fionread(same).expect("what is unread") == 0
+        });
+        if ended {
+            return;
+        }
+    }
+}
+
 pub struct Conn {
     reader: io::BufReader<UnixStream>,
     writer: UnixStream,

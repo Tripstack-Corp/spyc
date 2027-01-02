@@ -135,6 +135,11 @@ pub fn refusal(dir: &Path, what: &str) -> Option<String> {
             "can't {what} from {host} to a pane: ^a s types its path"
         ));
     }
+    if what == RUN {
+        return Some(format!(
+            "can't {what} on {host} from the list: ^a c opens a shell there"
+        ));
+    }
     Some(format!(
         "can't {what} on {host}: spyc only looks at files there"
     ))
@@ -506,7 +511,7 @@ mod tests {
         let dir = far_path::held("box", Path::new("/srv")).unwrap();
         assert_eq!(
             refusal(&dir, RUN).as_deref(),
-            Some("can't run a command on box: spyc only looks at files there")
+            Some("can't run a command on box from the list: ^a c opens a shell there")
         );
         assert_eq!(refusal(Path::new("/srv"), RUN), None);
     }

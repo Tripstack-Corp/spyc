@@ -34,7 +34,7 @@
 //! Nor is there one for a file that the system makes whole at its place in one step
 //! ([`super::clone_new`]).
 
-use super::{kept, opened};
+use super::{brief, kept, opened};
 use std::collections::HashSet;
 use std::ffi::{CString, OsStr, OsString};
 use std::fs::{self, File};
@@ -287,8 +287,8 @@ struct Folder {
     at: PathBuf,
     /// Given back once the folder has gone.
     place: Place,
-    /// The lock on its mark, held until it is gone.
-    _mark: Option<File>,
+    /// The lock on its mark, held until it is gone or can't go.
+    mark: Option<File>,
     /// Whether its removal was tried.
     went: bool,
 }
@@ -322,7 +322,7 @@ impl Folder {
         Ok(Self {
             of: of.to_path_buf(),
             place: place.expect("taken for the folder that was made"),
-            _mark: marked(&at),
+            mark: marked(&at),
             at,
             went: false,
         })
@@ -333,8 +333,7 @@ impl Folder {
         if std::mem::replace(&mut self.went, true) {
             return Ok(());
         }
-        reached("copy.folder-going");
-        remove(&self.at)
+        remove_marked(&self.at, self.mark.take())
     }
 }
 
@@ -351,7 +350,8 @@ fn room_in(folder: &Path) -> usize {
 }
 
 fn none_made(of: &Path, e: &io::Error) -> io::Error {
-    let why = format!("no file can be made in {}: {e}", of.display());
+    // First why, as a long path fills the line.
+    let why = format!("{e}: no file can be made in '{}'", brief(of));
     io::Error::new(e.kind(), why)
 }
 
@@ -456,6 +456,22 @@ fn new_mark(at: &Path) -> io::Result<File> {
 pub(super) fn what_a_mark_says() -> Vec<u8> {
     let machine = rustix::system::uname();
     [b"spyc on ", machine.nodename().to_bytes(), b"\n"].concat()
+}
+
+/// Remove spyc's folder `at`, whose `mark` this process holds: once more without it if
+/// that fails. NFS keeps a file that is removed while it is open under another name in its
+/// folder, which then can't go before the file is closed.
+fn remove_marked(at: &Path, mark: Option<File>) -> io::Result<()> {
+    reached("copy.folder-going");
+    let gone = remove(at);
+    if let Some(mark) = mark {
+        // A program starting just then may have the file open for a moment longer.
+        let _ = flock(&mark, FlockOperation::Unlock);
+    }
+    gone.or_else(|_| {
+        reached("copy.mark-closed");
+        remove(at)
+    })
 }
 
 /// Remove spyc's folder `at` and what is in it, the mark last, which it gets back when
@@ -580,14 +596,12 @@ fn take_if_left(at: &Path, spared: &HashSet<(u64, u64)>) -> io::Result<()> {
     flock(&mark, FlockOperation::NonBlockingLockExclusive)?;
     let mut says = Vec::new();
     (&mut mark).take(1024).read_to_end(&mut says)?;
-    let gone = if says == what_a_mark_says() {
-        remove(at)
-    } else {
-        Ok(())
-    };
-    // A program starting just then may have the file open for a moment longer.
+    if says == what_a_mark_says() {
+        return remove_marked(at, Some(mark));
+    }
+    // As in `remove_marked`.
     let _ = flock(&mark, FlockOperation::Unlock);
-    gone
+    Ok(())
 }
 
 /// Set as spyc ends: no copy makes another folder.

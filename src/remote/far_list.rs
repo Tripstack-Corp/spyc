@@ -5,7 +5,9 @@
 //! fields that each end with a NUL, which no name holds: [`FORM`], a word for
 //! how it went and, for a folder, its real path, an entry a field and a last
 //! field with their number. An answer cut short lacks that one and is no
-//! answer: a folder is never shown as empty or short for a lost link.
+//! answer: a folder is never shown as empty or short for a lost link. An entry
+//! that the host has in name only ([`crate::fs::not_here`]) has [`AWAY`] after
+//! its letter, by the look the listing there takes at each anyway.
 //!
 //! The host is taken for hostile. An answer that breaks the form in any part is
 //! refused whole, and so is one with a name that would lead out of the folder.
@@ -41,6 +43,9 @@ const END: &str = "end ";
 /// [`END`] for a folder that holds more than were listed.
 const END_OF_SOME: &str = "end of some ";
 
+/// After the letter of an entry the host has in name only.
+const AWAY: &str = ",away";
+
 /// What a host says of a path it was to list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Said {
@@ -73,6 +78,8 @@ pub struct FarEntry {
     pub size: u64,
     /// Seconds since the epoch.
     pub modified: u64,
+    /// The host has it in name only ([`crate::fs::not_here`]).
+    pub away: bool,
 }
 
 const fn letter(kind: EntryKind) -> char {
@@ -137,6 +144,7 @@ fn look_at(path: &Path, most: usize) -> Said {
             .mtime
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_secs()),
+        away: e.away,
     };
     Said::Folder(FarFolder {
         path,
@@ -159,7 +167,8 @@ fn written(said: &Said) -> Vec<u8> {
             field(folder.path.as_os_str().as_bytes());
             for entry in &folder.entries {
                 let (kind, size) = (letter(entry.kind), entry.size);
-                let mut told = format!("{kind} {size} {} ", entry.modified).into_bytes();
+                let away = if entry.away { AWAY } else { "" };
+                let mut told = format!("{kind}{away} {size} {} ", entry.modified).into_bytes();
                 told.extend_from_slice(entry.name.as_bytes());
                 field(&told);
             }
@@ -239,7 +248,12 @@ fn is_real(path: &Path) -> bool {
 fn entry(told: &[u8]) -> Option<FarEntry> {
     let mut parts = told.splitn(4, |&b| b == b' ');
     let mut word = || std::str::from_utf8(parts.next()?).ok();
-    let kind = kind_of(word()?)?;
+    let kind = word()?;
+    let (letter, away) = match kind.strip_suffix(AWAY) {
+        Some(letter) => (letter, true),
+        None => (kind, false),
+    };
+    let kind = kind_of(letter)?;
     let (size, modified) = (word()?.parse().ok()?, word()?.parse().ok()?);
     let name = parts.next()?;
     let leads_out = matches!(name, b"" | b"." | b"..") || name.contains(&b'/');
@@ -248,6 +262,7 @@ fn entry(told: &[u8]) -> Option<FarEntry> {
         kind,
         size,
         modified,
+        away,
     })
 }
 
@@ -319,12 +334,13 @@ pub fn listing(host: &str, folder: FarFolder) -> Option<Listing> {
             .unwrap_or(SystemTime::UNIX_EPOCH),
         id: None,
         disk: None,
-        away: false,
+        away: e.away,
     };
     let entries = folder.entries.into_iter().map(entry).collect();
     Some(Listing {
         entries,
         truncated: folder.more,
+        unseen: false,
         as_of: None,
         dir,
     })
@@ -341,6 +357,7 @@ mod tests {
             kind: EntryKind::File,
             size: 3,
             modified: 7,
+            away: name.starts_with(b"a"),
         };
         FarFolder {
             path: "/srv/app".into(),
@@ -372,6 +389,33 @@ mod tests {
             Said::Circle,
             Said::Failed("no such luck".into()),
         ] {
+            assert_eq!(read(&written(&said)), Some(said));
+        }
+    }
+
+    /// A list that says nothing of what isn't there is one still, and what a
+    /// host has whole is told as such a list tells it.
+    #[test]
+    fn a_list_without_the_word_is_read() {
+        let old = b"spyc-lists\0folder\0/srv/app\0f 3 7 it,away\0end 1\0";
+        let mut whole = folder(&[b"it,away"]);
+        assert_eq!(read(old), Some(Said::Folder(whole.clone())));
+        assert_eq!(written(&Said::Folder(whole.clone())), old);
+        whole.entries[0].away = true;
+        let said = written(&Said::Folder(whole));
+        assert!(said.windows(9).any(|at| at == b"f,away 3 "), "{said:?}");
+    }
+
+    /// The mark is the host's word beside the letter: no name makes it or hides it.
+    #[test]
+    fn no_name_passes_for_the_mark() {
+        let names: [&[u8]; 6] = [b",away", b"f,away 3 7 x", b"a,away", b"b\tc", b"d\ne", b" "];
+        for away in [false, true] {
+            let mut told = folder(&names);
+            for entry in &mut told.entries {
+                entry.away = away;
+            }
+            let said = Said::Folder(told);
             assert_eq!(read(&written(&said)), Some(said));
         }
     }
@@ -408,6 +452,9 @@ mod tests {
             &["/srv", "f 1 2 ../a", "end 1"],
             &["/srv", "f 1 2 /etc/passwd", "end 1"],
             &["/srv", "q 1 2 a", "end 1"],
+            &["/srv", ",away 1 2 a", "end 1"],
+            &["/srv", "f,gone 1 2 a", "end 1"],
+            &["/srv", "f,away,away 1 2 a", "end 1"],
             &["/srv", "f -1 2 a", "end 1"],
             &["/srv", "f 1 x a", "end 1"],
             &["/srv", "f 1 2", "end 1"],
@@ -427,7 +474,7 @@ mod tests {
     fn the_largest_whole_answer_fits() {
         let longest = b"x".repeat(255);
         let mut entry = folder(&[&longest]).entries.remove(0);
-        (entry.size, entry.modified) = (u64::MAX, u64::MAX);
+        (entry.size, entry.modified, entry.away) = (u64::MAX, u64::MAX, true);
         let each = written(&Said::Folder(FarFolder {
             entries: vec![entry],
             ..folder(&[])
@@ -469,6 +516,36 @@ mod tests {
             panic!("a folder is one");
         };
         assert_eq!((cut.entries.len(), cut.more), (3, true));
+    }
+
+    /// What is there in name only is marked in the list, as one here is, until
+    /// it has come and the folder is read again. Looking at it reads none of it.
+    #[test]
+    fn what_a_host_has_in_name_only_is_marked_in_the_list() {
+        use crate::fs::not_here::{
+            stand_in::NotHere,
+            unread::{Unread, was_read},
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().canonicalize().unwrap();
+        std::fs::create_dir(dir.join("0dir")).unwrap();
+        for name in ["a away", "here"] {
+            std::fs::write(dir.join(name), "abc").unwrap();
+        }
+        let file = Unread::of(&dir.join("a away"));
+        let marked = || {
+            let Some(Said::Folder(folder)) = read(&written(&look_at(&dir, 9))) else {
+                panic!("a folder is one");
+            };
+            let entries = listing("box", folder).unwrap().entries;
+            let away = entries.into_iter().filter(|entry| entry.away);
+            away.map(|entry| entry.name).collect::<Vec<_>>()
+        };
+        let away = ["0dir", "a away"].map(|name| NotHere::of(&dir.join(name)));
+        assert_eq!(marked(), ["0dir", "a away"]);
+        assert!(!was_read(&file), "looking at it would fetch it");
+        drop(away);
+        assert_eq!(marked(), [""; 0]);
     }
 
     /// A folder whose names can be read and nothing more, `r--`, is one that

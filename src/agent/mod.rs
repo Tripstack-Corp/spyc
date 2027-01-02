@@ -39,6 +39,7 @@ mod lenient;
 pub mod metrics;
 mod options;
 pub mod resume;
+pub mod running_version;
 mod shell_words;
 pub mod status_hook;
 pub mod tail;
@@ -53,6 +54,7 @@ use std::path::Path;
 
 use crate::state::sessions::{AgentKind, SessionCandidate};
 use detect_rules::DetectionRule;
+use running_version::AgentProcess;
 
 pub use claude_profile::ClaudeProfile;
 pub use transcript_spec::{TranscriptImageSpec, TranscriptQuery, TranscriptSpec};
@@ -209,6 +211,12 @@ pub trait AgentProfile: Sync {
     /// On-quit exit-summary contribution. Default: none.
     fn exit_summary_mode(&self) -> ExitSummaryMode {
         ExitSummaryMode::None
+    }
+
+    /// The version `process`, one of this agent's, says it is, as it says it:
+    /// unchecked text ([`running_version::of`]). Default: nothing tells.
+    fn running_version(&self, _process: &AgentProcess<'_>) -> Option<String> {
+        None
     }
 
     /// Transcript scrollback spec, if any. Default: none.
@@ -614,6 +622,15 @@ impl AgentProfile for CodexProfile {
     fn exit_summary_mode(&self) -> ExitSummaryMode {
         ExitSummaryMode::Count
     }
+    /// What a conversation's first record says, when this process began it. One
+    /// that may run on codex's shared daemon may have had it begun there.
+    fn running_version(&self, process: &AgentProcess<'_>) -> Option<String> {
+        let (home, id) = process.codex?;
+        if codex_may_use_daemon(process.argv) {
+            return None;
+        }
+        crate::state::codex_transcript::version_begun_with(home, id, process.started)
+    }
     fn transcript_images(&self) -> Option<TranscriptImageSpec> {
         Some(TranscriptImageSpec {
             resolve: crate::state::codex_transcript::resolve_active_rollout,
@@ -772,6 +789,11 @@ impl AgentProfile for AgyProfile {
     }
     fn exit_summary_mode(&self) -> ExitSummaryMode {
         ExitSummaryMode::Count
+    }
+    /// The one its status line gave since it started.
+    fn running_version(&self, process: &AgentProcess<'_>) -> Option<String> {
+        let (version, at) = process.statusline?;
+        (at >= process.started).then(|| version.to_owned())
     }
     fn transcript(&self) -> Option<TranscriptSpec> {
         Some(TranscriptSpec {

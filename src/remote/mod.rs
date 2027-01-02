@@ -9,7 +9,7 @@
 //! the tab is put there by [`images`]. A host that is away is
 //! tried again for all its tabs at once ([`away`]). How each host stands, and
 //! the user's own end of its connection, are [`standing`]'s; where one that isn't
-//! connected is, [`address`]'s. The directory there for the
+//! connected is, [`address`]'s, and an `ssh` asked something alone, [`alone`]'s. The directory there for the
 //! sockets its agents reach spyc by is kept by [`tools_dir`]. Where
 //! this build keeps the binaries of the other targets is [`binaries`]'s. What a
 //! file there holds is [`files`]', what a folder there does [`far_list`]'s and
@@ -26,6 +26,7 @@
 //! (`app::remote_host`); nothing here touches the Model.
 
 pub mod address;
+pub mod alone;
 mod away;
 mod behind;
 pub mod binaries;
@@ -35,6 +36,7 @@ pub mod far_find;
 pub mod far_jar;
 pub mod far_list;
 pub mod far_path;
+mod far_script;
 pub mod far_tell;
 pub mod files;
 pub mod first_folder;
@@ -60,6 +62,7 @@ pub use away::Telling;
 pub use behind::Part;
 pub use binaries::Source;
 pub use bootstrap::{Ready, Sources, connect, word};
+pub use given_up::Waits;
 pub use said::{SPYCS_WORDS, gave_up_words};
 pub use ssh::{Alive, ForwardRequest, ForwardSpec, HELPER_OPTIONS, Hosts, Link, Ssh};
 pub use standing::{Busy, Standing};
@@ -112,6 +115,9 @@ pub enum Failure {
     /// The command that did `step` ended before it answered, and the connection
     /// stands. With nothing `said`, the host ended it.
     Ended { step: &'static str, said: String },
+    /// The host didn't answer `within` that many seconds while spyc was doing `step`.
+    /// What it did is unknown.
+    NoAnswer { step: &'static str, within: u64 },
     /// The far side runs `uname`, a target spyc ships no build for.
     NoBuild { uname: String },
     /// This spyc carries no build for the far side's target.
@@ -176,6 +182,9 @@ impl fmt::Display for Failure {
             }
             Self::Lost { step, said } => {
                 write!(f, "the connection was lost while {step}: {}", clean(said))
+            }
+            Self::NoAnswer { step, within } => {
+                write!(f, "the host didn't answer within {within} s while {step}")
             }
             Self::NoBuild { uname } => {
                 write!(f, "it runs {}, and spyc has no build for it", clean(uname))

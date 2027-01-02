@@ -223,6 +223,15 @@ pub const SESSION_COMING: About = About {
     more: &[],
 };
 
+pub const SESSION_GOES_ON: About = About {
+    title: "Help: a session on its way",
+    shows: "The session you chose, which was saved again while spyc waited for a disk. spyc \
+            looks at which of its programs still run, and then restores it by itself. Esc and \
+            ^C don't stop it.",
+    parts: SESSION_PARTS,
+    more: &[],
+};
+
 pub const SESSION_WAITS: About = About {
     title: "Help: a session that waits for a disk",
     shows: "The session you chose, and the folders of it whose disk hasn't answered yet. spyc \

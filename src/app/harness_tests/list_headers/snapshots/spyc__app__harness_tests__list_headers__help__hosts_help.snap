@@ -3,7 +3,7 @@ source: src/app/harness_tests/list_headers/help.rs
 expression: "helps.join(\"\\n\\n\")"
 ---
 60 by 60
-┌  Help: remote hosts   (52 lines)  ─────────────────┐
+┌  Help: remote hosts   (53 lines)  ─────────────────┐
 │This project's remote hosts, then the others spyc   │
 │knows. Opening the list connects to none of them.   │
 │                                                    │
@@ -38,7 +38,8 @@ expression: "helps.join(\"\\n\\n\")"
 │  Enter  Lists the programs on a connected host, to │
 │         open one in a tab.                         │
 │  t      Opens a tab on the host with your shell.   │
-│  c      Connects to the host.                      │
+│  c      Connects to the host. Esc gives up while it│
+│         connects.                                  │
 │  D      Disconnects the host. Its tabs stay and    │
 │         their programs run on there.               │
 │  a      Adds a host: type its name, then what ssh  │
@@ -56,7 +57,6 @@ expression: "helps.join(\"\\n\\n\")"
 │                                                    │
 │H again shows the keys of every pager. Esc or q     │
 │gives the list back.                                │
-│[EOF]                                               │
 └─────────────────────────────────────────────  All  ┘
 
 100 by 44
@@ -83,7 +83,7 @@ expression: "helps.join(\"\\n\\n\")"
 │Keys                                                                                    │
 │  Enter  Lists the programs on a connected host, to open one in a tab.                  │
 │  t      Opens a tab on the host with your shell.                                       │
-│  c      Connects to the host.                                                          │
+│  c      Connects to the host. Esc gives up while it connects.                          │
 │  D      Disconnects the host. Its tabs stay and their programs run on there.           │
 │  a      Adds a host: type its name, then what ssh is given for it.                     │
 │  P      Marks the host as a production host, or clears the mark.                       │
@@ -120,7 +120,7 @@ expression: "helps.join(\"\\n\\n\")"
 │Keys                                                                                                                        │
 │  Enter  Lists the programs on a connected host, to open one in a tab.                                                      │
 │  t      Opens a tab on the host with your shell.                                                                           │
-│  c      Connects to the host.                                                                                              │
+│  c      Connects to the host. Esc gives up while it connects.                                                              │
 │  D      Disconnects the host. Its tabs stay and their programs run on there.                                               │
 │  a      Adds a host: type its name, then what ssh is given for it.                                                         │
 │  P      Marks the host as a production host, or clears the mark.                                                           │

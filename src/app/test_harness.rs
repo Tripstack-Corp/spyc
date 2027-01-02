@@ -32,7 +32,7 @@ impl App {
         let active = state.active;
         let mut app = Self {
             state,
-            view: ViewState::new(
+            view: ViewState::sized(
                 Theme::default(),
                 context_path,
                 false,
@@ -42,6 +42,9 @@ impl App {
                     none: false,
                 },
                 active,
+                // Asked of a terminal a test run hasn't got, crossterm starts
+                // `tput` twice for it.
+                (80, 24),
             ),
             exit_summary: None,
             // `next_stream_id` starts at 1 here (0 in `App::new`) — a

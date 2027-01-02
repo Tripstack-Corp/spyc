@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use super::*;
 use crate::mcp_cmd::{McpRequest, McpResponse};
+use spyc_jar::awaited::Awaited;
 
 /// How long the proxy waits on the server here, in place of
 /// [`PROXY_IO_TIMEOUT`]'s 20 s.
@@ -225,7 +226,7 @@ impl Agent {
 /// its own, waiting at least `floor` on the spyc.
 fn proxy_for(spyc: UnixStream, floor: Duration) -> (Agent, std::thread::JoinHandle<()>) {
     let (agent_end, proxy_end) = UnixStream::pair().unwrap();
-    let stdin = io::BufReader::new(proxy_end.try_clone().unwrap());
+    let stdin = io::BufReader::new(Awaited(proxy_end.try_clone().unwrap()));
     let proxy = std::thread::spawn(move || {
         let _ = crate::mcp::server::proxy_io(stdin, proxy_end, spyc, None, None, floor);
     });

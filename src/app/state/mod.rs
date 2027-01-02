@@ -47,6 +47,8 @@ pub use git_look::{GitLook, GitLooks};
 mod listing;
 mod moved;
 mod navigation;
+mod no_rows;
+pub use no_rows::{KeptOff, NoRows};
 mod pending_images;
 pub use pending_images::{
     MAX_PENDING_IMAGES_PER_TAB, PendingImage, forget_labels_of_taken_out, settle_labels,
@@ -899,6 +901,7 @@ impl AppState {
             cursor: Cursor::new(),
             list_place: None,
             rows: Vec::new(),
+            kept_off: KeptOff::default(),
             grid_dims: GridDims::new(1, 20),
             page: crate::ui::list_view::PageSpan::default(),
             list_generation: 0,

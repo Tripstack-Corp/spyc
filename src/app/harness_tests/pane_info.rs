@@ -4,6 +4,8 @@
 //! without; and `get_pane_info`, the same facts over MCP for an agent.
 
 use super::jar_start::{built_jar, jar_app, land, short_dir, shows, tabs};
+use super::shell_agents::{fake_agents, run_fake_agent};
+use super::transcript_mermaid::agent_tab;
 use super::*;
 use crate::mcp::test_support::Conn;
 use serde_json::{Value, json};
@@ -51,6 +53,18 @@ fn asked_once(app: &mut App) -> String {
     assert!(pending.contains("(reading)"), "{pending}");
     assert!(pending.contains("started:    sh"), "{pending}");
     super::process_cwd::run(app, fx);
+    landed(app)
+}
+
+/// Ask once more, run the read and return the view it fills in.
+fn filled_in(app: &mut App) -> String {
+    let fx = app.dispatch_command("pane-info");
+    super::process_cwd::run(app, fx);
+    landed(app)
+}
+
+/// The view once the read under way has landed.
+fn landed(app: &mut App) -> String {
     let mut patience = crate::patience::Patience::new("the pane-info read to land");
     while !app
         .runtime
@@ -107,6 +121,152 @@ fn after<'a>(shown: &'a str, prefix: &str) -> &'a str {
         .lines()
         .find_map(|l| l.trim_start().strip_prefix(prefix).map(str::trim))
         .unwrap_or_else(|| panic!("no {prefix:?} line in:\n{shown}"))
+}
+
+/// The value after `prefix`, looked for from the line that starts with `from`.
+fn after_line<'a>(shown: &'a str, from: &str, prefix: &str) -> &'a str {
+    let at = shown.find(&format!("\n{from}"));
+    let at = at.unwrap_or_else(|| panic!("no {from:?} line in:\n{shown}"));
+    after(&shown[at..], prefix)
+}
+
+/// Claude Code's record of its process `pid` in `home`, as it started
+/// `started` (epoch seconds), naming `version`.
+fn claude_record(home: &std::path::Path, pid: u32, started: u64, version: &Value) {
+    let sessions = home.join("sessions");
+    std::fs::create_dir_all(&sessions).unwrap();
+    let record = json!({"pid": pid, "startedAt": started * 1000, "version": version});
+    std::fs::write(sessions.join(format!("{pid}.json")), record.to_string()).unwrap();
+}
+
+/// A Claude tab shows the version in the record of the process that runs:
+/// not of an earlier one that had its number, nor text that is no version.
+#[test]
+fn a_claude_tabs_version_is_its_own_records() {
+    let hostile = format!("2.1.354\u{1b}[2J{}", "9".repeat(4000));
+    for (ago, version, want) in [
+        (0, json!("2.1.354"), "2.1.354"),
+        (3600, json!("2.1.300"), "unknown"),
+        (0, json!(hostile), "unknown"),
+        (0, Value::Null, "unknown"),
+    ] {
+        let tmp = short_dir();
+        crate::state::with_state_root(&tmp.path().join("state"), || {
+            let dir = std::fs::canonicalize(tmp.path()).unwrap();
+            let mut app = App::test_app(dir.clone());
+            let home = dir.join("claude-home");
+            agent_tab(&mut app, &dir, "claude").claude_home = Some(home.clone());
+            let pid = tabs(&mut app).active().process_id().expect("it runs");
+            let started = crate::proc_group::started_epoch_secs(pid).expect("its start");
+            claude_record(&home, pid, started - ago, &version);
+            let _ = app.dispatch_command("pane-info");
+            let pending = pager_text(&app);
+            assert_eq!(after_line(&pending, "started:", "version "), "(reading)");
+            let shown = filled_in(&mut app);
+            assert_eq!(after_line(&shown, "started:", "version "), want, "{shown}");
+            assert_eq!(after(&shown, "version:"), want, "{shown}");
+            assert!(!shown.contains("9999"), "{shown}");
+        });
+    }
+}
+
+/// An agy tab shows the version its status line gave since agy started, and
+/// not what one gave before.
+#[test]
+fn an_agy_tabs_version_is_its_status_lines() {
+    use crate::agent::{agy_statusline::AgyStatusline, claude_statusline::Statusline};
+    let tmp = short_dir();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let mut app = App::test_app(dir.clone());
+        agent_tab(&mut app, &dir, "agy");
+        let pid = tabs(&mut app).active().process_id().expect("it runs");
+        let started = crate::proc_group::started_epoch_secs(pid).expect("its start");
+        let started = jiff::Timestamp::from_second(started.try_into().unwrap()).unwrap();
+        let line = Statusline {
+            agy: Some(AgyStatusline {
+                version: Some("1.5.14".into()),
+                ..AgyStatusline::default()
+            }),
+            ..Statusline::default()
+        };
+        for (ago, want) in [(0, "1.5.14"), (3600, "unknown")] {
+            let at = started - jiff::SignedDuration::from_secs(ago);
+            let info = tabs(&mut app).active_info_mut();
+            info.land_statusline(line.clone(), at);
+            let shown = filled_in(&mut app);
+            assert_eq!(after_line(&shown, "started:", "version "), want, "{shown}");
+        }
+    });
+}
+
+/// A tab on another host: its pid names some process here, whose record is
+/// never read for it.
+#[test]
+fn an_agent_on_another_host_has_an_unknown_version() {
+    let tmp = short_dir();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let mut app = App::test_app(dir.clone());
+        let home = dir.join("claude-home");
+        let info = agent_tab(&mut app, &dir, "claude");
+        info.claude_home = Some(home.clone());
+        info.far = Some(crate::pane::jar::remote::FarTab::new("tab", "studio", None));
+        let pid = tabs(&mut app).active().process_id().expect("it runs");
+        let started = crate::proc_group::started_epoch_secs(pid).expect("its start");
+        claude_record(&home, pid, started, &json!("2.1.354"));
+        let _ = app.dispatch_command("pane-info");
+        let shown = filled_in(&mut app);
+        let version = after_line(&shown, "started:", "version ");
+        assert_eq!(version, "unknown", "{shown}");
+        assert!(!shown.contains("2.1.354"), "{shown}");
+    });
+}
+
+/// A shell tab where the user started Claude: the version is the front
+/// program's, and the shell has none. An agent is told the same.
+#[test]
+fn an_agent_in_a_shell_is_shown_with_its_version() {
+    let tmp = short_dir();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
+        assert!(app.open_landed_tab_in("sh", &dir));
+        let home = dir.join("claude-home");
+        tabs(&mut app).active_info_mut().claude_home = Some(home.clone());
+        let line = run_fake_agent(&fake_agents(&dir).join("claude"));
+        let tab = tabs(&mut app).active_mut();
+        tab.send_bytes(line.as_bytes()).unwrap();
+        let mut patience = crate::patience::Patience::new("claude in front of the shell");
+        let (pid, started) = loop {
+            let front = tabs(&mut app).active().foreground_pgrp();
+            let members = front.map_or_else(Vec::new, crate::proc_group::members);
+            let claude = crate::app::shell_agents::identify(&members);
+            if let Some((_, member)) = claude {
+                break (member.pid, member.started_epoch_secs);
+            }
+            patience.tick(|| format!("in front: {members:?}"));
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        claude_record(&home, pid, started, &json!("2.1.354"));
+        app.write_context();
+        let id = tabs(&mut app).active_info().id.clone();
+        let (error, told) = over_mcp(&mut app, move |c| {
+            c.initialize(Some(&id));
+            pane_info_call(c, json!({}))
+        });
+        assert!(!error, "{told}");
+        assert_eq!(after(&told, "version:"), "2.1.354", "{told}");
+        assert_eq!(after(&told, "spyc:"), crate::VERSION, "{told}");
+        let started = told.split("\njar:").next().unwrap();
+        assert!(
+            !started.contains("version"),
+            "the shell's has a line: {told}"
+        );
+        for tab in tabs(&mut app).tabs_mut() {
+            tab.pane.shutdown_reporting(END, || {});
+        }
+    });
 }
 
 /// A shell tab running a long command: the shell is what spyc started, the
@@ -178,6 +338,8 @@ fn a_jarred_tabs_foreground_is_the_jars_word() {
             .and_then(|l| l.trim().strip_prefix("pid "))
             .and_then(|p| p.parse::<u32>().ok());
         assert!(jar_pid.is_some(), "the jar's pid:\n{shown}");
+        let version = after_line(&shown, "jar:", "version ");
+        assert_eq!(version, crate::VERSION, "this build's own jar:\n{shown}");
         tabs(&mut app).active_mut().shutdown_reporting(END, || {});
     });
 }

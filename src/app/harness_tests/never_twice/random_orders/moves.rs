@@ -27,6 +27,8 @@ pub(super) enum Move {
     RestartFails,
     /// `^a R` and `y` where no jar can have a socket: a program that runs goes on.
     RestartRefused,
+    /// `^a R` and `y`, with only so many threads to be had. Never drawn.
+    RestartWithThreads(usize),
     /// `^a R` and `y`, and the start fails once its program runs, which spyc then
     /// tells to end.
     RestartStops,
@@ -43,6 +45,10 @@ pub(super) enum Move {
     ToTask,
     /// `:task-to-pane`
     ToPane,
+    /// `:pane-to-task`, then `:task-to-pane`.
+    TaskAndBack,
+    /// The same, with spyc killed and its session restored in between.
+    TaskAndBackOverACrash,
     /// `:pause`
     Pause,
     /// `:resume`
@@ -80,8 +86,10 @@ pub(super) enum Move {
     /// Another session's file names the tabs too, unopened, as a restore of part
     /// of the session keeps those whose jars didn't answer.
     Copied,
+    /// So does a third session's, as things stand by then.
+    CopiedAgain,
     /// spyc is killed, and `spyc -r` takes that other session; the one it had is
-    /// the other from then on.
+    /// the other from then on, after the third where there is one.
     CopyRestored,
     JarKilled,
     /// The program is killed.
@@ -91,7 +99,7 @@ pub(super) enum Move {
 use Move::*;
 
 /// Each move and how often it is drawn beside the others.
-pub(super) const ALL: [(Move, u64); 40] = [
+pub(super) const ALL: [(Move, u64); 43] = [
     (Open, 6),
     (OpenStubborn, 5),
     (OpenClaude, 4),
@@ -112,6 +120,8 @@ pub(super) const ALL: [(Move, u64); 40] = [
     (NextTab, 4),
     (ToTask, 4),
     (ToPane, 4),
+    (TaskAndBack, 2),
+    (TaskAndBackOverACrash, 4),
     (Pause, 4),
     (Resume, 3),
     (Fg, 2),
@@ -129,6 +139,7 @@ pub(super) const ALL: [(Move, u64); 40] = [
     (Lapse, 5),
     (SpycKilled, 5),
     (Copied, 4),
+    (CopiedAgain, 12),
     (CopyRestored, 12),
     (JarKilled, 3),
     (Killed, 3),

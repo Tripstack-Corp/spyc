@@ -136,6 +136,8 @@ fn a_look_that_can_list_nothing_never_says_that_nothing_runs() {
     NONE_LISTED.set(false);
     assert!(!unlisted.is_empty(), "a restart would start beside {child}");
     assert!(unlisted.named().is_empty(), "{unlisted:?}");
+    assert_eq!(unlisted.untied(), Some(super::Untied::Unsure));
+    assert_eq!(left().untied(), Some(super::Untied::Runs));
 }
 
 /// A process whose `/proc` files can't be read has gone, or is hidden from this

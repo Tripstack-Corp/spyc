@@ -33,6 +33,7 @@ mod selection;
 pub mod table;
 mod tabs;
 mod tall;
+mod whitespace;
 
 pub use construct::{build_pager_help, build_scrollback_help};
 pub use display_only::{DisplayOnly, TIME_GUTTER_COLS};

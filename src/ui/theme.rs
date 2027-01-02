@@ -172,6 +172,40 @@ impl Theme {
         }
     }
 
+    /// A project's label held down to be dragged (#2871): dark text
+    /// on amber, underlined, which the label in view never is. In mono,
+    /// reverse video and the underline.
+    pub fn held_label(&self) -> Style {
+        let marked = Style::default().add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
+        if self.mono {
+            marked.add_modifier(Modifier::REVERSED)
+        } else {
+            marked.bg(self.pick).fg(self.cursor_bg_dim)
+        }
+    }
+
+    /// A tab's label held down on the divider (#2871), where the tab in view is
+    /// filled with amber, or in mono reversed: another fill, dark text on teal,
+    /// underlined, and in mono none, the name bold and underlined.
+    pub fn held_tab(&self) -> Style {
+        let marked = Style::default().add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
+        if self.mono {
+            marked
+        } else {
+            marked.bg(self.take).fg(self.cursor_bg_dim)
+        }
+    }
+
+    /// The background of an agent's glyph in a held label: dark, as no
+    /// glyph's colour reads on the amber.
+    pub const fn held_glyph_bg(&self) -> Option<Color> {
+        if self.mono {
+            None
+        } else {
+            Some(self.cursor_bg_dim)
+        }
+    }
+
     /// Apply user overrides from the config. A colour that can't be read
     /// leaves the default in place; the config's load warns of it.
     pub fn with_overrides(mut self, overrides: &ColorOverrides) -> Self {
@@ -492,6 +526,63 @@ mod tests {
         assert_eq!(parse_color("#zzzzzz"), None);
         assert_eq!(parse_color("#12"), None);
         assert_eq!(parse_color(""), None);
+    }
+
+    /// WCAG 2's contrast ratio of two true colours.
+    fn contrast(one: Option<Color>, other: Option<Color>) -> f64 {
+        let luminance = |colour: Option<Color>| {
+            let Some(Color::Rgb(red, green, blue)) = colour else {
+                panic!("not a true colour: {colour:?}");
+            };
+            let linear = |byte: u8| {
+                let share = f64::from(byte) / 255.0;
+                if share <= 0.039_28 {
+                    share / 12.92
+                } else {
+                    ((share + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.0722f64.mul_add(
+                linear(blue),
+                0.2126f64.mul_add(linear(red), 0.7152 * linear(green)),
+            )
+        };
+        let (lighter, darker) = (luminance(one), luminance(other));
+        let (lighter, darker) = (lighter.max(darker), lighter.min(darker));
+        (lighter + 0.05) / (darker + 0.05)
+    }
+
+    /// A held label's text reads on its amber as text must (4.5:1), and each
+    /// glyph an agent's state draws in it reads on the cell under it as a mark
+    /// must (3:1): blocked red, done teal, waiting blue and the working dot at
+    /// both ends of its breath. The idle grey dot is drawn only on the divider,
+    /// beside the label, not in it.
+    #[test]
+    fn a_held_label_and_its_glyphs_read_on_their_ground() {
+        use crate::ui::project_chips::BLOCKED_RED;
+        let theme = Theme::default();
+        let held = theme.held_label();
+        let text = contrast(held.fg, held.bg);
+        assert!(text >= 4.5, "text on the amber: {text:.2}");
+        let tab = theme.held_tab();
+        let text = contrast(tab.fg, tab.bg);
+        assert!(text >= 4.5, "text on the teal: {text:.2}");
+        let ground = theme.held_glyph_bg().or(held.bg);
+        let rgb = |(r, g, b): (u8, u8, u8)| Color::Rgb(r, g, b);
+        let glyphs = [
+            ("blocked", BLOCKED_RED),
+            ("done", theme.take),
+            ("waiting", theme.dir),
+            ("working, orange", rgb(SPICE_HEAT[2])),
+            ("working, spark", rgb(SPICE_HEAT[3])),
+        ];
+        let poor: Vec<String> = glyphs
+            .iter()
+            .map(|(name, fg)| (name, contrast(Some(*fg), ground)))
+            .filter(|(_, ratio)| *ratio < 3.0)
+            .map(|(name, ratio)| format!("{name}: {ratio:.2}"))
+            .collect();
+        assert!(poor.is_empty(), "glyphs that don't read: {poor:?}");
     }
 
     #[test]

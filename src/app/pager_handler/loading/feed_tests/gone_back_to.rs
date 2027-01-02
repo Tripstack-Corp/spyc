@@ -20,10 +20,12 @@ fn wait_for(app: &mut App) -> Vec<Effect> {
     effects
 }
 
-/// An app with one file of 20,000 lines let go of at line 15,000.
+/// An app with one file of 20,000 lines let go of at line 15,000. Its type has
+/// no colours: [`wait_for`] would wait for them too, which take many times as
+/// long as the text and change nothing these tests look at.
 fn with_one_let_go(test: impl FnOnce(&mut App, &Path)) {
     let tmp = tempfile::tempdir().unwrap();
-    let path = tmp.path().join("a.log");
+    let path = tmp.path().join("a.unknown");
     std::fs::write(&path, numbered(20_000)).unwrap();
     let room = Room {
         all: 0,
@@ -87,6 +89,35 @@ fn a_file_that_cannot_be_read_again_keeps_its_row() {
     }
 }
 
+/// So does one whose worker gets no thread, or panics as it reads: the view
+/// never stays one that loads.
+#[test]
+fn a_file_whose_worker_stops_keeps_its_row() {
+    for what in ["no thread", "a panic"] {
+        with_one_let_go(|app, path| {
+            if what == "no thread" {
+                crate::threads::with_no_threads(|| app.dispatch_command("bprev"));
+            } else {
+                let disk = ReadWatch::holding(path);
+                app.dispatch_command("bprev");
+                disk.until_held();
+                disk.fail();
+            }
+            wait_for(app);
+            let view = pager(app);
+            assert!(view.loading.is_none(), "{what}: it still loads");
+            let said = view.lines[1].to_string();
+            assert!(said.starts_with("[its text is gone"), "{what}: {said}");
+            assert!(flash(app).contains("can't be read again"), "{what}");
+            keys(app, "q");
+            app.dispatch_command("bprev");
+            wait_for(app);
+            assert_eq!(place(app), (14_999, 0), "{what}");
+            assert_eq!(pager(app).lines.len(), 20_000, "{what}");
+        });
+    }
+}
+
 /// The loop doesn't look at the disk to go back to a file: one that doesn't
 /// answer leaves every key working, and `Esc` or `q` gives up.
 #[test]
@@ -103,7 +134,7 @@ fn going_back_to_a_file_waits_for_no_disk() {
             keys(app, "]b");
             assert_eq!(pager(app).title, "now");
             keys(app, "[b");
-            assert_eq!(pager(app).title, "a.log");
+            assert_eq!(pager(app).title, "a.unknown");
             assert_eq!(disk.reads(), 1, "one worker waits for it, not two");
             keys(app, give_up);
             if give_up == "j[b" {
@@ -170,8 +201,11 @@ fn by_the_piece(app: &mut App, path: &Path, part: usize) -> Feed {
     pieces.push_back(Piece::Done);
     let (tx, rx) = std::sync::mpsc::channel();
     app.runtime.project_mut().file_loads[0].pieces = rx;
-    let whole = load_whole(&request).unwrap();
-    Feed { tx, pieces, whole }
+    Feed {
+        tx,
+        pieces,
+        request,
+    }
 }
 
 /// They do so too when the loop has the line they act from before it has the
@@ -382,7 +416,8 @@ fn a_selection_begun_after_a_line_still_to_come_starts_on_it() {
 fn a_file_is_closed_without_a_look_at_the_disk() {
     for (lines, before) in [(20_000, ""), (300, ""), (20_000, "q[b")] {
         let tmp = tempfile::tempdir().unwrap();
-        let [a, b, link] = ["a.log", "b.log", "link.log"].map(|name| tmp.path().join(name));
+        let [a, b, link] =
+            ["a", "b", "link"].map(|name| tmp.path().join(format!("{name}.unknown")));
         std::fs::write(&a, numbered(lines)).unwrap();
         std::fs::write(&b, numbered(lines)).unwrap();
         std::os::unix::fs::symlink(&a, &link).unwrap();

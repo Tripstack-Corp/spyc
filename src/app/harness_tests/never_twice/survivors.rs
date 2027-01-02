@@ -672,3 +672,148 @@ fn a_restored_tabs_label_follows_the_end_of_what_its_program_left() {
         starts_once_its_group_has_gone(&mut app, dir.path(), program);
     });
 }
+
+/// #2565: `^a R` on a tab whose program has let go of its terminal ends what it
+/// started in its own group too, so none of that runs on beside the new one.
+#[test]
+fn a_restart_ends_the_child_of_a_program_that_let_go_of_its_terminal() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let at = dir.path().display();
+        let body = format!(
+            "trap '' HUP\nexec < /dev/null > /dev/null 2>&1\n\
+             tail -f /dev/null &\necho $! >> {at}/child\necho $$ >> {at}/pid\nwait\n"
+        );
+        let program = crate::app::harness_tests::jar_start::script(dir.path(), "lets-go", &body);
+        assert!(app.open_pane_tab_in(&program.display().to_string(), dir.path()));
+        land(&mut app);
+        let children = || -> Vec<i32> {
+            let named = std::fs::read_to_string(dir.path().join("child")).unwrap_or_default();
+            named
+                .lines()
+                .filter_map(|l| l.trim().parse().ok())
+                .collect()
+        };
+        eventually("its program started", || !starts(dir.path()).is_empty());
+        let _first = Ends(vec![children()[0], starts(dir.path())[0]]);
+        assert!(runs(children()[0]), "premise: its child runs");
+        let shown = restart_shows(&mut app, dir.path(), 1);
+        let _second = Ends([children(), starts(dir.path())].concat());
+        assert_eq!(starts(dir.path()).len(), 2, "it started again: {shown}");
+        eventually("the first one's child to have gone", || {
+            !runs(children()[0])
+        });
+        end(&mut app);
+    });
+}
+
+/// `body` while no look made on this thread can list a process, so none can say
+/// that nothing of a program runs.
+fn no_look_can_tell<R>(body: impl FnOnce() -> R) -> R {
+    struct Listed;
+    impl Drop for Listed {
+        fn drop(&mut self) {
+            crate::proc_group::NONE_LISTED.set(false);
+        }
+    }
+    let _listed = Listed;
+    crate::proc_group::NONE_LISTED.set(true);
+    body()
+}
+
+/// What `^a R` on the active tab flashes, having started nothing: `first` is the
+/// only copy there has been.
+fn refusal_flashed(app: &mut App, dir: &Path, first: i32) -> String {
+    let shown = restart_shows(app, dir, 1);
+    assert_eq!(starts(dir), vec![first], "a second copy started: {shown}");
+    let (_, flash) = shown.split_once(" | flash: ").expect("a flash");
+    flash.to_owned()
+}
+
+/// The active tab's `program` gone and its child running on: a `^a R` whose look
+/// can't tell starts nothing and says that the next looks again, which it does.
+/// That one finds the child, and starts the tab once the child has gone.
+fn each_restart_looks_again(
+    app: &mut App,
+    dir: &Path,
+    program: crate::state::sessions::JarProcess,
+) {
+    let first = i32::try_from(program.pid).unwrap();
+    for _ in 0..2 {
+        let unsure = no_look_can_tell(|| refusal_flashed(app, dir, first));
+        assert!(
+            unsure.contains("couldn't tell") && unsure.contains("^a R looks again"),
+            "{unsure}"
+        );
+        let found = refusal_flashed(app, dir, first);
+        assert!(found.contains("can't tell which process"), "{found}");
+    }
+    let group = rustix::process::Pid::from_raw(first).unwrap();
+    let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
+    group_has_gone(program);
+    starts_once_its_group_has_gone(app, dir, program);
+}
+
+/// A restore whose look can't tell leaves the tab `detached`, and says so.
+#[test]
+fn a_restored_tab_no_look_could_tell_of_looks_again_at_each_restart() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let family = crate::test_programs::outlives_its_terminal_with_a_family(dir.path());
+        let (first, saved) = outlived_its_spyc_and_jar(&mut app, dir.path(), &family);
+        end_it(first);
+        let said = no_look_can_tell(|| restored(&mut app, dir.path(), &saved, 1));
+        assert_eq!(starts(dir.path()), vec![first], "{said}");
+        assert!(tabs(&mut app).active().detached(), "premise: {said}");
+        assert!(said.contains("couldn't tell"), "{said}");
+        assert!(!said.contains("something runs"), "{said}");
+        each_restart_looks_again(&mut app, dir.path(), saved.jar_program.unwrap());
+    });
+}
+
+/// A tab of this spyc's, its jar lost under it.
+#[test]
+fn a_tab_whose_jar_was_lost_looks_again_at_each_restart() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let family = crate::test_programs::outlives_its_terminal_with_a_family(dir.path());
+        assert!(app.open_pane_tab_in(&family, dir.path()));
+        land(&mut app);
+        eventually("its program started", || !starts(dir.path()).is_empty());
+        let first = starts(dir.path())[0];
+        let _ends = Ends(vec![first]);
+        let socket = tabs(&mut app).active().jar_socket().unwrap().to_path_buf();
+        let saved = saved_now(&mut app);
+        let jar = i32::try_from(saved.jar_process.unwrap().pid).unwrap();
+        killed(&socket, rustix::process::Pid::from_raw(jar).unwrap());
+        eventually("the tab to lose its jar", || {
+            app.drain_pane_output();
+            !runs(jar) && tabs(&mut app).active().exit_status().is_some()
+        });
+        end_it(first);
+        each_restart_looks_again(&mut app, dir.path(), saved.jar_program.unwrap());
+    });
+}
+
+/// A tab whose program ran in no jar.
+#[test]
+fn a_tab_restored_from_outside_a_jar_looks_again_at_each_restart() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let family = crate::test_programs::outlives_its_terminal_with_a_family(dir.path());
+        app.open_tab_outside_a_jar(&family, dir.path());
+        eventually("its program started", || !starts(dir.path()).is_empty());
+        let first = starts(dir.path())[0];
+        let _ends = Ends(vec![first]);
+        let saved = saved_and_crashed(&mut app);
+        assert!(saved.jar_socket.is_none(), "premise: the tab has no jar");
+        end_it(first);
+        let said = restored(&mut app, dir.path(), &saved, 1);
+        assert_eq!(starts(dir.path()), vec![first], "{said}");
+        each_restart_looks_again(&mut app, dir.path(), saved.jar_program.unwrap());
+    });
+}

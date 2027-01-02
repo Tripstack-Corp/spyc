@@ -168,3 +168,37 @@ fn a_command_that_ended_before_a_quit_isnt_run_again() {
         end(&mut app);
     });
 }
+
+/// #2680: the log says once that a tab's program ended: a restore of a tab saved as
+/// ended doesn't say so again. One that ended with no
+/// spyc there is news.
+#[test]
+fn an_end_the_save_had_is_not_noted_again() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let (first, socket) = marked_tab(&mut app, dir.path());
+        let mut saved = saved_running(&mut app);
+        crash_away(&mut app, &socket);
+        end_it(first);
+        end_it(jar_says(&socket, "pid").unwrap().parse().unwrap());
+        for noted in [1, 0, 0] {
+            app.state.events = state::EventLog::default();
+            app.restore_session(&saved);
+            eventually("the tab to read as ended", || {
+                let _ = app.apply_sessions_judged();
+                app.apply_pane_starts();
+                app.drain_pane_output();
+                (app.runtime.project_mut().pane_tabs.as_ref())
+                    .is_some_and(|tabs| tabs.active_info().ended.is_some())
+            });
+            app.settle_events();
+            let events: Vec<&str> = app.state.events.iter().map(|e| e.text.as_str()).collect();
+            let ends = events.iter().filter(|e| e.starts_with("tab ended: "));
+            assert_eq!(ends.count(), noted, "{events:?}");
+            saved = app.build_manifest();
+            left_by_a_gone_spyc(&mut saved);
+            app.runtime.project_mut().pane_tabs = None;
+        }
+    });
+}

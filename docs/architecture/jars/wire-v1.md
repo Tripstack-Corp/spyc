@@ -92,7 +92,7 @@ to upgrade to whatever came after (R33). Nothing else has to stay.
 
   | Reason | Meaning |
   |---|---|
-  | 0 | unspecified: a cause no other reason names. Version 1 gives it to a reader or the program when the jar has as many connections as a handover carries, one place kept for the owner; to a first owner when the jar couldn't start its program's process, and the jar then ends; and to a `detach` the jar had no thread for. A later release may give it for other causes |
+  | 0 | unspecified: a cause no other reason names. Version 1 gives it to a reader or the program when the jar has as many connections as a handover carries, one place kept for the owner; to a first owner when the jar couldn't start its program's process, and the jar then ends; and to a `detach` the jar had no thread for. A later release may give it to a reader, the program or a `detach` for other causes, but to an owner only where its program's start made no process, as spyc reads it from a first owner as nothing having run |
   | 1 | wrong token |
   | 2 | the jar has an owner |
   | 3 | no version this jar speaks |

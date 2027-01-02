@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
+use super::resumes;
 use super::still_there::jar_there;
 use crate::pane::Pane;
 use crate::pane::earlier::Earlier;
@@ -58,6 +59,16 @@ impl Taking {
             Self::Start { back_only, .. } => *back_only,
             Self::Retake(..) => true,
         }
+    }
+
+    /// The conversation the claude in `pane` was saved in, where this restore took
+    /// it back outside that one.
+    pub(super) fn outside(
+        &self,
+        pane: &anyhow::Result<Pane>,
+        home: Option<&Path>,
+    ) -> Option<String> {
+        resumes::taken_back_outside(self.restored()?, pane.as_ref().ok()?, home)
     }
 
     /// The saved tab this start restores, no restart's.

@@ -146,6 +146,11 @@ impl Resolver {
         !matches!(self.pending, PendingSeq::Normal)
     }
 
+    /// Whether a count was typed for the next key.
+    pub const fn has_count(&self) -> bool {
+        self.count.is_some()
+    }
+
     /// Whether the next key ends a leader chord (`Space`, `^a Space`).
     pub const fn in_leader(&self) -> bool {
         matches!(self.pending, PendingSeq::Leader)

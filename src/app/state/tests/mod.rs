@@ -115,10 +115,8 @@ fn refreshed_listing_keeps_the_columns_sort_order() {
     // What the off-thread worker hands back: a name-sorted read of the dir.
     let entries = vec![mk("a.txt", 100), mk("b.txt", 200), mk("c.txt", 300)];
     let mut fresh = Listing {
-        dir,
         entries,
-        truncated: false,
-        as_of: None,
+        ..Listing::empty(dir)
     };
     fresh.sort(SortMode::Name, false);
     s.apply_refreshed_listing(fresh);
@@ -162,10 +160,8 @@ fn listing_of(names: &[&str]) -> crate::fs::Listing {
         })
         .collect();
     let mut listing = crate::fs::Listing {
-        dir,
         entries,
-        truncated: false,
-        as_of: None,
+        ..crate::fs::Listing::empty(dir)
     };
     listing.sort(SortMode::Name, false);
     listing

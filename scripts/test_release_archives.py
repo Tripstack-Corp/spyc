@@ -7,6 +7,7 @@ Stand-in programs throughout: a stand-in spyc-jar prints its build-info. The
 where it is installed (CI's Linux runners).
 """
 
+import hashlib
 import io
 import os
 from pathlib import Path
@@ -24,6 +25,7 @@ RELEASE = ROOT / ".github/workflows/release.yml"
 APT = ROOT / ".github/workflows/apt.yml"
 SHA = "0123456789abcdef0123456789abcdef01234567"
 TAG = "v9.9.9"
+NOTICES = "THIRD-PARTY-LICENSES"
 TRIPLES = {"linux-x86_64": "x86_64-unknown-linux-musl", "linux-aarch64": "aarch64-unknown-linux-musl",
            "macos-aarch64": "aarch64-apple-darwin"}
 
@@ -49,8 +51,23 @@ def stage(d, target, **kw):
                "--jar", stand_in(built / "spyc-jar", "spyc-jar", target, **kw), "--commit", SHA, "--out", Path(d, "staged"))
 
 
-def pack(d, tag=TAG):
-    return run("pack", "--tag", tag, "--commit", SHA, "--staged", Path(d, "staged"), "--out", Path(d, "dist"))
+LOCK = hashlib.sha256((ROOT / "Cargo.lock").read_bytes()).hexdigest()
+
+
+def beside(d, triples=TRIPLES.values(), lock=LOCK, texts="TEXTS\nEND\n"):
+    """The files that go beside the programs: stand-ins."""
+    at = Path(d, "beside")
+    at.mkdir(exist_ok=True)
+    for name in ("LICENSE", "README.md"):
+        (at / name).write_text(f"the {name}\n", encoding="utf-8")
+    (at / NOTICES).write_text(f"What is built into spyc for\n{', '.join(triples)}.\n\nCargo.lock {lock}\n\nPARTS\n{texts}",
+                              encoding="utf-8")
+    return at
+
+
+def pack(d, tag=TAG, **kw):
+    return run("pack", "--tag", tag, "--commit", SHA, "--staged", Path(d, "staged"), "--out", Path(d, "dist"),
+               "--beside", beside(d, **kw))
 
 
 def check(d, tag=TAG):
@@ -98,7 +115,7 @@ class Case(unittest.TestCase):
 class Archives(Case):
     def test_each_archive_holds_its_own_programs_and_the_other_targets(self):
         for target, archive in self.packed().items():
-            want = {"LICENSE": 0o644, "README.md": 0o644, "spyc": 0o755, "spyc-jar": 0o755}
+            want = {"LICENSE": 0o644, "README.md": 0o644, NOTICES: 0o644, "spyc": 0o755, "spyc-jar": 0o755}
             source = {"spyc": (target, "spyc"), "spyc-jar": (target, "spyc-jar")}
             for other in TRIPLES.keys() - {target}:
                 at = f"lib/spyc/targets/{TRIPLES[other]}"
@@ -109,6 +126,7 @@ class Archives(Case):
                 self.assertEqual({m.name: m.mode for m in files}, want)
                 self.assertEqual(len(files), len(want), "each once")
                 self.assertTrue(all(m.isfile() for m in files))
+                self.assertEqual(t.extractfile(NOTICES).read(), (self.d / "beside" / NOTICES).read_bytes())
                 for name, (of, program) in source.items():
                     self.assertEqual(t.extractfile(name).read(), (self.d / "built" / of / program).read_bytes(), name)
                 for other in TRIPLES.keys() - {target}:
@@ -125,6 +143,23 @@ class Archives(Case):
                 at = self.d / "staged" / lost
                 shutil.rmtree(at) if at.is_dir() else at.unlink()
                 self.refused(pack(self.d), lost.split("/")[0])
+                self.assertEqual(list(self.d.glob("dist/*")), [])
+
+    def test_notices_that_leave_a_target_out_pack_nothing(self):
+        """Each archive carries every target's programs."""
+        self.staged()
+        self.refused(pack(self.d, triples=[TRIPLES["macos-aarch64"], TRIPLES["linux-x86_64"]]), NOTICES,
+                     TRIPLES["linux-aarch64"])
+        self.assertEqual(list(self.d.glob("dist/*")), [])
+
+    def test_notices_cut_short_or_of_other_crates_pack_nothing(self):
+        """Ones an earlier build left behind are of another Cargo.lock, which
+        a new version or a new crate each change."""
+        self.staged()
+        for name, kw, why in (("of other crates", {"lock": "0" * 64}, "Cargo.lock"), ("cut short", {"texts": ""}, "cut short"),
+                              ("cut short in a text", {"texts": "TEXTS\nPermission is"}, "cut short")):
+            with self.subTest(name):
+                self.refused(pack(self.d, **kw), NOTICES, why)
                 self.assertEqual(list(self.d.glob("dist/*")), [])
 
     def test_a_program_other_than_the_staged_one_packs_nothing(self):
@@ -180,6 +215,11 @@ class Archives(Case):
             return m, data
 
         cases = {
+            "the notices left out": lambda m, data: None if m.name == NOTICES else (m, data),
+            "notices without a target":
+                lambda m, data: (m, data.replace(TRIPLES["linux-aarch64"].encode(), b"") if m.name == NOTICES else data),
+            "notices of other crates":
+                lambda m, data: (m, data.replace(LOCK.encode(), b"0" * 64) if m.name == NOTICES else data),
             "a file left out": lambda m, data: None if m.name == f"{arm}/build-info" else (m, data),
             "a target left out": lambda m, data: None if m.name.startswith(arm) else (m, data),
             "spyc-jar left out": lambda m, data: None if m.name == "spyc-jar" else (m, data),
@@ -253,6 +293,38 @@ class Workflow(unittest.TestCase):
         self.assertNotRegex(body, r"cargo|make release")
         self.assertEqual(self.text.count("release_archives.py pack"), 1)
         self.assertNotIn("tar -czf", self.text)
+
+    def test_the_notices_are_made_for_the_tags_commit_and_packed(self):
+        made = self.job("licences")
+        self.assertLess(made.index("cargo fetch --locked\n"), made.index("make licences\n"))
+        self.assertIn("name: licence-notices\n          path: dist/THIRD-PARTY-LICENSES*\n", made)
+        packed = self.job("archives")
+        # Into the checkout, where `pack` reads LICENSE and README.md too.
+        self.assertIn("name: licence-notices\n          path: .\n", packed)
+        self.assertLess(packed.index("licence-notices"), packed.index("release_archives.py pack"))
+
+    def test_every_program_is_built_with_the_notices_in_it(self):
+        """`spyc --licenses` of a release prints the file its archive has."""
+        for job, build in (("macos", "make release-macos\n"), ("linux", "make release-linux-x86\n")):
+            with self.subTest(job):
+                body = self.job(job)
+                self.assertIn("needs: licences\n", body)
+                self.assertIn("SPYC_LICENCES: ${{ github.workspace }}/notices/THIRD-PARTY-LICENSES.gz\n", body)
+                self.assertLess(body.index("name: licence-notices\n          path: notices\n"), body.index(build))
+                self.assertLess(body.index(build), body.index("--licenses | cmp - notices/THIRD-PARTY-LICENSES\n"))
+
+        # aarch64's is built in `linux` and runs here.
+        arm = self.job("linux-arm")
+        found = [arm.index(step) for step in ("name: licence-notices\n          path: notices\n",
+                                              "release_archives.py stage linux-aarch64",
+                                              "--licenses | cmp - notices/THIRD-PARTY-LICENSES\n")
+                 if step in arm]
+        self.assertEqual((len(found), found), (3, sorted(found)))
+
+    def test_a_pull_request_makes_the_notices_too(self):
+        """A crate with no text fails there, not at the tag."""
+        text = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        self.assertLess(text.index("cargo fetch --locked\n"), text.index("make licences\n"))
 
     def test_what_is_published_is_what_was_packed_and_checked(self):
         body = self.job("publish")
@@ -360,8 +432,15 @@ class Debs(Case):
     def deb(self, version, targets, path=None):
         env = dict(os.environ, PATH=f"{path}:{os.environ['PATH']}") if path else None
         return subprocess.run(["make", "--no-print-directory", "_deb-targets", "ARCH=amd64", f"TARGETS={targets}",
-                               f"VERSION={version}", f"DIST_DIR={self.d}/dist"], cwd=ROOT, capture_output=True,
-                              text=True, env=env)
+                               f"VERSION={version}", f"DIST_DIR={self.d}/dist", f"NOTICES={self.d}/beside"], cwd=ROOT,
+                              capture_output=True, text=True, env=env)
+
+    def copyright_is_whole(self, tree, package):
+        """Debian has a package say its licences in this file, uncompressed."""
+        said = (tree / f"usr/share/doc/{package}/copyright").read_text(encoding="utf-8")
+        for part in ("https://github.com/Tripstack-Corp/spyc", (ROOT / "LICENSE").read_text(encoding="utf-8"),
+                     (self.d / "beside" / NOTICES).read_text(encoding="utf-8")):
+            self.assertIn(part, said)
 
     def keeps_the_tree(self):
         """A stand-in dpkg-deb: the tree it was to pack goes to `DEB.tree`."""
@@ -383,7 +462,9 @@ class Debs(Case):
         for t in ("linux-aarch64", "macos-aarch64"):
             where = f"usr/lib/spyc/targets/{TRIPLES[t]}"
             want.update({f"{where}/spyc": 0o755, f"{where}/spyc-jar": 0o755, f"{where}/build-info": 0o644})
+        want["usr/share/doc/spyc-targets/copyright"] = 0o644
         self.assertEqual(files, want)
+        self.copyright_is_whole(tree, "spyc-targets")
         said = (tree / "DEBIAN/control").read_text(encoding="utf-8")
         self.assertIn("Package: spyc-targets\n", said)
         self.assertIn("Version: 9.9.9~rc.1\n", said)
@@ -399,6 +480,9 @@ class Debs(Case):
             with self.subTest(version):
                 self.refused(self.deb(version, self.d / "none", tools), "carries")
         at = self.unpacked() / "lib/spyc/targets"
+        (self.d / "beside" / NOTICES).unlink()
+        self.refused(self.deb("9.9.9", at, tools), NOTICES)
+        beside(self.d)
         (at / TRIPLES["macos-aarch64"] / "build-info").unlink()
         self.refused(self.deb("9.9.9", at, tools), "build-info")
 
@@ -411,7 +495,7 @@ class Debs(Case):
         tools = self.keeps_the_tree()
         work = self.d / "work"
         shutil.copytree(ROOT / "scripts", work / "scripts")
-        for name in ("Makefile", "Cargo.toml"):
+        for name in ("Makefile", "Cargo.toml", "LICENSE"):
             shutil.copy(ROOT / name, work)
         (work / "build-tags.txt").write_text(f"{TAG}\n")
         gh = tools / "gh"
@@ -422,6 +506,64 @@ class Debs(Case):
                                     "CARGO_TARGET_DIR": "target"}))
         self.assertEqual(sorted(p.name for p in (work / "aptrepo").iterdir()),
                          [f"{p}_9.9.9_{a}.deb" for p in ("spyc-targets", "spyc") for a in ("amd64", "arm64")])
+        for package in ("spyc", "spyc-targets"):
+            for arch in ("amd64", "arm64"):
+                self.copyright_is_whole(work / f"dist/{package}_9.9.9_{arch}.deb.tree", package)
+
+    def test_spycs_own_package_needs_the_notices_from_3_1_on(self):
+        tools = self.keeps_the_tree()
+        beside(self.d)
+        for name in ("spyc", "spyc-jar"):
+            stand_in(self.d / "built" / name, name, "linux-x86_64")
+
+        def deb(version):
+            return subprocess.run(["make", "--no-print-directory", "_deb", "ARCH=amd64", f"SRC={self.d}/built/spyc",
+                                   f"VERSION={version}", f"DIST_DIR={self.d}/dist", f"NOTICES={self.d}/beside"], cwd=ROOT,
+                                  capture_output=True, text=True, env=dict(os.environ, PATH=f"{tools}:{os.environ['PATH']}"))
+
+        self.ok(deb("3.1.0"))
+        self.copyright_is_whole(self.d / "dist/spyc_3.1.0_amd64.deb.tree", "spyc")
+        for lost in (lambda at: at.write_bytes(b""), Path.unlink):
+            lost(self.d / "beside" / NOTICES)
+            for version in ("3.1.0-rc.1", "3.1.1", "3.10.0", "4.0.0"):
+                with self.subTest(version):
+                    self.refused(deb(version), NOTICES)
+        # apt.yml rebuilds each older release's, whose archive has none.
+        for version in ("2.4.0", "3.0.3"):
+            with self.subTest(version):
+                self.ok(deb(version))
+                said = self.d / f"dist/spyc_{version}_amd64.deb.tree/usr/share/doc/spyc/copyright"
+                self.assertIn((ROOT / "LICENSE").read_text(encoding="utf-8"), said.read_text(encoding="utf-8"))
+
+    def test_a_package_made_by_hand_refuses_notices_pack_would(self):
+        """`make licences` writes them to dist/, where an old file may lie.
+        Those of a release's own archive are of its Cargo.lock, not this one."""
+        tools = self.keeps_the_tree()
+        dist = self.d / "dist"
+        dist.mkdir()
+        for name in ("spyc", "spyc-jar"):
+            stand_in(self.d / "built" / name, name, "linux-x86_64")
+
+        def deb(*more):
+            return subprocess.run(["make", "--no-print-directory", "_deb", "ARCH=amd64", f"SRC={self.d}/built/spyc",
+                                   "VERSION=9.9.9", f"DIST_DIR={dist}", *more], cwd=ROOT, capture_output=True, text=True,
+                                  env=dict(os.environ, PATH=f"{tools}:{os.environ['PATH']}"))
+
+        def notices(**kw):
+            shutil.copy(beside(self.d, **kw) / NOTICES, dist / NOTICES)
+
+        notices()
+        self.ok(deb())
+        for name, kw, why in (("of other crates", {"lock": "0" * 64}, "Cargo.lock"), ("cut short", {"texts": ""}, "cut short"),
+                              ("cut short in a text", {"texts": "TEXTS\nPermission is"}, "cut short"),
+                              ("without a target", {"triples": [TRIPLES["macos-aarch64"]]}, TRIPLES["linux-x86_64"])):
+            with self.subTest(name):
+                notices(**kw)
+                self.refused(deb(), NOTICES, why)
+        beside(self.d, lock="0" * 64)
+        self.ok(deb(f"NOTICES={self.d}/beside"))
+        beside(self.d, texts="TEXTS\nPermission is")
+        self.refused(deb(f"NOTICES={self.d}/beside"), NOTICES, "cut short")
 
     @unittest.skipUnless(shutil.which("dpkg-deb"), "needs dpkg-deb")
     def test_the_real_package_lists_the_targets(self):

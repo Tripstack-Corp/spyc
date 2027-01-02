@@ -745,6 +745,28 @@ impl ViewState {
         colours: crate::ui::color_depth::Colours,
         active: super::state::ProjectId,
     ) -> Self {
+        let size = crossterm::terminal::size().unwrap_or((80, 24));
+        Self::sized(
+            theme,
+            context_path,
+            context_dirty,
+            mcp_running,
+            colours,
+            active,
+            size,
+        )
+    }
+
+    /// [`Self::new`] in a terminal of `term_size`.
+    pub(super) fn sized(
+        theme: Theme,
+        context_path: PathBuf,
+        context_dirty: bool,
+        mcp_running: bool,
+        colours: crate::ui::color_depth::Colours,
+        active: super::state::ProjectId,
+        term_size: (u16, u16),
+    ) -> Self {
         use crate::ui::color_depth::ColorDepth;
         let mut projects = std::collections::HashMap::new();
         projects.insert(active, ProjectView::new(context_path, context_dirty));
@@ -849,7 +871,7 @@ impl ViewState {
             transcript_show_tool_calls: true,
             transcript_show_times: true,
             outline_by_hand: super::pager_handler::OutlineByHand::default(),
-            term_size: crossterm::terminal::size().unwrap_or((80, 24)),
+            term_size,
         }
     }
 

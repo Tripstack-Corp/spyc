@@ -33,8 +33,8 @@ pub(super) struct ProjectRuntime {
     /// Where this project's `:remote connect` lands (`Effect::RemoteConnect`).
     pub(super) remote_results: Landing<super::remote_host::RemoteLanded>,
     /// The hosts this project is connecting now, by name: one connect a
-    /// host at a time.
-    pub(super) remote_connecting: std::collections::HashSet<String>,
+    /// host at a time, each told from the next by what its worker knows it by.
+    pub(super) remote_connecting: std::collections::HashMap<String, std::sync::Arc<()>>,
     /// Top-area overlay subprocess (`V`/`D`/`;`) — a `PtyHost`. The LEFT
     /// column's (or single / no-split / full-frame `;cmd`) editor / `$PAGER`.
     pub(super) top_overlay: Option<Pane>,
@@ -855,7 +855,7 @@ impl Runtime {
 
     /// Whether a project has a `:remote connect` of `host` under way.
     pub(super) fn connects_to(&self, host: &str) -> bool {
-        (self.projects.values()).any(|project| project.remote_connecting.contains(host))
+        (self.projects.values()).any(|project| project.remote_connecting.contains_key(host))
     }
 
     /// Every open project's runtime, by project.

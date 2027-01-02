@@ -135,6 +135,27 @@ fn a_click_in_the_graveyard_and_the_inventory_copies_nothing() {
     }
 }
 
+/// The words an empty list shows are no row: a click or a drag on them selects
+/// and copies nothing, and a double-click opens nothing.
+#[test]
+fn a_click_on_the_words_of_an_empty_list_does_nothing() {
+    listing(|app, _| {
+        app.state.toggle_inventory_view();
+        let at = drawn_at(app, "The inventory is empty");
+        let below = (at.0, at.1 + 1);
+        for steps in [
+            &[(DOWN, at), (UP, at)][..],
+            &[(DOWN, at), (DRAG, below), (UP, below)],
+        ] {
+            assert_eq!(copied(app, KeyModifiers::NONE, steps), [""; 0]);
+            assert_eq!(app.view.list_selection, None);
+        }
+        assert!(super::clicks::double_click(app, at).is_empty());
+        assert_eq!(app.state.cur().view, crate::app::View::Inventory);
+        assert_eq!(app.state.cur().cursor.index, 0);
+    });
+}
+
 /// The list may page or grow under a button that is held: a pointer that
 /// didn't move has dragged over nothing.
 #[test]

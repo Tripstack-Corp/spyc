@@ -12,6 +12,8 @@ use super::restore_prompts::{saved_at, session_of};
 use super::*;
 use crate::app::codex_pin::writers;
 use crate::state::sessions::SavedTab;
+use std::io::Write as _;
+use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::Path;
 use std::time::Duration;
 
@@ -19,17 +21,26 @@ use std::time::Duration;
 /// most ([`uses`]).
 fn with_writers(test: impl FnOnce(&Place, &dyn Fn() -> App)) {
     with_codex(
-        |dir| format!("{}{}exec tail -f /dev/null\n", goes(dir, 3), goes(dir, 3)),
+        |dir| {
+            format!(
+                "{}{}exec tail -f /dev/null\n",
+                goes(dir, 1, 3),
+                goes(dir, 2, 3)
+            )
+        },
         test,
     );
 }
 
-/// The script's lines that go to the file the test names and keep it open as
-/// `fd`, in place of what was open there.
-fn goes(dir: &Path, fd: u8) -> String {
-    let dir = dir.display();
+/// The script's lines that go to the `nth` file the test names and keep it open as
+/// `fd`, in place of what was open there. Each has a FIFO of its own: `read` is done at
+/// the line's end, and the next would find the last one's writer still there, then read
+/// no more than its close.
+fn goes(dir: &Path, nth: u8, fd: u8) -> String {
+    let go = format!("{}/go.$SPYC_PANE_ID.{nth}", dir.display());
     format!(
-        r#"read -r file < {dir}/go.$SPYC_PANE_ID
+        r#"mkfifo {go} || exit 1
+read -r file < {go}
 exec {fd}>>"$file"
 echo '{{}}' >&{fd} || exit 1
 "#
@@ -42,8 +53,7 @@ fn with_codex(body: impl FnOnce(&Path) -> String, test: impl FnOnce(&Place, &dyn
     in_jars(|place, spyc| {
         let (dir, body) = (place.dir.display(), body(&place.dir));
         let body = format!(
-            r#"mkfifo {dir}/go.$SPYC_PANE_ID
-echo "codex $*" >> {dir}/starts || exit 1
+            r#"echo "codex $*" >> {dir}/starts || exit 1
 {body}"#
         );
         script(&place.dir.join("bin"), "codex", &body);
@@ -51,19 +61,34 @@ echo "codex $*" >> {dir}/starts || exit 1
     });
 }
 
-/// The codex of the active tab goes on in `file` and keeps it open, having
-/// closed what it was in.
-fn uses(place: &Place, app: &mut App, file: &Path) {
-    let go = place.dir.join(format!("go.{}", tabs(app).active_info().id));
-    sends(&go, file);
+/// The codex of the active tab goes on in `file`, the `nth` it is told, and keeps it
+/// open, having closed what it was in.
+fn uses(place: &Place, app: &mut App, nth: u8, file: &Path) {
+    let id = &tabs(app).active_info().id;
+    sends(&place.dir.join(format!("go.{id}.{nth}")), file);
 }
 
 /// What reads `go` goes to `file`.
 fn sends(go: &Path, file: &Path) {
     let read = || std::fs::read_to_string(file).unwrap();
     let before = read().len();
-    std::fs::write(go, format!("{}\n", file.display())).unwrap();
+    let mut writer = None;
+    eventually(&format!("codex to read {}", go.display()), || {
+        writer = open_if_read(go);
+        writer.is_some()
+    });
+    writeln!(writer.unwrap(), "{}", file.display()).unwrap();
     eventually("codex to write", || read().len() > before);
+}
+
+/// The FIFO `go` open to write, once it is there and somebody reads it.
+fn open_if_read(go: &Path) -> Option<std::fs::File> {
+    let mut how = std::fs::OpenOptions::new();
+    match how.write(true).custom_flags(libc::O_NONBLOCK).open(go) {
+        Ok(writer) => Some(writer),
+        Err(e) if matches!(e.raw_os_error(), Some(libc::ENOENT | libc::ENXIO)) => None,
+        Err(e) => panic!("{}: {e}", go.display()),
+    }
 }
 
 /// Open a codex tab in `app`, the `count`th start, and let its second pass.
@@ -110,12 +135,12 @@ fn a_waiting_tab_is_not_given_what_a_codex_outside_writes() {
             } else {
                 place.conversation(MINE, &now())
             };
-            uses(place, &mut outside, &mine);
+            uses(place, &mut outside, 1, &mine);
             scan(&mut here);
             assert_eq!(ids(&mut here), known(&[None]), "gone back: {gone_back}");
             another_second();
             let own = place.conversation(BESIDE, &now());
-            uses(place, &mut here, &own);
+            uses(place, &mut here, 1, &own);
             scan(&mut here);
             assert_eq!(ids(&mut here), known(&[Some(BESIDE)]));
             end(&mut here);
@@ -131,14 +156,14 @@ fn a_waiting_tab_is_not_given_the_new_one_of_a_tab_beside_it() {
         let mut app = spyc();
         opens(place, &mut app, 1);
         let mine = place.conversation(MINE, &now());
-        uses(place, &mut app, &mine);
+        uses(place, &mut app, 1, &mine);
         scan(&mut app);
         another_second();
         opens(place, &mut app, 2);
         assert_eq!(ids(&mut app), known(&[Some(MINE), None]), "premise");
         let new = place.conversation(BESIDE, &now());
         tabs(&mut app).switch_to(0);
-        uses(place, &mut app, &new);
+        uses(place, &mut app, 2, &new);
         scan(&mut app);
         assert_eq!(ids(&mut app), known(&[Some(MINE), None]));
         for tab in 0..2 {
@@ -160,7 +185,7 @@ fn a_moved_tab_first_used_by_resume_beside_another_spycs_is_known() {
         opens(place, &mut app, 2);
         assert!(other.autosave_now(), "premise: the other session is saved");
         let mut app = moved(spyc, app);
-        uses(place, &mut app, &old);
+        uses(place, &mut app, 1, &old);
         scan(&mut app);
         assert_eq!(ids(&mut app), known(&[Some(MINE)]));
         end(&mut app);
@@ -177,7 +202,7 @@ fn a_moved_copys_tab_is_not_given_what_its_original_begins() {
         let mut original = spyc();
         opens(place, &mut original, 1);
         let mine = place.conversation(MINE, &now());
-        uses(place, &mut original, &mine);
+        uses(place, &mut original, 1, &mine);
         scan(&mut original);
         let runs = std::os::unix::process::parent_id();
         let mut session = session_of(&[SavedTab {
@@ -200,7 +225,7 @@ fn a_moved_copys_tab_is_not_given_what_its_original_begins() {
         another_second();
         let mut copy = moved(spyc, copy);
         let new = place.conversation(BESIDE, &now());
-        uses(place, &mut original, &new);
+        uses(place, &mut original, 2, &new);
         scan(&mut copy);
         assert_eq!(ids(&mut copy), known(&[None]));
         end(&mut copy);
@@ -217,7 +242,7 @@ fn a_waiting_tab_is_not_given_what_a_codex_outside_wrote_before_it_ended() {
         opens(place, &mut here, 1);
         opens(place, &mut outside, 2);
         let theirs = place.conversation(MINE, &now());
-        uses(place, &mut outside, &theirs);
+        uses(place, &mut outside, 1, &theirs);
         scan(&mut here);
         assert_eq!(ids(&mut here), known(&[None]), "while it runs");
         closes(&mut outside);
@@ -234,13 +259,13 @@ fn a_waiting_tab_is_not_given_the_new_one_of_a_tab_closed_since() {
         let mut app = spyc();
         opens(place, &mut app, 1);
         let mine = place.conversation(MINE, &now());
-        uses(place, &mut app, &mine);
+        uses(place, &mut app, 1, &mine);
         scan(&mut app);
         another_second();
         opens(place, &mut app, 2);
         let new = place.conversation(BESIDE, &now());
         tabs(&mut app).switch_to(0);
-        uses(place, &mut app, &new);
+        uses(place, &mut app, 2, &new);
         scan(&mut app);
         assert_eq!(ids(&mut app), known(&[Some(MINE), None]), "premise");
         closes(&mut app);
@@ -254,14 +279,20 @@ fn a_waiting_tab_is_not_given_the_new_one_of_a_tab_closed_since() {
 /// somebody has closed since.
 #[test]
 fn a_tab_that_writes_in_two_is_given_no_third() {
-    let two = |dir: &Path| format!("{}{}exec tail -f /dev/null\n", goes(dir, 3), goes(dir, 4));
+    let two = |dir: &Path| {
+        format!(
+            "{}{}exec tail -f /dev/null\n",
+            goes(dir, 1, 3),
+            goes(dir, 2, 4)
+        )
+    };
     with_codex(two, |place, spyc| {
         let old = place.an_old_conversation();
         let mut app = spyc();
         opens(place, &mut app, 1);
-        uses(place, &mut app, &old);
+        uses(place, &mut app, 1, &old);
         let another = place.conversation(BESIDE, &now());
-        uses(place, &mut app, &another);
+        uses(place, &mut app, 2, &another);
         another_second();
         place.conversation(THIRD, &now());
         scan(&mut app);
@@ -289,7 +320,7 @@ impl Drop for Job {
 #[test]
 fn a_tab_is_not_given_what_a_job_in_its_background_writes() {
     let body = |dir: &Path| {
-        let (at, own) = (dir.display(), goes(dir, 3));
+        let (at, own) = (dir.display(), goes(dir, 1, 3));
         format!(
             r#"mkfifo {at}/job
 set -m
@@ -313,7 +344,7 @@ echo $! > {at}/its-pid
         let before = ids(&mut app);
         another_second();
         let own = place.conversation(BESIDE, &now());
-        uses(place, &mut app, &own);
+        uses(place, &mut app, 1, &own);
         scan(&mut app);
         let after = ids(&mut app);
         end(&mut app);
@@ -327,7 +358,7 @@ echo $! > {at}/its-pid
 #[test]
 fn a_tab_whose_codex_has_a_terminal_of_its_own_is_given_its_conversation() {
     let body = |dir: &Path| {
-        let (at, own) = (dir.display(), goes(dir, 3));
+        let (at, own) = (dir.display(), goes(dir, 1, 3));
         let inner = format!("echo $$ > {at}/its-pid\n{own}exec tail -f /dev/null\n");
         script(dir, "inner", &inner);
         if cfg!(target_os = "macos") {
@@ -343,7 +374,7 @@ fn a_tab_whose_codex_has_a_terminal_of_its_own_is_given_its_conversation() {
         eventually("codex to start", || pid().ends_with('\n'));
         writers::ask(pid().trim().parse().unwrap());
         let own = place.conversation(MINE, &now());
-        uses(place, &mut app, &own);
+        uses(place, &mut app, 1, &own);
         scan(&mut app);
         assert_eq!(ids(&mut app), known(&[Some(MINE)]));
         end(&mut app);
@@ -355,7 +386,7 @@ fn a_tab_whose_codex_has_a_terminal_of_its_own_is_given_its_conversation() {
 #[test]
 fn a_tab_is_not_given_what_a_job_behind_its_own_terminals_codex_writes() {
     let body = |dir: &Path| {
-        let (at, own) = (dir.display(), goes(dir, 3));
+        let (at, own) = (dir.display(), goes(dir, 1, 3));
         let inner = format!(
             r#"mkfifo {at}/job
 set -m
@@ -387,7 +418,7 @@ echo $$ > {at}/own-pid
         let before = ids(&mut app);
         another_second();
         let own = place.conversation(BESIDE, &now());
-        uses(place, &mut app, &own);
+        uses(place, &mut app, 1, &own);
         scan(&mut app);
         let after = ids(&mut app);
         end(&mut app);
@@ -404,7 +435,7 @@ fn a_shells_next_codex_is_not_given_what_the_one_before_wrote() {
         let mut app = spyc();
         opens(place, &mut app, 1);
         let first = place.conversation(MINE, &now());
-        uses(place, &mut app, &first);
+        uses(place, &mut app, 1, &first);
         app.kick_codex_session_scan();
         app.runtime.codex_pin_pending.wait(Duration::from_secs(5));
         another_second();

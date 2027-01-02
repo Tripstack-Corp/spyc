@@ -22,6 +22,10 @@
 //!
 //! The thread ends with the connection, and nothing waits for it: not a quit, an
 //! `:upgrade` nor a disconnect.
+//!
+//! **A copy that stands still** is given up ([`Waits::push`]), and tried again like one
+//! that failed. One whose bytes still come never is, however slow. What hangs of it on
+//! the host ends with its `ssh` ([`bootstrap::ENDS_WITH_ITS_LINK`]).
 
 use std::collections::VecDeque;
 use std::fs::File;
@@ -32,6 +36,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use super::bootstrap::{self, Ready, Wanted};
+use super::given_up::{self, Silence, Waits};
 use super::ssh::{Hosts, Link, Master, OUTPUT_MAX, Ssh, answer, hosts, last_line};
 use super::standing::{self, Busy};
 use super::{Failure, Source};
@@ -391,7 +396,7 @@ impl UnderWay {
 
 /// The script that takes the rest of `spyc` from its standard input into the entry
 /// spyc wants: it says `have <n>`, then `<n>` every [`SAYS`], and `placed`; `other
-/// <n>` meanwhile while another spyc writes it, and `taken` once another has taken
+/// <n>` meanwhile while another spyc writes it or the part is copied, and `taken` once another has taken
 /// over.
 ///
 /// The entry is there, its `spyc-jar` in it. One `cat` takes all that comes, until
@@ -399,50 +404,59 @@ impl UnderWay {
 /// 10 ms to start a program, so none is started for so many bytes. The loop ends with
 /// `r`, which goes as the `cat` has ended, with the lock, or with the script, and only
 /// says that the part was taken over: what this `cat` writes from then on is a file
-/// with no name. Where `sleep` takes no fraction, it doesn't pause. No `dd` will do:
+/// with no name. Where `sleep` takes no fraction, as in a small busybox, it pauses by
+/// `usleep`, or for a second where there is none: a key may then wait 2 s for the copy,
+/// which is better than a processor of the host kept busy for all of it. No `dd` will do:
 /// uutils' empties the part when nothing comes, and with `conv=notrunc` keeps what came
 /// until it has a whole block, which spyc sends only once it hears of what came. The
 /// `-` says nothing to `cat`: a test's stand-in knows this one by it.
 ///
 /// The size is `ls`'s, as a `wc -c` may read all of the file for it. A lock that
 /// can't be made and isn't there is an entry that can't be written. `w` in it says
-/// that the part doesn't grow as it is checked. Who takes a part over goes on with a
-/// copy of it, as a write of the one before may be on its way to that file yet.
+/// that the part doesn't grow as it is checked. Who goes on with a part does so with a
+/// copy of it, as a `cat` of the one before may write to that file yet; and always, as
+/// the lock one spyc takes away may be made next by another that never waited. A slow
+/// disk takes its time for that, so a word comes first, `other <n>`: a host is ready at
+/// the first one. Where the disk has no room for it, the copy starts over, with all the
+/// room that the part and what there was of its copy took.
 fn script(wanted: &Wanted, size: u64) -> String {
     let (checked, sha256) = (bootstrap::entry_checked(wanted), &wanted.spyc_sha256);
     let (file_check, on_disk) = (bootstrap::CHECK_FILE, bootstrap::ON_DISK);
+    let link = bootstrap::ENDS_WITH_ITS_LINK;
     format!(
-        "{checked}; {file_check}; p=\"$e/.spyc.part\"; t=\"$p\"; l=\"$e/.spyc.sends\"; \
+        "{link}{checked}; {file_check}; p=\"$e/.spyc.part\"; t=\"$p\"; l=\"$e/.spyc.sends\"; \
          sz() {{ set -- $(ls -ln \"$p\" 2>/dev/null) 0 0 0 0 0; n=$5; }}; \
          is() {{ test -f \"$1\" || return 1; x=; fk \"$1\"; test -z \"$x\" \
          && set -- $($H \"$1\") - && test \"$1\" = {sha256}; }}; \
-         k=0; j=0; a=; sz; w=$n; until mkdir \"$l\" 2>/dev/null; do \
+         k=0; j=0; sz; w=$n; until mkdir \"$l\" 2>/dev/null; do \
          is \"$e/spyc\" && {{ echo placed; exit 0; }}; \
          if test -d \"$l\"; then j=0; else j=$((j+1)); fi; \
          test $j -lt 3 || {{ mkdir \"$l\" && rmdir \"$l\"; exit 4; }}; \
          echo \"other $w\"; sleep 1; sz; \
          if test \"$n\" = \"$w\"; then k=$((k+1)); else k=0; fi; w=$n; \
          if test -e \"$l/w\"; then m={CHECKS}; else m={STANDS}; fi; \
-         test $k -lt $m || {{ mv \"$l\" \"$l.$$\" 2>/dev/null && rm -rf \"$l.$$\"; k=0; a=1; }}; done; \
-         true > \"$l/$$\" && true > \"$l/w\" || exit 4; mine() {{ test -e \"$l/$$\"; }}; cl() {{ mine && rm -rf \"$l\"; }}; \
+         test $k -lt $m || {{ mv \"$l\" \"$l.$$\" 2>/dev/null && rm -rf \"$l.$$\"; k=0; }}; done; \
+         true > \"$l/$$\" && true > \"$l/w\" || exit 4; mine() {{ test -e \"$l/$$\"; }}; cl() {{ mine && rm -rf \"$l\"; dn; }}; \
          trap cl EXIT; trap \"exit 1\" HUP INT PIPE TERM; \
          is \"$e/spyc\" && {{ echo placed; exit 0; }}; \
          if test -e \"$p\" || test -L \"$p\"; then x=; fk \"$p\"; test -z \"$x\" || rm -f \"$p\"; fi; \
-         test -z \"$a\" || {{ cp \"$p\" \"$l/p\" && mv -f \"$l/p\" \"$p\"; }} 2>/dev/null; sz; test \"$n\" -le {size} || {{ rm -f \"$p\"; n=0; }}; \
+         if test -s \"$p\"; then sz; echo \"other $n\"; c=\"$l/p$$\"; \
+         {{ cp \"$p\" \"$c\" && mine && mv -f \"$c\" \"$p\"; }} 2>/dev/null || {{ rm -f \"$c\"; mine || exit 8; rm -f \"$p\"; }}; fi; \
+         mine || exit 8; sz; test \"$n\" -le {size} || {{ rm -f \"$p\"; n=0; }}; \
          rm -f \"$l/w\"; echo \"have $n\"; if test \"$n\" -lt {size}; then true > \"$l/r\" || exit 4; \
-         {{ z=\"sleep {SAYS}\"; $z || z=:; while mine; do test -e \"$l/r\" && kill -0 $$ || exit 0; \
-         sz; echo \"$n\" || exit 0; $z; done; echo taken; }} </dev/null 2>/dev/null & \
+         {{ z=\"sleep {SAYS}\"; while mine; do test -e \"$l/r\" && kill -0 $$ || exit 0; \
+         sz; echo \"$n\" || exit 0; {{ $z || {{ z=\"usleep 20000\"; $z; }} || {{ z=\"sleep 1\"; $z; }}; }} >/dev/null; done; echo taken; }} </dev/null 2>/dev/null & \
          cat - 2>/dev/null >> \"$p\"; s=$?; mine && rm -f \"$l/r\"; wait; mine || exit 8; \
          test $s = 0 || {{ rm -f \"$p\"; exit 5; }}; sz; test \"$n\" -ge {size} || exit 6; fi; \
-         true > \"$l/w\"; is \"$p\" || {{ rm -f \"$p\"; exit 9; }}; chmod 555 \"$p\" || exit 4; {on_disk}; \
+         true > \"$l/w\"; is \"$p\" || {{ mine || exit 8; rm -f \"$p\"; exit 9; }}; chmod 555 \"$p\" || exit 4; {on_disk}; \
          mine || exit 8; mv -f \"$p\" \"$e/spyc\" || exit 4; echo placed"
     )
 }
 
 /// What the far side has said last.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Said {
-    /// Another spyc writes it, which has so much.
+    /// Another spyc writes it, which has so much, or that much is being copied there.
     Another(u64),
     /// It has so much, and takes the rest.
     Has(u64),
@@ -453,7 +467,8 @@ enum Said {
 
 fn said(out: &str) -> Option<Said> {
     let (whole, _) = out.rsplit_once('\n')?;
-    let last = whole.lines().next_back()?;
+    // An empty one only tells the script that its link stands.
+    let last = whole.lines().rfind(|line| !line.is_empty())?;
     if last == "placed" {
         return Some(Said::Placed);
     }
@@ -467,20 +482,42 @@ fn said(out: &str) -> Option<Said> {
     n.parse().ok().map(Said::Has)
 }
 
-/// Fail once the start on this thread has no tab any more (`super::given_up`). The
-/// thread that follows a start has none to ask, and goes on.
-fn still_needed() -> Result<(), Failure> {
-    if spyc_jar::client::rest::still_wanted() {
-        return Ok(());
-    }
-    Err(Failure::Lost {
-        step: "sending spyc",
-        said: String::new(),
-    })
+/// How long a copy has stood still, by what the far side says. It says how much there
+/// is however long that stays the same, so only another number tells that more came.
+/// Who waits for another spyc's copy gives that up by itself, and each word of it is an
+/// answer.
+struct Still {
+    silence: Silence,
+    last: Option<Said>,
 }
+
+impl Still {
+    fn begins(waits: Waits) -> Self {
+        Self {
+            silence: Silence::of_a_copy(STEP, waits),
+            last: None,
+        }
+    }
+
+    /// The far side said `now` last, `anew` or still.
+    fn hears(&mut self, now: Option<Said>, anew: bool) {
+        let more = match now {
+            Some(Said::Another(_)) => anew,
+            _ => now.is_some() && now != self.last,
+        };
+        if more {
+            self.silence.goes_on();
+            self.last = now;
+        }
+    }
+}
+
+const STEP: &str = "sending spyc";
 
 /// A copy under way: its `ssh`, and what that has said.
 pub(super) struct Copying {
+    master: Arc<Master>,
+    waits: Waits,
     child: Child,
     out: File,
     err: File,
@@ -492,7 +529,7 @@ pub(super) struct Copying {
 impl Copying {
     /// Begin to send what `source` is, to the entry in `wanted`.
     pub(super) fn begin(
-        master: &Master,
+        master: &Arc<Master>,
         ssh: &Ssh,
         wanted: Wanted,
         source: &Source,
@@ -513,6 +550,8 @@ impl Copying {
         let child = crate::fork_lock::forking(|| command.spawn())
             .map_err(|e| Failure::Other(format!("run {}: {e}", ssh.program.display())))?;
         Ok(Self {
+            master: Arc::clone(master),
+            waits: ssh.waits,
             child,
             out,
             err,
@@ -522,9 +561,23 @@ impl Copying {
         })
     }
 
-    /// Wait for its first word. `Err` if it ended with none, or this thread wants it
-    /// no more.
+    /// Fail once the start on this thread has no tab any more (`super::given_up`), the
+    /// connection is being ended or the far side was silent for too long. The thread
+    /// that follows a start has no tab to ask.
+    fn still_needed(&self, silence: &mut Silence) -> Result<(), Failure> {
+        if !spyc_jar::client::rest::still_wanted() || self.master.ended_here() {
+            return Err(Failure::Lost {
+                step: STEP,
+                said: String::new(),
+            });
+        }
+        silence.no_answer().map_or(Ok(()), Err)
+    }
+
+    /// Wait for its first word, as long as for any other answer. `Err` if it ended with
+    /// none, or this thread wants it no more.
     pub(super) fn begun(&mut self) -> Result<(), Failure> {
+        let mut silence = Silence::begins(STEP, self.waits, None);
         loop {
             let ended = self.child.try_wait().ok().flatten().is_some();
             if said(&self.heard().1).is_some() {
@@ -533,12 +586,12 @@ impl Copying {
             if ended {
                 return Err(self.why());
             }
-            still_needed()?;
+            self.still_needed(&mut silence)?;
             std::thread::sleep(LOOK);
         }
     }
 
-    /// How long all is that it has said, and the last part of it.
+    /// Where its last word ends in all that it has said, and the last part of that.
     fn heard(&self) -> (u64, String) {
         let len = self.out.metadata().map_or(0, |m| m.len());
         let mut tail = [0; 256];
@@ -546,23 +599,28 @@ impl Copying {
             .out
             .read_at(&mut tail, len.saturating_sub(256))
             .unwrap_or(0);
-        (len, String::from_utf8_lossy(&tail[..read]).into_owned())
+        let text = String::from_utf8_lossy(&tail[..read]).into_owned();
+        let empty = text.len() - text.trim_end_matches('\n').len();
+        (len - empty.saturating_sub(1) as u64, text)
     }
 
     /// Send it, `tell` hearing how much is there. Whether it is placed: not where
-    /// another spyc went on with it. `Err` once it can't go on, or this thread wants
-    /// it no more.
+    /// another spyc went on with it. `Err` once it can't go on or stands still, or this
+    /// thread wants it no more.
     fn go(&mut self, mut tell: impl FnMut(u64)) -> Result<bool, Failure> {
         let mut to = self.child.stdin.take();
         // Where the next block starts, and those before it.
         let mut sent: Option<(u64, UnderWay)> = None;
-        let mut heard = 0;
+        let (mut heard, mut still) = (0, Still::begins(self.waits));
         let mut buf = vec![0; Room::BLOCK as usize];
         loop {
             // Looked at first, so what it said last is read.
             let ended = self.child.try_wait().ok().flatten().is_some();
             let (len, text) = self.heard();
-            match said(&text) {
+            let (anew, now) = (len != heard, said(&text));
+            heard = len;
+            still.hears(now, anew);
+            match now {
                 Some(Said::Placed) => {
                     drop(to.take());
                     let _ = self.child.wait();
@@ -574,8 +632,7 @@ impl Copying {
                 }
                 // What it takes it writes for nobody, until this ends.
                 Some(Said::Taken) => to = None,
-                Some(Said::Has(n)) if len != heard => {
-                    heard = len;
+                Some(Said::Has(n)) if anew => {
                     if let Some((_, under_way)) = &mut sent {
                         under_way.says(n, Instant::now());
                     } else {
@@ -595,7 +652,7 @@ impl Copying {
                     Err(self.why())
                 };
             }
-            still_needed()?;
+            self.still_needed(&mut still.silence)?;
             while let (Some((at, under_way)), Some(pipe)) = (&mut sent, &mut to) {
                 if *at >= self.size {
                     // The far side takes what comes until it ends.
@@ -641,7 +698,7 @@ impl Copying {
             Some(7) => Failure::Untrusted(last_line(answer(&read(&mut self.out)))),
             Some(9) => Failure::Other("what arrived isn't spyc's program: it is sent again".into()),
             _ => Failure::Lost {
-                step: "sending spyc",
+                step: STEP,
                 said: err,
             },
         }
@@ -650,7 +707,10 @@ impl Copying {
 
 impl Drop for Copying {
     fn drop(&mut self) {
-        let _ = self.child.kill();
+        // Its group's number is its own only until it is waited for.
+        if matches!(self.child.try_wait(), Ok(None)) {
+            let _ = given_up::end_group(&mut self.child);
+        }
         let _ = self.child.wait();
     }
 }

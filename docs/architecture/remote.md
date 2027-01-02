@@ -141,6 +141,8 @@ configuration may not decide, spyc's own options do:
   8.7 refuses to run with an option it doesn't know, so each connect first asks
   `ssh` itself, with those options and `-V`, and leaves them out where they are
   unknown: such an `ssh` can't be told either by its configuration.
+  That `ssh` may hang too, as a wrapper of the user's may: it is ended with the connect,
+  and after 30 s (`remote::alone`).
 - **Compressed.** The master alone takes `Compression=yes`, as all else goes through its
   connection, unless the host has `compression = false`; an `ssh` built without zlib is
   asked and spared it the same way (`remote::may_know`, #2833).
@@ -150,10 +152,16 @@ worker → landing → `Wake` template). The masters sit in a registry the loop 
 the workers share, one per host: a connect that finds the host's master still
 logging in, another project's say, waits for the answer of the connect that
 started it and shares it, never using a master before it answers. A stalled link
-is ended by ssh's own keepalive, not by a clock of spyc's. A helper says nothing of its
+is ended by ssh's own keepalive, not by a clock of spyc's. A host whose link is fine and
+where a program hangs is another matter, and each step of a connect has a limit
+(`remote::given_up::Waits`): 60 s for an answer, and 180 s from the last of a push that ssh
+took. Past it the connect ends, the connection stays for the next one, and what is said is
+that the host didn't answer, as what it did is unknown. A helper says nothing of its
 own when the master goes, so what a user reads is the master's last word since its login
 (`remote/lost.rs`). Where the master stands, only the command there was ended, and spyc
-says that instead.
+says that instead. One function picks the line for both, and for a login that failed
+(`remote/said.rs`): a warning, or the `debug1:` lines of a user's `LogLevel DEBUG`, is shown
+only where nothing else was said.
 
 A master leads the one process group of its session, and spyc ends that group,
 so a jump host's `ssh` goes with it. The group's number is the master's pid, which
@@ -218,14 +226,42 @@ user gave up. An agent there needs none of this: its hooks and MCP server are th
 - **One sender at a time.** A script holds `.spyc.sends` in the entry, with its own number in it.
   Another, of a second spyc or a second host name for that home, watches the part instead and
   takes over once it hasn't grown for 10 seconds, or for two minutes while the whole part is hashed
-  and synced. It goes on with a copy of the part, as a write of the first one may still be on its
-  way to the old file. If the first wakes again it finds its number gone and watches in turn.
+  and synced. Whoever goes on with a part does so with a copy of it, as a write of the one before
+  may still be on its way to the old file. It says a word before that, as the host is ready at the
+  first one. A disk with no room for both has the program sent from its start. If the first wakes
+  again it finds its number gone and watches in turn.
 - **Nothing waits for it.** The session is a helper of the master's, so it ends with it at a quit,
   a `^d` or an `:upgrade`, and the part is good for the next. No entry is ever removed, so a
-  jar of an older build keeps the `spyc` beside it.
+  jar of an older build keeps the `spyc` beside it. Only the part of a build that was given up
+  goes (`bootstrap::PARTS`): the push of a new build removes each that no lock holds and nothing
+  has written to for a day.
 - **A host with one session for each connection** (`MaxSessions 1`) would have no session left for
   a tab. The copy has begun when the next question to the host is refused, and is then sent whole
-  before the host is ready.
+  before the host is ready. The question after it is asked once more if it is refused too, as the
+  host may not have let go of the copy's session yet.
+- **Given up only where it stands still.** A copy whose bytes still come has no limit, however
+  slow its link. Its time, 180 s, starts again with each part of it that the host says it has, and
+  with each word about another spyc's copy that it waits for. So it ends one whose `cat`, hash or
+  `sync` hangs. The background copy is tried again like any that failed, and who waits for `spyc`
+  hears why. Where it goes before the host is ready, the connect ends, as it does for a push.
+- **Who ends it.** A disconnect does, as it ends the connection. `Esc` on a connect does only
+  while the connect itself waits for the copy: on a host with one session, or before its first
+  word. A host that is ready has no connect left to give up. The part stays there either way.
+
+<!-- SPYC-TRAP: far-script-ends-with-its-link -->
+**A connect's script ends with its link, and what hangs in it too.** So does the script that
+takes `spyc` behind the jar. `sshd` ends no
+command when its session closes, so each connect to a host where `uname`, `sync` or a hash
+program hangs would leave one more there. A process beside each script writes an empty line
+to its standard output once a second, and spyc drops those lines: none is read as an answer,
+nor as a part of `spyc` that came. The process reads nothing, so what is sent to a script all
+reaches its `cat`. `sshd` closes that output
+once the `ssh` that asked has gone, where a host's OpenSSH is told so; another server may
+do it only as the connection ends. It doesn't close the standard error while the connection
+stands. When the write fails, the process ends its process group, which `sshd` made for
+that command. A program that the start-up files of the
+login's shell left in that group goes too. It can't end a program stuck in the kernel, and
+a start-up file that itself hangs comes before the script does.
 
 The scripts that do this are one line with no quote, backslash, `!` or newline,
 so the far side's login shell, whichever it is, hands them to `/bin/sh` whole.
@@ -282,6 +318,10 @@ build the connection put there, lists it (`remote::far_list`, `spyc --far-list`)
 there reads a name. The answer ends with its count of names: one cut short is no answer, and never
 a short or an empty folder. It runs ahead of the state directory's own check, which closes that
 directory to other users: a listing changes nothing on the host. `navigate::far_folder` asks on a worker, as any folder that opens.
+What a Mac there has in name only is marked by the flags of the look the listing takes at each entry
+anyway. A read of such a file (`remote::files`) asks macOS's `stat` for its flags first, and only
+where the host is a Mac: the script says that the file has to be fetched, and the wait for it has
+no limit until the file's own line comes. A lost link or `Esc` ends it.
 
 `F` there is the same program again, `spyc --far-find` (`remote::far_find`). Its names come as they
 are found, so it needs an end of its own: closing the finder ends the `ssh`, and the search on the

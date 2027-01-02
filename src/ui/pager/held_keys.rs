@@ -1,7 +1,9 @@
 //! Keys pressed before the line they are to act from is there: they are held
 //! and pressed again once it is, so they do what they do in a view at rest.
 //! That is so after `[b` to a file that is read again, and for a selection
-//! begun after `:N` while line N is still to come.
+//! begun after `:N` while line N is still to come. A key that moves or selects in
+//! `^a v`'s view waits for its first lines: at the end of an empty view, `j` would
+//! leave it, and what is typed next would go to the pane's program.
 //!
 //! One that needs more than the lines about that one, as `G` needs the last,
 //! waits for all of the text, and those after it wait with it.
@@ -12,6 +14,9 @@ use super::PagerView;
 
 /// What the view says while it holds keys.
 const HELD: &str = "still loading; your keys wait";
+
+/// What `^a v`'s view says.
+const HELD_FOR_LINES: &str = "the keys wait: the history is still being read";
 
 /// What one says that stays when they are dropped.
 const HELD_TILL_ESC: &str = "still loading; your keys wait (Esc drops them)";
@@ -84,6 +89,23 @@ impl HeldKeys {
     }
 }
 
+/// Whether `key` moves in a view or begins a selection there.
+const fn moves_or_selects(key: KeyEvent) -> bool {
+    if key.modifiers.contains(KeyModifiers::CONTROL) {
+        return matches!(key.code, KeyCode::Char('d' | 'u' | 'f' | 'b' | 'v'));
+    }
+    matches!(
+        key.code,
+        KeyCode::Char('j' | 'k' | 'g' | 'G' | 'V' | 'b' | ' ')
+            | KeyCode::Down
+            | KeyCode::Up
+            | KeyCode::PageDown
+            | KeyCode::PageUp
+            | KeyCode::Home
+            | KeyCode::End
+    )
+}
+
 impl PagerView {
     /// Hold the keys that come before the line the view opens on is in.
     pub fn hold_keys(&mut self) {
@@ -93,6 +115,11 @@ impl PagerView {
         });
     }
 
+    /// Whether this is `^a v`'s view, with none of its lines in yet.
+    pub fn waits_for_its_first_lines(&self) -> bool {
+        self.pane_scroll && self.streaming && self.lines.is_empty()
+    }
+
     /// Whether a `y` is among the keys held.
     pub fn holds_a_copy(&self) -> bool {
         let is_y = |key: &KeyEvent| matches!(key.code, KeyCode::Char('y' | 'Y'));
@@ -100,25 +127,42 @@ impl PagerView {
         held.is_some_and(|held| held.keys.iter().any(is_y))
     }
 
+    /// Drop the keys that are held, for a view the user leaves. Whether a copy
+    /// was among them.
+    pub fn drop_held_keys(&mut self) -> bool {
+        if self.held_keys.as_ref().is_none_or(HeldKeys::is_empty) {
+            return false;
+        }
+        let copies = self.holds_a_copy();
+        self.held_keys = None;
+        self.flash = None;
+        copies
+    }
+
     /// Whether keys are held now: until the line they act from is in, and then
     /// as long as one waits for the rest.
     pub fn holds_keys(&self) -> bool {
         let held = self.held_keys.as_ref();
-        held.is_some_and(|held| !held.is_empty() || self.is_on_its_way_to_a_line())
+        held.is_some_and(|held| !held.is_empty() || self.has_yet_to_get_there())
+    }
+
+    /// Whether the line that keys would act from is still to come.
+    fn has_yet_to_get_there(&self) -> bool {
+        self.is_on_its_way_to_a_line() || self.waits_for_its_first_lines()
     }
 
     /// Hold `key` if it has to wait. `None` if it doesn't.
     pub fn hold_key(&mut self, key: KeyEvent) -> Option<Held> {
         let begins = key.code == KeyCode::Char('V')
             || (key.code == KeyCode::Char('v') && key.modifiers.contains(KeyModifiers::CONTROL));
-        if begins
-            && self.held_keys.is_none()
-            && !self.is_typing_search()
+        let at_rest = !self.is_typing_search()
             && self.jump_buf.is_none()
             && !self.is_visual()
-            && !self.is_placement()
-            && self.is_on_its_way_to_a_line()
-        {
+            && !self.is_placement();
+        let holds_none = self.held_keys.as_ref().is_none_or(HeldKeys::is_empty);
+        if at_rest && holds_none && self.waits_for_its_first_lines() && moves_or_selects(key) {
+            self.hold_keys();
+        } else if begins && self.held_keys.is_none() && at_rest && self.is_on_its_way_to_a_line() {
             self.held_keys = Some(HeldKeys::default());
         }
         if !self.holds_keys() {
@@ -139,7 +183,7 @@ impl PagerView {
 
     /// The keys that waited, once the line they act from is in.
     pub fn take_due_keys(&mut self) -> HeldKeys {
-        if self.is_on_its_way_to_a_line() {
+        if self.has_yet_to_get_there() {
             return HeldKeys::default();
         }
         self.held_keys.take().unwrap_or_default()
@@ -152,7 +196,11 @@ impl PagerView {
     }
 
     fn say_they_wait(&mut self, closes: bool) {
-        let said = if closes { HELD } else { HELD_TILL_ESC };
+        let said = match (closes, self.pane_scroll) {
+            (true, true) => HELD_FOR_LINES,
+            (true, false) => HELD,
+            (false, _) => HELD_TILL_ESC,
+        };
         self.flash = Some(said.to_owned());
     }
 

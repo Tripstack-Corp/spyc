@@ -106,9 +106,11 @@ use super::{App, Effect, Mode, OrphanDiscard, Prompt, PromptKind, Wake};
 
 mod kept;
 mod originals;
+mod question;
 mod record;
 
-use originals::{all_with_sessions, named_by_session, of_originals, of_sessions, with_session};
+use originals::{named_by_session, of_originals, of_sessions, with_session};
+use question::{asking_text, discard_flash, discard_text, offer_text};
 use record::saved_tab;
 
 /// Where this session's look for jars no spyc owns is.
@@ -288,7 +290,7 @@ impl App {
         let named = offered > 0 || !self.runtime.orphan_jars.held.is_empty();
         // The look's end: `tests/handover_faults/detach_window.rs` reads this line.
         crate::spyc_debug!("orphan jars: the look offers {offered}");
-        if !self.offer_orphan_jars() {
+        if !self.offer_orphan_jars() && self.runtime.orphan_jars.found.is_empty() {
             self.say_held_jars();
         }
         named || said
@@ -305,13 +307,15 @@ impl App {
     }
 
     /// Name the jars a running spyc holds, when there is no offer to name
-    /// them in: each is that spyc's, left to it.
-    fn say_held_jars(&mut self) {
+    /// them in: each is that spyc's, left to it. Whether there was one.
+    fn say_held_jars(&mut self) -> bool {
         let held = std::mem::take(&mut self.runtime.orphan_jars.held);
-        if !held.is_empty() {
-            self.state
-                .flash_info(format!("jars: {}", left_to_holders(held)));
+        if held.is_empty() {
+            return false;
         }
+        self.state
+            .flash_info(format!("jars: {}", left_to_holders(held)));
+        true
     }
 
     /// A save of this spyc's session listed the tabs and tasks in `manifest`:
@@ -319,8 +323,18 @@ impl App {
     /// had before (#2541), but where another session's file names a tab so
     /// (#2540).
     pub(super) fn listed_in_a_save(&self, manifest: &crate::state::sessions::Manifest) {
+        self.listed_beside(manifest, None);
+    }
+
+    /// [`Self::listed_in_a_save`], the other sessions' files read since that save
+    /// where `others` has them.
+    pub(super) fn listed_beside(
+        &self,
+        manifest: &crate::state::sessions::Manifest,
+        others: Option<crate::state::sessions::OtherSaves>,
+    ) {
         let place = self.runtime.jar_place.as_ref();
-        let others = crate::pane::jar::start_mark::listed_in_a_save(place, manifest);
+        let others = crate::pane::jar::start_mark::listed_in_a_save(place, manifest, others);
         let saved: std::collections::HashSet<&str> = (manifest.projects.iter())
             .flat_map(|p| p.tabs.iter().map(|t| t.pane_id.as_str()))
             .collect();
@@ -336,7 +350,9 @@ impl App {
     }
 
     /// Ask what to do with the jars found, when nothing else is being asked,
-    /// less any this spyc has taken since the look (#2229). Whether it asked.
+    /// less any this spyc has taken since the look (#2229). With none left, the
+    /// jars other spycs hold are named all the same. Whether there is
+    /// something to draw.
     pub(super) fn offer_orphan_jars(&mut self) -> bool {
         if self.runtime.orphan_jars.found.is_empty() || !matches!(self.state.mode, Mode::Normal) {
             return false;
@@ -344,10 +360,10 @@ impl App {
         self.leave_out_jars_not_to_offer();
         let OrphanJars { found, held, .. } = &self.runtime.orphan_jars;
         if found.is_empty() {
-            return false;
+            return self.say_held_jars();
         }
         let text = offer_text(found, held);
-        self.ask_about_orphans(PromptKind::OrphanJars, text);
+        self.ask_about_orphans(PromptKind::OrphanJars { asking: false }, text);
         true
     }
 
@@ -381,14 +397,8 @@ impl App {
             return Vec::new();
         }
         match key.code {
-            KeyCode::Char('r' | 'R') => {
-                self.runtime.orphan_jars.asking = Some(Chosen::Restore);
-                return vec![Effect::AskOrphanJarsAgain];
-            }
-            KeyCode::Char('d') => {
-                self.runtime.orphan_jars.asking = Some(Chosen::Discard);
-                return vec![Effect::AskOrphanJarsAgain];
-            }
+            KeyCode::Char('r' | 'R') => return self.choose(Chosen::Restore),
+            KeyCode::Char('d') => return self.choose(Chosen::Discard),
             KeyCode::Esc => {
                 self.state.mode = Mode::Normal;
                 self.runtime.orphan_jars.asking = None;
@@ -404,6 +414,17 @@ impl App {
             _ => {}
         }
         Vec::new()
+    }
+
+    /// `chosen` waits for each offered jar's answer, which one that stands
+    /// still never gives: the offer says so meanwhile (#2680).
+    fn choose(&mut self, chosen: Chosen) -> Vec<Effect> {
+        self.runtime.orphan_jars.asking = Some(chosen);
+        if let Mode::Prompting(offer) = &mut self.state.mode {
+            offer.kind = PromptKind::OrphanJars { asking: true };
+            offer.prefix = asking_text(chosen, self.runtime.orphan_jars.found.len());
+        }
+        vec![Effect::AskOrphanJarsAgain]
     }
 
     /// Ask each offered jar again, on a worker, as the executor runs it: what
@@ -447,7 +468,7 @@ impl App {
         };
         let offered = matches!(
             &self.state.mode,
-            Mode::Prompting(p) if matches!(p.kind, PromptKind::OrphanJars)
+            Mode::Prompting(p) if matches!(p.kind, PromptKind::OrphanJars { .. })
         );
         let Some(chosen) = self.runtime.orphan_jars.asking.take().filter(|_| offered) else {
             return false;
@@ -702,105 +723,6 @@ fn same_jar(a: &Path, b: &Path) -> bool {
             (std::fs::canonicalize(a), std::fs::canonicalize(b)),
             (Ok(a), Ok(b)) if a == b
         )
-}
-
-/// The offer of `found`, naming those `held` by a running spyc: it says
-/// their programs still run only when none of them has ended (#2050), and
-/// offers to end them only while one runs (#2131).
-fn offer_text(found: &[Orphan], held: &[Orphan]) -> String {
-    let names: Vec<String> = found.iter().map(described).collect();
-    let held: Vec<String> = held.iter().map(described).collect();
-    let left = if held.is_empty() {
-        String::new()
-    } else {
-        format!(" Left to their spyc: {}.", held.join(", "))
-    };
-    let (running, ending) = if found.iter().all(|o| o.ended) {
-        ("", "")
-    } else if found.iter().any(|o| o.ended) {
-        ("", ", ending any program still running")
-    } else {
-        (", their programs still running", ", ending their programs")
-    };
-    format!(
-        "{} jar(s) left by another spyc{running}: {}. Restore them here, or discard \
-         them{ending}?{left}",
-        found.len(),
-        names.join(", ")
-    )
-}
-
-/// The question whether to discard `found`, and what it asks, for its title:
-/// it counts only the programs still running, which a discard ends, and
-/// names apart the jars whose programs have ended, which hold nothing to end
-/// (#2131).
-fn discard_text(found: &[Orphan]) -> (OrphanDiscard, String) {
-    let (ended, running): (Vec<&Orphan>, Vec<&Orphan>) = found.iter().partition(|o| o.ended);
-    if running.is_empty() {
-        return match ended.as_slice() {
-            [one] => (
-                OrphanDiscard::Jar,
-                format!(
-                    "Discard the jar of an ended program: {}? Its output and exit status are \
-                     lost. Y (shift-y) discards it; any other key doesn't.",
-                    with_session(one)
-                ),
-            ),
-            many => (
-                OrphanDiscard::Jars,
-                format!(
-                    "Discard the jars of {} ended programs: {}? Their output and exit \
-                     statuses are lost. Y (shift-y) discards them; any other key doesn't.",
-                    many.len(),
-                    all_with_sessions(many)
-                ),
-            ),
-        };
-    }
-    let ended = match ended.as_slice() {
-        [] => String::new(),
-        [one] => format!(
-            " The jar whose program has ended goes too: {}.",
-            with_session(one)
-        ),
-        many => format!(
-            " The {} jars whose programs have ended go too: {}.",
-            many.len(),
-            all_with_sessions(many)
-        ),
-    };
-    (
-        OrphanDiscard::Programs,
-        format!(
-            "End {} program(s) left by another spyc: {}? Unfinished work is lost.{ended} Y \
-             (shift-y) ends them; any other key doesn't.",
-            running.len(),
-            all_with_sessions(&running)
-        ),
-    )
-}
-
-/// What `Y` says it does with `found`: it counts what the question counted,
-/// the programs it ends, and the jars whose programs had ended apart.
-fn discard_flash(found: &[Orphan]) -> String {
-    let ended = found.iter().filter(|o| o.ended).count();
-    let running = found.len() - ended;
-    let jars = match ended {
-        1 => "the jar".to_string(),
-        n => format!("the {n} jars"),
-    };
-    let whose = if ended == 1 {
-        "whose program had ended"
-    } else {
-        "whose programs had ended"
-    };
-    match (running, ended) {
-        (0, _) => format!("jars: discarding {jars} no spyc owned {whose}"),
-        (n, 0) => format!("jars: ending {n} program(s) no spyc owned"),
-        (n, _) => {
-            format!("jars: ending {n} program(s) no spyc owned, and discarding {jars} {whose}")
-        }
-    }
 }
 
 /// An orphan as the pop-up names it: one whose program has ended says so,

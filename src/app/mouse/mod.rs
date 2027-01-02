@@ -31,6 +31,9 @@ mod confirm_click_tests;
 #[cfg(test)]
 mod divider_menu_tests;
 mod forward;
+mod held_label;
+#[cfg(test)]
+mod held_label_tests;
 #[cfg(test)]
 mod hint_tests;
 #[cfg(test)]
@@ -142,21 +145,92 @@ pub enum MouseDragTarget {
 }
 
 /// A project's label held down on the status bar: the project, the open ones as
-/// they were in order when it was pressed, and how the pointer has moved.
+/// they were in order when it was pressed, how the pointer has moved and
+/// whether the label is drawn as held.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectDrag {
     pub id: crate::project_id::ProjectId,
     pub order: Vec<crate::project_id::ProjectId>,
     pub pull: Pull,
+    pub held: Held,
 }
 
 /// A pane tab's label held down on the divider: the tab, the project's tabs as
-/// they were in order when it was pressed, and how the pointer has moved.
+/// they were in order when it was pressed, how the pointer has moved and
+/// whether the label is drawn as held.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TabDrag {
     pub id: String,
     pub order: Vec<String>,
     pub pull: Pull,
+    pub held: Held,
+}
+
+/// How long a label is held still before it is drawn as held (#2871): a click
+/// is over sooner, and shows nothing.
+pub(super) const HELD_LABEL_DELAY: std::time::Duration = std::time::Duration::from_millis(200);
+
+/// When a label was pressed and last heard of, and whether it is drawn as
+/// held: from [`HELD_LABEL_DELAY`] after the press, or from the drag's start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Held {
+    pressed: std::time::Instant,
+    col: u16,
+    heard: std::time::Instant,
+    shown: bool,
+}
+
+impl Held {
+    const fn new(col: u16, now: std::time::Instant) -> Self {
+        Self {
+            pressed: now,
+            col,
+            heard: now,
+            shown: false,
+        }
+    }
+
+    /// The pointer moved to column `col` at `now`: a drag, once it is as far
+    /// from the press as [`Pull`] needs, shows the label as held at once.
+    const fn moved(&mut self, col: u16, now: std::time::Instant) {
+        self.heard = now;
+        self.shown |= col.abs_diff(self.col) > 1;
+    }
+
+    /// Whether the label is drawn as held.
+    pub const fn shown(&self) -> bool {
+        self.shown
+    }
+
+    /// At `now`, whether the label has just come to be drawn as held, whether
+    /// it has gone [`HELD_DRAG_LIMIT`] with no mouse event, and else when to
+    /// look again.
+    fn lapse(&mut self, now: std::time::Instant) -> Lapse {
+        let limit = self.heard + HELD_DRAG_LIMIT;
+        if now >= limit {
+            return Lapse::Dropped;
+        }
+        let due = self.pressed + HELD_LABEL_DELAY;
+        if self.shown {
+            return Lapse::Wait(limit);
+        }
+        if now < due {
+            return Lapse::Wait(due);
+        }
+        self.shown = true;
+        Lapse::Shown(limit)
+    }
+}
+
+/// What [`Held::lapse`] found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Lapse {
+    /// Nothing to draw; look again then.
+    Wait(std::time::Instant),
+    /// Drawn as held from now; look again then.
+    Shown(std::time::Instant),
+    /// Heard of no longer: the drag is dropped.
+    Dropped,
 }
 
 /// Where a held label is pulled: the last column the pointer was on a label in,
@@ -580,13 +654,13 @@ impl super::App {
             MouseSink::ClosePager => {
                 self.apply_pager_action(crate::app::pager_handler::PagerAction::Close)
             }
-            MouseSink::Project(action) => self.press_project_label(ev, action),
+            MouseSink::Project(action) => self.press_project_label(ev, action, now),
             MouseSink::FocusPane => {
                 self.set_pane_focus(true);
                 Vec::new()
             }
             MouseSink::NameSession => self.press_session_name(ev, now),
-            MouseSink::PaneTab(index) => self.press_tab_label(ev, index),
+            MouseSink::PaneTab(index) => self.press_tab_label(ev, index, now),
             MouseSink::PastedImage => self.open_shown_preview(),
             MouseSink::Paste => vec![Effect::PasteFromClipboard],
             MouseSink::ChordRow(index) => self.fire_chord_row(index),

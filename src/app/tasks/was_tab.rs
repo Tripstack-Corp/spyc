@@ -3,6 +3,13 @@
 //! are kept with the task, however it is shown, for the tab it is again. So is
 //! what its agent said, a question that waits among it: a task has no dot, but
 //! the agent's hooks report on. Its screen is `kept_screen.rs`'s.
+//!
+//! A task that a restore took back was a tab of another spyc's: a saved task
+//! doesn't say which, and its jar does.
+//!
+//! SPYC-TRAP(restarts-mark-outlives-its-save): the tab made of a task has the id
+//! that tab had. With another, a session that names the tab by the old one and
+//! this spyc's would each start it.
 
 use crossterm::event::{KeyCode, KeyEvent};
 
@@ -44,9 +51,9 @@ impl Runtime {
         let tasks = &self.background_tasks;
         let in_front = self.pending_capture.as_ref().and_then(|c| c.original_id);
         let runs = |id: u32| in_front == Some(id) || tasks.tasks.iter().any(|t| t.id == id);
-        let mut were = tasks.was_tabs.iter();
+        let were = (tasks.was_tabs.iter()).map(|(id, was)| (id, &was.info.id));
         self.project_of_pane(pane_id).is_some()
-            || were.any(|(id, was)| was.info.id == pane_id && runs(*id))
+            || (were.chain(&tasks.tab_ids)).any(|(id, tab)| tab == pane_id && runs(*id))
     }
 
     /// The task whose program was started in the tab `pane_id`, with what is
@@ -76,9 +83,13 @@ impl App {
     /// Give `info`, the tab made of task `id`, what is kept of the tab that
     /// was, but for an id that is another tab's.
     pub(super) fn give_back_tab(&mut self, id: u32, info: &mut TabInfo) {
+        let told = self.runtime.background_tasks.tab_ids.remove(&id);
         let Some(was) = self.runtime.background_tasks.was_tabs.remove(&id) else {
             // Restored, say: a question may wait on its screen.
             info.scrape_dirty = true;
+            if let Some(tab) = told.filter(|tab| !self.runtime.pane_id_taken(tab)) {
+                info.id = tab;
+            }
             return;
         };
         let mut was = was.info;
@@ -121,6 +132,7 @@ impl App {
     /// of the tab it was go with it, as a closed tab's do.
     pub(in crate::app) fn forget_was_tab(&mut self, id: u32) {
         self.runtime.background_tasks.screens.remove(&id);
+        self.runtime.background_tasks.tab_ids.remove(&id);
         if let Some(was) = self.runtime.background_tasks.was_tabs.remove(&id) {
             let owners = std::iter::once(was.info.claim_owner).collect();
             self.drop_claims_of(&owners, "the agent's program ended");

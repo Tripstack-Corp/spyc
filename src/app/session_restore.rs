@@ -15,7 +15,7 @@ use super::{
 };
 use crate::pane::jar::start_mark::AskedMarks;
 use crate::pane::tabs::StartEnv;
-use crate::state::sessions::{Held, Manifest, SavedProject, SavedTab};
+use crate::state::sessions::{Held, Manifest, SavedProgramState, SavedProject, SavedTab};
 
 mod flash;
 pub(super) mod places;
@@ -780,6 +780,8 @@ impl App {
             entry.info.claude_home.clone_from(&tab.claude_home);
             entry.info.built_by_spyc = tab.built_by_spyc;
             entry.info.left_if_ended = from.leaves_ended(tab);
+            entry.info.end_was_saved = tab.program_state == SavedProgramState::Ended
+                && matches!(back, ComesBack::Ended | ComesBack::FromItsJar);
             entry.info.carried_live.clone_from(&tab.live);
             // Any other save may be older than the prompt's mode.
             entry.info.carried_vim = tab.vim.filter(|_| matches!(from, BackFrom::Handover));

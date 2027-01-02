@@ -74,6 +74,9 @@ impl App {
             return Vec::new();
         };
         let (mut held, path) = (view.take_due_keys(), view.source_path.clone());
+        if !held.is_empty() {
+            self.settle_history_tail();
+        }
         let mut effects = Vec::new();
         while let Some(key) = held.first() {
             let is_there = |view: &&mut PagerView| view.source_path == path || view.is_help();
@@ -141,6 +144,11 @@ impl App {
                 view.flash = Some("nothing was copied: press y again".to_owned());
                 dropped = true;
             }
+            // Pressed once the user is back, they would act on what they have
+            // done since. A file's keys are dropped as it lands.
+            if active != Some(std::ptr::from_ref(view)) && view.pane_scroll {
+                dropped |= view.drop_held_keys();
+            }
         });
         dropped
     }
@@ -159,7 +167,7 @@ impl App {
         false
     }
 
-    pub(super) fn say_left_too_early(&mut self) {
+    pub(in crate::app) fn say_left_too_early(&mut self) {
         match active_pager_mut!(self) {
             Some(view) => view.say_too(LEFT_TOO_EARLY),
             None => self.state.flash_error(LEFT_TOO_EARLY),

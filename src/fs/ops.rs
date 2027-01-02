@@ -60,6 +60,8 @@ use std::io;
 use std::path::Path;
 use std::path::PathBuf;
 
+use super::not_here::Lacks;
+
 /// The most of a file the in-app pager shows, in bytes and in lines: it holds
 /// them all in memory. The rest is for `$PAGER` (`p` in the pager, or `D`
 /// straight away), which reads from disk as it goes.
@@ -816,6 +818,12 @@ pub use crate::ui::format_size;
 /// (to where), ELF/Mach-O executable, common media / archive magic, or the
 /// text/binary fallback. Pure-Rust replacement for the `file(1)` one-liner.
 pub fn file_type_label(path: &Path) -> String {
+    file_type_told(path, Lacks::ThisMac)
+}
+
+/// [`file_type_label`], for a user on the Mac `lacks` says: this one, or one that
+/// asks this one about its file.
+pub fn file_type_told(path: &Path, lacks: Lacks) -> String {
     let md = match fs::symlink_metadata(path) {
         Ok(m) => m,
         Err(e) => return format!("error: {e}"),
@@ -823,7 +831,7 @@ pub fn file_type_label(path: &Path) -> String {
     let ft = md.file_type();
     if ft.is_dir() {
         return if super::not_here::is_away(path, &md) {
-            "directory, not on this Mac: opening it downloads its names".to_string()
+            format!("directory, {}", lacks.opening("its names"))
         } else {
             "directory".to_string()
         };
@@ -841,10 +849,7 @@ pub fn file_type_label(path: &Path) -> String {
     }
 
     if let Some(size) = super::not_here::size_to_download(path, &md) {
-        return format!(
-            "not on this Mac: opening it downloads {}",
-            format_size(size)
-        );
+        return lacks.opening(&format_size(size));
     }
 
     // Peek at up to 512 bytes of the head for magic-byte sniffing.

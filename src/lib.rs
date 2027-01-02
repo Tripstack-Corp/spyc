@@ -40,6 +40,7 @@ mod guard_support;
 mod handover_fault;
 mod key_trace;
 mod keymap;
+mod licences;
 mod lua;
 mod mcp;
 mod mcp_cmd;
@@ -203,6 +204,10 @@ struct Cli {
     #[arg(long)]
     print_config: bool,
 
+    /// Print the licences of everything built into spyc and exit.
+    #[arg(long)]
+    licenses: bool,
+
     /// Install spyc's agent skill and exit — the usage guide that teaches an
     /// agent spyc's worktree / search / git tools. Written to every host that
     /// supports personal skills: `$CLAUDE_CONFIG_DIR/skills/spyc/` (Claude Code,
@@ -343,8 +348,8 @@ fn cwd_file_target(cli: &Cli, env: Option<&OsStr>, launch_dir: &Path) -> Option<
     Some(launch_dir.join(path))
 }
 
-/// A one-shot command (`--print-config`, `--install-skill`, `--jars`,
-/// `--install-agents`, `--remove-agents`), run instead of the TUI. `None` when
+/// A one-shot command (`--print-config`, `--licenses`, `--install-skill`,
+/// `--jars`, `--install-agents`, `--remove-agents`), run instead of the TUI. `None` when
 /// none was asked for.
 fn run_setup_command(cli: &Cli) -> Option<Result<()>> {
     match &cli.sub {
@@ -376,6 +381,9 @@ fn run_setup_command(cli: &Cli) -> Option<Result<()>> {
     if cli.print_config {
         print!("{}", config::DEFAULT_TEMPLATE);
         return Some(Ok(()));
+    }
+    if cli.licenses {
+        return Some(licences::print());
     }
     if cli.install_skill {
         return Some(install_skill());
@@ -715,7 +723,7 @@ struct AppGone;
 impl Drop for AppGone {
     fn drop(&mut self) {
         remote::ssh::hosts().end_all();
-        remote::address::end_all();
+        remote::alone::end_all();
         // A copy still runs then, and the process ends under it.
         if std::thread::panicking() {
             fs::ops::end_running();

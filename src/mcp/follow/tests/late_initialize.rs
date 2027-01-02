@@ -11,6 +11,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use serde_json::{Value, json};
+use spyc_jar::awaited::Awaited;
 
 use super::{
     LATER_TOOL, Staged, answers_to, call, calls_with, ended_at, going, initialized, later_fields,
@@ -94,7 +95,7 @@ fn a_held_call_after_an_initialize_whose_wait_ran_out_passes_a_spyc_that_refuses
             // to the replay.
             crate::state::with_state_root(&dir, || {
                 crate::mcp::server::proxy_following(
-                    BufReader::new(stdin),
+                    BufReader::new(Awaited(stdin)),
                     stdout,
                     first,
                     (None, None, Some(&socket)),

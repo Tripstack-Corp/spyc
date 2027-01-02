@@ -145,6 +145,67 @@ fn a_closed_terminal_waits_for_the_autosave_in_flight() {
     });
 }
 
+/// #2534: what changed since the last save began is saved too as the terminal
+/// closes, whether that save is still being written or has landed and the
+/// change waits out its debounce.
+#[test]
+fn a_closed_terminal_saves_what_changed_since_the_last_save() {
+    for in_flight in [true, false] {
+        with_a_tab(|app, _| {
+            let mut ctx = RunCtx::for_test();
+            settle(app, &mut ctx);
+            if !in_flight {
+                app.finish_autosave();
+                // A change seen on the pass that takes in a save follows it at once.
+                app.settle_autosave(app.view.started_at, &mut ctx);
+            }
+            let awaited = app.runtime.autosaves.awaited();
+            assert_eq!(awaited, usize::from(in_flight), "premise");
+            app.name_session("SUMAC".into());
+            app.settle_autosave(app.view.started_at, &mut ctx);
+            let awaited = app.runtime.autosaves.awaited();
+            assert_eq!(awaited, usize::from(in_flight), "premise: it waits");
+            app.end_loop(&Err(crate::app::proc::lost_on_write(anyhow::anyhow!(
+                "gone"
+            ))));
+            let saved = saved();
+            assert_eq!(saved.name, "SUMAC", "a save in flight: {in_flight}");
+            let tab = &saved.projects[0].tabs[0];
+            let state = tab.program_state;
+            assert_eq!(
+                state,
+                crate::state::sessions::SavedProgramState::Running,
+                "its tab, whose jar runs on"
+            );
+            assert!(tab.jar_socket.is_some(), "its tab names no jar");
+        });
+    }
+}
+
+/// #2534: an autosave still being written as the terminal closes, which then
+/// fails, is tried once more: nothing is left to try it later.
+#[test]
+fn a_closed_terminal_tries_again_a_save_that_fails_as_it_closes() {
+    with_a_tab(|app, _| {
+        let sessions = crate::state::sessions::sessions_dir().unwrap();
+        std::fs::create_dir_all(sessions.parent().unwrap()).unwrap();
+        std::fs::write(&sessions, "in the folder's place").unwrap();
+        settle(app, &mut RunCtx::for_test());
+        assert!(
+            app.runtime.autosaves.wait(Duration::from_secs(60)),
+            "premise: its worker is done"
+        );
+        // It can be written again before the loop has seen that it failed.
+        std::fs::remove_file(&sessions).unwrap();
+        app.end_loop(&Err(crate::app::proc::lost_on_write(anyhow::anyhow!(
+            "gone"
+        ))));
+        let sessions = crate::state::sessions::load_manifests();
+        let names: Vec<&str> = sessions.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["BASIL"], "the session isn't on disk");
+    });
+}
+
 /// #2534: a crash's end gives up an autosave the disk never finishes, and the
 /// log says that it hadn't been written.
 #[test]
@@ -162,7 +223,7 @@ fn a_closed_terminal_gives_up_a_save_that_never_lands() {
                 let _ = end.recv_timeout(Duration::from_secs(60));
                 let _ = landed.send(Err(std::io::Error::other("the test's end")));
             });
-            app.finish_autosave_within(Duration::from_millis(50));
+            app.finish_saving_within(None, Duration::from_millis(50));
             ended.send(()).unwrap();
         });
         app.settle_events();

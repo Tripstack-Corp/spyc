@@ -293,7 +293,8 @@ fn a_history_being_opened_follows_its_tab() {
         three(|app, _| {
             app.open_pane_scroll_pager();
             let due = app.runtime.pane_scroll_settle.expect("premise").0;
-            command(app, "tab-order 1");
+            // Not typed: a key typed now goes to the history.
+            app.dispatch_command("tab-order 1");
             if goes_away {
                 ctrl_a(app, key('3'));
                 assert_eq!(in_view(app), "bb", "premise: where cc was");
