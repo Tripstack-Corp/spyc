@@ -464,6 +464,20 @@ fn described(socket: &Path, key: &str) -> Option<String> {
         .map(|(_, v)| v)
 }
 
+/// [`described`], asked again while the ask itself fails: a jar slow to answer
+/// once says nothing of `key` (#2923). The first answer that comes is the
+/// verdict, whatever it says, `None` when it has no `key`.
+fn answered(socket: &Path, key: &str) -> Option<String> {
+    let mut patience = patience::Patience::new("the jar to describe itself");
+    loop {
+        match spyc_jar::client::describe(socket) {
+            Ok(fields) => return fields.into_iter().find(|(k, _)| k == key).map(|(_, v)| v),
+            Err(e) => patience.tick(|| format!("its last ask failed: {e:#}")),
+        }
+        std::thread::sleep(POLL);
+    }
+}
+
 /// Ends whatever the test leaves running, even when it fails.
 #[derive(Default)]
 pub struct Leftovers(pub Vec<i32>);
@@ -505,6 +519,48 @@ fn restore_into(binary: &Path, dirs: &Dirs, socket: &Path, left: &mut Leftovers)
         described(socket, "owner_pid") == Some(second.pid().to_string())
     });
     second
+}
+
+/// A stand-in for a jar at `socket` that hangs up on the first `cut` asks,
+/// then describes itself as `fields` to each that follows.
+fn stand_in(socket: &Path, cut: usize, fields: &[(&str, &str)]) {
+    let listener = UnixListener::bind(socket).expect("bind the stand-in");
+    let fields: Vec<(String, String)> = fields
+        .iter()
+        .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+        .collect();
+    std::thread::spawn(move || {
+        for client in listener.incoming().skip(cut) {
+            let Ok(mut client) = client else { return };
+            let welcome = Msg::Welcome {
+                version: proto::VERSION,
+                child_pid: 1,
+                head: 0,
+                base: 0,
+                rows: 24,
+                cols: 80,
+            };
+            let description = Msg::Description {
+                fields: fields.clone(),
+            };
+            for answer in [welcome, description] {
+                let _ = proto::read_msg(&mut client);
+                let _ = client.write_all(&proto::encode(&answer));
+            }
+        }
+    });
+}
+
+/// An ask that fails is asked again, and the first answer is taken as it is,
+/// with another pid or none.
+#[test]
+fn a_jar_is_asked_until_it_answers_and_its_first_answer_stands() {
+    let dir = tempfile::tempdir_in("/tmp").expect("a directory");
+    let slow = dir.path().join("slow.sock");
+    stand_in(&slow, 2, &[("program_pid", "7")]);
+    assert_eq!(described(&slow, "program_pid"), None, "premise: it hung up");
+    assert_eq!(answered(&slow, "program_pid").as_deref(), Some("7"));
+    assert_eq!(answered(&slow, "owner_pid"), None, "no owner_pid in it");
 }
 
 /// How many looks of [`POLL`] apart Enter is typed again: about 2 s.
@@ -579,7 +635,7 @@ fn a_released_spyc_takes_back_a_tab_this_builds_jar_holds() {
         second.shows("ready-mark")
     });
     assert_eq!(
-        described(&socket, "program_pid"),
+        answered(&socket, "program_pid"),
         Some(program.to_string()),
         "the jar runs another program"
     );
@@ -771,7 +827,7 @@ fn a_released_spyc_attach_brings_back_this_builds_session() {
         back.shows(&name) && back.shows("ready-mark")
     });
     assert_eq!(
-        described(&socket, "owner_pid"),
+        answered(&socket, "owner_pid"),
         Some(back.pid().to_string()),
         "the released client owns the session's jar"
     );
@@ -997,7 +1053,7 @@ fn relay(
 /// the tap's open owner connection, which only the spyc under test makes. The
 /// direct tests above compare the owner's pid; these can't.
 fn owned_through(socket: &Path, tap: &Tap) -> bool {
-    described(socket, "owner_pid") == Some(std::process::id().to_string()) && tap.owners() > 0
+    answered(socket, "owner_pid") == Some(std::process::id().to_string()) && tap.owners() > 0
 }
 
 /// Ask the jar at `socket` to describe itself, as a lookup, reading every
