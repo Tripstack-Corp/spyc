@@ -214,9 +214,10 @@ fn a_tab_closed_as_it_starts_takes_no_program_from_the_other_restore() {
         || first.tail(),
     );
     let refuses = || says_no_restart(&squeezed(&screen::shown(&second.text(), (30, 120))));
+    // Its log has the words before its screen does.
     eventually(
-        "the second says why it starts nothing, or has lost a program",
-        || refuses() || lost(&world, &second),
+        "the second says why it starts nothing, or starts a program",
+        || refuses() || !world.starts().is_empty(),
         || second.tail(),
     );
     println!("second: {:?}", noted_by(&world, second.pid()));

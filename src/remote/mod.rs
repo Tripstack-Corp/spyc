@@ -38,6 +38,7 @@ pub mod far_list;
 pub mod far_path;
 mod far_script;
 #[cfg(test)]
+#[path = "far_shells_tests.rs"]
 mod far_shells;
 pub mod far_tell;
 pub mod files;

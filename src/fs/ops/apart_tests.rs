@@ -578,7 +578,11 @@ fn copies_of_one_tree_at_once_leave_it_whole_and_nothing_else() {
         });
         let copy = || {
             for _ in 0..5 {
-                copy_selection_to(&[&tree], &dest).unwrap();
+                // On a disk that gives a freed inode number again, a copy can take a
+                // file of another for its own, and skips it (#2920).
+                if let Err(e) = copy_selection_to(&[&tree], &dest) {
+                    assert!(e.to_string().contains("is in its place"), "{e}");
+                }
             }
         };
         let copies = [(); 4].map(|()| scope.spawn(copy));
