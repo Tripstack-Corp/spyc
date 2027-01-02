@@ -405,7 +405,7 @@ fn counted(tries: &[String]) -> String {
 /// made of `entry` beside its socket, as a jar started outside any store does
 /// (#2069): the same bytes, in a file only this user can have put there. The
 /// name is the jar's word, so one that is more than a file's name is none.
-fn own_copy(named: &str, socket: &Path, entry: &Path) -> bool {
+pub(super) fn own_copy(named: &str, socket: &Path, entry: &Path) -> bool {
     let mut parts = Path::new(named).components();
     let plain = matches!((parts.next(), parts.next()), (Some(Component::Normal(one)), None) if one == named);
     let (true, Some(sockets)) = (plain, socket.parent()) else {

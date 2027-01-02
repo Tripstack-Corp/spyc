@@ -61,6 +61,8 @@ pub(super) fn why_unwelcomed(
         // been collected yet.
         Some(status) => Unwelcomed(Some(status)).into(),
         None if e.is::<super::start_mark::NotAsked>() => e,
+        // Its owner's to end, for the start to see to (`taken_first`).
+        None if owned(&e) => e,
         None if closed_after_hello(&e) => Unwelcomed(None).into(),
         None => unwelcomed_after(&e, socket),
     }
@@ -74,6 +76,12 @@ pub(super) fn why_unwelcomed(
 pub(super) fn start_refused(e: &anyhow::Error) -> bool {
     e.downcast_ref::<spyc_jar::client::Refusal>()
         .is_some_and(|r| r.reason == spyc_jar::proto::reason::UNSPECIFIED)
+}
+
+/// Whether `e` is the jar's word that it has an owner already.
+pub(super) fn owned(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<spyc_jar::client::Refusal>()
+        .is_some_and(|r| r.reason == spyc_jar::proto::reason::OWNER_PRESENT)
 }
 
 /// What a tab says of the start in `cwd` that failed with `e`: of one its jar

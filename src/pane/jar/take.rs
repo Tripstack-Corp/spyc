@@ -24,6 +24,9 @@
 //! meets a jar as it ends, another spyc having ended its program (`ending`,
 //! #2522).
 //!
+//! A jar that another spyc is starting is that start's until it is over: a
+//! take-back waits for it, for as long as its tab is wanted (#2435).
+//!
 //! A restart of a tab whose jar runs ends the program there first: that is
 //! `end_held`'s.
 
@@ -33,7 +36,7 @@ mod no_jar;
 mod screens;
 use givers::took_over_from_pid;
 pub use givers::{a_giver_runs, took_over_from};
-pub use no_jar::NoJarToTake;
+pub use no_jar::{NoJarToTake, NoToken};
 pub(super) use screens::no_token_told;
 use screens::{
     cant_tell, letting_go, met_tab, no_token, owned_elsewhere, refused, unreached_tab, untrusted,
@@ -52,6 +55,7 @@ use super::described::Described;
 use super::link;
 use super::owner_word::{self, Read, Spyc};
 use super::place::{SocketState, socket_state};
+use super::start_token::ANOTHER_START;
 use super::watch::Watch;
 use super::{
     ADOPT_WAIT, Adoption, AfterQuit, JarProcess, Jarred, Place, ReplayGate, Resume, Spec, choose,
@@ -269,7 +273,7 @@ pub(super) fn holder_at_most(socket: &Path, wait: Duration) -> Option<Holder> {
 }
 
 /// Who owns a jar that says `said` of itself.
-fn holder_in(said: &Described) -> Holder {
+pub(super) fn holder_in(said: &Described) -> Holder {
     let field = |key: &str| said.field(key);
     if !field("owner").is_some_and(|o| o.starts_with("connected")) {
         return Holder::Nobody;
@@ -512,6 +516,9 @@ enum Try {
     Owned,
     Refused(String),
     NoToken,
+    /// A start is under way at the jar's socket, and the jar is that start's
+    /// until it has welcomed it or gone (#2435).
+    Starting,
     /// The ownership check refused the jar's socket: evidence about the
     /// socket, so it isn't asked again.
     Untrusted(String),
@@ -544,6 +551,12 @@ fn try_once(spec: &Spec, socket: &Path, size: (u16, u16), known: &mut Option<Jar
     // one's tab has closed, so the token of a tab still open is no later jar's.
     if !spec.watch.as_ref().is_none_or(Watch::wanted) {
         return Try::Silent("its tab has closed".into());
+    }
+    // SPYC-TRAP(jar-taken-first): looked at once the token is read. A start takes
+    // its lock before it writes its token, so the jar of a start that isn't over
+    // is never asked by that token.
+    if super::start_token::under_way(socket) {
+        return Try::Starting;
     }
     let (mut client, welcome) =
         match super::place::connect_owner(&place.tokens, socket, ADOPT_WAIT, &token) {
@@ -612,6 +625,9 @@ fn try_once(spec: &Spec, socket: &Path, size: (u16, u16), known: &mut Option<Jar
 fn silent_or_met(e: &anyhow::Error) -> Try {
     spyc_jar::client::met_in(e).map_or_else(|| Try::Silent(format!("{e:#}")), Try::Met)
 }
+
+/// What a tab says whose jar a quit had ended the program of.
+const BY_QUIT: &str = "Its program was killed before this restore. Restarting…";
 
 /// How a take-back ended.
 pub(super) enum Back {
@@ -712,7 +728,7 @@ fn back_or_left(
             // One try, then no more on spyc's own: `^a R` is the person asking.
             Try::Met(met) => return Ok(Some(met_tab(socket, met, size))),
             Try::EndedByQuit => {
-                say("Its program was killed before this restore. Restarting…".into());
+                say(BY_QUIT.into());
                 super::quit_ended::gone(spec, socket)?;
                 *by_quit = true;
                 return Ok(None);
@@ -760,6 +776,10 @@ fn back_or_left(
                 }
                 None => this_since = this_since_after(this_since, Heard::Nothing, Instant::now()),
             },
+            Try::Starting => {
+                this_since = None;
+                say(ANOTHER_START.into());
+            }
             Try::Silent(why) => {
                 this_since = this_since_after(this_since, Heard::Nothing, Instant::now());
                 say(ending::silent(spec, socket, &why));
@@ -767,24 +787,6 @@ fn back_or_left(
         }
     }
 }
-
-/// This spyc has no token for the jar at the path it names, so can't end
-/// its program there.
-#[derive(Debug)]
-pub struct NoToken(pub std::path::PathBuf);
-
-impl std::fmt::Display for NoToken {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "spyc has lost its token for the jar at {}, so can't end its program; nothing was \
-             started",
-            self.0.display()
-        )
-    }
-}
-
-impl std::error::Error for NoToken {}
 
 /// Another spyc, by its pid when the jar knows it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

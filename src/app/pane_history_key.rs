@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 use super::route::{InputKind, InputSink, route_input};
+use super::util::is_spyc_meta_when_pane_focused;
 use super::{App, Deadline, Effect, RunCtx};
 
 /// The name `Shift-PgUp`'s uses are counted under, toward the hint's fade.
@@ -52,6 +53,12 @@ fn is_shift_page_up(key: KeyEvent) -> bool {
         && key.kind != KeyEventKind::Release
 }
 
+/// Whether `sink` is what has the keyboard in the pane: its program, or what says
+/// that it ended.
+const fn is_over_the_pane(sink: InputSink) -> bool {
+    matches!(sink, InputSink::BottomPane | InputSink::PaneExitedFlash)
+}
+
 impl App {
     /// `Shift-PgUp` with the keyboard in the pane: open its history a page
     /// above the end, unless the program takes the key. `None` when the key is
@@ -72,6 +79,56 @@ impl App {
         let opens = self.open_pane_history(true);
         let learned = opens.then(|| self.learn(LEARNED_AS)).flatten();
         Some(learned.into_iter().collect())
+    }
+
+    /// A key typed right behind `^a v`, while the terminal's last output is
+    /// still waited for ([`super::pane_scroll::SCROLL_SETTLE`]): the history
+    /// opens at once and takes it, from the list or an ended tab too. `None`
+    /// when none is on its way for this tab, or there turns out to be none, and
+    /// for a key that is spyc's or goes to `sink` over them.
+    pub(super) fn key_behind_the_open(
+        &mut self,
+        sink: InputSink,
+        key: KeyEvent,
+    ) -> Option<Vec<Effect>> {
+        self.runtime.pane_scroll_settle?;
+        let chord = self.state.resolver.is_pending();
+        // The router has kept spyc's own keys from the pane already.
+        let goes_to_the_list =
+            sink == InputSink::Resolver && !is_spyc_meta_when_pane_focused(key, chord, true);
+        // `Shift-PgUp` held down repeats, which isn't another page.
+        if !(goes_to_the_list || is_over_the_pane(sink))
+            || is_shift_page_up(key)
+            || !self.open_the_awaited_history()
+        {
+            return None;
+        }
+        Some(self.handle_pager_key(key))
+    }
+
+    /// Open the history that a paste comes right behind, as
+    /// [`Self::key_behind_the_open`] does for a key. Whether it takes the paste.
+    pub(super) fn opens_for_a_paste(&mut self, sink: InputSink) -> bool {
+        is_over_the_pane(sink) && self.open_the_awaited_history()
+    }
+
+    /// Open the history on its way for the tab in view now, without the rest of
+    /// the wait. `false` when there is none.
+    fn open_the_awaited_history(&mut self) -> bool {
+        let Some((_, tab)) = self.runtime.pane_scroll_settle else {
+            return false;
+        };
+        let tabs = self.runtime.project().pane_tabs.as_ref();
+        if tabs.map(crate::pane::tabs::PaneTabs::active_index) != Some(tab) {
+            return false;
+        }
+        self.runtime.pane_scroll_settle = None;
+        self.mount_terminal_scrollback();
+        if self.view.project().scroll_pager.is_none() {
+            return false;
+        }
+        self.settle_history_tail();
+        true
     }
 
     /// Give the hint the first time in a run that a pane has the keyboard and

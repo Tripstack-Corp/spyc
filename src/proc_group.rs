@@ -822,9 +822,30 @@ pub struct Left {
     /// own. Otherwise what runs may be a later group's whose leader took the
     /// pid once the program had gone, which nothing that runs now tells apart.
     pub tied: bool,
+    /// No look found anything that runs, nor could one say that nothing does
+    /// (`looks::running_under`): the program's own pid is counted for it.
+    pub unsure: bool,
+}
+
+/// Why what is counted of a [`Left`] can't be named.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Untied {
+    /// Something runs under the program's ids, and may be a later group's.
+    Runs,
+    /// Nothing was found, and no look could say that nothing runs.
+    Unsure,
 }
 
 impl Left {
+    /// Why nothing counted may be named; `None` when it may be.
+    pub const fn untied(&self) -> Option<Untied> {
+        match (self.tied, self.unsure) {
+            (true, _) => None,
+            (false, true) => Some(Untied::Unsure),
+            (false, false) => Some(Untied::Runs),
+        }
+    }
+
     /// Whether nothing is counted.
     pub const fn is_empty(&self) -> bool {
         self.pids.is_empty()
@@ -885,7 +906,9 @@ pub fn left_of_exactly(pid: u32, started: u64, exact: Exact) -> Left {
     } else {
         boot_time()
     };
-    let mut left = looks::running_under(pid, |p| left_by_exactly(boot, started, exact, read_of(p)));
+    let found = looks::running_under(pid, |p| left_by_exactly(boot, started, exact, read_of(p)));
+    let unsure = found.is_err();
+    let mut left = found.unwrap_or_else(|looks::Unsure| vec![pid]);
     // Alive, its start unread just now: the program, as far
     // as can be told, and never a reason to start beside it.
     if judged == Some(Saved::Unconfirmed) {
@@ -896,6 +919,7 @@ pub fn left_of_exactly(pid: u32, started: u64, exact: Exact) -> Left {
     Left {
         pids: left,
         tied: judged == Some(Saved::Ours),
+        unsure,
     }
 }
 

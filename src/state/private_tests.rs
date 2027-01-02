@@ -122,6 +122,7 @@ const AT_ANY_UMASK: &[&str] = &[
     "app::worktree_clean::tests::the_staging_directory_is_private",
     "context::tests::a_context_file_beside_the_launch_directory_is_private",
     "child_io::tests::a_childs_files_are_this_users_alone",
+    "mcp::tests::private_state::the_mcp_socket_is_this_users_alone_from_its_bind_on",
 ];
 
 /// The tests of the same that read what only Linux shows, a process's open

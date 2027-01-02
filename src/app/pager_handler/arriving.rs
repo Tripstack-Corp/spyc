@@ -144,11 +144,8 @@ pub(in crate::app) fn waits_for(path: &Path, to_download: Option<u64>) -> String
     let Some(size) = to_download else {
         return format!("reading (Esc gives up): {shown}");
     };
-    // Dropbox, OneDrive and others keep theirs there.
-    let others = path
-        .components()
-        .any(|part| part.as_os_str() == "CloudStorage");
-    let from = if others { "" } else { " from iCloud" };
+    let icloud = crate::fs::not_here::is_icloud(path);
+    let from = if icloud { " from iCloud" } else { "" };
     let size = format_size(size);
     format!("downloading {size}{from} (Esc gives up): {shown}")
 }

@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+use super::super::far_shells;
 use super::*;
 
 const LINUX: &str = "uname=Linux x86_64\nuid=1000\nruntime=/run/user/1000\ntmpdir=\nstate=\nhome=/home/me\nboot=b1 pid:[1]\n";
@@ -184,7 +185,7 @@ fn a_far_side_with_openssl_alone_checks_the_entry() {
             .env("PATH", &bin)
             .fork_output()
             .expect("run the script");
-        parse_found(&String::from_utf8_lossy(&out.stdout))
+        parse_found(&heard(&String::from_utf8_lossy(&out.stdout)))
     };
     assert_eq!(
         found(&wanted),
@@ -197,6 +198,108 @@ fn a_far_side_with_openssl_alone_checks_the_entry() {
     assert_eq!(found(&wanted), alone, "no spyc");
     wanted.jar_sha256 = "0".repeat(64);
     assert_eq!(found(&wanted), Found::Untrusted, "another jar");
+}
+
+/// A hash program that is there and doesn't work, `shasum` without its Perl say, is
+/// passed over for the next that does: one that fails, and one that says another sum.
+/// With none that works the script says so.
+#[test]
+fn a_hash_program_that_doesnt_work_is_passed_over() {
+    use crate::fork_lock::{Fork as _, tool, write_program};
+    use std::os::unix::process::CommandExt as _;
+    let openssl = tool("openssl");
+    if !openssl.is_file() {
+        eprintln!("skipped: no openssl on PATH");
+        return;
+    }
+    let dir = tempfile::tempdir().expect("a directory");
+    let bin = dir.path();
+    let wrong = format!("echo {} -", "0".repeat(64));
+    write_program(bin.join("sha256sum"), format!("#!/bin/sh\n{wrong}\n")).expect("one");
+    write_program(bin.join("shasum"), "#!/bin/sh\necho no Perl >&2; exit 2\n").expect("another");
+    for works in [true, false] {
+        if works {
+            std::os::unix::fs::symlink(&openssl, bin.join("openssl")).expect("link openssl");
+        } else {
+            std::fs::remove_file(bin.join("openssl")).expect("take openssl away");
+        }
+        for shell in far_shells::that_run_stand_ins() {
+            let out = std::process::Command::new(&shell)
+                .arg0("sh")
+                .args(["-c", &format!("{HASHER}; echo \"$H\"")])
+                .env("PATH", bin)
+                .fork_output()
+                .expect("run the script");
+            let said = String::from_utf8_lossy(&out.stdout).into_owned();
+            let want = if works {
+                "openssl dgst -sha256 -r\n"
+            } else {
+                "nohash\n"
+            };
+            assert_eq!(said, want, "{}", shell.display());
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert_eq!(err, "", "{}", shell.display());
+        }
+    }
+}
+
+/// A program that hangs on the far side ends, and its script with it, once nobody reads
+/// what the script says, as `sshd` has it when the connect is given up: in every shell,
+/// and where that shell doesn't lead its process group, as below a `ForceCommand`. The
+/// standard error stays open, as it does there.
+#[test]
+fn what_hangs_on_the_far_side_ends_with_the_link() {
+    use crate::fork_lock::{Fork as _, write_program};
+    use std::os::unix::process::CommandExt as _;
+    use std::process::{Command, Stdio};
+    use std::time::Duration;
+    let sh = crate::fork_lock::tool("sh");
+    let leads = far_shells::that_run_stand_ins()
+        .into_iter()
+        .map(|shell| (shell, false));
+    for (shell, led) in leads.chain([(sh, true)]) {
+        let dir = tempfile::tempdir().expect("a directory");
+        let [noted, began, go] = ["pid", "began", "go"].map(|name| dir.path().join(name));
+        let note = format!("echo $$ > '{}' || exit 1", noted.display());
+        let held = crate::test_programs::far_side_held(&began, &go, &note, "exit 1");
+        write_program(dir.path().join("uname"), held).expect("a uname that hangs");
+        let path = format!("{}:/usr/bin:/bin:/usr/sbin:/sbin", dir.path().display());
+        let mut command = Command::new(&shell);
+        command.arg0("sh").arg("-c");
+        if led {
+            command.args(["/bin/sh -c \"$1\"; exit 1", "sh"]);
+        }
+        command
+            .arg(probe_script())
+            .env("PATH", path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        // `sshd` gives each command a session of its own.
+        super::super::own_session::apart(&mut command);
+        let mut child = command.fork_spawn().expect("run the script");
+        let look = Duration::from_millis(10);
+        crate::patience::until("uname to hang", look, || began.exists());
+        let pid: i32 = std::fs::read_to_string(&noted)
+            .expect("its pid")
+            .trim()
+            .parse()
+            .expect("a pid");
+        drop(child.stdout.take());
+        let what = format!("{}, led: {led}: what hung to end", shell.display());
+        crate::patience::until(&what, look, || !crate::running::runs(pid));
+        child.wait().expect("the script's end");
+    }
+}
+
+/// The empty lines that go between a script's own are no part of its answer.
+#[test]
+fn what_tells_that_the_link_stands_is_no_answer() {
+    assert_eq!(
+        heard("\nuname=Linux\n\n\nhome=/h\r\n\n"),
+        "uname=Linux\nhome=/h\r\n"
+    );
+    assert_eq!(heard("\nplaced"), "placed");
 }
 
 /// How a push's script ends in [`push_in`].
@@ -256,6 +359,8 @@ fn push_in(
         let dirs = std::iter::once(first.to_path_buf()).chain(std::env::split_paths(&path));
         command.env("PATH", std::env::join_paths(dirs).expect("a PATH"));
     }
+    // As `sshd` does: the script ends its process group when its answer can't be read.
+    super::super::own_session::apart(&mut command);
     let mut child = command.fork_spawn().expect("run the script");
     // Its copy of `theirs` goes with it, so `answer` can end.
     drop(command);
@@ -288,7 +393,7 @@ fn push_in(
     }
     let status = child.wait().expect("the script's end");
     let left = held().into_iter().map(|(name, _)| name).collect();
-    (status, said, left)
+    (status, heard(&said), left)
 }
 
 /// A push cut off takes its temporary file away in every `sh` a far side may
@@ -353,6 +458,144 @@ fn a_push_waits_for_its_own_file_and_not_for_the_hosts_disks() {
         assert_eq!((said.as_str(), left), ("placed\n", vec!["spyc-jar".into()]));
         let noted = std::fs::read_to_string(&noted).expect("what sync was asked");
         assert_eq!(noted.lines().collect::<Vec<_>>(), wanted, "it can: {can}");
+    }
+}
+
+/// A new build's push takes away the parts of `spyc` that copies of other builds left
+/// and nobody goes on with: a day old, with no lock, under spyc's name for one, in a
+/// folder that is an entry by its name and what it holds. Nothing else goes.
+#[test]
+fn a_push_removes_the_parts_of_copies_that_were_given_up() {
+    use crate::fork_lock::Fork as _;
+    use std::io::Write as _;
+    use std::os::unix::process::CommandExt as _;
+    use std::time::{Duration, SystemTime};
+    let (old, new) = (Duration::from_hours(49), Duration::from_hours(20));
+    for name in ["sh", "dash", "bash", "busybox", "zsh"] {
+        let shell = crate::fork_lock::tool(name);
+        if !shell.is_file() {
+            continue;
+        }
+        let dir = tempfile::tempdir().expect("a directory");
+        let root = std::fs::canonicalize(dir.path()).expect("its real path");
+        let store = root.join("state/jar-bin");
+        let part = |entry: &str, age| {
+            let entry = store.join(entry);
+            std::fs::create_dir_all(&entry).unwrap();
+            std::fs::write(entry.join("spyc-jar"), "a jar").unwrap();
+            let file = std::fs::File::create(entry.join(".spyc.part")).unwrap();
+            file.set_modified(SystemTime::now() - age).unwrap();
+        };
+        part("3.0.9-0000000gone0", old);
+        part("3.0.9-00000000new0", new);
+        part("3.0.9-0000000held0", old);
+        std::fs::create_dir(store.join("3.0.9-0000000held0/.spyc.sends")).unwrap();
+        part("3.0.9-000000nojar0", old);
+        std::fs::remove_file(store.join("3.0.9-000000nojar0/spyc-jar")).unwrap();
+        part("somebodys", old);
+        part("3.1.0-0000000mine0", old);
+        part("../elsewhere", old);
+        std::os::unix::fs::symlink("../elsewhere", store.join("3.0.9-0000000link0")).unwrap();
+        let shown = |path: &Path| path.display().to_string();
+        let wanted = Wanted {
+            state: shown(&root.join("state")),
+            store: shown(&store),
+            entry: shown(&store.join("3.1.0-0000000mine0")),
+            ..wanted()
+        };
+        let mut child = std::process::Command::new(&shell)
+            .arg0("sh")
+            .args(["-c", &push_script(&wanted, "spyc-jar", 8)])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .fork_spawn()
+            .expect("run the script");
+        let mut to = child.stdin.take().expect("its input");
+        to.write_all(b"halfhalf").expect("all of it");
+        drop(to);
+        let out = child.wait_with_output().expect("its end");
+        let said = heard(&String::from_utf8_lossy(&out.stdout));
+        assert_eq!(said.trim_end(), "placed", "{name}");
+        let mut left: Vec<String> = std::fs::read_dir(&store)
+            .unwrap()
+            .map(|e| e.unwrap())
+            .filter(|e| e.path().join(".spyc.part").exists())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        let kept = [
+            "3.0.9-00000000new0",
+            "3.0.9-0000000held0",
+            "3.0.9-0000000link0",
+            "3.0.9-000000nojar0",
+            "3.1.0-0000000mine0",
+            "somebodys",
+        ];
+        assert_eq!(left, kept, "{name}");
+        for entry in ["3.0.9-0000000gone0", "3.0.9-00000000new0"] {
+            let lock = store.join(entry).join(".spyc.sends");
+            assert!(!lock.exists(), "{name}: a lock was left in {entry}");
+        }
+    }
+}
+
+/// A push that ends as it looks at the part of another build leaves no lock on it: the
+/// next copy of that build would wait for it, and no push would remove that part.
+#[test]
+fn a_push_that_ends_as_it_sweeps_leaves_no_lock() {
+    use crate::fork_lock::Fork as _;
+    use std::os::unix::process::CommandExt as _;
+    use std::time::Duration;
+    for shell in far_shells::that_run_stand_ins() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let root = std::fs::canonicalize(dir.path()).expect("its real path");
+        let (store, tools) = (root.join("state/jar-bin"), root.join("tools"));
+        let (began, never) = (root.join("began"), root.join("never"));
+        let other = store.join("3.0.9-0000000gone0");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::create_dir(&tools).unwrap();
+        for file in ["spyc-jar", ".spyc.part"] {
+            std::fs::write(other.join(file), "some").unwrap();
+        }
+        crate::fork_lock::write_program(
+            tools.join("find"),
+            format!(
+                "#!/bin/sh\ncase $1 in *.spyc.part) : > '{}'; {};; esac\n",
+                began.display(),
+                crate::test_programs::held_until(&never)
+            ),
+        )
+        .expect("a program");
+        let shown = |path: &Path| path.display().to_string();
+        let wanted = Wanted {
+            state: shown(&root.join("state")),
+            store: shown(&store),
+            entry: shown(&store.join("3.1.0-0000000mine0")),
+            ..wanted()
+        };
+        let path = std::env::var("PATH").expect("a PATH");
+        let mut command = std::process::Command::new(&shell);
+        command
+            .arg0("sh")
+            .args(["-c", &push_script(&wanted, "spyc-jar", 8)])
+            .env("PATH", format!("{}:{path}", tools.display()))
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped());
+        // `sshd` gives each command a session of its own.
+        super::super::own_session::apart(&mut command);
+        let mut child = command.fork_spawn().expect("run the script");
+        let mut patience = crate::patience::Patience::new("the sweep to look at the part");
+        while !began.exists() {
+            patience.tick(|| format!("{shell:?}"));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let lock = other.join(".spyc.sends");
+        assert!(lock.exists(), "premise: {shell:?} holds the lock");
+        let group = rustix::process::Pid::from_child(&child);
+        rustix::process::kill_process_group(group, rustix::process::Signal::TERM).unwrap();
+        child.wait().unwrap();
+        assert!(!lock.exists(), "{shell:?}: the lock was left");
+        assert!(other.join(".spyc.part").exists(), "{shell:?}");
     }
 }
 

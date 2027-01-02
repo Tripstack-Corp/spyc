@@ -272,17 +272,33 @@ fn ready_host(
         (Ok(Some(copy)), Err(Failure::Ended { .. } | Failure::Lost { .. })) if master.alive() => {
             if let Err(why) = behind::first(master, ssh, copy, &sources.spyc) {
                 master.behind.never(why.to_string());
+                // The one session may be taken until what hung there has ended.
+                if matches!(why, Failure::NoAnswer { .. }) {
+                    return Err(why);
+                }
             }
-            checked()?;
+            once_more(checked)?;
         }
         (Ok(Some(_)), Err(why)) => return Err(why),
         (Err(_), _) => {
             push(master, ssh, &wanted, "spyc", &sources.spyc)?;
-            checked()?;
+            once_more(checked)?;
             master.behind.is_there();
         }
     }
     Ok(readied(true))
+}
+
+/// What `asks` comes to, asked once more where the host refused it a session.
+///
+/// It follows spyc's own use of a host's one session, which that host may not have let go
+/// of yet as the `ssh` here ends. A refused script never ran, and the words are the same
+/// for a session that something else holds: a second refusal stands.
+fn once_more(asks: impl Fn() -> Result<(), Failure>) -> Result<(), Failure> {
+    match asks() {
+        Err(Failure::Ended { said, .. }) if super::said::refused_a_session(&said) => asks(),
+        went => went,
+    }
 }
 
 /// Whether the host holds `build` now, as it says itself.
@@ -323,6 +339,45 @@ pub(super) struct Wanted {
     pub(super) spyc_sha256: String,
 }
 
+/// The start of each script of a connect, and of the copy behind it: has what hangs there end once nobody reads
+/// what the script says, as its connect was given up: `sshd` ends no command then.
+///
+/// A process beside the script writes an empty line to its standard output each second,
+/// which [`heard`] leaves out. `sshd` closes that output once the `ssh` here has gone,
+/// though not the standard error while the connection stands. The write then fails, and
+/// the process ends the script's process group: asked first, and killed once the script's
+/// shell has ended or 30 s have passed. A host may be slow to clean up after the script.
+/// That is `sshd`'s own for the command, whether or not the script's shell leads it. It
+/// holds the output of `ssh` open, so `dn`, which the script runs at its `EXIT`, ends it;
+/// a shell killed outright leaves it a second at most.
+// SPYC-TRAP(far-script-ends-with-its-link): without it a hung program stays on the host
+// for each connect that was given up.
+pub(super) const ENDS_WITH_ITS_LINK: &str = "wd() { sh -c \"echo $\"PPID; exec >/dev/null </dev/null; \
+    trap \"\" PIPE TERM; while sleep 1 3>&-; do kill -0 $$ || exit; \
+    echo >&3 || { kill -TERM -$$ || kill -TERM 0; i=0; \
+    while sleep 1; i=$((i+1)); test $i -lt 30 && kill -0 $$; do :; done; \
+    kill -KILL $$; kill -KILL -$$ || kill -KILL 0; exit; }; \
+    done; }; { wp=$(wd &); } 3>&1 2>/dev/null; dn() { kill -KILL $wp 2>/dev/null; }; trap dn EXIT; ";
+
+/// What a script of a connect said, `out`, without [`ENDS_WITH_ITS_LINK`]'s empty lines.
+/// None of its own answers has one.
+pub(super) fn heard(out: &str) -> String {
+    out.split_inclusive('\n').filter(|l| *l != "\n").collect()
+}
+
+/// Run `script`, which starts with [`ENDS_WITH_ITS_LINK`], through `master`.
+fn run_beating(
+    master: &Master,
+    ssh: &Ssh,
+    script: &str,
+    input: Option<std::fs::File>,
+    step: &'static str,
+) -> Result<Ran, Failure> {
+    let ran = master.run_far(ssh, script, input, step)?;
+    let out = heard(&ran.out);
+    Ok(Ran { out, ..ran })
+}
+
 /// What the far side is, asked: one line of each answer. A variable spyc's
 /// directories come from that holds a line break would make the answer
 /// ambiguous, so the far side names it (`newline=<name>`) and stops with
@@ -339,7 +394,7 @@ const PROBE: &str = "n=$(echo; echo x); n=${n%x}; \
 
 /// [`PROBE`], and what it calls to name the boot (`far_jar::WHERE`).
 fn probe_script() -> String {
-    format!("{}{PROBE}", super::far_jar::WHERE)
+    format!("{ENDS_WITH_ITS_LINK}{}{PROBE}", super::far_jar::WHERE)
 }
 
 /// What the far side is: its `uname -sm` and spyc's directories there.
@@ -426,15 +481,15 @@ const FAR_VARIABLES: [&str; 4] = ["XDG_RUNTIME_DIR", "TMPDIR", "XDG_STATE_HOME",
 /// Ask the far side what it is ([`PROBE`]), and read its answer.
 fn probe(master: &Master, ssh: &Ssh) -> Result<Far, Failure> {
     let step = "asking what it is";
-    let asked = master.steps.begin(step, None);
-    let ran = master.run_far(ssh, &probe_script(), None, step)?;
+    let asked = master.steps.begin(step, Some(ssh.waits.answer));
+    let ran = run_beating(master, ssh, &probe_script(), None, step)?;
     asked.answered();
     match ran.code {
         Some(0) => Far::parse(&ran.out).inspect(|far| asked.found(&*far.uname)),
         Some(8) => Err(line_break(&ran.out)),
         _ => Err(Failure::Other(format!(
             "can't tell what system the host runs ({})",
-            super::ssh::last_line(&ran.err)
+            super::said::why_ended(&ran.err)
         ))),
     }
 }
@@ -523,8 +578,8 @@ enum Found {
     /// above it up to spyc's state directory is one others can write: never
     /// run, and replaced.
     Untrusted,
-    /// The far side has no `sha256sum`, `shasum` or `openssl` to check the files
-    /// with.
+    /// The far side has no `sha256sum`, `shasum` or `openssl` that works, to check
+    /// the files with.
     NoHash,
     /// Both this build's, and `spyc-jar build-info` said this.
     Build((String, String)),
@@ -562,11 +617,12 @@ pub(super) const CHECK_FILE: &str = "fk() { test -L \"$1\" && { x=lax; return 0;
 
 /// The far side's SHA-256 program, `$H`: `sha256sum`, else macOS's
 /// `shasum -a 256`, else `openssl`, whose `-r` prints the hash first as they
-/// do; with none the script says `nohash`.
-const HASHER: &str = "if command -v sha256sum >/dev/null 2>&1; then H=sha256sum; \
-    elif command -v shasum >/dev/null 2>&1; then H=\"shasum -a 256\"; \
-    elif command -v openssl >/dev/null 2>&1; then H=\"openssl dgst -sha256 -r\"; \
-    else echo nohash; exit 0; fi";
+/// do. Each is tried on a line whose sum is known, as one may be there and not
+/// work (`shasum` is a Perl script); with none that does the script says `nohash`.
+const HASHER: &str = "hs() { for H in sha256sum \"shasum -a 256\" \"openssl dgst -sha256 -r\"; do \
+    case \"$(echo abc | $H 2>/dev/null)\" in \
+    edeaaff3f1774ad2888673770c6d64097e391bc362d7d6fb34982ddf0efd18cb*) return 0;; esac; \
+    done; return 1; }; hs || { echo nohash; exit 0; }";
 
 /// The script asking what the entry spyc wants holds. Nothing in it runs
 /// until the directories and `spyc-jar` pass the local store's rules and
@@ -581,7 +637,7 @@ fn found_script(wanted: &Wanted) -> String {
         spyc_sha256,
     } = wanted;
     format!(
-        "u=$(id -u) || exit 3; x=; {HASHER}; {CHECK_DIR}; {CHECK_FILE}; \
+        "{ENDS_WITH_ITS_LINK}u=$(id -u) || exit 3; x=; {HASHER}; {CHECK_DIR}; {CHECK_FILE}; \
          ck \"{state}\"; ck \"{store}\"; ck \"{entry}\"; e=\"{entry}\"; \
          test -d \"$e\" && cd \"$e\" || {{ echo absent; exit 0; }}; ck . \"$e\"; \
          {{ test -e ./spyc-jar || test -L ./spyc-jar; }} || {{ echo absent; exit 0; }}; \
@@ -687,8 +743,8 @@ fn found(
     step: &'static str,
 ) -> Result<Found, Failure> {
     let build = wanted.entry.rsplit('/').next().unwrap_or_default();
-    let looks = master.steps.begin(format!("{step} {build}"), None);
-    let ran = master.run_far(ssh, &found_script(wanted), None, step)?;
+    let looks = (master.steps).begin(format!("{step} {build}"), Some(ssh.waits.answer));
+    let ran = run_beating(master, ssh, &found_script(wanted), None, step)?;
     looks.answered();
     read_found(&ran, &wanted.entry).inspect(|found| {
         looks.found(match found {
@@ -709,14 +765,15 @@ fn read_found(ran: &Ran, entry: &str) -> Result<Found, Failure> {
         Some(7) => Err(Failure::Untrusted(super::ssh::last_line(&ran.out))),
         Some(0) => match parse_found(&ran.out) {
             Found::NoHash => Err(Failure::Other(
-                "can't check spyc's programs there: the host has no sha256sum, shasum or openssl"
+                "can't check spyc's programs there: the host has no sha256sum, shasum or openssl \
+                 that works"
                     .into(),
             )),
             found => Ok(found),
         },
         _ => Err(Failure::Other(format!(
             "the far side couldn't look in {entry} ({})",
-            super::ssh::last_line(&ran.err)
+            super::said::why_ended(&ran.err)
         ))),
     }
 }
@@ -734,6 +791,18 @@ const SWEEP: &str = "{ TZ=AAA0 touch -t \"$(TZ=AAA1 date +%Y%m%d%H%M.%S)\" \"$q\
     test -n \"$(find \"$f\" -type f -user \"$u\")\" && test -n \"$(find \"$q\" -newer \"$f\")\" \
     && rm -f \"$f\"; done; rm -f \"$q\"; } 2>/dev/null";
 
+/// The sweep of the store `$r`, in whose entry `$e` a build goes that wasn't there:
+/// the part of `spyc` that a copy of another build left (`super::behind`), once nothing
+/// has written to it for a day, as that build may never be sent again.
+///
+/// A folder is an entry by its name and the `spyc-jar` in it, and no link. The copy's
+/// own lock is held meanwhile (`$b`, which the script's clean-up lets go of), so a part
+/// that another spyc goes on with stays; and so does one whose lock a killed script left.
+const PARTS: &str = "for f in \"$r\"/*-????????????/.spyc.part; do d=\"${f%/*}\"; \
+    test \"$d\" = \"$e\" || test -L \"$d\" || { test -f \"$d/spyc-jar\" && test -f \"$f\" \
+    && mkdir \"$d/.spyc.sends\" && b=\"$d/.spyc.sends\" && { test -n \"$(find \"$f\" -type f -user \"$u\" -mtime +0)\" \
+    && rm -f \"$f\"; rmdir \"$b\"; b=; }; }; done 2>/dev/null";
+
 /// Has `$t`, written, on the disk before the rename that names it: a host that loses its
 /// power just after could else have that name on an empty file, or half of one.
 ///
@@ -745,7 +814,8 @@ pub(super) const ON_DISK: &str = "sync \"$t\" 2>/dev/null || sync";
 /// The script placing `name` in the entry spyc wants from its standard
 /// input, `size` bytes. spyc's directories pass [`CHECK_DIR`] before and
 /// after they are made, and are made this user's alone to write. What a
-/// killed push left is swept ([`SWEEP`]). A temporary file that
+/// killed push left is swept ([`SWEEP`]), and what a copy of another build did
+/// ([`PARTS`]). A temporary file that
 /// can't be made is a store that can't be written: `true` makes it, as a
 /// failed redirection of a special built-in such as `:` ends the shell.
 ///
@@ -761,15 +831,16 @@ fn push_script(wanted: &Wanted, name: &str, size: u64) -> String {
     } = wanted;
     let marker = spyc_jar::store::MARKER;
     format!(
-        "umask 077; u=$(id -u) || exit 3; x=; {CHECK_DIR}; \
+        "{ENDS_WITH_ITS_LINK}umask 077; u=$(id -u) || exit 3; x=; {CHECK_DIR}; \
          s=\"{state}\"; r=\"{store}\"; e=\"{entry}\"; ck \"$s\"; ck \"$r\"; ck \"$e\"; \
          mkdir -p \"$e\" || exit 4; ck \"$s\"; ck \"$r\"; ck \"$e\"; chmod go-w \"$s\" \"$r\" \"$e\" || exit 4; \
          test -e \"$r/{marker}\" || true > \"$r/{marker}\" || exit 4; \
-         t=\"$e/.incoming.$$\"; q=\"$t.hour\"; cl() {{ rm -f \"$t\" \"$q\"; }}; \
-         trap cl EXIT; trap \"exit 1\" HUP INT PIPE TERM; {SWEEP}; \
+         t=\"$e/.incoming.$$\"; q=\"$t.hour\"; b=; \
+         cl() {{ rm -f \"$t\" \"$q\"; test -z \"$b\" || rmdir \"$b\" 2>/dev/null; dn; }}; \
+         trap cl EXIT; trap \"exit 1\" HUP INT PIPE TERM; {SWEEP}; {PARTS}; \
          true > \"$t\" || exit 4; cat > \"$t\" || exit 5; \
          n=$(wc -c < \"$t\"); test $((n+0)) -eq {size} || {{ echo $((n+0)); exit 6; }}; chmod 555 \"$t\" || exit 4; \
-         {ON_DISK}; mv -f \"$t\" \"$e/{name}\" || exit 4; trap - EXIT; echo placed"
+         {ON_DISK}; mv -f \"$t\" \"$e/{name}\" || exit 4; trap dn EXIT; echo placed"
     )
 }
 
@@ -794,7 +865,8 @@ fn push(
     // `ssh` reads the same open file, so this one stands where that has read to.
     let copy =
         (file.try_clone()).map(|reads| (master.steps).begin_copy(sending(name, size), reads, size));
-    let ran = master.run_far(
+    let ran = run_beating(
+        master,
         ssh,
         &push_script(wanted, name, size),
         Some(file),
@@ -811,7 +883,7 @@ fn push(
 /// spyc won't use.
 fn read_push(ran: &Ran, name: &str, size: u64, store: &str) -> Result<(), Failure> {
     let out = super::ssh::last_line(&ran.out);
-    let err = super::ssh::last_line(&ran.err);
+    let err = super::said::why_ended(&ran.err);
     match ran.code {
         Some(0) if out == "placed" => Ok(()),
         Some(4 | 5) => Err(Failure::CantWrite {

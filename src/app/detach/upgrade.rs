@@ -173,7 +173,8 @@ impl App {
             return self.not_in_its_conversation();
         };
         Some(format!(
-            "{what} is still being restored; try again in a moment"
+            "{what} is still being restored; try again in a moment, or close it, which ends its \
+             program"
         ))
     }
 

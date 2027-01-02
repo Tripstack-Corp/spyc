@@ -35,7 +35,8 @@ changed one, and leaves out a key that would do nothing just now. `?` starts wit
 
 `:hints off` clears the row for this run, with spyc's other key hints, and
 `[ui] menu_hints = "off"` does so for good. If the row has no room for `.`, the key that opens the
-menu, the status bar shows `. menu` at its end until you first open one.
+menu, the status bar shows `. menu` at its end until you first open one, or `^a . menu` from the
+pane.
 
 ## Navigation
 
@@ -54,7 +55,7 @@ menu, the status bar shows `. menu` at its end until you first open one.
 | `V` | Open the file in your editor, above the pane |
 | `D` | Open the file in the pager, above the pane |
 | `u` / `-` | Go up to the parent directory |
-| `Esc` | While a directory is slow to open, give up and stay where you are |
+| `Esc` | While a directory is slow to open, give up and stay where you are. While `:remote connect` or `c` in `Space h` connects to a host, give that up |
 | `~` / `Home` | Go to your home directory. In a list on a host, your home there |
 | `gw` | Go to the root of the column's worktree or repo |
 | `J` | Go to a path you type, on the host if the list is on one. Type nothing, and `Enter` takes the newest path the pane printed. `<host>:<path>` shows a file [on another host](features/pane.md#files-on-a-host), or goes to a folder there |
@@ -207,7 +208,7 @@ You can keep Ctrl down for the second key if it is a small letter. The exception
 | `^a .` | Menu for the tab, with why its agent needs you. Works as `.` does |
 | `^a !` | Go to the agent that needs you, in any project (as `Space !`) |
 | `:tab-order [N]` | Move the tab to place N. Alone, show the order. To move it one place, give `pane_tab_move_left` and `pane_tab_move_right` [keys of your own](config/keymap.md#action-names) |
-| `:pane-info` | What the tab runs: the command, its jar and the process in front now |
+| `:pane-info` | What the tab runs, with versions: the command, its jar and the process in front now |
 | `:start-held` | Start this project's held tabs; asks first. A tab is held when you restored [a copy of another machine's session](features/projects.md#a-session-saved-on-another-machine), or when starting it would [send its prompt again](features/projects.md#tabs-that-were-given-a-prompt). It starts [tabs that came back ended](features/projects.md#start-the-tabs-that-a-restore-left) too |
 
 ### Keyboard, size and columns

@@ -576,8 +576,14 @@ impl SshHost {
     /// [`Self::hold_far_back`], but only where its first argument is `first`: any
     /// other is the system's at once.
     pub fn hold_far_back_with(&self, name: &str, first: &str) -> Held {
+        self.hold_far_back_when(name, &format!("test \"$1\" = '{first}'"))
+    }
+
+    /// [`Self::hold_far_back`], but only where the shell's `when` holds of its
+    /// arguments: any other is the system's at once.
+    pub fn hold_far_back_when(&self, name: &str, when: &str) -> Held {
         let systems = as_the_systems(name);
-        let others = format!("if test \"$1\" != '{first}'; then\n{systems}\nfi\n");
+        let others = format!("if ! {when}; then\n{systems}\nfi\n");
         self.hold_far_then(name, &others, "", &systems)
     }
 

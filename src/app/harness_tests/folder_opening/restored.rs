@@ -251,6 +251,277 @@ fn a_session_saved_again_during_the_wait_comes_back_as_saved_last() {
     });
 }
 
+/// [`a_session_saved_again_during_the_wait_comes_back_as_saved_last`], with the
+/// folder that isn't on the dead disk answering only once the second look for it
+/// is under way: `Esc` twice gives up the dead one alone.
+#[test]
+fn a_folder_that_answers_isnt_given_up_with_the_dead_one() {
+    with_loop(|on| {
+        save_one_beside_a_dead_one(on);
+        let (dead, other) = (on.sub.clone(), on.other());
+        let slow = ReadWatch::holding_looks(&dead);
+        pick(on);
+        let tabs = vec![tab("later", &other), tab("away", &dead)];
+        save(on, vec![project(P1, &other, &other, tabs)]);
+        let (made, is_made) = std::sync::mpsc::channel();
+        let (pressed, both_pressed) = std::sync::mpsc::channel();
+        std::thread::scope(|threads| {
+            let other = other.clone();
+            // Another thread's watch: to this one's loop its folder is not dead.
+            threads.spawn(move || {
+                let late = ReadWatch::holding_looks(&other);
+                made.send(()).unwrap();
+                late.until_held();
+                // A loop that waits for the folder comes to no second `Esc`
+                // before it answers, so this ends by the clock there.
+                let _ = both_pressed.recv_timeout(Duration::from_millis(200));
+                late.let_go();
+            });
+            is_made.recv().unwrap();
+            on.press(KeyCode::Esc);
+            assert_eq!(open(on), 1, "premise: it waits again: {}", on.said());
+            on.press(KeyCode::Esc);
+            let _ = pressed.send(());
+        });
+        on.app.land_starting_tabs();
+        assert_eq!(tabs_at(on, &other), ["later"]);
+        assert_eq!(slow.reads_on_this_thread(), 0);
+    });
+}
+
+/// Saved again during the wait with a program in a jar, which is asked before the
+/// session comes back: the second of two quick `Esc`s, or `^C`s, finds that
+/// screen and doesn't drop the restore the first one went on with.
+#[test]
+fn a_second_esc_keeps_the_restore_the_first_went_on_with() {
+    for by in ['e', 'c'] {
+        with_loop(|on| {
+            save_one_beside_a_dead_one(on);
+            let (dead, other) = (on.sub.clone(), on.other());
+            let _slow = ReadWatch::holding_looks(&dead);
+            pick(on);
+            let jars = super::super::jar_start::short_dir();
+            let socket = jars.path().join("silent.sock");
+            // It takes a connection and says nothing.
+            let silent = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+            let mut jarred = tab("jarred", &other);
+            jarred["jar_socket"] = json!(socket);
+            let tabs = vec![tab("later", &other), jarred];
+            save(on, vec![project(P1, &other, &other, tabs)]);
+
+            give_up(on, by);
+            let shown = screen(on);
+            assert!(shown.contains("checking its jars"), "premise: {shown:?}");
+            give_up(on, by);
+            let shown = screen(on);
+            assert!(
+                shown.contains("checking its jars"),
+                "dropped by {by}: {shown:?}"
+            );
+
+            drop(silent);
+            std::fs::remove_file(&socket).unwrap();
+            crate::patience::until("the session", Duration::from_millis(5), || {
+                on.pass();
+                screen(on).is_empty()
+            });
+            on.app.land_starting_tabs();
+            let tabs = tabs_at(on, &other);
+            assert!(tabs.iter().any(|label| label == "later"), "{tabs:?}");
+        });
+    }
+}
+
+/// A jar that takes a connection and says nothing, until it goes.
+struct SilentJar {
+    dir: crate::pane::jar::test_dir::TestDir,
+    listener: std::os::unix::net::UnixListener,
+}
+
+impl SilentJar {
+    fn new() -> Self {
+        let dir = super::super::jar_start::short_dir();
+        let listener = std::os::unix::net::UnixListener::bind(dir.path().join("silent.sock"));
+        Self {
+            listener: listener.unwrap(),
+            dir,
+        }
+    }
+
+    fn socket(&self) -> PathBuf {
+        self.dir.path().join("silent.sock")
+    }
+
+    fn go(self) {
+        let socket = self.socket();
+        drop(self.listener);
+        std::fs::remove_file(socket).unwrap();
+    }
+}
+
+/// The session that waits for the dead disk is saved again, with a program in
+/// `jar` and a tab on that disk, and `Esc` is pressed: its jars are asked.
+fn goes_on_to_ask(on: &mut Loop, jar: &SilentJar) {
+    let (dead, other) = (on.sub.clone(), on.other());
+    let mut jarred = tab("jarred", &other);
+    jarred["jar_socket"] = json!(jar.socket());
+    let tabs = vec![tab("later", &other), jarred, tab("away", &dead)];
+    save(on, vec![project(P1, &other, &other, tabs)]);
+    on.press(KeyCode::Esc);
+    let shown = screen(on);
+    assert!(shown.contains("checking its jars"), "premise: {shown:?}");
+}
+
+/// The screen on which a restore goes on to ask the jars: `Esc` closes a help
+/// over it and nothing more, and `q` drops the restore, the save left alone.
+#[test]
+fn esc_closes_the_help_over_a_restore_that_goes_on_and_q_drops_it() {
+    with_loop(|on| {
+        save_one_beside_a_dead_one(on);
+        let _slow = ReadWatch::holding_looks(&on.sub);
+        pick(on);
+        let jar = SilentJar::new();
+        goes_on_to_ask(on, &jar);
+        let before = read_manifest(&state_root(on), ID);
+
+        on.keys("H");
+        let shown = screen(on);
+        assert!(shown.contains("Help: a session on its way"), "{shown}");
+        for _ in 0..2 {
+            on.press(KeyCode::Esc);
+            let shown = screen(on);
+            assert!(shown.contains("checking its jars"), "{shown:?}");
+        }
+
+        on.keys("q");
+        assert_eq!(screen(on), "", "it closed");
+        jar.go();
+        std::thread::sleep(Duration::from_millis(50));
+        on.pass();
+        assert_eq!(open(on), 1);
+        assert_eq!(read_manifest(&state_root(on), ID), before);
+    });
+}
+
+/// `Esc` there says which key drops the restore, in a narrow terminal too.
+#[test]
+fn esc_on_a_restore_that_goes_on_names_the_key_that_drops_it() {
+    for by in ['e', 'c'] {
+        with_loop(|on| {
+            save_one_beside_a_dead_one(on);
+            let _slow = ReadWatch::holding_looks(&on.sub);
+            pick(on);
+            let jar = SilentJar::new();
+            goes_on_to_ask(on, &jar);
+            let shown = drawn_at(&mut on.app, (60, 20));
+            assert!(shown.contains("drop it"), "its keys: {shown}");
+            give_up(on, by);
+            let shown = drawn_at(&mut on.app, (60, 20));
+            assert!(shown.contains("q drops the restore"), "by {by}: {shown}");
+            jar.go();
+        });
+    }
+}
+
+/// `Esc` ends a search typed there, so `q` is a key again.
+#[test]
+fn esc_ends_a_search_typed_on_a_restore_that_goes_on() {
+    with_loop(|on| {
+        save_one_beside_a_dead_one(on);
+        let _slow = ReadWatch::holding_looks(&on.sub);
+        pick(on);
+        let jar = SilentJar::new();
+        goes_on_to_ask(on, &jar);
+        let typing = |on: &Loop| {
+            let pager = on.app.view.project().pager.as_ref();
+            pager.is_some_and(crate::ui::pager::PagerView::is_typing_search)
+        };
+        on.keys("/x");
+        assert!(typing(on), "premise");
+        on.press(KeyCode::Esc);
+        assert!(!typing(on), "the search goes on");
+        let shown = screen(on);
+        assert!(shown.contains("checking its jars"), "{shown:?}");
+        on.keys("q");
+        assert_eq!(screen(on), "", "it closed");
+        jar.go();
+    });
+}
+
+/// The later save has a folder on the dead disk too: once its jars have
+/// answered it waits again, and there `Esc` goes on again.
+#[test]
+fn esc_goes_on_from_the_wait_that_follows_the_jars() {
+    with_loop(|on| {
+        save_one_beside_a_dead_one(on);
+        let (dead, other) = (on.sub.clone(), on.other());
+        let slow = ReadWatch::holding_looks(&dead);
+        pick(on);
+        let jar = SilentJar::new();
+        goes_on_to_ask(on, &jar);
+        jar.go();
+        crate::patience::until("the second wait", Duration::from_millis(5), || {
+            on.pass();
+            screen(on).contains("waiting for a disk")
+        });
+        assert_eq!(open(on), 1, "premise: not restored yet");
+        on.press(KeyCode::Esc);
+        assert_eq!(screen(on), "", "it went on");
+        on.app.land_starting_tabs();
+        let tabs = tabs_at(on, &other);
+        assert!(tabs.iter().any(|label| label == "later"), "{tabs:?}");
+        assert!(!tabs.iter().any(|label| label == "away"), "{tabs:?}");
+        assert_eq!(slow.reads_on_this_thread(), 0);
+    });
+}
+
+/// [`a_session_that_waits_for_a_disk_is_not_handed_over`], once it has gone on
+/// and its jars are asked: spyc still has only the empty project, under the
+/// session's name. A help over that screen changes nothing of it.
+#[test]
+fn a_session_that_goes_on_to_ask_its_jars_is_not_handed_over() {
+    with_loop(|on| {
+        save_one_beside_a_dead_one(on);
+        let at = state_root(on).join("SLOWDISK.sock");
+        on.app.runtime.own_jar = Some(crate::pane::jar::session::OwnJar::named("SLOWDISK", at));
+        on.app.state.session_name = Some("SLOWDISK".into());
+        // Another file than the one installed.
+        let older = state_root(on).join("older");
+        std::fs::write(&older, b"").unwrap();
+        on.app.runtime.started_from = crate::app::detach::BinaryStamp::of(&older);
+        let _slow = ReadWatch::holding_looks(&on.sub);
+        let effects = on.app.restore_own_session_here();
+        on.run(effects);
+        let jar = SilentJar::new();
+        goes_on_to_ask(on, &jar);
+        let before = read_manifest(&state_root(on), ID);
+
+        for keys in ["", "H"] {
+            on.keys(keys);
+            on.app.state.keeps_session = true;
+            on.app.save_session();
+            let files = std::fs::read_dir(state_root(on).join("sessions")).unwrap();
+            let names = files.map(|file| file.unwrap().file_name().into_string().unwrap());
+            let saved: Vec<String> = names.filter(|name| name.contains(".json")).collect();
+            assert_eq!(saved, [format!("{ID}.json")], "saved an empty session");
+            let why = on.app.handover_refusal().unwrap_or_default();
+            assert!(why.contains("being restored"), "{why:?}");
+            let ask = crate::mcp_cmd::McpCommand::Upgrade { ask: 1 };
+            let answer = on.app.execute_mcp_command(ask);
+            let refused = matches!(&answer, crate::mcp_cmd::McpResponse::Error { message }
+                if message.contains("being restored"));
+            assert!(refused, "{answer:?}");
+        }
+        assert_eq!(read_manifest(&state_root(on), ID), before);
+
+        on.press(KeyCode::Esc);
+        on.keys("q");
+        let why = on.app.handover_refusal().unwrap_or_default();
+        assert!(!why.contains("being restored"), "once dropped: {why:?}");
+        jar.go();
+    });
+}
+
 /// `spyc attach` with a newer spyc installed asks for an upgrade, and `^d` for
 /// a handover. Either would save the empty project on screen under the
 /// session's name, and the next spyc would restore that. Both are refused, and

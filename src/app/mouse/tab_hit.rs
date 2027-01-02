@@ -70,8 +70,9 @@ pub const PRODUCTION: &str = crate::ui::theme::PROD;
 ///    uneven spacing across tabs is accepted; only as many spaces go as needed.
 /// 2. **Then letters from the longest label**, one column at a time — which
 ///    converges the labels toward equal length, then shrinks them together.
-/// 3. **Then labels whose crops fit another are told apart** (`tell_apart`), each
-///    within the columns the fit gave it.
+/// 3. **Then names whose crops fit another are told apart** (`tell_apart`), each
+///    within the columns the fit gave it. What a label says of its tab after the
+///    name goes before the name does, and tells no two apart (#2685).
 ///
 /// While the active tab holds lines, the bar leaves room to say so
 /// (`app::held_lines`).
@@ -85,7 +86,7 @@ pub fn tab_layout(
     is_production: impl Fn(&TabEntry) -> bool,
 ) -> Vec<TabCell> {
     let active = tabs.active_index();
-    let items: Vec<(usize, String)> = tabs
+    let (names, items): (Vec<String>, Vec<(usize, String)>) = tabs
         .tabs()
         .iter()
         .enumerate()
@@ -93,7 +94,7 @@ pub fn tab_layout(
             // The active tab's label is uppercased in scroll mode, and case can
             // change display width (ß → SS), so measure the label spyc will
             // actually paint rather than the stored one.
-            let label = if i == active && is_scrolling {
+            let name = if i == active && is_scrolling {
                 entry.info.shown_label().to_uppercase()
             } else {
                 entry.info.shown_label()
@@ -101,27 +102,27 @@ pub fn tab_layout(
             // A live tab whose jar answers nothing says so, as does one that
             // waits for its host.
             let label = if entry.pane.not_answering() {
-                format!("{label} [{NOT_ANSWERING}]")
+                format!("{name} [{NOT_ANSWERING}]")
             } else if entry.host_cut_off() {
-                format!("{label} [{HOST_CUT_OFF}]")
+                format!("{name} [{HOST_CUT_OFF}]")
             } else if entry.host_away() {
-                format!("{label} [{HOST_AWAY}]")
+                format!("{name} [{HOST_AWAY}]")
             } else if entry.pane.holds_input()
                 && !entry.pane.left_for_good()
                 // The bar's own line says it.
                 && !(i == active && entry.pane.lines_held().is_some())
             {
-                format!("{label} [{INPUT_HELD}]")
+                format!("{name} [{INPUT_HELD}]")
             } else {
-                label
+                name.clone()
             };
             let cell = if entry.info.shown_suspended() { 2 } else { 1 };
             let fixed = 1 // "─" separator
                 + crate::ui::display_width(&format!("[{}]", i + 1))
                 + cell;
-            (fixed, label)
+            (name, (fixed, label))
         })
-        .collect();
+        .unzip();
     let held = crate::app::held_lines::left_by_the_tabs(tabs, bar_width);
     let bar_width = bar_width.saturating_sub(held);
     let mut marked: Vec<bool> = tabs.tabs().iter().map(is_production).collect();
@@ -145,7 +146,7 @@ pub fn tab_layout(
     };
     let before = shown.start;
     let items = with_marks.into_iter().take(shown.end).skip(before);
-    let fitted = fit_tabs(items.collect(), bar_width);
+    let fitted = fit_tabs(items.collect(), &names[shown.clone()], bar_width);
     let mut cells = vec![TabCell::default(); marked.len()];
     for (cell, fitted) in cells[shown].iter_mut().zip(fitted) {
         *cell = fitted;
@@ -172,16 +173,16 @@ fn around(active: usize, widths: &[usize], bar: usize) -> std::ops::Range<usize>
 }
 
 /// The pure fit itself: `items` is each tab's fixed chrome width (`─[N]` +
-/// status cell) and its painted label. Split out from [`tab_layout`] so the
+/// status cell) and its painted label, and `names` what each label begins with,
+/// before what it says of the tab. Split out from [`tab_layout`] so the
 /// algorithm is unit-testable without spawning a pty behind a `PaneTabs`.
-fn fit_tabs(items: Vec<(usize, String)>, bar_width: u16) -> Vec<TabCell> {
+fn fit_tabs(items: Vec<(usize, String)>, names: &[String], bar_width: u16) -> Vec<TabCell> {
     struct Fit {
         fixed: usize,
         label: String,
         lpad: bool,
         rpad: bool,
     }
-    let labels: Vec<String> = items.iter().map(|(_, label)| label.clone()).collect();
     let mut fits: Vec<Fit> = items
         .into_iter()
         .map(|(fixed, label)| Fit {
@@ -233,11 +234,19 @@ fn fit_tabs(items: Vec<(usize, String)>, bar_width: u16) -> Vec<TabCell> {
         let target = crate::ui::display_width(&longest.label).saturating_sub(1);
         longest.label = crate::ui::display_truncate(&longest.label, target).to_string();
     }
-    // Stage 3: the labels whose crops fit another too, cropped to what differs.
-    let mut crops: Vec<String> = fits.iter().map(|f| f.label.clone()).collect();
-    tell_apart(&labels, &mut crops);
-    for (fit, crop) in fits.iter_mut().zip(crops) {
-        fit.label = crop;
+    // Stage 3: the names whose crops fit another too, cropped to what differs.
+    // One with room for all of its name needs nothing else to tell it.
+    let cut = |(fit, name): (&Fit, &String)| {
+        let whole = fit.label.starts_with(name.as_str());
+        if whole { name } else { &fit.label }.clone()
+    };
+    let was: Vec<String> = fits.iter().zip(names).map(cut).collect();
+    let mut crops = was.clone();
+    tell_apart(names, &mut crops);
+    for ((fit, crop), was) in fits.iter_mut().zip(crops).zip(was) {
+        if crop != was {
+            fit.label = crop;
+        }
     }
     fits.into_iter()
         .map(|f| {
@@ -569,6 +578,12 @@ mod tests {
         (5, label.to_string())
     }
 
+    /// [`super::fit_tabs`] of tabs with nothing noted of them.
+    fn fit_tabs(items: Vec<(usize, String)>, bar: u16) -> Vec<TabCell> {
+        let names: Vec<String> = items.iter().map(|(_, label)| label.clone()).collect();
+        super::fit_tabs(items, &names, bar)
+    }
+
     fn bar_total(cells: &[TabCell]) -> u16 {
         cells.iter().map(|c| c.width).sum()
     }
@@ -719,6 +734,95 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A scrolled tab's label is drawn in capitals, so two labels that differ
+    /// never show texts that are alike but for case.
+    #[test]
+    fn labels_alike_but_for_case_are_told_apart() {
+        let sets: [&[&str]; 2] = [
+            &["claude-one", "CLAUDE-TWO"],
+            &["Worktree/one", "worktree/two", "WORKTREE/three"],
+        ];
+        for labels in sets {
+            let tabs = labels.len() as u16;
+            for bar in (tabs * 9)..=160 {
+                let shown = shown(labels, bar);
+                for (i, a) in labels.iter().enumerate() {
+                    for (j, b) in labels.iter().enumerate().skip(i + 1) {
+                        let alike = shown[i].to_lowercase() == shown[j].to_lowercase();
+                        assert!(!alike, "{a} and {b} at {bar}: {shown:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// What each tab shows in a bar `bar` wide, each a name and what is noted of
+    /// it, if anything.
+    fn noted(tabs: &[(&str, &str)], bar: u16) -> Vec<String> {
+        let label = |(name, note): &(&str, &str)| match *note {
+            "" => (*name).to_owned(),
+            note => format!("{name} [{note}]"),
+        };
+        let items = tabs.iter().map(|tab| item(&label(tab))).collect();
+        let names: Vec<String> = tabs.iter().map(|(name, _)| (*name).to_owned()).collect();
+        let cells = super::fit_tabs(items, &names, bar);
+        assert!(bar_total(&cells) <= bar, "overflow at {bar}: {cells:?}");
+        let text = |c: &TabCell| c.label_text.trim().to_string();
+        cells.iter().map(text).collect()
+    }
+
+    /// What is noted of a tab gives way to its name: a crop that has to tell two
+    /// tabs apart goes by their names alone (#2685).
+    #[test]
+    fn a_noted_tab_keeps_its_name() {
+        let same = [("claude", ""), ("claude", NOT_ANSWERING)];
+        for bar in 22..=60 {
+            let shown = noted(&same, bar);
+            assert!(shown[1].starts_with("claude"), "at {bar}: {shown:?}");
+        }
+        // Two names that start alike are still told apart.
+        let alike = [("claude", ""), ("claude-2", NOT_ANSWERING)];
+        assert_eq!(noted(&alike, 22), ["claude", "clau…2"]);
+    }
+
+    /// Names alike with other notes, in a bar of any width: no tab shows a note, or
+    /// the start of one, before all of its name, and with room each shows both.
+    #[test]
+    fn a_note_shows_only_after_a_whole_name() {
+        let notes = ["", NOT_ANSWERING, HOST_AWAY, HOST_CUT_OFF, INPUT_HELD];
+        for name in ["claude", "watercooler-cloud", "設計の作業"] {
+            let tabs = notes.map(|note| (name, note));
+            for bar in 25..=200 {
+                let shown = noted(&tabs, bar);
+                for (text, (_, note)) in shown.iter().zip(tabs) {
+                    let is_name = name.starts_with(text.as_str());
+                    assert!(is_name || text.starts_with(name), "at {bar}: {shown:?}");
+                    assert!(!note.is_empty() || is_name, "at {bar}: {shown:?}");
+                }
+            }
+            let whole = noted(&tabs, 250);
+            assert!(whole[1].ends_with("[not answering]"), "{whole:?}");
+        }
+    }
+
+    #[test]
+    fn the_bar_as_it_narrows() {
+        let tabs = [
+            ("claude", ""),
+            ("claude", NOT_ANSWERING),
+            ("zsh", HOST_AWAY),
+        ];
+        let rows =
+            [70, 50, 40, 30, 20].map(|bar| format!("{bar}: {}", noted(&tabs, bar).join(" | ")));
+        insta::assert_snapshot!(rows.join("\n"), @r"
+        70: claude | claude [not answering] | zsh [host away]
+        50: claude | claude [not ans | zsh [host away
+        40: claude | claude [no | zsh [host
+        30: claud | claud | zsh [
+        20: cl | cl | z
+        ");
     }
 
     /// Below the fixed chrome floor (8 tabs × 5 cols = 40) the labels are gone

@@ -797,8 +797,11 @@ fn a_script_in_a_jar_whose_spyc_cannot_be_reached_acts_nowhere() {
     let nested = spyc_in_a_pane();
     let jar = given(&nested.script, "SPYC_JAR_SOCKET").expect("a jarred tab");
     let socket = given(&nested.agent, "SPYC_MCP_SOCK").unwrap();
+    // spyc tells the jar so just after the script's start, which was seen.
+    let named = || described(&jar, "owner_mcp").filter(|mcp| !mcp.is_empty());
+    eventually("the jar names a spyc's socket", || named().is_some());
     assert_eq!(
-        described(&jar, "owner_mcp").map(PathBuf::from).as_ref(),
+        named().map(PathBuf::from).as_ref(),
         Some(&socket),
         "premise: the jar names its own spyc"
     );

@@ -128,6 +128,11 @@ These are the names. Use them in code and when writing.
   ~~b.rs               =~~b.rs
    ?new.rs               ?new.rs
   ```
+  - **A list with no rows** says why in its middle, dim (#2900): the inventory, the
+    graveyard or the folder is empty, the masks hide all there is, or nothing
+    matches the filter. A second line names the keys that change that, as they are
+    bound. It goes first where there is no room, then the first is cut. Where spyc
+    doesn't know why, as of a folder still to be read, the list stays blank.
 - **Prompt** — one row, anchored opposite the status bar. A
   prefix character indicates mode: `:` command line, `!` captured
   shell, `;` interactive shell, `$` interactive shell handoff, `/`
@@ -145,6 +150,15 @@ These are the names. Use them in code and when writing.
   goes first, then the background tasks' tags, then those words, whole or not
   at all, then the names' letters; a mark never goes. The marks are
   `app/render/ended.rs`'s, the words `pane::tabs::TabEnd`'s.
+- **Held label** — a project's chip or a tab's label held down to be dragged
+  (#2871): dark text (`cursor_bg_dim`), bold and underlined, on amber (`pick`)
+  for a chip and on teal (`take`) for a tab, since the tab in view is amber
+  already, from 0.2 seconds after the press or the moment the drag starts
+  until it is let go. Without colour a held chip is told from the one in view
+  by its underline, in reverse video as that is, and a held tab also by having
+  no reverse video. It is as wide as the label it replaces. No agent's
+  glyph reads on the amber, so a held chip's glyph sits on a cell of
+  `cursor_bg_dim`; a tab's dot stays beside the label, as it always is.
 - **Pane** — bottom split. PTY-hosted subprocess (default `claude`).
   Tabs within. `^a` is the prefix (`screen`-style); `^w` is an alias.
 

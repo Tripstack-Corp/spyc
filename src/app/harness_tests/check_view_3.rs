@@ -2,9 +2,10 @@
 
 use super::*;
 use crate::app::git_view_session::{DiffScope, GitViewKind};
+use crate::git::model::{BlameModel, CommitMeta, DiffModel};
 use crate::git::{blame, diff_model, test_support::run_git};
 use crate::ui::diff_render::{
-    DiffLayout, DiffOpts, commit_header, highlight_diff, render_diff_highlighted,
+    DiffHighlight, DiffLayout, DiffOpts, commit_header, highlight_diff, render_diff_highlighted,
 };
 use crate::ui::pager::centered_body_width;
 
@@ -159,8 +160,31 @@ fn open(app: &mut App, root: &Path, what: What) {
     );
 }
 
+/// What a view is made of, read and coloured at once.
+enum Source {
+    Diff(DiffModel, DiffHighlight),
+    Show(Box<(CommitMeta, DiffModel)>, DiffHighlight),
+    Blame(BlameModel),
+}
+
+fn read(root: &Path, what: What) -> Source {
+    match what {
+        What::Diff => {
+            let model = diff_model::diff_head_to_worktree(root, &[]).expect("a diff");
+            let colours = highlight_diff(&model);
+            Source::Diff(model, colours)
+        }
+        What::Show => {
+            let show = diff_model::show_model(root, "HEAD").expect("HEAD is there");
+            let colours = highlight_diff(&show.1);
+            Source::Show(Box::new(show), colours)
+        }
+        What::Blame => Source::Blame(blame::blame(root, "f00.rs").expect("a blame")),
+    }
+}
+
 /// What the whole view is when it is laid out and coloured at once.
-fn whole(app: &App, root: &Path, what: What, split: bool, full: bool) -> Vec<Line<'static>> {
+fn whole(app: &App, source: &Source, split: bool, full: bool) -> Vec<Line<'static>> {
     let theme = app.view.theme.clone();
     let config = &app.state.active_project().config;
     let opts = DiffOpts {
@@ -172,28 +196,17 @@ fn whole(app: &App, root: &Path, what: What, split: bool, full: bool) -> Vec<Lin
     } else {
         DiffLayout::Unified
     };
-    let diff = |model: &crate::git::model::DiffModel| {
-        render_diff_highlighted(
-            model,
-            &highlight_diff(model),
-            &theme,
-            layout,
-            width(full),
-            opts,
-        )
+    let diff = |model: &DiffModel, colours: &DiffHighlight| {
+        render_diff_highlighted(model, colours, &theme, layout, width(full), opts)
     };
-    match what {
-        What::Diff => diff(&diff_model::diff_head_to_worktree(root, &[]).expect("a diff")),
-        What::Show => {
-            let (meta, model) = diff_model::show_model(root, "HEAD").expect("HEAD is there");
-            let mut out = commit_header(&meta, &theme);
-            out.extend(diff(&model));
+    match source {
+        Source::Diff(model, colours) => diff(model, colours),
+        Source::Show(show, colours) => {
+            let mut out = commit_header(&show.0, &theme);
+            out.extend(diff(&show.1, colours));
             out
         }
-        What::Blame => {
-            let model = blame::blame(root, "f00.rs").expect("a blame");
-            crate::ui::blame_render::render_blame(&model, &theme)
-        }
+        Source::Blame(model) => crate::ui::blame_render::render_blame(model, &theme),
     }
 }
 
@@ -203,10 +216,12 @@ fn whole(app: &App, root: &Path, what: What, split: bool, full: bool) -> Vec<Lin
 fn check_view_3_random_keys_leave_the_view_whole() {
     with_repo(|app, root| {
         let kinds = [What::Diff, What::Show, What::Blame];
+        // The repository stays as it is, so each is read and coloured once.
+        let sources = kinds.map(|what| read(root, what));
         let mut texts = std::collections::HashMap::new();
-        for (k, what) in kinds.into_iter().enumerate() {
+        for (k, source) in sources.iter().enumerate() {
             for (split, full) in [(true, true), (true, false), (false, true), (false, false)] {
-                let rows = plain(&whole(app, root, what, split, full));
+                let rows = plain(&whole(app, source, split, full));
                 texts.insert((k, split, full), rows);
             }
         }
@@ -281,7 +296,7 @@ fn check_view_3_random_keys_leave_the_view_whole() {
                 plain(&now) == texts[&(k, split, full)],
                 "seed {seed}: the text"
             );
-            let want = whole(app, root, kinds[k], split, full);
+            let want = whole(app, &sources[k], split, full);
             let off = now.iter().zip(&want).position(|(a, b)| a != b);
             assert_eq!(off, None, "seed {seed}: the first row in other colours");
             app.handle_key(key('q')).unwrap();
@@ -296,7 +311,7 @@ fn check_view_3_random_keys_leave_the_view_whole() {
 fn check_view_3_one_view_after_another_is_never_mixed() {
     with_repo(|app, root| {
         let kinds = [What::Diff, What::Blame, What::Show];
-        let whole: Vec<_> = kinds.map(|w| whole(app, root, w, true, false)).into();
+        let whole: Vec<_> = (kinds.map(|w| whole(app, &read(root, w), true, false))).into();
         for turn in 0..30 {
             let at = turn % 3;
             open(app, root, kinds[at]);

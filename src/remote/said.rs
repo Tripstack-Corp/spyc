@@ -70,7 +70,7 @@ fn before_a_note(line: &str) -> &str {
     if removed || NOTES.iter().any(|note| line.starts_with(note)) {
         return "";
     }
-    line.split(LOGGED_IN).next().unwrap_or_default()
+    line.split_once(LOGGED_IN).map_or(line, |(start, _)| start)
 }
 
 /// `line` with each address in it as `(address)`: a reason is flashed and kept in
@@ -102,8 +102,15 @@ pub(super) fn without_addresses(line: &str) -> String {
     cleaned + rest
 }
 
+/// Whether an `ssh` through a master ended for this reason: the host gave it no session
+/// (`MaxSessions`), so its command never ran.
+pub(super) fn refused_a_session(why: &str) -> bool {
+    why.contains("Session open refused by peer")
+}
+
 /// The line of `said`, all an `ssh` said, that tells why it ended, without the
-/// address in it.
+/// address in it. It is the one that is shown, whether a connect failed, a
+/// connection was lost or a step's own `ssh` ended.
 ///
 /// Its last, but for a host reached through a jump host's `ssh` or a
 /// `ProxyCommand`: that one says the reason, then spyc's `ssh` only that the
@@ -111,36 +118,42 @@ pub(super) fn without_addresses(line: &str) -> String {
 /// reach the host says why, then `stdio forwarding failed`. The last line
 /// before those is taken there, as before `Disconnected from`, which follows
 /// a host's own reason for hanging up. A warning (`Warning: `, or `** ` as for a
-/// weak key exchange) is never the reason; empty when there is nothing else.
+/// weak key exchange) is taken only when there is nothing else, and what `ssh`
+/// says of its workings (`debug1: `, with `LogLevel DEBUG` in the user's
+/// configuration) only when there is no warning either.
 ///
 /// A jump host's banner is taken for one when its `ssh` then gives none: ssh
 /// prints a banner as it came, with nothing to mark it, so it reads as a
 /// `ProxyCommand`'s own words do. What `ssh` notes of its connection
 /// ([`WITH_ITS_ADDRESS`]) is no reason either, and holds an address.
 pub(super) fn why_ended(said: &str) -> String {
-    let warning = |l: &str| {
-        l.starts_with("** ")
-            || l.get(..8)
-                .is_some_and(|w| w.eq_ignore_ascii_case("warning:"))
+    let lines = said.lines().rev().map(|l| before_a_note(l).trim());
+    let lines = lines.filter(|l| !l.is_empty());
+    // The last of the lines that tell the most.
+    without_addresses(lines.min_by_key(|l| tells(l)).unwrap_or_default())
+}
+
+/// How much a line of an `ssh`'s tells of why it ended: the lower, the more.
+fn tells(line: &str) -> u8 {
+    const WORKINGS: [&str; 3] = ["debug1: ", "debug2: ", "debug3: "];
+    const ONLY_CLOSED: [&str; 3] = [
+        "kex_exchange_",
+        "client_loop: send disconnect: ",
+        "Disconnected from ",
+    ];
+    let begins = |starts: &[&str]| starts.iter().any(|with| line.starts_with(with));
+    let warning = || {
+        let word = line.split_at_checked("warning:".len());
+        begins(&["** "]) || word.is_some_and(|(w, _)| w.eq_ignore_ascii_case("warning:"))
     };
-    let closed = |l: &str| {
-        l.contains("UNKNOWN port")
-            || l.starts_with("kex_exchange_")
-            || l == "stdio forwarding failed"
-            || l.starts_with("client_loop: send disconnect: ")
-            || l.starts_with("Disconnected from ")
-    };
-    let mut last = None;
-    for line in said.lines().rev().map(|l| before_a_note(l).trim()) {
-        if line.is_empty() || warning(line) {
-            continue;
-        }
-        if !closed(line) {
-            return without_addresses(line);
-        }
-        last = last.or(Some(line));
+    if begins(&WORKINGS) {
+        3
+    } else if warning() {
+        2
+    } else {
+        let whole = line.contains("UNKNOWN port") || line == "stdio forwarding failed";
+        u8::from(whole || begins(&ONLY_CLOSED))
     }
-    without_addresses(last.unwrap_or_default())
 }
 
 /// What is said of a login given up after [`MASTER_WAIT`], its `ssh` having
@@ -311,5 +324,30 @@ mod tests {
         ] {
             assert_eq!(why_ended(&format!("{said}\r\n")), reason);
         }
+    }
+
+    /// What `ssh` says of its own workings (`LogLevel DEBUG` in the user's
+    /// configuration) is no reason, wherever it stands, nor is a warning: each is
+    /// given only where nothing else was said, a warning first.
+    #[test]
+    fn a_debug_line_is_the_reason_only_where_nothing_else_is_said() {
+        let debug = "debug1: Connecting to box [192.0.2.14] port 22.\r\n\
+                     debug2: fd 3 setting O_NONBLOCK\r\ndebug3: send packet\r\n";
+        let reason = "Connection reset by peer";
+        for said in [
+            format!("{debug}{reason}\r\n"),
+            format!("{reason}\r\n{debug}"),
+        ] {
+            assert_eq!(why_ended(&said), reason);
+        }
+        let closed = "Connection closed by UNKNOWN port 65535";
+        assert_eq!(why_ended(&format!("{closed}\r\n{debug}")), closed);
+        let warning = "Warning: Permanently added 'box' to the list of known hosts.";
+        assert_eq!(why_ended(&format!("{warning}\r\n{debug}")), warning);
+        let last = "debug1: Connecting to box [192.0.2.14] port 22.\r\n";
+        assert_eq!(
+            why_ended(last),
+            last.trim().replace("192.0.2.14", "(address)")
+        );
     }
 }

@@ -1,0 +1,16 @@
+---
+source: src/app/mouse/held_label_tests.rs
+expression: tabs
+---
+60 columns, colour
+─[1]  aa ─[2]  bb ─[3]  cc 
+          ^^^^^^^^         
+60 columns, no colour
+─[1]  aa ─[2]  bb ─[3]  cc 
+          ^^^^^^^^         
+100 columns, colour
+─[1]  aa ─[2]  bb ─[3]  cc 
+          ^^^^^^^^         
+100 columns, no colour
+─[1]  aa ─[2]  bb ─[3]  cc 
+          ^^^^^^^^

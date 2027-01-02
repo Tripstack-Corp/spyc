@@ -147,7 +147,8 @@ host.
   closed terminal doesn't run on unseen. The shell can't save its history then, and an editor
   in front can't save its work. End the program first to keep them.
 - On another host that takes more than about a tenth of a second to answer, spyc can't tell
-  in time what is in front. It ends the shell as it ends any program, and the history is lost.
+  in time what is in front. It ends the shell as it ends any program: the history is
+  lost, and its background jobs run on.
 - A shell that isn't done after a quarter of a second is killed, as any program is. One you
   moved to the tasks and paused is woken first, so it saves its history too.
 
@@ -541,7 +542,8 @@ went, and progress. It also has the events of the session's life:
   old one until the next spyc asks it again
 - a tab started, taken back from its jar after a restart, failing to start, or ending. If the
   tab ran a command, not a shell or an agent, and that had ended when `spyc -r` took it back
-  after a crash, the log says that instead.
+  after a crash, the log says that instead. An end is logged once: a tab that comes back
+  already ended, as after `^d`, isn't logged again.
 - the startup tabs that a launch opens, or those that a restored session doesn't open
 - an agent connecting to spyc's tools or leaving them
 - an agent that needs you, finishes or fails

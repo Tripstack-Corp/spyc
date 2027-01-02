@@ -4,6 +4,8 @@
 //! run from it asks for lets nothing in. A zsh asks at each prompt, and what
 //! waits for it goes in there, marked.
 
+use std::os::unix::fs::OpenOptionsExt;
+
 use super::*;
 
 /// The size of the terminal a spyc is started in.
@@ -13,7 +15,7 @@ const LINES: &[u8] = b"\x1b[200~echo one >> $RAN\necho two >> $RAN\n\x1b[201~";
 
 /// Programs that leave a terminal's paste marks to whoever comes next, and one
 /// that only reads.
-const STAND_INS: [(&str, &str); 6] = [
+const STAND_INS: [(&str, &str); 7] = [
     // A far shell that asks for them, its connection then lost.
     (
         "ssh",
@@ -21,6 +23,11 @@ const STAND_INS: [(&str, &str); 6] = [
     ),
     // An editor that is killed outright.
     ("killed", "printf '\\033[?2004h'; kill -9 $$"),
+    // The same, killed once it is let go: what it asked for was read with it in front.
+    (
+        "killed_later",
+        "printf '\\033[?2004hasks'; read x < $ON; kill -9 $$",
+    ),
     // On and off in one write.
     ("blink", "printf '\\033[?2004h\\033[?2004l'"),
     // On, and off again later, with nothing typed between.
@@ -137,7 +144,18 @@ impl Shell {
 
     /// Let what reads the fifo `name` go on.
     fn lets_go(&self, name: &str) {
-        std::fs::write(self.world.root.join(name), "").unwrap();
+        let fifo = self.world.root.join(name);
+        std::fs::write(&fifo, "").unwrap();
+        // macOS can lose a writer that has gone before a reader asleep in its `open`
+        // runs, which then sleeps on: more come until nobody is there.
+        let nonblocking = rustix::fs::OFlags::NONBLOCK.bits().cast_signed();
+        let mut writer = std::fs::OpenOptions::new();
+        writer.write(true).custom_flags(nonblocking);
+        eventually(
+            &format!("what reads {name} goes on"),
+            || writer.open(&fifo).is_err(),
+            || self.screen(),
+        );
     }
 
     fn quit(mut self) {
@@ -539,7 +557,9 @@ fn macoss_bash_holds_a_paste_while_its_prompt_is_made_with_marks_left_on() {
     sh.shows("made-1");
     sh.lets_go("go");
     sh.shows("bash-3.2$");
-    sh.a.type_keys(b"$BIN/killed\r");
+    sh.a.type_keys(b"$BIN/killed_later\r");
+    sh.shows("asks");
+    sh.lets_go("on");
     sh.shows("made-2");
     sh.holds("a program its prompt runs, with marks left on");
     sh.lets_go("go");

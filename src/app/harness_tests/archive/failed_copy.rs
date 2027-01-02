@@ -235,6 +235,22 @@ fn a_file_taken_back_while_it_is_copied_doesnt_arrive() {
     }
 }
 
+/// As from a disk that doesn't answer: its copy never ends.
+#[test]
+fn a_file_taken_back_while_it_is_copied_holds_up_no_write() {
+    each(|app, archive, name| {
+        app.state.change_dir(archive, None, None, "cd");
+        remove(app, archive, "b.txt");
+        let (copy, _) = started(app, archive);
+        assert!(app.cmd_archive("write").is_empty(), "{name}: premise");
+        remove(app, archive, "k.txt");
+        write_back(app);
+        assert_eq!(badge(app, archive), "", "{name}");
+        assert!(!in_staging(app, archive, "k.txt"), "{name}");
+        drop(copy);
+    });
+}
+
 #[test]
 fn an_archive_closed_while_a_file_is_copied_gets_no_folder_back() {
     each(|app, archive, how| {

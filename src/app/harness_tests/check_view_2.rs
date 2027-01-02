@@ -197,8 +197,7 @@ fn a_search_goes_on_into_what_has_come() {
             at(app),
             view(app).flash
         );
-        press(app, KeyCode::Char('n'));
-        assert_eq!(at(app), Some(line(2400)));
+        assert_eq!(at(app), Some(line(2400)), "it stays at the oldest so far");
         land(app, parts, older(1000, 2400));
         press(app, KeyCode::Char('N'));
         assert_eq!(at(app), Some(line(2300)));

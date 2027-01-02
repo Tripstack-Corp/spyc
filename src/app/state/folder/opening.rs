@@ -28,7 +28,7 @@ use crate::app::{ActivateIntent, Effect};
 use crate::fs::entry::Seen;
 use crate::lua::LuaRequest;
 use crate::pane::pathref::PathRef;
-use crate::remote::files::{self, Coming};
+use crate::remote::files::{self, Progress};
 use crate::state::sessions::SavedColumn;
 
 /// A folder to open, and what to do there.
@@ -110,8 +110,8 @@ pub(in crate::app) struct Opening {
     pub shown: bool,
     /// It is a file that has to be downloaded first, this large.
     pub to_download: Option<u64>,
-    /// It is a picture on another host, of which this much has come.
-    pub coming: Option<Coming>,
+    /// It is a file on another host, and this is how far its read is.
+    pub coming: Option<Progress>,
     /// Something changed on disk since, or the user was in another project,
     /// whose folders alone are watched. The read may lack it.
     pub unheard: bool,
@@ -282,7 +282,7 @@ impl FolderOpen {
         }
     }
 
-    /// Have the read of a file on another host `tell` how much of it has come.
+    /// Have the read of a file on another host `tell` how far it is.
     pub(in crate::app) fn tells_far(&mut self, tell: files::Tell) {
         match &mut self.seek {
             Seek::Far(seek) => seek.tells(tell),

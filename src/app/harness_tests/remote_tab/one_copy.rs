@@ -10,8 +10,12 @@ use crate::ui::start_steps::Bar;
 fn noting_copies(scene: &Scene) -> (PathBuf, PathBuf) {
     let dir = scene.dir.path();
     let (path, noted) = (dir.join("copying-ssh"), dir.join("copies"));
+    // A script that sends one renames it to its name, then says it is placed.
     let body = format!(
-        "#!/bin/sh\ncase \"$*\" in *'echo placed'*) echo copy >> '{}';; esac\nexec '{}' \"$@\"\n",
+        "#!/bin/sh\ncase \"$*\" in *'echo placed'*) case \"$*\" in\n\
+         *'$e/spyc-jar\" || exit 4'*) echo spyc-jar;;\n\
+         *'$e/spyc\" || exit 4'*) echo spyc;;\n\
+         *) echo another;; esac >> '{}';; esac\nexec '{}' \"$@\"\n",
         noted.display(),
         scene.ssh.client().program.display()
     );
@@ -19,12 +23,10 @@ fn noting_copies(scene: &Scene) -> (PathBuf, PathBuf) {
     (path, noted)
 }
 
-/// How many programs were sent.
-fn copies(noted: &std::path::Path) -> usize {
-    std::fs::read_to_string(noted)
-        .unwrap_or_default()
-        .lines()
-        .count()
+/// The programs sent, in order.
+fn copies(noted: &std::path::Path) -> Vec<String> {
+    let noted = std::fs::read_to_string(noted).unwrap_or_default();
+    noted.lines().map(str::to_owned).collect()
 }
 
 /// Wait until the first program, the jar that a tab waits for, is partly sent.
@@ -34,8 +36,11 @@ fn partly_sent(app: &mut App, noted: &std::path::Path) {
         app.settle_start_steps(ctx.last_refresh, &mut ctx);
         let bar = app.view.start_steps.as_ref().map(|start| start.bar);
         let sent = copies(noted);
-        assert!(sent <= 1, "it was sent again");
-        sent == 1 && matches!(bar, Some(Bar::Sent(at)) if at > 0.0 && at < 1.0)
+        assert!(
+            sent.is_empty() || sent == ["spyc-jar"],
+            "sent {sent:?} while the tab shows {bar:?}"
+        );
+        !sent.is_empty() && matches!(bar, Some(Bar::Sent(at)) if at > 0.0 && at < 1.0)
     });
 }
 
@@ -44,7 +49,7 @@ fn copying(scene: &Scene) -> (App, PathBuf) {
     let mut app = scene.app();
     let (ssh, noted) = noting_copies(scene);
     scene.note_way(Some(ssh), &[]);
-    scene.ssh.relay().set_round_trip(Duration::from_millis(100));
+    scene.ssh.relay().set_round_trip(Duration::from_millis(400));
     opens(scene, &mut app);
     partly_sent(&mut app, &noted);
     (app, noted)
@@ -75,7 +80,7 @@ fn a_restart_sends_nothing_again() {
         restart(&mut app);
         scene.ssh.relay().set_round_trip(Duration::ZERO);
         lands_jarred(&mut app);
-        assert_eq!(copies(&noted), 2, "it was sent again");
+        assert_eq!(copies(&noted), ["spyc-jar", "spyc"]);
         scene.start(1);
         scene.close(&mut app);
         app.run_teardown();
@@ -96,7 +101,7 @@ fn a_tab_that_closes_leaves_the_copy_to_the_next() {
         partly_sent(&mut app, &noted);
         scene.ssh.relay().set_round_trip(Duration::ZERO);
         lands_jarred(&mut app);
-        assert_eq!(copies(&noted), 2, "it was sent again");
+        assert_eq!(copies(&noted), ["spyc-jar", "spyc"]);
         scene.start(1);
         scene.close(&mut app);
         app.run_teardown();
@@ -118,7 +123,7 @@ fn a_copy_ends_with_the_last_tab_that_waits() {
             app.runtime.pane_starts.awaited() == 0
         });
         assert!(crate::remote::ssh::hosts().connected(scene.name).is_none());
-        assert_eq!(copies(&noted), 1);
+        assert_eq!(copies(&noted), ["spyc-jar"]);
         assert_eq!(scene.starts().len(), 0);
         app.see_closes_out("test");
         app.run_teardown();

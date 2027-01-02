@@ -70,7 +70,7 @@ impl App {
 
     /// Whether the menu's key is still to be learned: no object's menu has ever
     /// opened, and the menus teach. The status bar then shows `. menu` where the
-    /// prompt row's keys don't (`bar_names_the_menu_key`).
+    /// prompt row's keys don't (`menu_key_on_the_bar`).
     pub(super) fn teaches_the_menu_key(&self) -> bool {
         !self.state.learned.menu_seen && self.key_hints().teaches()
     }

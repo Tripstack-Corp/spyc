@@ -104,7 +104,10 @@ impl App {
         forget.of_tab(tab);
         let replaced = match slot {
             TabSlot::Replace(idx) => {
-                forget.restarts();
+                let tabs = self.runtime.project().pane_tabs.as_ref();
+                if let Some(was) = tabs.and_then(|tabs| tabs.tabs().get(idx)) {
+                    forget.restarts(&was.info.id);
+                }
                 self.ids_of(idx)
             }
             TabSlot::Append => self.replaced_before(tab),

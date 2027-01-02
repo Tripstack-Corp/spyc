@@ -36,6 +36,8 @@ pub(super) struct CaptureStart {
     /// The same, whose program ends with a task or capture that wants the
     /// start no more.
     left: Option<jar::LeftJar>,
+    /// The id of the tab a program taken back was started in, as its jar says.
+    tab: Option<String>,
 }
 
 /// The starts' ids.
@@ -141,11 +143,14 @@ impl App {
             move || {
                 // What the start waits for is no part of the output.
                 let host = start(watch.unsaid());
+                let taken = socket.as_deref().filter(|_| !not_taken(&host));
+                let tab = taken.and_then(|s| jar::whose(s).ok()?.into_tab());
                 CaptureStart {
                     id,
                     host,
                     socket,
                     left,
+                    tab,
                 }
             },
             move |panic| CaptureStart {
@@ -153,6 +158,7 @@ impl App {
                 host: Err(anyhow::anyhow!("the start stopped: {panic}")),
                 socket: again,
                 left: left_again,
+                tab: None,
             },
         );
         Ok((stand_in, id))
@@ -180,7 +186,11 @@ impl App {
             return;
         }
         let CaptureStart {
-            id, host, socket, ..
+            id,
+            host,
+            socket,
+            tab,
+            ..
         } = start;
         let size = capture_size();
         let mut host = match host {
@@ -258,6 +268,9 @@ impl App {
         if let (Some(task), Some(kept)) = (task, host.take_snapshot()) {
             let kept = super::tasks::kept_screen::KeptScreen::of_jar(kept);
             runtime.background_tasks.screens.insert(task, kept);
+        }
+        if let (Some(task), Some(tab)) = (task, tab) {
+            runtime.background_tasks.tab_ids.insert(task, tab);
         }
         if runtime.capture_start_ids.interrupts.remove(&id) {
             let _ = host.signal_foreground(spyc_jar::proto::JarSignal::Interrupt);

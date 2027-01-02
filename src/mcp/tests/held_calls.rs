@@ -8,6 +8,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use super::*;
+use spyc_jar::awaited::Awaited;
 
 /// The most a stand-in spyc or agent here waits for a message.
 const HANG_GUARD: Duration = Duration::from_secs(30);
@@ -41,7 +42,7 @@ impl Agent {
 
 fn proxy_for(spyc: UnixStream, floor: Duration) -> (Agent, std::thread::JoinHandle<()>) {
     let (agent_end, proxy_end) = UnixStream::pair().unwrap();
-    let stdin = io::BufReader::new(proxy_end.try_clone().unwrap());
+    let stdin = io::BufReader::new(Awaited(proxy_end.try_clone().unwrap()));
     let proxy = std::thread::spawn(move || {
         let _ = crate::mcp::server::proxy_io(stdin, proxy_end, spyc, None, None, floor);
     });

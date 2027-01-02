@@ -99,6 +99,65 @@ fn a_check_of_a_new_binary_stopped_for_a_moment_rejects_nothing() {
     );
 }
 
+/// `ps`'s pid and state for each live member of group `group`.
+fn members(group: u32) -> Vec<String> {
+    let out = Command::new(crate::fork_lock::tool("ps"))
+        .args(["-A", "-o", "pid=,pgid=,stat="])
+        .fork_output()
+        .expect("ps");
+    let said = String::from_utf8_lossy(&out.stdout);
+    test_jars::live_in_group(&said, group, std::process::id()).expect("a listing")
+}
+
+/// Group `.0`, ended however the test ends.
+struct Group(u32);
+
+impl Drop for Group {
+    fn drop(&mut self) {
+        use rustix::process::{Pid, Signal, kill_process_group};
+        if let Some(group) = i32::try_from(self.0).ok().and_then(Pid::from_raw) {
+            let _ = kill_process_group(group, Signal::KILL);
+        }
+    }
+}
+
+/// A stopped program whose test has gone leaves nothing of its group. Its cap
+/// job ignores the hangup and can't reach its cap standing still, so a jar that
+/// only hung up the program would leave the job there for good.
+#[test]
+fn a_stopped_program_whose_test_has_gone_leaves_none_of_its_group() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let fifo = dir.path().join("lifeline");
+    let made = Command::new(crate::fork_lock::tool("mkfifo"))
+        .arg(&fifo)
+        .fork_status()
+        .expect("run mkfifo");
+    assert!(made.success(), "premise: the FIFO is made");
+    let test = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&fifo)
+        .expect("hold the FIFO");
+    let script = test_programs::echoes_lines();
+    let env = [(test_jars::LIFELINE, fifo.as_path())];
+    let mut jar = Jar::start_env(&env, &["--deadline-ms", "600000"], &sh(&script));
+    let owner = jar.connect(Role::Owner);
+    let program = jar.program.expect("the program's pid");
+    let _left = Group(program);
+    // The job past its trap: it sleeps between its looks.
+    eventually("the program, its cap job and the job's sleep", || {
+        members(program).len() == 3
+    });
+    owner.send(&Msg::Signal { signal: 4 }).expect("stop");
+    eventually("all three to stop", || {
+        let all = members(program);
+        all.len() == 3 && all.iter().all(|m| m.contains(", T"))
+    });
+    drop(test);
+    assert!(jar.ended(), "the jar ends, its test gone");
+    eventually("the program's group to end", || members(program).is_empty());
+}
+
 /// A shell with job control whose line runs `a`, then `b`, stopped and then told
 /// to end as a closed tab's is (#2843), once its jar has acted on both. `a` notes
 /// in `asked` that it was, and `b` in `went-on` that it ran.

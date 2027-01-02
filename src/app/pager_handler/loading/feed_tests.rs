@@ -25,10 +25,15 @@ const BIG: Limits = Limits {
 struct Feed {
     tx: Sender<Piece>,
     pieces: VecDeque<Piece>,
-    whole: PagerView,
+    request: Request,
 }
 
 impl Feed {
+    /// The view of the same file, read at once.
+    fn whole(&self) -> PagerView {
+        load_whole(&self.request).unwrap()
+    }
+
     /// Hand the next piece to the loop. `false` when there is none.
     fn next(&mut self, app: &mut App) -> bool {
         let Some(piece) = self.pieces.pop_front() else {
@@ -86,8 +91,11 @@ fn with_feed(
             _wanted: wanted,
         });
         draw(&mut app);
-        let whole = load_whole(&request).unwrap();
-        let mut feed = Feed { tx, pieces, whole };
+        let mut feed = Feed {
+            tx,
+            pieces,
+            request,
+        };
         test(&mut app, &mut feed);
     });
 }
@@ -325,9 +333,10 @@ fn run(name: &str, bytes: &[u8], seed: u64) -> Option<String> {
     };
     let mut fault = None;
     with_feed(name, bytes, part, limits, |app, feed| {
-        let (source, other) = sides(&feed.whole);
+        let whole = feed.whole();
+        let (source, other) = sides(&whole);
         let texts: Vec<_> = source.iter().map(ToString::to_string).collect();
-        let saved_whole = feed.whole.save_content();
+        let saved_whole = whole.save_content();
         let shown = other.as_ref().map(|side| {
             let side: Vec<_> = side.iter().map(ToString::to_string).collect();
             format!("\n{}\n", side.join("\n"))
@@ -473,13 +482,16 @@ fn run(name: &str, bytes: &[u8], seed: u64) -> Option<String> {
     fault
 }
 
+/// The tests that share the kinds of file out, to run side by side.
+const SHARES: usize = 4;
+
 /// Whatever is pressed while the rest lands, no line is missing, twice or cut,
-/// a copy has the file's own lines, and the place moves only when told to.
-#[test]
-fn keys_between_the_pieces_change_no_line_and_no_place() {
+/// a copy has the file's own lines, and the place moves only when told to: for
+/// this `share` of the files.
+fn keys_between_the_pieces(share: usize) {
     let mut faults = Vec::new();
     let mut runs = 0;
-    for (name, bytes) in files() {
+    for (name, bytes) in files().into_iter().skip(share).step_by(SHARES) {
         for seed in 1..=60 {
             runs += 1;
             let ran = std::panic::catch_unwind(|| run(name, &bytes, seed));
@@ -495,6 +507,27 @@ fn keys_between_the_pieces_change_no_line_and_no_place() {
     }
     eprintln!("PROBE {runs} runs, {} faults", faults.len());
     assert!(faults.is_empty(), "{} of {runs} runs", faults.len());
+    assert!(runs > 0, "premise: a share has files");
+}
+
+#[test]
+fn keys_between_the_pieces_change_no_line_and_no_place_1() {
+    keys_between_the_pieces(0);
+}
+
+#[test]
+fn keys_between_the_pieces_change_no_line_and_no_place_2() {
+    keys_between_the_pieces(1);
+}
+
+#[test]
+fn keys_between_the_pieces_change_no_line_and_no_place_3() {
+    keys_between_the_pieces(2);
+}
+
+#[test]
+fn keys_between_the_pieces_change_no_line_and_no_place_4() {
+    keys_between_the_pieces(3);
 }
 
 /// A search begun on the first part finds, by the end, what one begun then
@@ -691,7 +724,8 @@ fn colours_past_the_room_leave_plain_text() {
             let has_side = feed.pieces.iter().any(is_side);
             let source = |piece: &Piece| matches!(piece, Piece::Colours { other: false, .. });
             let coloured = feed.pieces.iter().any(source);
-            if !has_side || !feed.whole.title.contains("plain text") {
+            let whole = feed.whole();
+            if !has_side || !whole.title.contains("plain text") {
                 return;
             }
             let kind = if coloured {
@@ -706,13 +740,13 @@ fn colours_past_the_room_leave_plain_text() {
             keys(app, "GVVk/[\n");
             while feed.next(app) {}
             let view = pager(app);
-            assert_eq!(view.title, feed.whole.title, "{depth} deep");
+            assert_eq!(view.title, whole.title, "{depth} deep");
             assert!(!view.markdown_rendered && view.alt_lines.is_none());
             assert!(view.save_content() == text, "{depth} deep: not its text");
             assert!(view.lines.iter().all(|line| line.spans.len() < 2));
             assert!(view.scroll < view.lines.len(), "{depth} deep");
             assert!(!view.is_visual(), "what was selected isn't there");
-            assert_eq!(view.lines, feed.whole.lines, "{depth} deep");
+            assert_eq!(view.lines, whole.lines, "{depth} deep");
             keys(app, "m");
             assert!(pager(app).save_content() == text, "there is no other side");
         });

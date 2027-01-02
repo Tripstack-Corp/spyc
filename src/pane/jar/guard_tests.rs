@@ -1012,6 +1012,9 @@ fn every_timer_in_the_jar_is_classified_by_what_running_out_costs() {
         /// How long a jar keeps something for an owner that isn't there, or
         /// remembers what one asked: running out drops it.
         Keep,
+        /// An attached client's wait for the rest of what its terminal is writing:
+        /// running out takes what came for typed, and it goes to the program.
+        Typed,
         /// How long the second of two signals waits for the first to be
         /// acted on: running out sends it anyway.
         Order,
@@ -1024,10 +1027,11 @@ fn every_timer_in_the_jar_is_classified_by_what_running_out_costs() {
     }
     use Kind::{
         Command, DebugStretch, Ending, Floor, Keep, Limit, Order, Parked, Peer, Poll, Served,
-        Start, TestWait, Unbounded,
+        Start, TestWait, Typed, Unbounded,
     };
-    const TIMERS: [(&str, Kind); 61] = [
+    const TIMERS: [(&str, Kind); 62] = [
         ("ATTACH_WAIT", Command),
+        ("ANSWER_REST", Typed),
         ("ATTACH_PING", Poll),
         ("SIZE_POLL", Poll),
         ("WRITE_STALL", Peer),

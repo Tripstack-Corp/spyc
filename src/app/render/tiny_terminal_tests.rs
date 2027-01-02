@@ -16,9 +16,11 @@ use strum::IntoEnumIterator;
 
 use crate::app::{App, Mode, Prompt, PromptKind, state};
 use crate::config::StatusPosition;
+use crate::fork_lock::no_agents::for_this_test;
 use crate::pane::Pane;
 use crate::pane::jar::test_dir::TestDir;
 use crate::pane::tabs::{PaneTabs, TabEntry, TabInfo};
+use crate::shell::in_this_test_shell;
 use crate::ui::pager::{Mount, PagerView};
 
 /// `(width, height)` the issue's table names (it writes rows x columns):
@@ -101,7 +103,7 @@ fn split(app: &mut App, mode: state::VsplitMode) {
 
 /// A directory with files in it.
 const FILES: &[&str] = &["alpha.txt", "beta.rs", "gamma.md", "delta"];
-/// An empty directory, where the list draws its `<Empty>` marker: the issue's
+/// An empty directory, where the list says that it is empty: the issue's
 /// runs were in one.
 const EMPTY: &[&str] = &[];
 
@@ -262,7 +264,7 @@ fn arrange(app: &mut App, layout: Layout, dir: &Path, names: &[&str]) {
         Layout::ConsentPopup => {
             open_pane(app, dir);
             app.state.mode = Mode::Prompting(Prompt::simple(
-                PromptKind::OrphanJars,
+                PromptKind::OrphanJars { asking: false },
                 "Two jars hold programs no spyc owns. Restore them?",
             ));
         }
@@ -364,16 +366,27 @@ fn a_zoomed_list_survives_0x0_24x0_3x3_and_1x1() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
+/// Nearly all of a sweep is the wait for its panes' programs to end, so the
+/// layouts are swept a few at a time.
 #[test]
 fn no_layout_panics_at_any_size_up_to_4x12() {
     let sizes = small_sizes();
-    let mut drawn = 0;
-    let mut failures = Vec::new();
-    for layout in Layout::iter() {
-        let (whole, panicked) = sweep(layout, &sizes);
-        drawn += whole;
-        failures.extend(panicked);
-    }
+    let layouts: Vec<_> = Layout::iter().collect();
+    let (drawn, failures) = std::thread::scope(|s| {
+        let sweeps: Vec<_> = (layouts.chunks(4))
+            .map(|some| {
+                let sweeps = || -> Vec<_> { some.iter().map(|&l| sweep(l, &sizes)).collect() };
+                s.spawn(for_this_test(in_this_test_shell(sweeps)))
+            })
+            .collect();
+        let mut drawn = 0;
+        let mut failures = Vec::new();
+        for (whole, panicked) in sweeps.into_iter().flat_map(|s| s.join().expect("swept")) {
+            drawn += whole;
+            failures.extend(panicked);
+        }
+        (drawn, failures)
+    });
     assert!(
         failures.is_empty(),
         "{} panics:\n{}",

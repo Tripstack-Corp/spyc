@@ -56,7 +56,7 @@ fn every_way_out_of_an_attach_leaves_the_shell_its_own() {
         let jar = session(&dirs, NAME);
         let mut term = drawn(&dirs, &["attach", NAME]);
         leave(&dirs, &jar, &term);
-        let _ = term.exit();
+        let _ = term.exit_by(how);
         has_its_own(&term, how);
     }
 }
@@ -84,12 +84,16 @@ fn a_terminal_spyc_never_drew_on_keeps_its_own() {
             next.type_keys(b"echo at-$((6*7))\r");
             next.text().contains("at-42")
         });
-        // A leaving key behind other text may be a paste's: it is typed once
-        // the client has read all that came before it.
-        next.type_keys(b"echo all-$((6*8))\r");
-        next.wait_for("what was typed to be answered", "all-48");
+        // A leaving key read with other text may be a paste's: it is typed once the
+        // client has read all before it, the terminal's answers to the shell's prompts
+        // (#2914) among them. The shell's loop has no prompt, so it asks no more: a
+        // line typed once it runs comes behind the last answer.
+        next.type_keys(b"echo reads-$((6*8)); while read -r l; do echo \"$l-read\"; done\r");
+        next.wait_for("the shell to read on with no prompt", "reads-48");
+        next.type_keys(b"\rlast\r");
+        next.wait_for("the last line to be read", "last-read");
         leave(&dirs, &jar, &next);
-        let _ = next.exit();
+        let _ = next.exit_by(how);
         assert!(!next.text().contains(ALT_SCREEN), "premise: {how}");
         has_its_own(&next, how);
     }
@@ -131,7 +135,7 @@ fn a_client_that_came_back_leaves_the_shell_its_own() {
             );
         }
         leave(&dirs, &jar, &term);
-        let _ = term.exit();
+        let _ = term.exit_by(how);
         has_its_own(&term, how);
     }
 }

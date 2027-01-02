@@ -1,5 +1,6 @@
 //! A start whose answer is lost once its program may run there: the tab asks
-//! its host for that start's own jar, and nothing starts beside it.
+//! its host for that start's own jar, and nothing starts beside it. One whose answer
+//! comes too late finds its jar gone, which ran nothing (#2913).
 
 use super::*;
 
@@ -91,6 +92,64 @@ fn a_start_its_host_cant_speak_of_yet_is_never_said_not_to_have_started() {
         });
         assert!(scene.starts().len() <= 2, "{:?}", scene.starts());
         scene.close(&mut app);
+    });
+}
+
+/// How long the active tab's next start has its jar wait for spyc.
+fn holds_for(app: &mut App, hold: Duration) {
+    let far = tabs(app).active_info_mut().far.as_mut();
+    let place = far.and_then(|far| far.place.as_mut());
+    place.expect("a remote tab, in the test's place").hold = hold;
+}
+
+/// spyc comes to a start's jar once that has given it up, as when this machine stood
+/// still: the host ran nothing, the tab says so and starts nothing by itself, and `^a R`
+/// starts the program once.
+#[test]
+fn a_start_spyc_comes_to_too_late_ran_nothing_and_says_so() {
+    let Some(scene) = Scene::new("rt-too-late") else {
+        return;
+    };
+    scene.run(|scene| {
+        let (began, go) = (scene.dir.path().join("began"), scene.dir.path().join("go"));
+        let path = scene.dir.path().join("slow-ssh");
+        let ssh = scene.ssh.client().program;
+        let body = crate::test_programs::ssh_answering_on_go(&began, &go, &ssh);
+        crate::fork_lock::write_program(&path, body).expect("write the slow ssh");
+        scene.note_way(Some(path), &[]);
+        let mut app = scene.app_as_noted();
+        // The jar says that it is ready before it begins to wait.
+        let place = app.runtime.jar_place.as_mut().expect("the test's place");
+        place.hold = Duration::from_millis(1);
+        app.dispatch_command(&format!("tab @rt-too-late {}", scene.noting()));
+        eventually("the start to be answered there", || began.exists());
+        let socket = super::stall::far_socket(&mut app);
+        assert!(
+            socket.is_absolute(),
+            "premise: its jar is named: {socket:?}"
+        );
+        eventually("its jar to give spyc up", || !socket.exists());
+        crate::fork_lock::write_file(&go, b"").expect("let the answer go");
+        let records = scene.ssh.remote_dir().join(".local/state/spyc/jar-starts");
+        let sent = || std::fs::read_dir(&records).map_or(0, Iterator::count);
+        eventually("the tab to say it has no program", || {
+            app.apply_pane_starts();
+            assert!(sent() <= 1, "started again unasked: {}", shown(&mut app));
+            shown(&mut app).contains("has ended or never started")
+        });
+        assert_eq!(sent(), 1, "premise: the host has a record of each start");
+        assert!(scene.starts().is_empty(), "{:?}", scene.starts());
+        saved_as_remote(&mut app, "rt-too-late");
+
+        holds_for(&mut app, HOLD);
+        assert!(!restart(&mut app), "asked about a program that never ran");
+        lands_jarred(&mut app);
+        let pid = scene.start(1);
+        type_into(&mut app, b"started\r");
+        shows(&mut app, "started");
+        scene.close(&mut app);
+        assert!(!alive(pid));
+        assert_eq!(scene.starts().len(), 1);
     });
 }
 

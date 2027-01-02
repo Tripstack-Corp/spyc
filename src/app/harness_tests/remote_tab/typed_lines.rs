@@ -169,7 +169,10 @@ fn a_line_that_ends_at_once_says_how_and_leaves_nothing() {
                 tabs(&mut app).active_mut().try_harvest_exit_status();
                 tabs(&mut app).active_info().ended.is_some()
             });
-            // Its last words can come between the read and the look at its end.
+            // It is known to have ended before its last words are on the screen.
+            eventually(&format!("the screen to have all of {line}"), || {
+                tabs(&mut app).active().all_parsed()
+            });
             app.drain_pane_output();
             let label = tabs(&mut app).active_info().shown_with_end();
             let shows = shown(&mut app);

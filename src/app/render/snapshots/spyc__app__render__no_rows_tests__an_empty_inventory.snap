@@ -1,0 +1,40 @@
+---
+source: src/app/render/no_rows_tests.rs
+expression: both_sizes(app)
+---
+80 x 24
+ 🌶️   <INVENTORY>  [0 items]  (t: tag, p: put, x: remove, ESC: return) 
+
+
+
+
+
+
+
+
+
+
+                             The inventory is empty
+                        yy takes files here, i goes back
+
+
+
+
+
+
+
+
+
+
+ t tag  p put  x remove  Esc back  ? help
+40 x 10
+ 🌶️   <INVENTORY> 
+
+
+
+         The inventory is empty
+    yy takes files here, i goes back
+
+
+
+ t tag  p put  x remove  ? help

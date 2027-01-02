@@ -408,6 +408,54 @@ fn an_autosave_reads_nothing_on_the_loop() {
     });
 }
 
+/// A start's mark that stays as another session's file names the tab has each
+/// autosave look in those files: how many there are is nothing to the loop.
+#[test]
+fn an_autosave_reads_no_other_session_on_the_loop() {
+    let reads_beside = |others: u64| {
+        let mut reads = 0;
+        in_a_folder(|app, dir| {
+            assert!(app.open_landed_tab_in("cat", dir));
+            app.state.session_id = Some(1);
+            let sessions = crate::state::sessions::sessions_dir().unwrap();
+            let tokens = sessions.with_file_name("jar-tokens");
+            app.runtime.jar_place.as_mut().unwrap().tokens = tokens.clone();
+            crate::state::private::make_dir(&sessions).unwrap();
+            crate::state::private::make_dir(&tokens).unwrap();
+            for id in 2..2 + others {
+                let other = sessions.join(format!("{id}.json"));
+                crate::state::private::write(&other, br#"{"pane_id":"old"}"#).unwrap();
+            }
+            let tab = app.runtime.project().pane_tabs.as_ref().unwrap();
+            let tab = tab.active_info().id.clone();
+            let marks = || {
+                let files = crate::state::private::list(&tokens).unwrap().into_iter();
+                files
+                    .filter(|f| f.name.to_string_lossy().ends_with(".starting"))
+                    .count()
+            };
+            crate::pane::jar::start_mark::before_3_1::mark_outside_a_jar(
+                &tab,
+                vec!["old".into()],
+                None,
+            );
+            let marked = marks();
+            assert!(marked > 0, "premise");
+            let at: Instant = app.view.started_at;
+            let mut ctx = RunCtx::for_test();
+            reads = reads_of(|| {
+                app.settle_autosave(at, &mut ctx);
+                app.settle_autosave(at + Duration::from_secs(3), &mut ctx);
+                app.finish_autosave();
+            });
+            assert!(crate::state::sessions::session_exists(1), "it saves");
+            assert_eq!(marks(), marked, "premise: the mark stays");
+        });
+        reads
+    };
+    assert_eq!(reads_beside(6), reads_beside(1));
+}
+
 /// A column may hold 100,000 picks, and every pass asks whether the session
 /// changed: neither that nor a save's draft goes through them on the loop.
 #[test]

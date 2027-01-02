@@ -66,6 +66,12 @@ const READERS: &[(&str, &str, &str, &str)] = &[
         "`:activity dump` names the build",
     ),
     (
+        "src/app/activity_diagnostics/pane_info/versions.rs",
+        "ours",
+        r#"crate::VERSION.trim_end_matches(" ()")"#,
+        "`:pane-info` names the build, and says of a jar that it is another, compared whole",
+    ),
+    (
         "src/app/commands/why_git.rs",
         "lines",
         "crate::VERSION,",

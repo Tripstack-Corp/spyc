@@ -286,6 +286,18 @@ nix = { version = "0.32", default-features = false, features = ["signal"] }
 [profile.dev]
 debug = "line-tables-only"
 
+# What colours files and diffs, and what hashes spyc's own programs for another host:
+# unoptimized, they took most of the time of the tests that open many files, or that
+# reach a host. Overflow checks and debug assertions stay on in them.
+[profile.dev.package]
+sha2.opt-level = 3
+syntect.opt-level = 3
+fancy-regex.opt-level = 3
+regex-automata.opt-level = 3
+regex-syntax.opt-level = 3
+aho-corasick.opt-level = 3
+memchr.opt-level = 3
+
 [profile.release]
 opt-level = 3
 lto = "thin"

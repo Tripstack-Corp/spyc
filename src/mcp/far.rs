@@ -29,6 +29,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
+use spyc_jar::awaited::AwaitedIdle;
 
 use super::framing::read_lsp_message_within;
 use super::{PROXY_IO_TIMEOUT, mcp_log};
@@ -202,7 +203,8 @@ impl Held {
         let Ok(reads) = stream.try_clone() else {
             return;
         };
-        let (mut reader, mut writer) = (io::BufReader::new(reads), stream);
+        // Waiting in no read, which can miss the door's end on macOS.
+        let (mut reader, mut writer) = (io::BufReader::new(AwaitedIdle(reads)), stream);
         while let Ok(message) = read_lsp_message_within(&mut reader, MESSAGE_MOST) {
             self.inside.requests.take();
             if calls::answer(&mut writer, &message, &self.inside).is_err() {
@@ -371,5 +373,38 @@ mod tests {
         let said = inside.send(McpCommand::ClearPicks, Duration::ZERO);
         assert!(said.is_err(), "{said:?}");
         assert!(requests.try_recv().is_err(), "the loop was asked");
+    }
+
+    /// What serves a far agent waits in no read, as on macOS one that waits as
+    /// the door shuts the connection can miss that and wait for good: one made
+    /// with nothing there fails here, and the connection would close on it.
+    #[test]
+    fn a_far_connection_waits_in_no_read() {
+        use crate::mcp::test_support::{framed, read_byte_by_byte};
+        let (to_loop, _requests) = std::sync::mpsc::channel();
+        let inside = Arc::new(Inside {
+            who: FarCaller {
+                pane_id: "p".into(),
+                host: "box".into(),
+                cwd: None,
+            },
+            to_loop,
+            open: Mutex::default(),
+            requests: Pace::new(REQUEST_BURST, REQUEST_EVERY),
+            reading: AtomicUsize::new(0),
+            waiting: AtomicBool::new(false),
+        });
+        let (mut agent, stream) = UnixStream::pair().unwrap();
+        let same = stream.try_clone().unwrap();
+        let held = Held::take(&inside, &stream).expect("a place");
+        let serving = std::thread::spawn(move || held.serve(stream));
+        let ping = framed(r#"{"jsonrpc":"2.0","id":7,"method":"ping"}"#);
+        read_byte_by_byte(&mut agent, &same, &ping, || serving.is_finished());
+        drop(same);
+        let answer = crate::mcp::framing::read_lsp_message(&mut io::BufReader::new(&agent));
+        drop(agent);
+        serving.join().unwrap();
+        let answer = answer.expect("an agent still there was given up on");
+        assert!(answer.contains(r#""id":7"#), "{answer}");
     }
 }

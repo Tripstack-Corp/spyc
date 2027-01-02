@@ -47,7 +47,9 @@ fn draw(app: &mut App) -> String {
     terminal.backend().to_string()
 }
 
-/// Take in all that is still to come.
+/// Take in all that is still to come, a file's colours too. They take many
+/// times as long as its text, so the files of tests that don't look at them are
+/// of a type that has none, `.unknown`.
 fn land(app: &mut App) {
     let mut patience = crate::patience::Patience::new("the file to be in");
     loop {
@@ -94,6 +96,12 @@ fn numbered(n: usize) -> String {
         .map(|i| format!("line {i:08} of a long file\n"))
         .collect();
     lines.concat()
+}
+
+/// `start`, a long word and `end`, again and again: just over what is read
+/// behind, and little to lay out and colour for its size.
+fn large(start: &str, end: &str) -> String {
+    format!("{start}{}{end}", "x".repeat(200)).repeat(1_300)
 }
 
 fn text_of(view: &PagerView, line: usize) -> String {
@@ -157,9 +165,9 @@ fn the_loop_never_reads_a_large_file() {
 /// While the disk doesn't answer the pager is up, says so and closes.
 #[test]
 fn a_large_file_on_a_disk_that_does_not_answer_is_up_and_closes() {
-    with_file("slow.log", numbered(20_000).as_bytes(), |app, path| {
+    with_file("slow.unknown", numbered(20_000).as_bytes(), |app, path| {
         let watch = open_held(app, path);
-        assert_eq!(pager(app).title, "slow.log");
+        assert_eq!(pager(app).title, "slow.unknown");
         press(app, "y");
         assert_eq!(flash(app), "y waits: the rest is still loading");
         press(app, "G");
@@ -184,7 +192,7 @@ fn a_large_file_on_a_disk_that_does_not_answer_is_up_and_closes() {
 /// A log that grows as it is read, and goes on growing after.
 #[test]
 fn a_log_that_is_being_written_to_shows_what_it_held() {
-    with_file("live.log", numbered(20_000).as_bytes(), |app, path| {
+    with_file("live.unknown", numbered(20_000).as_bytes(), |app, path| {
         let watch = open_held(app, path);
         let more = |text: &str| {
             use std::io::Write as _;
@@ -205,7 +213,7 @@ fn a_log_that_is_being_written_to_shows_what_it_held() {
 /// Where the reader was, or the line `gF` names, is gone on to once it is in.
 #[test]
 fn a_large_file_opens_where_the_reader_was() {
-    with_file("big.log", numbered(30_000).as_bytes(), |app, path| {
+    with_file("big.unknown", numbered(30_000).as_bytes(), |app, path| {
         open(app, path);
         land(app);
         press(app, ":25000\n");
@@ -226,8 +234,8 @@ fn a_large_file_opens_where_the_reader_was() {
 /// The views a file has beside its text come too, coloured.
 #[test]
 fn a_large_markdown_and_json_file_have_both_their_views() {
-    let md = "# A title\n\nSome *text*.\n".repeat(20_000);
-    let json = format!("[{}1]", "{\"a\":1},".repeat(50_000));
+    let md = large("# A title\n\nSome *text*. ", "\n");
+    let json = format!("[{{\"a\":1}},{}1]", large("{\"b\":\"", "\"},"));
     for (name, text, first, other) in [
         ("big.md", md, "A title", "# A title"),
         ("big.json", json, "[", "[{\"a\":1}"),
@@ -253,7 +261,7 @@ fn a_large_markdown_and_json_file_have_both_their_views() {
 /// Source gets its colours, and they change no text.
 #[test]
 fn a_large_source_file_gets_its_colours() {
-    let text = "fn one() -> u32 { 1 }\n".repeat(20_000);
+    let text = large("fn one() -> u32 { 1 } // ", "\n");
     with_file("big.rs", text.as_bytes(), |app, path| {
         open(app, path);
         land(app);
@@ -266,7 +274,7 @@ fn a_large_source_file_gets_its_colours() {
 /// A file closed while it loads is in the pager's history, and all there.
 #[test]
 fn a_file_closed_while_it_loads_is_whole_when_it_is_shown_again() {
-    with_file("slow.log", numbered(20_000).as_bytes(), |app, path| {
+    with_file("slow.unknown", numbered(20_000).as_bytes(), |app, path| {
         let watch = open_held(app, path);
         press(app, "q");
         assert!(app.view.project().pager.is_none());
@@ -282,7 +290,7 @@ fn a_file_closed_while_it_loads_is_whole_when_it_is_shown_again() {
 /// So is one whose help (`H`) covers it meanwhile.
 #[test]
 fn a_file_that_loads_under_its_help_is_whole_once_the_help_closes() {
-    with_file("slow.log", numbered(20_000).as_bytes(), |app, path| {
+    with_file("slow.unknown", numbered(20_000).as_bytes(), |app, path| {
         let watch = open_held(app, path);
         press(app, "H");
         assert!(pager(app).is_help());
@@ -292,7 +300,7 @@ fn a_file_that_loads_under_its_help_is_whole_once_the_help_closes() {
         let view = pager(app);
         assert_eq!(
             (view.title.as_str(), view.lines.len()),
-            ("slow.log", 20_000)
+            ("slow.unknown", 20_000)
         );
         assert!(view.loading.is_none() && !view.streaming);
     });
@@ -301,7 +309,7 @@ fn a_file_that_loads_under_its_help_is_whole_once_the_help_closes() {
 /// And one that `[b` leaves for an older view, once `]b` is back at it.
 #[test]
 fn a_file_that_loads_behind_an_older_view_is_whole_on_the_way_back() {
-    with_file("slow.log", numbered(20_000).as_bytes(), |app, path| {
+    with_file("slow.unknown", numbered(20_000).as_bytes(), |app, path| {
         let older = PagerView::new_plain("older", vec!["a".to_owned()]);
         app.view.project_mut().pager_history.push(older);
         let watch = open_held(app, path);
@@ -313,7 +321,7 @@ fn a_file_that_loads_behind_an_older_view_is_whole_on_the_way_back() {
         let view = pager(app);
         assert_eq!(
             (view.title.as_str(), view.lines.len()),
-            ("slow.log", 20_000)
+            ("slow.unknown", 20_000)
         );
         assert!(view.loading.is_none() && !view.streaming);
     });
@@ -336,7 +344,7 @@ const ROOM: Room = Room {
 /// after the other, each at line 15,000.
 fn open_and_close(app: &mut App, first: &Path, n: usize) {
     for i in 0..n {
-        let path = first.with_file_name(format!("{i}.log"));
+        let path = first.with_file_name(format!("{i}.unknown"));
         std::fs::write(&path, numbered(20_000 + i)).unwrap();
         open(app, &path);
         land(app);
@@ -363,7 +371,7 @@ fn closed_files_past_the_limit_are_read_again_at_their_place() {
                 assert_eq!(flash(app), format!("buffer ←{} →{}", i + 1, 5 - i));
                 land(app);
                 let view = pager(app);
-                assert_eq!(view.title, format!("{i}.log"));
+                assert_eq!(view.title, format!("{i}.unknown"));
                 assert_eq!((view.lines.len(), view.scroll), (20_000 + i, 14_999));
                 assert!(!view.wrap, "`W` holds");
                 assert!(closed(app).0 <= ROOM.all);
@@ -388,7 +396,7 @@ fn a_closed_file_that_changed_or_went_says_so() {
             },
             || {
                 open_and_close(app, path, 2);
-                let of = |i: usize| path.with_file_name(format!("{i}.log"));
+                let of = |i: usize| path.with_file_name(format!("{i}.unknown"));
                 std::fs::write(of(1), numbered(17_000)).unwrap();
                 std::fs::remove_file(of(0)).unwrap();
                 app.dispatch_command("bprev");
@@ -523,7 +531,7 @@ fn a_closed_file_of_a_host_says_how_to_read_it_again() {
 /// of: its worker stops, and it opens where the reader was to be.
 #[test]
 fn a_file_that_outgrows_the_limit_once_closed_is_let_go_of() {
-    with_file("slow.log", numbered(40_000).as_bytes(), |app, path| {
+    with_file("slow.unknown", numbered(40_000).as_bytes(), |app, path| {
         with_room(ROOM, || {
             let found = app.file_seek(path, None).read(path).unwrap();
             let watch = ReadWatch::holding(path);
@@ -553,8 +561,7 @@ fn a_file_that_outgrows_the_limit_once_closed_is_let_go_of() {
 /// and one that is a single long line at the row it was on.
 #[test]
 fn a_file_is_read_again_on_the_side_and_the_row_it_was_left_on() {
-    // Just over what is read behind: each is laid out twice.
-    let md = "# A title\n\nSome *text*.\n".repeat(12_000);
+    let md = large("# A title\n\nSome *text*. ", "\n");
     let one = "let a=1;".repeat(40_000);
     for (name, text, keys) in [
         ("a.md", &md, "jjj"),

@@ -10,6 +10,7 @@ use std::fs;
 use std::path::Path;
 
 use super::entry::{EntryKind, kind_suffix};
+use super::not_here::Lacks;
 
 /// Per-row data for the long-listing table. One field per column.
 struct LongRow {
@@ -149,10 +150,10 @@ impl Facts {
         })
     }
 
-    fn row(self, name: &str) -> LongRow {
+    fn row(self, name: &str, lacks: Lacks) -> LongRow {
         let time = |at: Option<i64>| at.map_or_else(|| "-".to_string(), format_local_time);
         LongRow {
-            name: self.name_shown(name),
+            name: self.name_shown(name, lacks),
             inode: self.inode.to_string(),
             mode: format_mode(self.mode),
             oct: format!("{:04o}", self.mode & 0o7777),
@@ -171,7 +172,7 @@ impl Facts {
 
     /// The same `ls -F` decoration the directory listing uses (dir `/`, exec
     /// `*`), and where a link leads.
-    fn name_shown(&self, name: &str) -> String {
+    fn name_shown(&self, name: &str, lacks: Lacks) -> String {
         let kind = match kind_char(self.mode) {
             'd' => EntryKind::Dir,
             'l' => EntryKind::Symlink,
@@ -183,7 +184,7 @@ impl Facts {
             return format!("{base} -> {target}");
         }
         if self.away {
-            return format!("{base} (not on this Mac)");
+            return format!("{base} ({})", lacks.words());
         }
         base
     }
@@ -208,19 +209,22 @@ pub fn format_long_listing(paths: &[&Path]) -> Vec<String> {
             Err(e) => Err(format!("{}: {e}", path.display())),
         }
     });
-    table(told)
+    table(told, Lacks::ThisMac)
 }
 
 /// The table of what was `told` of each path: its name and facts, or a line for
 /// after the table that says why there are none. Column widths are computed once
 /// across all rows so everything aligns, but for a name too long to pad very many
-/// others to.
-pub fn table(told: impl Iterator<Item = Result<(String, Facts), String>>) -> Vec<String> {
+/// others to. What the disk has in name only, `lacks` says of whose Mac.
+pub fn table(
+    told: impl Iterator<Item = Result<(String, Facts), String>>,
+    lacks: Lacks,
+) -> Vec<String> {
     let mut rows: Vec<LongRow> = Vec::new();
     let mut errors: Vec<String> = Vec::new();
     for one in told {
         match one {
-            Ok((name, facts)) => rows.push(facts.row(&name)),
+            Ok((name, facts)) => rows.push(facts.row(&name, lacks)),
             Err(why) => errors.push(format!("?? {why}")),
         }
     }
@@ -558,7 +562,7 @@ mod tests {
         let of = |files: usize| {
             let link = ("l".repeat(255), facts(Some(long.clone())));
             let rest = (1..files).map(|n| (format!("f{n:05}"), facts(None)));
-            table(std::iter::once(link).chain(rest).map(Ok))
+            table(std::iter::once(link).chain(rest).map(Ok), Lacks::ThisMac)
         };
         let few = of(20);
         let column = display_col_of(&few[0], "MODE").unwrap();

@@ -35,7 +35,7 @@ fn ctrl_a() -> KeyEvent {
     KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL)
 }
 
-fn active(app: &App) -> &crate::pane::tabs::TabInfo {
+pub(super) fn active(app: &App) -> &crate::pane::tabs::TabInfo {
     app.runtime
         .project()
         .pane_tabs
@@ -80,13 +80,13 @@ fn agent_tab(jars: &TestDir, dir: &std::path::Path, agent: &str, status: &str) -
 }
 
 /// A Claude tab with the keyboard, its `status` reported and settled.
-fn claude(jars: &TestDir, dir: &std::path::Path, status: &str) -> App {
+pub(super) fn claude(jars: &TestDir, dir: &std::path::Path, status: &str) -> App {
     agent_tab(jars, dir, "claude", status)
 }
 
 /// Claude Code's statusline `input` on the active tab, as `spyc --statusline`
 /// forwards it: projected, across the socket, and landed.
-fn statusline(app: &mut App, input: &Value) {
+pub(super) fn statusline(app: &mut App, input: &Value) {
     let projected = project_bytes(input.to_string().as_bytes());
     let wire = serde_json::to_value(&projected).expect("the projection serializes");
     let received: Statusline = serde_json::from_value(wire).expect("the server reads it");
@@ -98,7 +98,7 @@ fn statusline(app: &mut App, input: &Value) {
 }
 
 /// A statusline input with vim mode on, in `mode`.
-fn vim(mode: &str) -> Value {
+pub(super) fn vim(mode: &str) -> Value {
     json!({"context_window": {"context_window_size": 200_000}, "vim": {"mode": mode}})
 }
 

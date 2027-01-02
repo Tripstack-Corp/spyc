@@ -42,6 +42,21 @@ pub(super) fn shell_there(scene: &Scene, app: &mut App, name: &str) -> (i32, Pat
 /// A tab on the host at a bash prompt that ran `line`, closed with `grace` to
 /// end once asked: the pid `line` noted in `PIDFILE`, and the shell's history.
 fn closed_after(scene: &Scene, line: &str, grace: Option<Duration>) -> (i32, String) {
+    closed_once(scene, line, grace, |_| {})
+}
+
+/// [`closed_after`], `first` done just before the close. The `grace` is for an end over a
+/// second connection too.
+fn closed_once(
+    scene: &Scene,
+    line: &str,
+    grace: Option<Duration>,
+    first: impl FnOnce(&mut App),
+) -> (i32, String) {
+    if let Some(grace) = grace {
+        let mut graces = (crate::pane::jar::remote::GRACES.lock()).expect("no test fails here");
+        graces.push((scene.name.to_string(), grace));
+    }
     let (pid, history) = ["pid", "history"].map(|f| scene.dir.path().join(f)).into();
     let mut app = scene.app();
     let command = format!(
@@ -57,6 +72,7 @@ fn closed_after(scene: &Scene, line: &str, grace: Option<Duration>) -> (i32, Str
     let line = line.replace("PIDFILE", &pid.display().to_string());
     type_into(&mut app, format!("{line}\r").as_bytes());
     let pid = pid_in(&mut app, &pid);
+    first(&mut app);
     app.close_active_tab_now();
     app.see_closes_out("test");
     eventually("what the shell ran to end", || !alive(pid));
@@ -71,6 +87,23 @@ fn a_closed_shell_on_another_host_keeps_its_history_and_ends_its_jobs() {
     scene.run(|scene| {
         let line = "tail -f /dev/null & echo $! > PIDFILE";
         let (_, history) = closed_after(scene, line, Some(Duration::from_secs(20)));
+        assert!(history.contains("tail -f"), "lost the line: {history:?}");
+    });
+}
+
+/// The tab's own connection is lost as it closes: its shell is ended over another, in the
+/// same way.
+#[test]
+fn a_shell_closed_as_its_link_is_lost_keeps_its_history_and_ends_its_jobs() {
+    let Some(scene) = Scene::new("rt-shells-lost") else {
+        return;
+    };
+    scene.run(|scene| {
+        let line = "tail -f /dev/null & echo $! > PIDFILE";
+        let grace = Some(Duration::from_secs(20));
+        let (_, history) = closed_once(scene, line, grace, |app| {
+            tabs(app).active().host.sever_jar();
+        });
         assert!(history.contains("tail -f"), "lost the line: {history:?}");
     });
 }

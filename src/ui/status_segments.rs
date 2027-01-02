@@ -153,6 +153,7 @@ mod tests {
                 })
                 .collect(),
             pulse: Color::Red,
+            held: None,
         }
     }
 
@@ -209,7 +210,7 @@ mod tests {
                     plain_logo: false,
                     stderr_notice: Some("\u{26a0}2"),
                     cooking: None,
-                    teach_menu: true,
+                    teach_menu: Some("."),
                 };
                 let (cells, spans) = drawn(&bar, width);
                 let text = |s: &SegmentSpan| cells[s.start..s.end].concat();
@@ -297,7 +298,7 @@ mod tests {
                 plain_logo: true,
                 stderr_notice: None,
                 cooking: None,
-                teach_menu: false,
+                teach_menu: None,
             };
             let (cells, spans) = drawn(&bar, 100);
             let at = |segment| {

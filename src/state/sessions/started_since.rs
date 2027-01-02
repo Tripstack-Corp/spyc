@@ -12,7 +12,7 @@
 //! the program that runs now ([`follow_each_other`], #2571). A tab `^a R` gave
 //! a new id since is linked to its old one by the mark alone, so a save leaves
 //! that while another session's file names the old one ([`OtherSaves`],
-//! #2540).
+//! #2540), and so does a restart that began nothing ([`follow_ids`], #2878).
 
 use std::cell::OnceCell;
 use std::collections::HashMap;
@@ -55,6 +55,22 @@ fn restart_began_nothing(tab: &SavedTab, saver: Option<(u32, Exact)>, starts: &[
 fn tabs_of(session: &mut Manifest) -> impl Iterator<Item = &mut SavedTab> {
     let closed = (session.closed_projects.iter_mut()).map(|c| &mut c.project);
     (session.projects.iter_mut().chain(closed)).flat_map(|p| &mut p.tabs)
+}
+
+/// `manifest` with each tab `^a R` gave a new id since by that id, though the
+/// start in its place has begun nothing, as `unbegun` say (#2878). The session
+/// with the new id and this one start the one tab then, in the one jar. Not
+/// while the tab's program may run, which that start would have ended first.
+pub(super) fn follow_ids(manifest: &mut Manifest, unbegun: &[Start]) {
+    for tab in tabs_of(manifest).filter(|t| !t.pane_id.is_empty()) {
+        let restarts = || (unbegun.iter()).filter(|s| s.replaces.contains(&tab.pane_id));
+        let last = restarts().find(|s| !restarts().any(|later| later.replaces.contains(&s.tab)));
+        if let Some(last) = last
+            && Earlier::of_saved(tab).shown_ended().is_ok()
+        {
+            tab.pane_id.clone_from(&last.tab);
+        }
+    }
 }
 
 /// `sessions` with each tab whose program has ended named as another of them,
@@ -120,6 +136,11 @@ impl OtherSaves {
         }
     }
 
+    /// Read them now, for a later [`Self::name`] to ask no disk.
+    pub fn read_ahead(&self) {
+        self.texts.get_or_init(|| self.read().ok());
+    }
+
     /// Whether one names a tab by one of `ids`, looked for as text: a file
     /// this spyc can't parse counts. So may one that is there and can't be
     /// read, or a directory that can't be listed.
@@ -148,6 +169,7 @@ impl OtherSaves {
             .filter(|f| f.path.extension().is_some_and(|x| x == "json"));
         let mut texts = Vec::new();
         for file in others {
+            crate::reads_here::reading();
             match crate::state::private::read_to_string(&file.path) {
                 Err(e) if !found(&e) => {}
                 text => texts.push(text?),
@@ -155,6 +177,24 @@ impl OtherSaves {
         }
         Ok(texts)
     }
+}
+
+/// A session's file in `dir` that names a tab by one of `ids`, looked for as text,
+/// and that no restore can parse: what it says of the tab isn't known.
+pub fn unparsed_naming(dir: &Path, ids: &[String]) -> Option<PathBuf> {
+    let files = crate::state::private::list(dir).ok()?;
+    let files = (files.into_iter()).filter(|f| f.path.extension().is_some_and(|x| x == "json"));
+    files.map(|f| f.path).find(|path| {
+        crate::reads_here::reading();
+        crate::state::private::read_to_string(path).is_ok_and(|text| {
+            let named = ids.iter().any(|id| text.contains(&format!("\"{id}\"")));
+            named
+                && (serde_json::from_str(&text)
+                    .ok()
+                    .and_then(super::parse_manifest))
+                .is_none()
+        })
+    })
 }
 
 /// The start in `tab`'s place that its save doesn't name: its last restart,
@@ -382,6 +422,29 @@ mod tests {
         let unnamed = serde_json::json!({"jar_socket": "/j/x.sock"});
         let nameless = start("b", &[""], Some(20));
         assert_eq!(read(unnamed, &[nameless]).2, None, "a tab with no id");
+    }
+
+    /// #2878: a tab `^a R` gave new ids, each start having begun nothing, has the
+    /// last of them, however the marks are listed. One whose program runs was
+    /// saved since, and keeps its own.
+    #[test]
+    fn a_tab_whose_restarts_began_nothing_is_read_by_its_last_id() {
+        let mut unbegun = vec![start("b", &["a"], None), start("c", &["a", "b"], None)];
+        let id = |tab: serde_json::Value, unbegun: &[Start]| {
+            let mut session = session(tab);
+            follow_ids(&mut session, unbegun);
+            let tab = session.projects[0].tabs.remove(0);
+            (tab.pane_id, tab.jar_program.map(|p| p.pid))
+        };
+        for _ in 0..2 {
+            for tab in ["a", "b", "c"] {
+                assert_eq!(id(ran(tab), &unbegun), ("c".to_string(), Some(10)), "{tab}");
+            }
+            assert_eq!(id(ran("z"), &unbegun).0, "z", "another tab");
+            unbegun.reverse();
+        }
+        let (runs, running) = running();
+        assert_eq!(id(running, &unbegun), ("a".to_string(), Some(runs.0.id())));
     }
 
     /// A program that runs until dropped.

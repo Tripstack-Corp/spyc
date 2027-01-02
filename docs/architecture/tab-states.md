@@ -216,11 +216,12 @@ save and the mark: that restart ended the program, and was to start it again.
 
 | Never | Because |
 |---|---|
-| a second program beside one of the tab's that runs | `start_program` is the one place that starts one, and looks first (SPYC-TRAP `jar-never-twice`) |
+| a second program beside one of the tab's that runs | `start_program` is the one place that starts one, and looks first (SPYC-TRAP `jar-never-twice`). `^a R` on a tab of which nothing runs here looks for one that another spyc runs too (SPYC-TRAP `restart-looks-elsewhere`) |
 | two spycs that own one jar | a jar has one owner (SPYC-TRAP `one-restore-adopts`) |
+| a jar taken from the spyc that is starting it | a take-back waits while a start holds the jar's start lock, and a start refused as its jar has an owner leaves that jar alone (SPYC-TRAP `jar-taken-first`) |
 | a copy of a session that takes the original's jar | `comes_back` takes none back for a copy |
 | a start that runs on after its tab closed | `end_unwanted_start` ends it as it lands, `end_closed_tabs_starts` before a handover |
-| `/resume` typed into a conversation taken back | `resumes::settle` drops it for a program that another spyc left. One this spyc had and took back still gets its own |
+| `/resume` typed into a conversation taken back | `resumes::settle` drops it for a program that another spyc left. One this spyc had and took back still gets its own. One that its record shows in another conversation, with nothing in it yet, is named with its `/resume` (`resumes::taken_back_outside`) |
 | a tab stopped while it starts | `toggle_pane_suspend` refuses with no process to stop |
 | a shell tab in 6 | `^z` in a shell tab goes to the shell |
 | an ended tab shown stopped | `mark_exited` clears the mark once the end is seen. 13 and 14 keep it, as the program may still be there |

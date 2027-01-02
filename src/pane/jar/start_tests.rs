@@ -138,29 +138,30 @@ mod checks {
             .map(|host| Started::Tab(Box::new(host)))
             .map_err(|e| format!("{e:#}"))
         });
-        while !began.exists() {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        let mut holders = Vec::new();
+        // A start that fails, or ends, before its jar has begun is said below.
+        crate::patience::until("the jar to begin", Duration::from_millis(10), || {
+            began.exists() || starting.is_finished()
+        });
+        // Once no process is being started: musl's `posix_spawn`, and std's fork,
+        // wait on a pipe of their own for the child's `exec`. A writer of that one
+        // kept elsewhere would hold the start up, though spyc's own pipes do not.
+        crate::fork_lock::starts_over();
+        let mut holders = Holders(Vec::new());
         for pipe in pipes().into_iter().filter(|p| !before.contains(p)) {
-            let Ok(writer) = std::fs::OpenOptions::new().write(true).open(&pipe) else {
-                continue;
-            };
-            holders.push(
-                std::process::Command::new("/bin/sleep")
-                    .arg("600")
-                    .stdout(writer)
-                    .fork_spawn()
-                    .unwrap(),
-            );
+            if let Ok(writer) = std::fs::OpenOptions::new().write(true).open(&pipe) {
+                holders.0.push(held_by_another(writer));
+            }
         }
-        eprintln!("pipe writers handed to other processes: {}", holders.len());
+        eprintln!(
+            "pipe writers handed to other processes: {}",
+            holders.0.len()
+        );
         std::fs::write(&go, "").unwrap();
+        crate::patience::until("the jar's start to end", Duration::from_millis(10), || {
+            starting.is_finished()
+        });
         let started = starting.join().unwrap();
-        for mut holder in holders {
-            let _ = holder.kill();
-            let _ = holder.wait();
-        }
+        drop(holders);
         match started.expect("the jar never saw the end of its start") {
             Started::Tab(mut host) => host.shutdown(Duration::from_millis(500)),
             // The session's jar, which this test started, holds for a
@@ -177,6 +178,30 @@ mod checks {
                 );
             }
         }
+    }
+
+    /// Programs that hold what they were given, ended with this, a panic too.
+    struct Holders(Vec<std::process::Child>);
+
+    impl Drop for Holders {
+        fn drop(&mut self) {
+            for holder in &mut self.0 {
+                let _ = holder.kill();
+                let _ = holder.wait();
+            }
+        }
+    }
+
+    /// A long-lived program that holds `writer`, and nothing the test's caller waits
+    /// for the end of.
+    fn held_by_another(writer: std::fs::File) -> std::process::Child {
+        std::process::Command::new("/bin/sleep")
+            .arg("600")
+            .stdin(std::process::Stdio::null())
+            .stdout(writer)
+            .stderr(std::process::Stdio::null())
+            .fork_spawn()
+            .unwrap()
     }
 
     /// What a start under way became.

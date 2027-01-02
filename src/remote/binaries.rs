@@ -297,9 +297,15 @@ mod tests {
             let args = format!("stage {target} {programs} {commit} --out staged");
             run("python3", &[script], &args);
         }
-        // Stand-ins for these too: the repository's own README is a doc.
-        for beside in ["LICENSE", "README.md"] {
-            crate::fork_lock::write_file(d.join(beside), beside).expect("write");
+        // Stand-ins for these too: the repository's own README is a doc. The
+        // notices name each target they are for, and the Cargo.lock.
+        let lock = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.lock");
+        let lock = Source::open(lock).expect("Cargo.lock").sha256();
+        let lock = lock.expect("its SHA-256");
+        let triples = Target::ALL.map(Target::triple).join(", ");
+        let notices = format!("{triples}\nCargo.lock {lock}\n\nPARTS\n\nTEXTS\nEND\n");
+        for beside in ["LICENSE", "README.md", "THIRD-PARTY-LICENSES"] {
+            crate::fork_lock::write_file(d.join(beside), &notices).expect("write");
         }
         let args = format!("pack --tag v9.9.9 {commit} --staged staged --out dist --beside .");
         run("python3", &[script], &args);

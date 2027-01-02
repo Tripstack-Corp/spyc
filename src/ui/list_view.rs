@@ -115,7 +115,9 @@ pub struct ListView<'a> {
     pub claims: Option<&'a [Option<ClaimMark>]>,
     pub cursor: usize,
     pub view_top: usize,
-    pub empty_marker: bool,
+    /// What a list with no rows says in its middle: why, then the keys that
+    /// change that. Two lines at most.
+    pub no_rows: &'a [String],
     pub focused: bool,
     pub theme: &'a Theme,
     /// Inclusive row-index range of a mouse text selection, if any.
@@ -400,6 +402,25 @@ impl ListView<'_> {
         let marker_w = gutter(self.claims.is_some(), area.width);
         grid_at(self.rows, marker_w, self.view_top, area)
     }
+
+    /// Why the list has no rows, in its middle. The second line is there only
+    /// where both are whole; the first is cut as a name is.
+    fn draw_no_rows(&self, area: Rect, buf: &mut Buffer) {
+        let width = usize::from(area.width);
+        let whole = (self.no_rows.iter()).all(|line| super::display_width(line) <= width);
+        let lines = match self.no_rows {
+            [first, _, ..] if !whole || area.height < 2 => std::slice::from_ref(first),
+            lines => lines,
+        };
+        let style = Style::default().fg(self.theme.empty_marker);
+        let top = area.y + area.height.saturating_sub(lines.len() as u16) / 2;
+        for (y, line) in (top..area.bottom()).zip(lines) {
+            let line = super::display_truncate(line, width);
+            let x = area.x + (area.width - super::display_width(line) as u16) / 2;
+            buf.set_string(x, y, line, style);
+        }
+    }
+
     /// The pair of cells left of `row`'s name. A pick or a take overrides
     /// Git's, whose two each carry a style of their own, so
     /// green-staged-vs-amber-unstaged is legible at a glance.
@@ -570,10 +591,7 @@ impl Widget for ListView<'_> {
             return;
         }
         if self.rows.is_empty() {
-            if self.empty_marker {
-                let style = Style::default().fg(self.theme.empty_marker);
-                buf.set_string(area.x, area.y, "<Empty>", style);
-            }
+            self.draw_no_rows(area, buf);
             return;
         }
 
@@ -761,7 +779,8 @@ mod tests {
     fn a_list_past_the_buffer_edge_draws_only_what_fits() {
         let theme = Theme::default();
         let names: Vec<Row> = ["a", "b", "c"].iter().map(|n| row(n)).collect();
-        for (rows, empty_marker) in [(&names[..], false), (&[][..], true)] {
+        let said = ["None".to_string()];
+        for (rows, no_rows) in [(&names[..], &[][..]), (&[][..], &said[..])] {
             for (buffer_h, list_h) in [(0, 1), (1, 3)] {
                 let mut buf = Buffer::empty(Rect::new(0, 0, 20, buffer_h));
                 ListView {
@@ -769,14 +788,14 @@ mod tests {
                     claims: None,
                     cursor: 0,
                     view_top: 0,
-                    empty_marker,
+                    no_rows,
                     focused: true,
                     theme: &theme,
                     selection: None,
                 }
                 .render(Rect::new(0, 0, 20, list_h), &mut buf);
                 if buffer_h > 0 {
-                    let (x, want) = if empty_marker { (1, "E") } else { (2, "a") };
+                    let (x, want) = if rows.is_empty() { (8, "N") } else { (2, "a") };
                     assert_eq!(buf.cell((x, 0)).map_or(" ", |c| c.symbol()), want);
                 }
             }
@@ -804,7 +823,7 @@ mod tests {
             claims: None,
             cursor: 0,
             view_top: 0,
-            empty_marker: false,
+            no_rows: &[],
             focused: true,
             theme: &theme,
             selection: None,
@@ -981,7 +1000,7 @@ mod tests {
                     claims: None,
                     cursor,
                     view_top: 0,
-                    empty_marker: true,
+                    no_rows: &[],
                     focused,
                     theme: &theme,
                     selection: None,
@@ -1060,7 +1079,7 @@ mod tests {
             claims,
             cursor: rows.len() - 1,
             view_top: 0,
-            empty_marker: true,
+            no_rows: &[],
             focused: true,
             theme,
             selection: None,
@@ -1170,7 +1189,7 @@ mod tests {
                         claims: None,
                         cursor: 0,
                         view_top: 0,
-                        empty_marker: true,
+                        no_rows: &[],
                         focused,
                         theme,
                         selection,
@@ -1221,7 +1240,7 @@ mod tests {
                 claims,
                 cursor: 3,
                 view_top: 0,
-                empty_marker: true,
+                no_rows: &[],
                 focused,
                 theme,
                 selection,
@@ -1291,7 +1310,7 @@ mod tests {
                 claims: claims.then_some(&marks[..]),
                 cursor: 1,
                 view_top: 0,
-                empty_marker: true,
+                no_rows: &[],
                 focused: true,
                 theme: &theme,
                 selection: None,
@@ -1339,11 +1358,39 @@ mod tests {
         assert_eq!([start(2), start(3), start(2)], [4, 10, 4]);
     }
 
+    /// The words of a list with no rows are in its middle. Where there is no room
+    /// for both lines the second goes first, and then the first is cut.
     #[test]
-    fn snapshot_list_empty() {
-        let rows: Vec<Row> = Vec::new();
-        let out = render_list_to_string(&rows, 0, true, 30, 4);
-        insta::assert_snapshot!(out);
+    fn the_words_of_a_list_with_no_rows_give_way_from_the_second_line() {
+        let theme = Theme::default();
+        let (first, second) = ("It is empty", "yy takes files");
+        let said = [first.to_string(), second.to_string()];
+        let drawn = |w, h| {
+            let area = Rect::new(0, 0, w, h);
+            let mut buf = Buffer::empty(area);
+            ListView {
+                rows: &[],
+                claims: None,
+                cursor: 0,
+                view_top: 0,
+                no_rows: &said,
+                focused: true,
+                theme: &theme,
+                selection: None,
+            }
+            .render(area, &mut buf);
+            for cell in &buf.content {
+                assert_eq!(cell.bg, Color::Reset, "no cursor in {w} x {h}");
+            }
+            shown(&buf)
+        };
+        assert_eq!(drawn(20, 4), format!("\n    {first}\n   {second}\n"));
+        assert_eq!(drawn(14, 2), format!(" {first}\n{second}"));
+        assert_eq!(drawn(14, 1), format!(" {first}"));
+        assert_eq!(drawn(13, 3), format!("\n {first}\n"));
+        assert_eq!(drawn(11, 2), first.to_string() + "\n");
+        assert_eq!(drawn(5, 1), "It is");
+        assert_eq!(drawn(1, 1), "I");
     }
 
     /// A deleted "ghost" row strikes through ONLY the filename glyphs, not the
@@ -1380,7 +1427,7 @@ mod tests {
                     claims: None,
                     cursor: 0, // cursor on keep.md, so the ghost row isn't highlighted
                     view_top: 0,
-                    empty_marker: true,
+                    no_rows: &[],
                     focused: true,
                     theme: &theme,
                     selection: None,
@@ -1436,7 +1483,7 @@ mod row_at_tests {
             claims: None,
             cursor: 0,
             view_top,
-            empty_marker: false,
+            no_rows: &[],
             focused: true,
             theme,
             selection: None,

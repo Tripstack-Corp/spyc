@@ -7,22 +7,29 @@
 //! The tab is held by its id, so one that closes while it is held moves no
 //! other.
 
+use std::time::Instant;
+
 use crossterm::event::MouseEvent;
 
 use super::super::Effect;
-use super::{Gesture, MouseDragTarget, MouseSink, Pull, TabDrag, region_at, route_mouse};
+use super::{Gesture, Held, MouseDragTarget, MouseSink, Pull, TabDrag, region_at, route_mouse};
 
 impl super::super::App {
     /// A press on a tab's label: the click, then the drag it may start.
-    pub(super) fn press_tab_label(&mut self, ev: MouseEvent, index: usize) -> Vec<Effect> {
+    pub(super) fn press_tab_label(
+        &mut self,
+        ev: MouseEvent,
+        index: usize,
+        now: Instant,
+    ) -> Vec<Effect> {
         let effects = self.switch_to_clicked_tab(index);
-        self.begin_tab_drag(ev, index);
+        self.begin_tab_drag(ev, index, now);
         effects
     }
 
     /// Hold the tab a press on its label went to. A press that didn't go
     /// there holds nothing, nor does one with a single tab open.
-    fn begin_tab_drag(&mut self, ev: MouseEvent, index: usize) {
+    fn begin_tab_drag(&mut self, ev: MouseEvent, index: usize, now: Instant) {
         let tabs = self.runtime.project().pane_tabs.as_ref();
         let Some(tabs) = tabs.filter(|tabs| tabs.len() > 1 && tabs.active_index() == index) else {
             return;
@@ -31,6 +38,7 @@ impl super::super::App {
             id: tabs.active_info().id.clone(),
             order: self.tab_ids().map(str::to_owned).collect(),
             pull: Pull::from(ev.column),
+            held: Held::new(ev.column, now),
         });
         self.view.mouse_selection = Some(MouseDragTarget::Tab);
     }
@@ -53,7 +61,10 @@ impl super::super::App {
 
     /// Move the held tab to the place of the label under the pointer, when the
     /// pointer is moving towards it, from the last label it was on.
-    pub(super) fn extend_tab_drag(&mut self, ev: MouseEvent) -> Vec<Effect> {
+    pub(super) fn extend_tab_drag(&mut self, ev: MouseEvent, now: Instant) -> Vec<Effect> {
+        if let Some(drag) = self.view.tab_drag.as_mut() {
+            drag.held.moved(ev.column, now);
+        }
         let MouseSink::PaneTab(to) = self.press_there(ev) else {
             return Vec::new();
         };

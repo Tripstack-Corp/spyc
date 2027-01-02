@@ -145,11 +145,12 @@ only in [`:events`](shell.md#the-sessions-event-log). When the agent names a fil
 - **`get_file_content`** reads a text file of up to 100 KB. It refuses a larger one.
 - **`get_pane_info([pane_id], [all])`** says what a tab runs, as [`:pane-info`](pane.md)
   does: its label, id, project and agent, the command spyc started with its pid and age, its
-  jar, and the program in front of its terminal with its pid, command line and directory. It
-  answers for the agent's own tab, for another tab of its project by `pane_id`, or for all
-  of them. When the jar doesn't answer within a few seconds, the program in front is "not
-  known yet". An agent that has no tab in spyc must say which tab it means: it never gets
-  the one you happen to be in. If it belongs to no project, it can read no tab.
+  jar, and the program in front of its terminal with its pid, command line and directory. Each
+  has its version, if it is known, and spyc's own is there too. It answers for the agent's own
+  tab, for another tab of its project by `pane_id`, or for all of them. When the jar doesn't
+  answer within a few seconds, the program in front is "not known yet". An agent that has no
+  tab in spyc must say which tab it means: it never gets the one you happen to be in. If it
+  belongs to no project, it can read no tab.
 
 ### Say how it is going
 

@@ -41,11 +41,12 @@ use crate::pane::tabs::StartEnv;
 use crate::state::sessions::SavedTab;
 
 use super::landing::spawn_worker;
-use super::session_restore::shell_tab::runs_a_command;
+use super::session_restore::{resumes, shell_tab::runs_a_command};
 use super::state::ProjectId;
 use super::{App, Pane, Wake};
 
 mod codex;
+mod elsewhere;
 mod far;
 mod held;
 mod in_flight;
@@ -95,6 +96,9 @@ pub(super) struct PaneStart {
     /// The jar it was to take back or end first, whose program ends with a
     /// tab that wants the start no more (`in_flight`); `None` for a new tab.
     pub(in crate::app) left: Option<(String, jar::LeftJar)>,
+    /// The conversation its claude, taken back, was saved in and isn't in
+    /// (`resumes::taken_back_outside`).
+    outside: Option<String>,
     /// A start on another host, under way until this drops ([`FarStarts`]).
     _far: Option<std::sync::Arc<str>>,
 }
@@ -214,6 +218,39 @@ struct JarredLaunch {
 }
 
 impl JarredLaunch {
+    /// The jar a start asks for, which the tab keeps once the start has made
+    /// it forget its program (#1792): a save taken meanwhile says it.
+    fn tells_its_tab(&self, taking: &Taking, asks: impl FnOnce() -> std::path::PathBuf) {
+        if matches!(taking, Taking::Start { .. }) {
+            self.forget.asks(asks());
+            self.forget.goes_by(self.earlier);
+            if let Some(saved) = taking.restored() {
+                self.forget.restores(saved.jar_program);
+            }
+        }
+        if taking.only_takes_back() {
+            self.forget.takes_back_only();
+        }
+        self.forget.looks_elsewhere(self.looks_elsewhere(taking));
+    }
+
+    /// What to do where no thread could be had for [`Self::run`], which marks a
+    /// restart before it can fail: the ids of the tab are linked all the same
+    /// (SPYC-TRAP `restarts-mark-outlives-its-save`, #2878).
+    fn without_a_thread(
+        &self,
+        taking: &Taking,
+        place: Option<jar::Place>,
+    ) -> impl FnOnce() + Send + 'static {
+        let restarts = matches!(taking, Taking::Start { .. }) && taking.restored().is_none();
+        let (forget, earlier) = (self.forget.clone(), self.earlier);
+        move || {
+            if restarts && earlier.shown_ended().is_ok() {
+                drop(jar::start_mark::mark_waiting(place.as_ref(), &forget, None));
+            }
+        }
+    }
+
     /// Launch the pane, its program in the jar `place` (this user's when
     /// `None`) starts or a restored tab's gives back, once the program a
     /// restart replaces has ended in its jar.
@@ -298,9 +335,12 @@ impl JarredLaunch {
                 .shown_ended()
                 .map_err(|e| said(e.into(), LastJar::at(asked.as_deref(), jar_process)))?;
             watch.found_ended();
+            self.run_by_no_other(taking, place.as_ref())?;
             let marks = || jar::start_mark::mark_waiting(place.as_ref(), &self.forget, Some(watch));
             matches!(taking, Taking::Start { .. }).then(marks).flatten()
         };
+        // That mark links the tab's two ids, so a save may give the new one.
+        self.forget.looks_elsewhere(false);
         let spec = jar_spec(taking, place.as_ref(), tab, watch)?;
         let env: Vec<(&str, &str)> = self
             .extra_env
@@ -616,20 +656,9 @@ impl App {
             .socket()
             .map(Path::to_path_buf)
             .or_else(|| lost.as_ref().map(|l| l.0.clone()));
-        // The jar a start asks for, which the tab keeps once the start has made
-        // it forget its program (#1792): a save taken meanwhile says it.
-        if matches!(taking, Taking::Start { .. }) {
-            launch
-                .forget
-                .asks(socket.clone().unwrap_or_else(|| self.own_socket(tab)));
-            launch.forget.goes_by(launch.earlier);
-            if let Some(saved) = taking.restored() {
-                launch.forget.restores(saved.jar_program);
-            }
-        }
-        if taking.only_takes_back() {
-            launch.forget.takes_back_only();
-        }
+        launch.tells_its_tab(&taking, || {
+            socket.clone().unwrap_or_else(|| self.own_socket(tab))
+        });
         // The jar as the record names it, or as the replaced tab's own
         // connection reaches it, read as the restart takes that connection
         // over: the stand-in names it, so a restart in its place finds the jar
@@ -679,6 +708,8 @@ impl App {
             .pane_starts
             .sender_awaited(self.loop_waker(Wake::PaneStart));
         let place = self.runtime.jar_place.clone();
+        let without_a_thread = launch.without_a_thread(&taking, place.clone());
+        let claude_home = self.own_claude_home();
         let (tab, again) = (tab.to_string(), tab.to_string());
         let socket_again = socket.clone();
         let (start, start_again) = (watch.clone(), watch.clone());
@@ -693,6 +724,7 @@ impl App {
                 if !retake && pane.is_ok() {
                     crate::pause::at("tab.jar-started");
                 }
+                let outside = taking.outside(&pane, claude_home.as_deref());
                 PaneStart {
                     project,
                     tab,
@@ -703,20 +735,25 @@ impl App {
                     process,
                     kept,
                     left,
+                    outside,
                     _far: None,
                 }
             },
-            move |panic| PaneStart {
-                project,
-                tab: again,
-                start: start_again,
-                pane: Err(anyhow::anyhow!("the tab's start stopped: {panic}")),
-                retake,
-                socket: socket_again,
-                process,
-                kept,
-                left: left_again,
-                _far: None,
+            move |panic| {
+                without_a_thread();
+                PaneStart {
+                    project,
+                    tab: again,
+                    start: start_again,
+                    pane: Err(anyhow::anyhow!("the tab's start stopped: {panic}")),
+                    retake,
+                    socket: socket_again,
+                    process,
+                    kept,
+                    left: left_again,
+                    outside: None,
+                    _far: None,
+                }
             },
         );
         Ok(stand_in)
@@ -772,6 +809,7 @@ impl App {
             process,
             kept,
             left,
+            outside,
             _far: _,
         } = start;
         let wake = self.make_pane_wake();
@@ -789,6 +827,10 @@ impl App {
         };
         let size = entry.pane.host.last_size;
         let started = pane.is_ok();
+        let run_elsewhere = elsewhere::refused(&pane);
+        if !run_elsewhere {
+            entry.pane.host.forget.looks_elsewhere(false);
+        }
         let mut pane = match pane {
             // A tab left detached runs nothing here: what its start started,
             // nothing named.
@@ -831,7 +873,8 @@ impl App {
         if adopted {
             self.state.note_event(&taken_back_note(&entry.info, &pane));
         }
-        if let Some(said) = settle_landed_tab(&mut entry.info, &pane, started, retake) {
+        let said = settle_landed_tab(&mut entry.info, &pane, started, retake);
+        if let Some(said) = said.or_else(|| Some(resumes::outside(&entry.info, &outside?))) {
             self.state.flash_error(said);
         }
         // SPYC-TRAP(jar-unreached-exit): nothing else says that this jar ended.
@@ -850,6 +893,11 @@ impl App {
         if ran {
             self.say_started(&tab, notes, last.as_ref());
         }
+        let tab = if run_elsewhere {
+            self.takes_its_id_back(tab)
+        } else {
+            tab
+        };
         if start.owes_a_restart() {
             self.restart_as_asked(&tab);
         }

@@ -39,6 +39,8 @@ use super::ssh::last_line;
 use super::{Link, Ready};
 use crate::fs::disk_tree::{self, DiskTree, Part, PartKind, Usage};
 use crate::fs::long_listing::{Facts, Names, table};
+use crate::fs::not_here::Lacks;
+use crate::fs::ops::file_type_told;
 
 /// The first field of an answer.
 const FORM: &str = "spyc-tells";
@@ -267,7 +269,7 @@ fn look(question: Question, bounds: Bounds, out: &mut dyn Write) -> Result<Said>
             let row = |path: PathBuf| Facts::read(&path, &mut names).map_err(|e| e.to_string());
             Said::Rows(paths.map(row).collect())
         } else {
-            Said::Types(paths.map(|p| crate::fs::ops::file_type_label(&p)).collect())
+            Said::Types(paths.map(|p| file_type_told(&p, Lacks::ThatMac)).collect())
         };
         let _ = tx.send(said);
     })?;
@@ -698,7 +700,7 @@ pub fn lines(host: &str, question: &Question, rows: Vec<Row>) -> Vec<String> {
                 Err(format!("{}: {why}", kept(&named, WIDEST)))
             }
         });
-    table(told)
+    table(told, Lacks::ThatMac)
 }
 
 /// A name asked about, as it is shown.

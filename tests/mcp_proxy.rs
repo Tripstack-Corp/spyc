@@ -713,3 +713,103 @@ fn an_initialize_waits_on_a_silent_jar_once() {
     assert!(answer.contains("serverInfo"), "{answer}");
     assert_eq!(asked, 1, "askings of the jar");
 }
+
+/// The proxy waits for its agent in no read, which on macOS can miss the agent
+/// shutting its side: the proxy would then outlive it. With an input whose reads
+/// never wait, one made with nothing there fails, and the proxy ends on it.
+#[test]
+fn the_proxy_waits_for_its_agent_in_no_read() {
+    let temp = tempfile::Builder::new()
+        .prefix("spyc-proxy-")
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir_in("/tmp")
+        .unwrap();
+    let socket = temp.path().join("spyc.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let (mut agent, input) = UnixStream::pair().unwrap();
+    input.set_nonblocking(true).unwrap();
+    let parent = spawn_mcp(&["agent"], temp.path(), &temp.path().join("state"))
+        .env("SPYC_MCP_SOCK", &socket)
+        .env("SPYC_PANE_ID", "tab-1")
+        .stdin(Stdio::from(std::os::fd::OwnedFd::from(input)))
+        .stdout(Stdio::null())
+        .fork_spawn()
+        .unwrap();
+    let (spyc, _) = listener.accept().unwrap();
+    spyc.set_read_timeout(Some(patience::HANG_GUARD)).unwrap();
+    let mut spyc = BufReader::new(spyc);
+    let heard: Vec<bool> = (0..50)
+        .map(|n| {
+            let line = format!("{{\"jsonrpc\":\"2.0\",\"method\":\"notifications/n{n}\"}}");
+            // A proxy that has ended refuses it, and the spyc hears that end.
+            let _ = writeln!(agent, "{line}");
+            read_raw(&mut spyc).is_some_and(|msg| msg == line)
+        })
+        .collect();
+    agent.shutdown(std::net::Shutdown::Write).unwrap();
+    let ended = read_raw(&mut spyc).is_none();
+    drop(agent);
+    reap(parent);
+    assert!(
+        heard.iter().all(|h| *h),
+        "an agent still there was given up on"
+    );
+    assert!(ended, "the proxy said more than its agent");
+}
+
+/// A proxy whose input is a FIFO ends as the last writer closes it, which a
+/// `poll` on macOS never says.
+#[test]
+fn a_proxy_ends_with_an_input_that_is_a_fifo() {
+    let temp = tempfile::Builder::new()
+        .prefix("spyc-proxy-")
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir_in("/tmp")
+        .unwrap();
+    let socket = temp.path().join("spyc.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let fifo = temp.path().join("input");
+    let made = Command::new(crate::fork_lock::tool("mkfifo"))
+        .arg(&fifo)
+        .fork_status()
+        .unwrap();
+    assert!(made.success());
+    // Open both ways, it waits for no other end.
+    let both = std::fs::File::options()
+        .read(true)
+        .write(true)
+        .open(&fifo)
+        .unwrap();
+    let input = std::fs::File::open(&fifo).unwrap();
+    let mut agent = std::fs::File::options().write(true).open(&fifo).unwrap();
+    drop(both);
+    // Run by itself, so the kill below reaches it.
+    let mut parent = Command::new(env!("CARGO_BIN_EXE_spyc"))
+        .arg("--mcp")
+        .current_dir(temp.path())
+        .env("XDG_STATE_HOME", temp.path().join("state"))
+        .env("HOME", temp.path().join("state"))
+        .env_remove("SPYC_JAR_SOCKET")
+        .env_remove("SPYC_CONTEXT")
+        .env("SPYC_MCP_SOCK", &socket)
+        .env("SPYC_PANE_ID", "tab-1")
+        .stdin(Stdio::from(input))
+        .stdout(Stdio::null())
+        .fork_spawn()
+        .unwrap();
+    let (spyc, _) = listener.accept().unwrap();
+    spyc.set_read_timeout(Some(patience::HANG_GUARD)).unwrap();
+    let mut spyc = BufReader::new(spyc);
+    let line = "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/n\"}";
+    writeln!(agent, "{line}").unwrap();
+    assert_eq!(read_raw(&mut spyc).as_deref(), Some(line));
+    drop(agent);
+    // Its connection ends with it, or the read's hang guard does.
+    let ended = spyc.read(&mut [0]);
+    let _ = parent.kill();
+    let _ = parent.wait();
+    assert!(
+        matches!(ended, Ok(0)),
+        "the proxy outlived its agent: {ended:?}"
+    );
+}

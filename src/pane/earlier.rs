@@ -20,6 +20,7 @@
 use std::path::{Path, PathBuf};
 
 use super::jar::JarProcess;
+use crate::proc_group::Untied;
 use crate::state::sessions::{SavedProgramState, SavedTab};
 
 /// The program a tab had before a start in its place.
@@ -82,7 +83,7 @@ impl Earlier {
                         program: Some(program),
                         left: crate::proc_group::commands(left.named()),
                         anothers: left.named_is_anothers(),
-                        untied: !left.tied,
+                        untied: left.untied(),
                         told,
                         jarred,
                         saved: false,
@@ -98,7 +99,7 @@ impl Earlier {
                 program: None,
                 left: Vec::new(),
                 anothers: false,
-                untied: false,
+                untied: None,
                 told,
                 jarred,
                 saved,
@@ -108,7 +109,7 @@ impl Earlier {
                 program: None,
                 left: Vec::new(),
                 anothers: false,
-                untied: false,
+                untied: None,
                 told,
                 jarred: true,
                 saved: false,
@@ -157,7 +158,8 @@ impl Earlier {
 /// A start refused because the program its tab had may still run: that
 /// program, when it was looked for and something of it found, what it
 /// left that runs, each pid with its command (empty when nothing can tell,
-/// or when what runs can't be tied to the program: `untied`, #2048),
+/// or when what runs can't be tied to the program, or no look could tell
+/// whether anything does: `untied`, #2048),
 /// whether another user runs any of that (`anothers`), whether a kill went to
 /// it, whether it ran in a jar, whether a restored tab's save named none, and
 /// whether a start in its place was in flight.
@@ -166,7 +168,7 @@ pub struct Refused {
     pub program: Option<JarProcess>,
     pub left: Vec<(u32, Option<String>)>,
     pub anothers: bool,
-    pub untied: bool,
+    pub untied: Option<Untied>,
     pub told: bool,
     pub jarred: bool,
     pub saved: bool,
@@ -175,7 +177,12 @@ pub struct Refused {
 
 impl std::fmt::Display for Refused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if self.untied {
+        if self.untied == Some(Untied::Unsure) {
+            f.write_str(
+                "can't restart: spyc couldn't tell whether this tab's program still runs; ^a R \
+                 looks again",
+            )
+        } else if self.untied.is_some() {
             f.write_str("can't restart: something from this tab's program may still be running")
         } else if self.left.is_empty() {
             f.write_str("can't restart: spyc didn't see this tab's program end")
@@ -261,8 +268,10 @@ struct Named {
     left: std::sync::OnceLock<(LeftToEnd, PathBuf)>,
     /// For a restore's start, the program its save names, if any.
     restores: std::sync::OnceLock<Option<JarProcess>>,
-    /// The start is a restart's, in a tab's place.
-    restarts: std::sync::OnceLock<()>,
+    /// The start is a restart's, in the place of the tab with this id.
+    restarts: std::sync::OnceLock<String>,
+    /// The start hasn't looked yet whether another spyc runs the tab.
+    looks: std::sync::atomic::AtomicBool,
     /// `^a R` was pressed while the start was in flight.
     restart: std::sync::atomic::AtomicBool,
 }
@@ -461,9 +470,34 @@ impl Forget {
             }
     }
 
-    /// The start is a restart's, in a tab's place.
-    pub fn restarts(&self) {
-        let _ = self.0.2.restarts.set(());
+    /// The start is a restart's, in the place of the tab `was`.
+    pub fn restarts(&self, was: &str) {
+        let _ = self.0.2.restarts.set(was.to_string());
+    }
+
+    /// The id the tab had before the restart this start is.
+    #[must_use]
+    pub fn restarted(&self) -> Option<&str> {
+        self.0.2.restarts.get().map(String::as_str)
+    }
+
+    /// The start, a restart's, is to look (`yes`) whether another spyc runs the
+    /// tab, or has: a mark of its own links the tab's two ids, or it failed.
+    pub fn looks_elsewhere(&self, yes: bool) {
+        (self.0.2.looks).store(yes, std::sync::atomic::Ordering::Release);
+    }
+
+    /// The id a save names the tab `id` by: the one it had before a restart that
+    /// hasn't looked yet whether another spyc runs it.
+    ///
+    /// SPYC-TRAP(restart-looks-elsewhere): nothing else links the new id to that
+    /// spyc's program. A save with it would let that spyc's next save take the mark
+    /// that does, and the next `^a R` would start the tab beside it.
+    #[must_use]
+    pub fn saved_id<'a>(&'a self, id: &'a str) -> &'a str {
+        (self.restarted())
+            .filter(|_| (self.0.2.looks).load(std::sync::atomic::Ordering::Acquire))
+            .unwrap_or(id)
     }
 
     /// Whether the tab had run nothing before the start.

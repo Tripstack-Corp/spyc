@@ -167,6 +167,10 @@ impl AppState {
                 })
                 .collect(),
         };
+        let in_dir = self.col(side).view == View::Dir;
+        if in_dir && self.col(side).rows.is_empty() {
+            self.col_mut(side).kept_off = self.what_keeps_off(side);
+        }
         let col = self.col_mut(side);
         if was_on.is_some()
             && let Some(i) = col.rows.iter().position(|r| r.entry_id == was_on)
@@ -186,6 +190,11 @@ impl AppState {
     /// into place — e.g. the source of an unstaged rename sits right next to its
     /// new name under name order.
     pub(super) fn build_dir_rows(&self, side: Side) -> Vec<RowData> {
+        self.apply_temp_filter(side, self.unfiltered_dir_rows(side))
+    }
+
+    /// [`Self::build_dir_rows`], whatever the filter.
+    pub(super) fn unfiltered_dir_rows(&self, side: Side) -> Vec<RowData> {
         use std::collections::HashSet;
 
         let masks = &self.col(side).masks;
@@ -224,8 +233,7 @@ impl AppState {
 
         if ghost_names.is_empty() {
             // Fast path: no deletions to surface — identical to the old behaviour.
-            return self
-                .apply_temp_filter(side, live.iter().copied().map(row_from_entry).collect());
+            return live.iter().copied().map(row_from_entry).collect();
         }
 
         // Combine live + ghost placeholders and re-sort with the listing's OWN
@@ -239,22 +247,18 @@ impl AppState {
         }
         let ghost_set: HashSet<&str> = ghost_names.iter().copied().collect();
         let mut tmp = Listing {
-            dir,
             entries: combined,
-            truncated: false,
-            as_of: None,
+            ..Listing::empty(dir)
         };
         tmp.sort(self.col(side).sort_order, self.col(side).sort_reversed);
-        let rows: Vec<RowData> = tmp
-            .entries
+        tmp.entries
             .iter()
             .map(|e| {
                 let mut rd = row_from_entry(e);
                 rd.deleted = ghost_set.contains(e.name.as_str());
                 rd
             })
-            .collect();
-        self.apply_temp_filter(side, rows)
+            .collect()
     }
 
     /// Re-sort the listing with the current `sort_order` / `sort_reversed` and

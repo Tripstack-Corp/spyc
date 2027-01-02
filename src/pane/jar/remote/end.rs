@@ -6,7 +6,8 @@
 use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
-use super::{Doubt, FarStart, FarTab, Next, Pace, Reached, Unsettled, Why, ssh};
+use super::{Doubt, FarStart, FarTab, Next, Pace, Reached, Unsettled, Why, mark, ssh};
+use crate::pane::pty_host::Asks;
 
 /// How long a program asked to end there has before it is killed.
 pub(super) const END_GRACE: Duration = Duration::from_millis(250);
@@ -19,6 +20,30 @@ pub struct NotEnded {
     /// The host never said what became of it.
     pub unavailable: bool,
     pub why: String,
+}
+
+/// How long a program on each host here has to end over a second connection, for a test
+/// whose machine may be loaded: what `PtyHost::end_grace` is to a tab's own.
+#[cfg(test)]
+pub static GRACES: std::sync::Mutex<Vec<(String, Duration)>> = std::sync::Mutex::new(Vec::new());
+
+impl super::Reached<'_> {
+    /// The host that ends the program of the tab's jar, `jarred` taken for that. It asks
+    /// as the tab's own would, by what the mark says was started: a close has no command.
+    pub(super) fn to_end(&self, jarred: super::Jarred) -> anyhow::Result<super::PtyHost> {
+        let mut host = super::PtyHost::around_jar(jarred, self.start.size)?;
+        let (place, tab) = (&self.start.place, self.start.tab);
+        if let Some(command) = mark::command_of(place, tab, &tab.jar().socket) {
+            host.asks = Asks::of(&command);
+        }
+        #[cfg(test)]
+        {
+            host.end_grace = (GRACES.lock().unwrap_or_else(PoisonError::into_inner).iter())
+                .find(|(name, _)| *name == self.start.tab.host)
+                .map(|(_, grace)| *grace);
+        }
+        Ok(host)
+    }
 }
 
 impl NotEnded {

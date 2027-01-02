@@ -13,23 +13,23 @@ use std::time::{Duration, Instant};
 
 use super::Failure;
 use super::own_session::{END_POLL, Leader};
-use super::said::{after_login, why_ended, without_addresses};
-use super::ssh::{Master, last_line};
+use super::said::{after_login, why_ended};
+use super::ssh::Master;
 
 /// How long a master has to end once it has let go of a step's `ssh`. One that
 /// runs on past it has no reason to give.
 const ENDS_WITHIN: Duration = Duration::from_secs(1);
 
 /// What to say of a step's `ssh` that ended as `status` says with no answer, having
-/// said `err`: its last words, else the signal that ended it here.
+/// said `err`: its reason ([`why_ended`]), else the signal that ended it here.
 pub(super) fn words(status: ExitStatus, err: &str) -> String {
-    let said = last_line(err);
+    let said = why_ended(err);
     match status.signal() {
         // One that spyc ended, as nobody wanted its answer any more, has no story.
         Some(signal) if said.is_empty() && spyc_jar::client::rest::still_wanted() => {
             format!("signal {signal} ended ssh here")
         }
-        _ => without_addresses(&said),
+        _ => said,
     }
 }
 
@@ -125,6 +125,15 @@ mod tests {
         assert_eq!(step("kill -9 $$"), lost("signal 9 ended ssh here"));
         assert_eq!(step("echo why >&2; kill -9 $$"), lost("why"));
         assert_eq!(step("exit 255"), lost(""));
+    }
+
+    /// A warning, and what the user's configuration has `ssh` say of its workings, are
+    /// left out of why a step's own `ssh` ended, as they are of a failed login's reason.
+    #[test]
+    fn a_warning_is_not_why_a_step_was_lost() {
+        let noise = "echo 'Warning: a weak key' >&2; echo 'debug1: Exit status -1' >&2; exit 255";
+        assert_eq!(step(&format!("echo why >&2; {noise}")), lost("why"));
+        assert_eq!(step(noise), lost("Warning: a weak key"));
     }
 
     /// A master that has logged in to a host and then runs `body`.

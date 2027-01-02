@@ -121,41 +121,32 @@ impl App {
         self.dispatch_key(key)
     }
 
-    /// What a key that has arrived does: as it does, or once the folder it was
-    /// held for is open, or once the menu or question it was typed at has gone.
-    pub(in crate::app) fn dispatch_key(&mut self, key: KeyEvent) -> Result<Vec<Effect>> {
-        // Any keypress clears a lingering flash message.
-        let unseen = self.state.clear_flash_for_key();
-        // Per-turn; the pager sink re-arms it (#166 flash relocation).
-        self.view.input_went_to_pager = false;
-
-        if self.stops_a_look(key) {
-            return Ok(Vec::new());
-        }
-
-        // ^C is intentionally a no-op at the spyc-normal level (we
-        // don't quit on Ctrl+C, that footgun's too easy with one
-        // stray chord). Flash a hint so the user isn't left
-        // wondering whether the key got captured -- common after
-        // coming back from a `p` → `$PAGER` takeover where they
-        // tried to ^C out of less and might have sent a second one
-        // in confusion.
-        //
-        // Exclusions:
-        //  - Capture mode forwards ^C to the child as 0x03 below.
-        //  - Prompting mode treats ^C as cancel (vi muscle memory:
-        //    `^C` in `:` should drop you back to normal mode, same
-        //    as Esc) -- handled in `handle_vi_prompt_key`.
-        //  - Pane focused: ^C must reach the child (zsh, etc.) so the
-        //    user can interrupt a running command. Forwarding happens
-        //    at the pane-focused dispatch below.
-        //  - Pager open: ^C is contextual to the pager (interrupt a
-        //    running task viewer, "process already stopped" hint
-        //    when the task is done, "press Esc / q to close" for
-        //    other pager views). Without this exclusion the user
-        //    sees the spyc-list flash on the *background* status
-        //    bar while looking at the pager — wrong screen for the
-        //    notice.
+    /// Whether `key` is a `^C` that has nothing to end, now told so.
+    ///
+    /// ^C is intentionally a no-op at the spyc-normal level (we
+    /// don't quit on Ctrl+C, that footgun's too easy with one
+    /// stray chord). Flash a hint so the user isn't left
+    /// wondering whether the key got captured -- common after
+    /// coming back from a `p` → `$PAGER` takeover where they
+    /// tried to ^C out of less and might have sent a second one
+    /// in confusion.
+    ///
+    /// Exclusions:
+    ///  - Capture mode forwards ^C to the child as 0x03 below.
+    ///  - Prompting mode treats ^C as cancel (vi muscle memory:
+    ///    `^C` in `:` should drop you back to normal mode, same
+    ///    as Esc) -- handled in `handle_vi_prompt_key`.
+    ///  - Pane focused: ^C must reach the child (zsh, etc.) so the
+    ///    user can interrupt a running command. Forwarding happens
+    ///    at the pane-focused dispatch below.
+    ///  - Pager open: ^C is contextual to the pager (interrupt a
+    ///    running task viewer, "process already stopped" hint
+    ///    when the task is done, "press Esc / q to close" for
+    ///    other pager views). Without this exclusion the user
+    ///    sees the spyc-list flash on the *background* status
+    ///    bar while looking at the pager — wrong screen for the
+    ///    notice.
+    fn says_ctrl_c_quits_nothing(&mut self, key: KeyEvent) -> bool {
         let pane_has_focus =
             self.runtime.project().pane_tabs.is_some() && self.state.pane_focused();
         if matches!(key.code, KeyCode::Char('c'))
@@ -170,6 +161,24 @@ impl App {
             self.state.flash_info(
                 "^C is not a quit binding — use Q (or :q) to quit, Esc to cancel modes",
             );
+            return true;
+        }
+        false
+    }
+
+    /// What a key that has arrived does: as it does, or once the folder it was
+    /// held for is open, or once the menu or question it was typed at has gone.
+    pub(in crate::app) fn dispatch_key(&mut self, key: KeyEvent) -> Result<Vec<Effect>> {
+        // Any keypress clears a lingering flash message.
+        let unseen = self.state.clear_flash_for_key();
+        // Per-turn; the pager sink re-arms it (#166 flash relocation).
+        self.view.input_went_to_pager = false;
+
+        if self.stops_a_look(key) {
+            return Ok(Vec::new());
+        }
+
+        if self.says_ctrl_c_quits_nothing(key) {
             return Ok(Vec::new());
         }
 
@@ -188,7 +197,11 @@ impl App {
         // a sink; its guards already exclude every modal/content context,
         // and a paste never triggers it.) See `src/app/route.rs`.
         let snap = self.route_snapshot();
-        match route::route_input(snap, route::InputKind::Key(key)) {
+        let sink = route::route_input(snap, route::InputKind::Key(key));
+        if let Some(effects) = self.key_behind_the_open(sink, key) {
+            return Ok(effects);
+        }
+        match sink {
             // ── modal sinks: eat all input, checked before content ──
             route::InputSink::FindPicker => {
                 // The finder always mounts its pager, so the `^C` flash
@@ -268,24 +281,26 @@ impl App {
         match outcome {
             ResolverOutcome::Action(action) => return self.dispatch_key_action(action, key.code),
             ResolverOutcome::User(bound) => return self.dispatch_key_binding(bound),
-            ResolverOutcome::Pending => {
-                // A chord prefix is armed — schedule the which-key hint popup
-                // (unless disabled, or this is just a count prefix, which is
-                // `Pending` but not a chord). `settle_chord_hint` shows it if
-                // the chord is still pending when the delay elapses.
-                let config = &self.state.active_project().config;
-                let delay = config.layout.chord_hint_delay_ms;
-                if delay > 0 && self.state.resolver.is_pending() {
-                    self.view.chord_hint_due =
-                        Some(std::time::Instant::now() + std::time::Duration::from_millis(delay));
-                    self.view.chord_hint = None;
-                } else {
-                    self.clear_chord_hint();
-                }
-            }
+            ResolverOutcome::Pending => self.arm_chord_hint(),
             ResolverOutcome::Ignored => self.clear_chord_hint(),
         }
         Ok(Vec::new())
+    }
+
+    /// A chord prefix is armed — schedule the which-key hint popup (unless
+    /// disabled, or this is just a count prefix, which is `Pending` but not a
+    /// chord). `settle_chord_hint` shows it if the chord is still pending when
+    /// the delay elapses.
+    fn arm_chord_hint(&mut self) {
+        let config = &self.state.active_project().config;
+        let delay = config.layout.chord_hint_delay_ms;
+        if delay > 0 && self.state.resolver.is_pending() {
+            self.view.chord_hint_due =
+                Some(std::time::Instant::now() + std::time::Duration::from_millis(delay));
+            self.view.chord_hint = None;
+        } else {
+            self.clear_chord_hint();
+        }
     }
 
     /// A key for the pane's program, not suspended: `Shift-PgUp` to the
@@ -340,6 +355,12 @@ impl App {
             // Any other key clears a half-typed `dd` or `gg`.
             self.view.graveyard_pending_d = None;
             self.view.graveyard_pending_g = false;
+        }
+        let gives_up = views_own && key.code == KeyCode::Esc && key.modifiers.is_empty();
+        // `Esc` is a half-typed chord's or count's first.
+        let half_typed = self.state.resolver.is_pending() || self.state.resolver.has_count();
+        if gives_up && !half_typed && self.gives_up_connects(None) {
+            return Some(Vec::new());
         }
         None
     }
@@ -472,7 +493,12 @@ impl App {
     /// [`Self::dispatch_key`], for a paste.
     pub(in crate::app) fn dispatch_paste(&mut self, text: String) -> Vec<Effect> {
         let snap = self.route_snapshot();
-        match route::route_input(snap, route::InputKind::Paste) {
+        let sink = route::route_input(snap, route::InputKind::Paste);
+        if self.opens_for_a_paste(sink) {
+            self.handle_pager_paste(&text);
+            return Vec::new();
+        }
+        match sink {
             // ── modal sinks ──
             route::InputSink::FindPicker => {
                 self.paste_into_find_picker(&text);

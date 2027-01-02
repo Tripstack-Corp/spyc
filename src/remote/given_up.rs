@@ -7,6 +7,11 @@
 //! on the host, and says nothing of what a script sent there did: a start given
 //! up is one with no answer (SPYC-TRAP `remote-start-once`).
 //!
+//! A connect the user gives up is the same, as is one to a host that is being
+//! disconnected. And where nobody gives it up, a connect ends by itself what hangs:
+//! each thing it asks has a limit ([`Waits`]), past which spyc says that no answer
+//! came, and no more than that.
+//!
 //! A login is every connect's of its host. So whoever may use it holds a
 //! [`Wanting`], one who only waits for its turn and a closed tab's end among them,
 //! and the login is ended as the last of them lets go. One who leaves it
@@ -19,36 +24,135 @@
 //! `^a R`, whose next start waits before the last one lets go, sends nothing
 //! again.
 
-use std::io;
+use std::fs::File;
+use std::io::{self, Seek as _};
 use std::process::{Child, ExitStatus};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use spyc_jar::client::rest::{Asking, may_be_unwanted, still_wanted, while_wanted_too};
 
 use super::Failure;
 use super::ssh::Hosts;
 
-/// How often a script's `ssh` is looked at on a thread that may come to want it
-/// no more.
+/// How long a connect waits for an `ssh` that says nothing, for each thing it
+/// asks. Past that spyc stops waiting, and has learnt nothing of the host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Waits {
+    /// For this machine's own `ssh` to say which options it knows.
+    pub options: Duration,
+    /// For the host to answer a script.
+    pub answer: Duration,
+    /// For the same as this build goes there, from the last of it that `ssh`
+    /// took: 2 MB of it may be on its way then, on a slow link. The `spyc` that
+    /// follows its jar is counted from the last of it that the host had.
+    pub push: Duration,
+}
+
+impl Default for Waits {
+    fn default() -> Self {
+        Self {
+            options: Duration::from_secs(30),
+            answer: Duration::from_secs(60),
+            push: Duration::from_secs(180),
+        }
+    }
+}
+
+/// How often an `ssh` is looked at that may be given up.
 const POLL: Duration = Duration::from_millis(10);
 
-/// How the `ssh` `child`, which runs a script, ended: ended here once this
-/// thread wants it no more.
-pub(super) fn waited(child: &mut Child) -> io::Result<ExitStatus> {
-    if !may_be_unwanted() {
-        return child.wait();
+/// Why an `ssh` is waited for no longer, asked at every look at it.
+pub(super) type Over<'a> = &'a mut dyn FnMut() -> Option<Failure>;
+
+/// How the `ssh` `child` ended: ended here once this thread wants it no more. One
+/// that is `over` is ended too, and that is why it gave no answer.
+pub(super) fn waited(
+    child: &mut Child,
+    mut why_over: Option<Over<'_>>,
+) -> io::Result<Result<ExitStatus, Failure>> {
+    if why_over.is_none() && !may_be_unwanted() {
+        return child.wait().map(Ok);
     }
     loop {
         if let Some(status) = child.try_wait()? {
-            return Ok(status);
+            return Ok(Ok(status));
         }
         if !still_wanted() {
-            child.kill()?;
-            return child.wait();
+            end_group(child)?;
+            return child.wait().map(Ok);
+        }
+        if let Some(why) = why_over.as_mut().and_then(|why_over| why_over()) {
+            end_group(child)?;
+            child.wait()?;
+            return Ok(Err(why));
         }
         std::thread::sleep(POLL);
+    }
+}
+
+/// Kill `child`, not yet reaped, with what it started: it leads a process group of its
+/// own (`own_session::apart`), and a wrapper of the user's may run `ssh` as its child.
+pub(super) fn end_group(child: &mut Child) -> io::Result<()> {
+    let group = rustix::process::Pid::from_child(child);
+    rustix::process::kill_process_group(group, rustix::process::Signal::KILL)
+        .or_else(|_| child.kill())
+}
+
+/// How long the host has said nothing to a step of a connect.
+pub(super) struct Silence {
+    step: &'static str,
+    within: Duration,
+    since: Instant,
+    /// What the step sends, and how much of it `ssh` had taken at the last look: it
+    /// reads that by an offset that this shares.
+    sends: Option<(File, u64)>,
+}
+
+impl Silence {
+    /// From now on, for a `step` that sends `input`, if anything.
+    pub(super) fn begins(step: &'static str, waits: Waits, input: Option<&File>) -> Self {
+        let sends = input.and_then(|input| Some((input.try_clone().ok()?, 0)));
+        Self {
+            step,
+            within: if input.is_some() {
+                waits.push
+            } else {
+                waits.answer
+            },
+            since: Instant::now(),
+            sends,
+        }
+    }
+
+    /// The same for the copy of `spyc` behind its jar ([`super::behind`]), which hears
+    /// of each part of it that came: within as long as a push that stands still.
+    pub(super) fn of_a_copy(step: &'static str, waits: Waits) -> Self {
+        Self {
+            within: waits.push,
+            ..Self::begins(step, waits, None)
+        }
+    }
+
+    /// The host has answered, or taken more: its time starts again.
+    pub(super) fn goes_on(&mut self) {
+        self.since = Instant::now();
+    }
+
+    /// That the host didn't answer, once its time is over.
+    pub(super) fn no_answer(&mut self) -> Option<Failure> {
+        if let Some((file, before)) = &mut self.sends
+            && let Ok(at) = file.stream_position()
+            && at != *before
+        {
+            *before = at;
+            self.since = Instant::now();
+        }
+        (self.since.elapsed() >= self.within).then_some(Failure::NoAnswer {
+            step: self.step,
+            within: self.within.as_secs(),
+        })
     }
 }
 
@@ -148,6 +252,10 @@ impl Drop for Wanting<'_> {
 }
 
 #[cfg(test)]
+#[path = "hangs_tests.rs"]
+mod hangs;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -160,11 +268,41 @@ mod tests {
             let mut command = std::process::Command::new("/bin/sh");
             command.args(["-c", script]).fork_spawn().expect("a shell")
         };
-        let how = waited(&mut run("exit 3")).expect("its end");
+        let how = waited(&mut run("exit 3"), None)
+            .expect("its end")
+            .expect("no limit");
         assert_eq!(how.code(), Some(3));
         let _asking = spyc_jar::client::rest::while_wanted(|| false);
-        let how = waited(&mut run("exec sleep 600")).expect("its end");
+        let how = waited(&mut run("exec sleep 600"), None)
+            .expect("its end")
+            .expect("no limit");
         assert_eq!(how.code(), None, "it wasn't ended: {how:?}");
+    }
+
+    /// A push that goes on is no silence, however long it takes: its time is counted
+    /// from the last that `ssh`, which reads by the same offset, took of it.
+    #[test]
+    fn a_push_that_goes_on_is_not_given_up() {
+        let mut file = tempfile::tempfile().unwrap();
+        std::io::Write::write_all(&mut file, b"build").unwrap();
+        file.rewind().unwrap();
+        let waits = Waits {
+            push: Duration::from_millis(200),
+            ..Waits::default()
+        };
+        let mut silence = Silence::begins("sending", waits, Some(&file));
+        let mut sends = file.try_clone().unwrap();
+        for _ in 0..2 {
+            std::thread::sleep(waits.push);
+            std::io::Read::read_exact(&mut sends, &mut [0; 1]).unwrap();
+            assert_eq!(silence.no_answer(), None);
+        }
+        std::thread::sleep(waits.push);
+        let (step, within) = ("sending", 0);
+        assert_eq!(
+            silence.no_answer(),
+            Some(Failure::NoAnswer { step, within })
+        );
     }
 
     /// A try given up says nothing of its host; a refusal does, whoever asked.

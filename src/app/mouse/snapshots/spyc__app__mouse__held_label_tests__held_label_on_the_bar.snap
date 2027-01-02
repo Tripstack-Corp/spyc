@@ -1,0 +1,16 @@
+---
+source: src/app/mouse/held_label_tests.rs
+expression: bar
+---
+60 columns, colour
+ 🌶️   alpha    bravo    charlie   
+    ^^^^^^^^^                       
+60 columns, no colour
+alpha   | bravo   | charlie  : 
+^^^^^^^^                       
+100 columns, colour
+ 🌶️   alpha    bravo    charlie   
+    ^^^^^^^^^                       
+100 columns, no colour
+alpha   | bravo   | charlie  : 
+^^^^^^^^

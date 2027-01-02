@@ -209,6 +209,7 @@ See [Configuring spyc](CONFIGURATION.md).
 
 - **`Space a`** or `:about`: where spyc and its name come from.
 - **`gV`** or `:version`: the version. **`:date`**: the date and time, in UTC.
+- **`spyc --licenses`**, from a shell: the licences of everything built into spyc.
 - **`I`**: this session, with its process, memory and number of files.
 - **`C`**: colours on or off.
 - **`:setenv NAME=VALUE`**: a variable for this project's programs, and `-p` keeps it

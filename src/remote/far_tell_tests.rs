@@ -449,3 +449,35 @@ fn a_broken_answer_is_none_or_lays_out() {
     }
     assert!(kept > 1000, "premise: many keep the form, {kept} did");
 }
+
+/// What a host has in name only is missing there, not here, and to open it has
+/// the host fetch it: `:filetype` and `L` say so.
+#[test]
+fn what_a_host_has_in_name_only_is_said_to_be_missing_there() {
+    use crate::fs::not_here::stand_in::NotHere;
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = ["a.txt", "d"].map(|name| tmp.path().join(name));
+    std::fs::write(&paths[0], "x".repeat(2048)).unwrap();
+    std::fs::create_dir(&paths[1]).unwrap();
+    let _away = paths.each_ref().map(|path| NotHere::of(path));
+    let question = |what| Question {
+        what,
+        folder: tmp.path().to_path_buf(),
+        names: vec!["a.txt".into(), "d".into()],
+    };
+    let size = crate::fs::ops::format_size(2048);
+    let types = look(question(What::Types), SOON, &mut Vec::new()).unwrap();
+    let want = [
+        format!("not on that Mac: opening it has the host fetch {size}"),
+        "directory, not on that Mac: opening it has the host fetch its names".into(),
+    ];
+    assert_eq!(types, Said::Types(want.into()));
+    let asked = question(What::Rows);
+    let Said::Rows(rows) = look(asked.clone(), SOON, &mut Vec::new()).unwrap() else {
+        panic!("rows were asked for");
+    };
+    let long = lines("box", &asked, rows).join("\n");
+    for shown in ["a.txt (not on that Mac)", "d/ (not on that Mac)"] {
+        assert!(long.contains(shown), "{long}");
+    }
+}

@@ -23,6 +23,8 @@
 //! - [`store`]: the jar binaries every jar starts from.
 //! - `take`: a running jar taken back, and a program ended in its jar before
 //!   its tab starts again.
+//! - `taken_first`: a start whose jar didn't welcome it, another spyc's or its
+//!   own to end (#2435).
 //! - `welcome`: why a new jar's start failed before it welcomed spyc.
 //! - `whose`: whose a jar is, as it tells an agent's MCP proxy.
 //!
@@ -82,6 +84,7 @@ mod start_token;
 pub mod steps;
 pub mod store;
 mod take;
+mod taken_first;
 mod tokens;
 mod upgrade_answer;
 mod watch;
@@ -110,6 +113,8 @@ mod far_log_tests;
 mod guard_tests;
 #[cfg(test)]
 mod half_frame_tests;
+#[cfg(test)]
+mod image_tests;
 #[cfg(test)]
 mod input_tests;
 #[cfg(test)]
@@ -203,10 +208,7 @@ pub use tokens::{
 pub use upgrade_answer::UpgradeAnswer;
 pub use watch::Watch;
 pub use welcome::Unwelcomed;
-use welcome::{
-    closed_after_hello, jar_ended, no_jar_started, ran_nothing, said_of_start, start_refused,
-    why_unwelcomed,
-};
+use welcome::{closed_after_hello, jar_ended, no_jar_started, why_unwelcomed};
 pub use whose::{Whose, whose};
 
 use link::{JarChild, JarMaster, JarReader, JarReplies, Link, ReplayGate};
@@ -743,15 +745,8 @@ pub fn spawn(
     let (client, welcome) = match answer(&mut jar, place, &socket, token.bytes(), watch) {
         Ok(answered) => answered,
         Err(e) => {
-            // Gone before `token` is given back.
-            let _ = jar.kill();
-            // Its own exit, however the start saw it go.
-            let failed = jar.wait().ok().filter(|s| ran_nothing(*s));
-            marked.jar_ended(forget, start_refused(&e) || failed.is_some());
-            return Err(match failed {
-                Some(status) if e.is::<Unwelcomed>() => jar_ended(status),
-                _ => said_of_start(e, cwd),
-            });
+            let start = taken_first::Unanswered { jar, token, marked };
+            return start.ends(e, (spec, &socket, cwd), (rows, cols), forget);
         }
     };
     token.its_jar_runs();

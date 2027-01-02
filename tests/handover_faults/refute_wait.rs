@@ -430,7 +430,8 @@ fn a_spyc_killed_at_any_moment_of_the_wait_loses_nothing() {
 }
 
 /// The terminal's window closed during the wait: as with none, spyc goes and
-/// leaves every program running.
+/// leaves every program running. The tab opened just before is saved too, though
+/// it was still starting (#2534), and comes back with the others.
 #[test]
 fn a_window_closed_during_the_wait_leaves_every_program() {
     let _turn = Turn::take();
@@ -471,7 +472,24 @@ fn a_window_closed_during_the_wait_leaves_every_program() {
     } else {
         Back::Attach
     };
-    let _back = bring_back(&world, &before, back);
+    let saved = world.saved();
+    let named: Vec<PathBuf> = saved.iter().flat_map(|m| m.jars.clone()).collect();
+    let opened: Vec<&PathBuf> = (named.iter())
+        .filter(|jar| !before.jars.contains_key(*jar))
+        .collect();
+    assert_eq!(
+        opened.len(),
+        1,
+        "the tab opened last isn't saved: {saved:?}"
+    );
+    // No program of it ran: its start stood before its jar was asked for one.
+    let jars = (before.jars.clone().into_iter()).chain([(opened[0].clone(), 0)]);
+    let with_it = Before {
+        jars: jars.collect(),
+        starts: before.starts.clone(),
+        owners: before.owners.clone(),
+    };
+    let _back = bring_back(&world, &with_it, back);
     nothing_lost(&world, &before, "brought back after the window closed");
 }
 

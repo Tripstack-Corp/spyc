@@ -114,6 +114,9 @@ to its startup file, which on macOS is `~/.zshrc` (or `~/.bash_profile`):
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
+The licences of everything built into spyc are in `THIRD-PARTY-LICENSES`, in the same
+tarball. `spyc --licenses` prints them too.
+
 ## Cargo (crates.io)
 
 If you have Rust 1.100 or later and a C compiler, Cargo builds spyc from
@@ -130,7 +133,8 @@ The pre-built binaries above are faster to install. On Linux they also avoid
 A spyc built by Cargo has no programs for a
 [remote host](docs/features/pane.md#remote-hosts) of another system or processor. It
 says `this spyc has no build for` that system, and starts nothing there. For such
-a host, install spyc in one of the ways above.
+a host, install spyc in one of the ways above. It doesn't hold the licences either:
+`spyc --licenses` says where they are.
 
 ## Build from source
 

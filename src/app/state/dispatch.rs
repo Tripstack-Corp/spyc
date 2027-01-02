@@ -378,7 +378,7 @@ impl AppState {
             | PromptKind::TakeSession
             | PromptKind::DisconnectHost(_)
             | PromptKind::StartHeld { .. }
-            | PromptKind::OrphanJars
+            | PromptKind::OrphanJars { .. }
             | PromptKind::OrphanJarsDiscard { .. }
             | PromptKind::ArchiveMountConfirm { .. }
             | PromptKind::ArchiveWriteConfirm { .. }

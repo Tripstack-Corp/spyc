@@ -87,6 +87,12 @@ pub(super) fn only_waits(path: &Path) -> bool {
     written().get(path).is_some_and(|last| last.at == At::Waits)
 }
 
+/// Whether what wrote the mark at `path` last is over, as is known of no mark
+/// this process didn't write, one from before its `:upgrade` among them.
+pub(super) fn is_known_over(path: &Path) -> bool {
+    written().get(path).is_some_and(|last| last.at == At::Over)
+}
+
 /// Whether what wrote the mark at `path` last isn't over.
 pub(super) fn is_under_way(path: &Path) -> bool {
     written().get(path).is_some_and(|last| last.at != At::Over)

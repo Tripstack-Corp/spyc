@@ -63,6 +63,18 @@ fn a_frame_for_anything_but_output_is_never_held() {
     }
 }
 
+/// The activity overlay's frame of each second is drawn at once, even just
+/// after output that would be held.
+#[test]
+fn the_activity_overlays_frame_is_never_held() {
+    let mut ctx = RunCtx::for_test();
+    let start = ctx.last_refresh;
+    assert!(pass(&mut ctx, start, OUTPUT, &[]).0);
+    ctx.draw.mark(OUTPUT[0]);
+    ctx.draw.set_dirty();
+    assert_eq!(pass(&mut ctx, start + ms(1), &[], &[]), (true, Some(ms(0))));
+}
+
 /// The echo comes as output like any other.
 #[test]
 fn output_after_an_input_a_program_took_is_not_held() {

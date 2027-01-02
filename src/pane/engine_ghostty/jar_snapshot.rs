@@ -97,6 +97,8 @@ impl GhosttyEngine {
         let s = &mut self.inner;
         // The old one keeps rows the new terminal doesn't know it changed.
         s.reader = super::new_reader();
+        s.oldest = super::lost_rows::OldestRow::new();
+        s.note_lost_rows();
         // The size is read from the terminal; these back that read.
         (s.rows, s.cols) = s.geometry();
         s.view = 0;

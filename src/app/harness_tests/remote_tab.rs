@@ -13,6 +13,7 @@ use std::time::Duration;
 use super::jar_start::{built_jar, eventually, jar_app, land, short_dir, shows, tabs, type_into};
 use super::*;
 use crate::fork_lock::Fork as _;
+use crate::pane::jar::place::HOLD;
 use crate::pane::jar::test_dir::TestDir;
 use crate::remote::{Alive, Failure, Source, Sources, Ssh, Target, Way};
 use crate::state::sessions::{Manifest, SavedProgramState};
@@ -38,6 +39,7 @@ mod hosts;
 mod images;
 mod jar_first;
 mod joined;
+mod late_answers;
 mod leaving;
 mod lines;
 mod long_list;
@@ -50,6 +52,8 @@ mod named_later;
 mod new_tab;
 mod no_record;
 mod no_room;
+#[cfg(target_os = "macos")]
+mod not_fetched;
 mod not_from_here;
 mod odd_names;
 mod one_copy;
@@ -190,6 +194,7 @@ impl Scene {
                     count: self.unanswered,
                 },
                 compression: true,
+                waits: crate::remote::Waits::default(),
             },
             alias: client.host.to_string(),
             sources: Arc::new(this_build),
@@ -213,9 +218,10 @@ impl Scene {
         self.app_as_noted()
     }
 
-    /// [`Self::app`], the way to the host the test's.
+    /// [`Self::app`], the way to the host the test's. A jar there waits for it as long
+    /// as for any spyc: on a busy machine less ends one before its tab has it (#2913).
     fn app_as_noted(&self) -> App {
-        let mut app = jar_app(self.dir.path(), built_jar(), Duration::from_secs(5));
+        let mut app = jar_app(self.dir.path(), built_jar(), HOLD);
         (app.state.active_project_mut().config.remote.hosts)
             .insert(self.name.into(), self.ssh.client().host.to_string());
         app
@@ -662,7 +668,7 @@ fn a_quit_names_what_it_leaves_on_a_host_it_cant_reach() {
 fn a_tab_on_no_known_host_starts_nothing() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
-        let mut app = jar_app(dir.path(), built_jar(), Duration::from_secs(5));
+        let mut app = jar_app(dir.path(), built_jar(), HOLD);
         app.dispatch_command("tab @nowhere sh");
         let said = app.flash_text().unwrap_or_default().to_string();
         assert!(said.contains("no host named nowhere"), "{said}");

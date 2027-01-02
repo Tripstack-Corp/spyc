@@ -6,6 +6,7 @@ use std::borrow::Cow;
 
 use ratatui::text::Line;
 
+use super::above::LOADING_ABOVE;
 use super::held::Searched;
 use super::hits::Hits;
 use super::{Hit, Mount, PagerView, Search, VisualKind};
@@ -689,6 +690,14 @@ impl PagerView {
             return;
         };
         if matches.is_empty() {
+            return;
+        }
+        // The one before it may be among the lines still to come.
+        if !forward && *cursor == 0 && self.more_above && !self.no_hit_yet {
+            if let Some(oldest) = matches.get(0) {
+                self.scroll_to_match(oldest, viewport_height);
+            }
+            self.flash = Some(format!("the oldest match so far: {LOADING_ABOVE}"));
             return;
         }
         let step = |at: usize| {

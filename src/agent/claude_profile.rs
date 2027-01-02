@@ -7,6 +7,7 @@ use std::path::Path;
 use super::{
     AgentProfile, ExitSummaryMode, ForkMode, RestorePlan, ResumeAction, StatusHookSupport,
     TranscriptImageSpec, TranscriptSpec, chrome, closest_short_id, resume,
+    running_version::{self, AgentProcess},
 };
 use crate::state::sessions::AgentKind;
 
@@ -106,6 +107,16 @@ impl AgentProfile for ClaudeProfile {
     }
     fn exit_summary_mode(&self) -> ExitSummaryMode {
         ExitSummaryMode::Names
+    }
+    /// Its record of its own process, else the path that its desktop installer
+    /// gives it, whose directory isn't named as the program is.
+    fn running_version(&self, process: &AgentProcess<'_>) -> Option<String> {
+        let record = process.claude_home.and_then(|home| {
+            crate::state::sessions::running_claude_version(home, process.pid, process.started)
+        });
+        record
+            .filter(|said| running_version::plain(said).is_some())
+            .or_else(|| running_version::in_path(process.exe?, "claude-code"))
     }
     fn transcript(&self) -> Option<TranscriptSpec> {
         Some(TranscriptSpec {

@@ -853,7 +853,12 @@ impl Attached {
 
     /// Wait for it to exit, and say how.
     fn exit(&mut self) -> portable_pty::ExitStatus {
-        let mut patience = patience::Patience::new("spyc to exit");
+        self.exit_by("its own end")
+    }
+
+    /// [`Self::exit`], once it was left by `way`, which a wait without end names.
+    fn exit_by(&mut self, way: &str) -> portable_pty::ExitStatus {
+        let mut patience = patience::Patience::new(format!("spyc to exit by {way}"));
         loop {
             if let Some(status) = self.child.try_wait().unwrap() {
                 self.read_to_the_end();

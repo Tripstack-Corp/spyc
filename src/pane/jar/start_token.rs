@@ -6,7 +6,9 @@
 //! - One start of a socket's jar goes at a time ([`Starting`]), from its look
 //!   at the last jar to its own jar's welcome or its failure. Of two spycs
 //!   that restore one session at once, the second finds the first's jar there
-//!   and writes nothing.
+//!   and writes nothing. A take-back leaves a jar alone while its start holds
+//!   the lock ([`under_way`]), so none has the program of a start that is yet
+//!   to ask for it (#2435).
 //! - A start asks what refuses it (`ending::clear_for_start`) before it keeps
 //!   its token ([`StartToken`]), so neither a refusal nor a crash midway loses
 //!   a running jar's.
@@ -21,6 +23,9 @@ use anyhow::Context;
 use super::place::{INSTEAD, Place};
 use super::{END_HELD_WAIT, ENDING_POLL, Watch, ending, tokens};
 use crate::state::private;
+
+/// What a tab says while it waits for another start of its jar.
+pub(super) const ANOTHER_START: &str = "This tab is already starting. Waiting…";
 
 /// The lock a start of the jar at a socket holds: a `flock` on a file beside
 /// the socket, so two starts in one spyc exclude each other as two spycs' do,
@@ -51,7 +56,7 @@ impl Starting {
             if let Some(earlier) = earlier.take() {
                 earlier()?;
                 if let Some(w) = watch {
-                    w.say("This tab is already starting. Waiting…");
+                    w.say(ANOTHER_START);
                 }
             }
             let left = until.saturating_duration_since(Instant::now());
@@ -76,9 +81,7 @@ impl Starting {
     /// there holds it.
     fn now_at(socket: &Path) -> anyhow::Result<Option<Self>> {
         use rustix::fs::{FlockOperation, OFlags, flock};
-        let mut path = socket.as_os_str().to_owned();
-        path.push(".starting");
-        let path = PathBuf::from(path);
+        let path = lock_path(socket);
         loop {
             let file = private::open_file(&path, OFlags::empty())
                 .map_err(|e| anyhow::anyhow!("open {}: {e}. {INSTEAD}", path.display()))?;
@@ -113,6 +116,27 @@ impl Drop for Starting {
         // A child forked meanwhile and not yet exec'd has a copy of it.
         let _ = rustix::fs::flock(&self.file, rustix::fs::FlockOperation::Unlock);
     }
+}
+
+/// The lock file of a start at `socket`.
+fn lock_path(socket: &Path) -> PathBuf {
+    let mut path = socket.as_os_str().to_owned();
+    path.push(".starting");
+    path.into()
+}
+
+/// Whether a start holds the lock for `socket` now. Nothing is made there, and
+/// two that look at once don't meet: each asks for a shared lock, let go at once.
+/// A lock that can't be looked at holds no take-back up.
+pub(super) fn under_way(socket: &Path) -> bool {
+    use rustix::fs::{FlockOperation, flock};
+    let Ok(file) = private::open_read(&lock_path(socket)) else {
+        return false;
+    };
+    let held = flock(&file, FlockOperation::NonBlockingLockShared);
+    // A child forked meanwhile and not yet exec'd has a copy of it.
+    let _ = flock(&file, FlockOperation::Unlock);
+    held == Err(rustix::io::Errno::WOULDBLOCK)
 }
 
 /// The jar at `socket` whose token is `token` has gone: forget that token and

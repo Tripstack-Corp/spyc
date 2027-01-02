@@ -68,6 +68,86 @@ fn a_context_file_that_is_a_link_or_another_users_is_never_read() {
     );
 }
 
+/// Start the MCP server with its state in `root`, doing `as_bound` at the moment
+/// its socket is bound: that socket's path.
+fn bound(root: &Path, as_bound: impl FnOnce() + 'static) -> std::path::PathBuf {
+    crate::state::with_state_root(root, || {
+        super::super::server::AS_BOUND.set(Some(Box::new(as_bound)));
+        let (tx, _rx) = std::sync::mpsc::channel();
+        super::super::start_socket_server(root.join("ctx"), root, tx).expect("it binds");
+        super::super::socket_path().expect("it has a state directory")
+    })
+}
+
+fn mode(path: &Path) -> u32 {
+    let meta = path.symlink_metadata().expect("its mode");
+    meta.permissions().mode() & 0o777
+}
+
+/// The umask is the whole process's: a file that another thread makes as the MCP
+/// socket is bound has the mode it has at any other time (#2886).
+#[test]
+fn a_file_made_as_the_socket_is_bound_has_its_usual_mode() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (before, during) = (tmp.path().join("before"), tmp.path().join("during"));
+    std::fs::write(&before, "").unwrap();
+    let made = during.clone();
+    bound(&tmp.path().join("spyc"), move || {
+        std::thread::spawn(move || std::fs::write(made, "").unwrap())
+            .join()
+            .unwrap();
+    });
+    assert_eq!(
+        format!("{:o}", mode(&during)),
+        format!("{:o}", mode(&before)),
+        "a file's mode, made during the bind and before it"
+    );
+}
+
+/// The MCP socket is never open to another user, at whatever umask this process
+/// has (`state::private_tests` runs it at each): as it is bound no other user can
+/// enter its directory, and its own mode is `0600` once it is served.
+#[test]
+fn the_mcp_socket_is_this_users_alone_from_its_bind_on() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("spyc");
+    let (dir, (said, seen)) = (root.clone(), std::sync::mpsc::channel());
+    let sock = bound(&root, move || said.send(mode(&dir)).unwrap());
+    assert_eq!(sock.parent(), Some(&*root), "premise: where it is");
+    let at_its_bind = seen.recv().expect("premise: it was bound");
+    assert_eq!(format!("{at_its_bind:o}"), "700", "its directory's mode");
+    assert_eq!(format!("{:o}", mode(&sock)), "600", "its own mode");
+}
+
+/// An MCP socket whose mode can't be set serves nobody, and isn't left where it
+/// was bound: an agent would take it for the socket of a busy spyc.
+#[test]
+fn a_socket_whose_mode_cant_be_set_is_neither_served_nor_left() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (root, aside) = (tmp.path().join("spyc"), tmp.path().join("aside"));
+    crate::state::with_state_root(&root, || {
+        let sock = super::super::socket_path().expect("it has a state directory");
+        let (at, to) = (sock.clone(), aside.clone());
+        // A link that leads nowhere has no mode to set.
+        super::super::server::AS_BOUND.set(Some(Box::new(move || {
+            std::fs::rename(&at, &to).unwrap();
+            std::os::unix::fs::symlink(at.with_extension("gone"), &at).unwrap();
+        })));
+        let start = || {
+            let (tx, _rx) = std::sync::mpsc::channel();
+            super::super::start_socket_server(root.join("ctx"), &root, tx)
+        };
+        assert!(start().is_err(), "it serves at a mode nobody set");
+        assert!(
+            std::os::unix::net::UnixStream::connect(&aside).is_err(),
+            "the socket it bound is listened at"
+        );
+        assert!(sock.symlink_metadata().is_err(), "what it bound is left");
+        start().expect("the next start binds");
+        assert!(reached(&sock), "the next start's socket is reached");
+    });
+}
+
 /// What an agent's `spyc --mcp` and status hook reach of the socket at
 /// `sock`, the way they reach the socket their pane names.
 fn reached(sock: &Path) -> bool {

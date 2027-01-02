@@ -149,6 +149,17 @@ impl KeyView {
             .filter_map(move |row| Some((self.live_key(row, user)?, row)))
     }
 
+    /// The key that fires `action` in this view under `user`, where `keys` are its
+    /// defaults. `None` when no key does.
+    pub fn key_for(
+        self,
+        keys: &'static [&'static str],
+        action: Action,
+        user: &UserKeymap,
+    ) -> Option<String> {
+        self.live_key(&act(keys, action, ""), user)
+    }
+
     fn live_key(self, row: &ViewKey, user: &UserKeymap) -> Option<String> {
         let action = match &row.does {
             Does::Own(_) => return row.keys.first().map(ToString::to_string),

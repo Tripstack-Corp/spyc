@@ -276,6 +276,7 @@ impl App {
             kept: Earlier::None,
             // What it may leave on its host, the tab's close ends there.
             left: None,
+            outside: None,
             _far: Some(on),
         };
         let stopped = landed.clone();
