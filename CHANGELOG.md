@@ -2,6 +2,58 @@
 
 All notable changes to spyc, generated from the conventional-commit history by [git-cliff](https://git-cliff.org) (config in `cliff.toml`); regenerate the pending section with `make changelog` and cut a release with `make release-prep` then `make release-tag` (see `docs/RELEASE_ENGINEERING.md`). Releases before 2.0.0 are in [`docs/changelog/1.x.md`](docs/changelog/1.x.md).
 
+## [3.1.0] - 2027-01-02
+
+### Features
+- The first set for 3.1: tab labels, photos, text files, restarts and connecting to a host (#2669)
+- The second set for 3.1: slow disks no longer stop spyc, safer copies and less drawing (#2670)
+- The third set for 3.1: a board of every agent, project names that fit and no-colour marks (#2671)
+- The fourth set for 3.1: safer copies, keys and scripts that act on what you saw, and transcripts from their newest message (#2695)
+- The fifth set for 3.1: tabs on another host, taking over an attached session and restores that start nothing twice (#2742)
+- The sixth set for 3.1: an outline beside markdown, copies that lose no file and tabs that come back after a dropped link (#2807)
+- The seventh set for 3.1: questions before a copy replaces files, CSV tables, files on another host and what agents say on the board (#2835)
+- The eighth set for 3.1: Space h for your hosts, a board that is kept on disk, every tab in a jar and fewer ways to lose work (#2840)
+- The ninth set for 3.1: folders of another host in the file list, tabs in your own order, ^s r to reopen the right side and fewer keys, lines and jobs lost (#2850)
+- The tenth set for 3.1: new tabs and typed paths on another host, menus in groups, :copy-answer and lines of several commands run whole (#2862)
+- The eleventh set for 3.1: a mark for ended tabs, every match in a line, codex tabs with their own conversation, and claims that hold (#2873)
+- The twelfth set for 3.1: a safer detach, files and tabs on other hosts, claims you can drop, and a list that keeps its place (#2902)
+- The thirteenth set for 3.1: ^a R starts nothing that another spyc runs, hosts that hang, versions in :pane-info, lists that say why they are empty, and licence notices (#2918)
+
+### Bug Fixes
+- **remote**: A host you have disconnected is asked for no file, and spyc's own debug log no longer wakes it (#2841)
+- **deps**: Update zbus for two security advisories in Linux notifications (#2842)
+- **jar**: Start a tab again after a quit that came as its project reopened (#2872)
+- **ui**: Shorter messages that say what happened and what to do (#2884)
+- **pane**: A tab taken back late on a busy machine has its program redraw (#2906)
+- **ui**: Messages in plain words, without how spyc works inside (#2897)
+
+### Documentation
+- **plan**: 3.1 maps a tab's states and tests them in random orders (#2672)
+- **archive**: Docs/drafts/ holds only the plans still to be done (#2693)
+- **about**: The about page, rewritten by its author (#2694)
+- **jar**: A short overview of the jar, its details under docs/architecture/jars/ (#2696)
+- **jar**: Programs are in jars from the start, and what each case leaves running (#2712)
+- The archives page in plain language, a glossary and a checklist for the pages users read (#2719)
+- A new tagline, and what spyc believes, in the README, brand and about pages (#2723)
+- README and INSTALL in plain language, with first steps that work as written (#2725)
+- The line on what spyc believes is now about owning the result (#2832)
+
+### Build & Tooling
+- **deps**: Bump rustix from 1.1.6 to 1.1.7 in the cargo-minor-patch group across 1 directory (#2836)
+- **tests**: Zsh asks nothing at its start in the tests, and tabs on another host have a job of their own (#2864)
+- Turn off CodeQL's rule for secrets in logs, which has only raised false alarms (#2863)
+- The library's tests run in four parts side by side (#2879)
+- The binaries' tests run in two parts side by side (#2885)
+- **deps**: Update zbus to 6.12.0, for a deadlock in D-Bus services (#2890)
+
+### Tests
+- **ui**: The no-colour test waits for the list (#2692)
+- **remote**: A stand-in cat is tried only in shells that run it (#2903)
+- **handover**: Tests that failed on a busy machine read the screen (#2910)
+
+### Miscellaneous
+- **ci**: Bump the github-actions group with 2 updates (#2813)
+
 ## [3.0.2] - 2026-12-25
 
 ### Bug Fixes
