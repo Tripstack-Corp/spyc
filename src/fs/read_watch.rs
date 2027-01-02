@@ -6,12 +6,16 @@
 //! run side by side in temporary folders of their own don't meet.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::ThreadId;
 use std::time::Duration;
 
 /// The watches now in force, over every test in the process.
 static WATCHES: Mutex<Vec<Arc<Watch>>> = Mutex::new(Vec::new());
+
+/// How many watched reads have begun, over every test in the process.
+static BEGUN: AtomicU64 = AtomicU64::new(0);
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -35,8 +39,8 @@ struct State {
     holding: bool,
     /// The held reads panic once let go.
     failing: bool,
-    /// Reads stopped at the hold now.
-    held: usize,
+    /// The reads stopped at the hold now, each by its number in [`BEGUN`].
+    held: Vec<u64>,
     /// The thread of each read, in the order they came.
     reads: Vec<ThreadId>,
 }
@@ -68,7 +72,7 @@ impl ReadWatch {
             state: Mutex::new(State {
                 holding,
                 failing: false,
-                held: 0,
+                held: Vec::new(),
                 reads: Vec::new(),
             }),
             let_go: Condvar::new(),
@@ -96,7 +100,7 @@ impl ReadWatch {
         crate::patience::until_seen(
             &format!("a held read of {}", self.0.dir.display()),
             Duration::from_millis(5),
-            || lock(&self.0.state).held > 0,
+            || !lock(&self.0.state).held.is_empty(),
             || format!("{} reads begun", self.reads()),
         );
     }
@@ -124,10 +128,25 @@ impl Drop for ReadWatch {
 /// Whether the calling thread's watches hold `reads` reads now: all that is
 /// under way, so nothing more ends before the test lets one go.
 pub fn holds(reads: usize) -> bool {
+    holds_since(0, reads)
+}
+
+/// Now, for [`holds_since`].
+pub fn mark() -> u64 {
+    BEGUN.load(Ordering::SeqCst)
+}
+
+/// [`holds`], of the reads begun since `mark`: one held before says nothing of
+/// what is under way now.
+pub fn holds_since(mark: u64, reads: usize) -> bool {
     let this = std::thread::current().id();
     let watches = lock(&WATCHES).clone();
     let own = watches.iter().filter(|watch| watch.owner == this);
-    own.map(|watch| lock(&watch.state).held).sum::<usize>() >= reads
+    let held = own.map(|watch| {
+        let state = lock(&watch.state);
+        state.held.iter().filter(|number| **number >= mark).count()
+    });
+    held.sum::<usize>() >= reads
 }
 
 /// A read of `dir` is about to begin on this thread.
@@ -159,14 +178,15 @@ fn pass(dir: &Path, sees: impl Fn(&Watch) -> bool) {
             "{} is read on the thread that holds its reads",
             dir.display()
         );
-        state.held += 1;
+        let number = BEGUN.fetch_add(1, Ordering::SeqCst);
+        state.held.push(number);
         while state.holding {
             state = watch
                 .let_go
                 .wait(state)
                 .unwrap_or_else(PoisonError::into_inner);
         }
-        state.held -= 1;
+        state.held.retain(|held| *held != number);
         let failing = state.failing;
         drop(state);
         assert!(!failing, "the read of {} was made to fail", dir.display());
@@ -226,6 +246,29 @@ mod tests {
             .recv()
             .expect("a read after it isn't held");
         assert_eq!(watch.reads(), 2);
+    }
+
+    #[test]
+    fn a_read_held_before_a_mark_isnt_one_since() {
+        let tmp = tempfile::tempdir().unwrap();
+        let watch = ReadWatch::holding(tmp.path());
+        let first = read_elsewhere(tmp.path());
+        watch.until_held();
+        let mark = super::mark();
+        assert!(super::holds(1));
+        assert!(!super::holds_since(mark, 1), "it was held before");
+
+        let second = read_elsewhere(tmp.path());
+        crate::patience::until(
+            "the second read",
+            std::time::Duration::from_millis(1),
+            || super::holds(2),
+        );
+        assert!(super::holds_since(mark, 1));
+        assert!(!super::holds_since(mark, 2));
+        watch.let_go();
+        first.recv().expect("the first read ends");
+        second.recv().expect("the second read ends");
     }
 
     #[test]

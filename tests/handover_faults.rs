@@ -2182,6 +2182,12 @@ fn squeezed(text: &str) -> String {
         .collect()
 }
 
+/// What a terminal sent `text` shows, words run together: what is drawn over other
+/// words is whole only there, since a frame skips a letter already in its place.
+fn on_screen(text: &str) -> String {
+    squeezed(&screen::shown(text, (30, 120)))
+}
+
 /// Whether `text`, as [`squeezed`] leaves it, says that no `^a R` will start the
 /// tab: a refusal that a later one may get past is none of these, but for the one
 /// that lasts while something of the tab runs.

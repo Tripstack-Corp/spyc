@@ -452,7 +452,9 @@ fn a_held_jar_is_waited_for_by_the_spyc_the_tab_moved_to(agent: &str, how: Move)
     session.eventually(
         "the spyc the tab moved to says what it made of the held jar",
         || {
-            shown = squeezed(&session.since_last_screen());
+            // The screen, not the bytes: a frame skips each letter that the
+            // tab's line before it had at the same place.
+            shown = squeezed(&session.screen());
             shown.contains(LEFT_AS_ANOTHERS) || shown.contains(WAITS_FOR_THE_GIVER)
         },
     );
@@ -497,7 +499,7 @@ fn a_jar_held_for_a_while_is_taken_back(agent: &str, how: Move, held_for: Durati
     session.eventually(
         "the spyc the tab moved to takes the jar back, or says it left the tab as another spyc's",
         || {
-            shown = squeezed(&session.since_last_screen());
+            shown = session.sent_and_shown();
             shown.contains(LEFT_AS_ANOTHERS)
                 || described(&held.tab_socket, "owner_pid") == Some(moved.to_string())
         },
