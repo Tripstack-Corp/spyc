@@ -450,6 +450,13 @@ fn what_it_left_holds_the_tab(name: &str, jar_too: bool) {
     let why = "somethingmaystillberunningfromthistab";
     assert!(said.contains(why), "{why:?} unsaid: {}", drawn(&r));
     end_every(&world, &["left"]);
+    // Until spyc has seen that end, `^a R` asks about a tab that runs.
+    let free = squeezed("What this tab's program left running has ended");
+    eventually(
+        "the tab says that what its program left has ended",
+        || squeezed(&drawn(&r)).contains(&free),
+        || drawn(&r),
+    );
     start_ended(&r);
     eventually(
         "^a R starts it",
