@@ -62,7 +62,7 @@ maps and commands the file added.
 The events:
 
 - `startup`: spyc has read `init.lua`.
-- `dir_changed`: the directory is now `ev.cwd`.
+- `dir_changed`: the folder is now `ev.cwd`.
 - `project_changed`: the project home is now `ev.project_home`.
 - `agent_status`: the agent in `ev.pane` is now `ev.state`, one of `working`,
   `blocked`, `done`, `error`, `waiting` or `idle`. `ev.pane` is a long id, not
@@ -103,7 +103,7 @@ A script can't set a mark or jump to one. Use `spyc.navigate` with the path.
 The script waits for each answer it reads. The git calls and searches cover the
 root of the worktree the focused column is in, and searches leave out what
 `.gitignore` names. `spyc.read` isn't limited to them: it takes any path. A
-relative path starts at the current directory. A call that fails raises a Lua
+relative path starts at the current folder. A call that fails raises a Lua
 error. One that finds nothing gives an empty table, as `spyc.git_status()` and
 `spyc.git_log()` do in a folder with no git repository around it.
 

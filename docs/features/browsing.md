@@ -2,7 +2,7 @@
 
 Part of spyc's [feature reference](../../FEATURES.md). The file list and what acts on it: browsing, selection, file operations and their safety net, and the ways back to a place.
 
-This page is about the file list: how to move through directories and open files, pick
+This page is about the file list: how to move through folders and open files, pick
 some, copy, move or remove them, and get back to a place you were in.
 
 It uses a few words in spyc's own sense:
@@ -12,24 +12,24 @@ It uses a few words in spyc's own sense:
 - A **column** is one of the two file lists you can have side by side, `a` and `b`.
 - A **pick** is a file you select with `t`. Most commands act on your picks, or on the
   file under the cursor when you have none.
-- **`PROJECT_HOME`** is the directory your project belongs to ([how it is
+- **`PROJECT_HOME`** is the folder your project belongs to ([how it is
   set](projects.md#project-home--session-name)).
 
 `^a` means `Ctrl+A`, and `^a j`, also written `^a-j`, is `^a` and then `j`. Other words are
 in the [glossary](../GLOSSARY.md), and every key is in the [key
 reference](../KEYBINDINGS.md).
 
-## Directory browsing
+## Folder browsing
 
-The list has as many columns of names as fit your terminal. Directories, executables,
+The list has as many columns of names as fit your terminal. Folders, executables,
 symlinks and files each have a colour. `hjkl` or the arrows move the cursor.
 
-- **`Enter`** goes into a directory, or shows a file in the [pager](pager.md), spyc's
+- **`Enter`** goes into a folder, or shows a file in the [pager](pager.md), spyc's
   built-in viewer. It goes into a zip file or a tarball too ([Archives](archives.md)).
-- **`e`** or **`v`** goes into a directory, or opens a file in your editor over the whole
+- **`e`** or **`v`** goes into a folder, or opens a file in your editor over the whole
   screen. That is `$VISUAL`, then `$EDITOR`, then `vi`.
-- **`u`** or **`-`** goes up to the parent directory, with the cursor on the one you left.
-- **`~`** or **`Home`** goes to your home directory. In a list on another host that is
+- **`u`** or **`-`** goes up to the parent folder, with the cursor on the one you left.
+- **`~`** or **`Home`** goes to your home folder. In a list on another host that is
   [your home there](pane.md#folders-on-a-host).
 - **`dd`** removes your picks, or the file under the cursor, once you answer `y`. `3dd`
   removes the entry under the cursor and the two below it, picks or no picks. What you
@@ -82,17 +82,17 @@ it switches a [mask](#ignore-masks--filtering).
 
 - **`J`** asks for any path, `~` and `$VAR` included. In a list on another host it is
   [a path there](pane.md#folders-on-a-host). `Tab` completes it from the disk.
-  If nothing there matches, `Tab` tries the directories you have visited, those you use
+  If nothing there matches, `Tab` tries the folders you have visited, those you use
   most and latest first.
 - **`J` with nothing typed** offers the newest path that the active tab printed, dimmed.
   It is the one that `gf`, the key for going to a path in the pane, would find. `Enter` goes
-  there, and for a file that is its directory with the cursor on it. `→` or `End` lets you
+  there, and for a file that is its folder with the cursor on it. `→` or `End` lets you
   edit it, and typing replaces it. In a Codex tab, a path in the message you are typing
   doesn't count ([output navigation](../HARNESS.md#output-navigation)). The prompt opens at
   once, even when the path is on a disk that has stopped answering.
 - **`F`** finds a file by some letters of its path, such as `brmd` for `browsing.md`. It
   looks through the column's worktree, or `PROJECT_HOME` outside a repository, or else the
-  current directory. The best matches come first. The arrows move, `Enter` goes to the file
+  current folder. The best matches come first. The arrows move, `Enter` goes to the file
   and `Esc` cancels. Files that `.gitignore` names, and hidden ones, are left out. There is
   no index to build: spyc reads the tree when you press `F`. In a list on another host it
   finds [names on that host](pane.md#find-a-file-on-a-host).
@@ -116,7 +116,7 @@ So `~ ` is ready to commit and ` ~` isn't staged yet. `~~` is staged, then edite
 `>~` is a staged rename with unstaged edits. ` ?` is untracked and `!!` is a conflict. Each
 mark has a colour of its own: amber for modified, green for added and untracked, red for
 deleted, lavender for renamed and bold red for conflicted. On the cursor's red bar, the red
-ones take the name's colour, so that you can see them. A directory shows ` ~` when a tracked
+ones take the name's colour, so that you can see them. A folder shows ` ~` when a tracked
 file in it has changed, or ` ?` when it has only new files.
 
 In `git status -s`, `!!` is an ignored file, which needs nothing from you. In spyc it is a
@@ -126,7 +126,7 @@ A tracked file whose name you change only by case, `notes` to `Notes` on a Mac, 
 marker, though Git still has it by the old name. Its diff and its blame (`gd`, `gu`, `gD`,
 `gm` and `gb`) are there too.
 
-- **`]g`** and **`[g`** go to the next and the previous file or directory
+- **`]g`** and **`[g`** go to the next and the previous file or folder
   with a marker, and round from the end to the start. With none, spyc says
   `no git changes in this folder`.
 - **`:why-git`** shows how each column's markers were last brought up to date. Use it the
@@ -140,17 +140,17 @@ An agent can claim the files it works on ([Share files with other
 agents](agents.md#share-files-with-other-agents)). In a project with an agent's tab, there is
 a column for that to the left of Git's marks:
 
-- `=` means that an agent claimed the file, or a file in that directory.
+- `=` means that an agent claimed the file, or a file in that folder.
 - `#` means that several agents did.
 
 The status bar and the row's menu (`.`) say who:
 
 - **On a file,** the status bar says `claimed:claude@2`: the agent in tab 2.
-- **On a directory,** it says `claims inside: claude@2` for a claim on something in it, and
-  `claimed:` for one on the directory itself.
+- **On a folder,** it says `claims inside: claude@2` for a claim on something in it, and
+  `claimed:` for one on the folder itself.
 - **The menu** starts with a line for each agent: the key that goes to its tab, its name, what
   it does with the file and how long ago it said so. An old claim may be one it forgot. For a
-  directory it also names the files. An agent of another project has that project's name before
+  folder it also names the files. An agent of another project has that project's name before
   its own, and no key: choose its line with the arrows and `Enter`, or click it.
 - **Below the rule,** the menu's first rows drop a claim: `drop claude's claim` for each agent
   under `Claimed by:`. spyc asks first, naming the agent and how many paths the claim has, and
@@ -171,26 +171,26 @@ Of more than five agents it names four, and the last line opens the list of ever
 (`:agent registry`). On a short screen the menu keeps its own rows and says less of the
 claims, down to one line: `Claimed by: ^a 1 jar_campaign and 2 more`. When its rows fill
 the screen, its top border says it, `claimed: ^a 1 claude +2`, and you can click the agent or
-the count there. The column comes and goes only when you change directory, page, filter, sort
+the count there. The column comes and goes only when you change folder, page, filter, sort
 order or size, so a claim never moves the names. [Which claims mark a
 row](../AGENT_ORCHESTRATION.md#inspecting-it) has the details.
 
 ### When a marker is late
 
-spyc marks a change in the directory you are in, or below it, by itself. For a change
+spyc marks a change in the folder you are in, or below it, by itself. For a change
 elsewhere in the repository, such as an agent's edit to `docs/` while you look at `src/`,
 it looks again:
 
 - when an agent in the pane stops working. The `*` by the branch catches up then too.
-- when you go up, or to a directory that isn't below this one
+- when you go up, or to a folder that isn't below this one
 - when you press **`^L`**, which looks without leaving
 
 In a very large repository, a change made within about a second of such a look can stay
 unmarked until `^L`.
 
-`^L` also reads the directories on screen again. Use it if a file is ever missing. spyc
-lists a file made just as you arrive once it has begun to watch the directory, and that
-can take a moment in a very large tree. On a disk that doesn't change a directory's date
+`^L` also reads the folders on screen again. Use it if a file is ever missing. spyc
+lists a file made just as you arrive once it has begun to watch the folder, and that
+can take a moment in a very large tree. On a disk that doesn't change a folder's date
 when a file is made in it, only `^L` finds one made in that moment.
 
 ## Two columns
@@ -200,7 +200,7 @@ second file list. The left side is called `a` and the right side `b`.
 
 | Key | What it does |
 |---|---|
-| `^s \|` or `^a \|` | Opens a preview of the file under the cursor. With a preview open, it shows the file you have moved to, or closes if that is the same one or a directory |
+| `^s \|` or `^a \|` | Opens a preview of the file under the cursor. With a preview open, it shows the file you have moved to, or closes if that is the same one or a folder |
 | `^s r` | Opens what you closed last on the right again, as it was: a preview or a second list |
 | `^s n` | Opens a second file list on the right |
 | `^s x` | Closes the second list |
@@ -233,7 +233,7 @@ your search and your folds. A Markdown, JSON or CSV file that you turned to its 
 stays that way. After you change its width, rendered Markdown wraps to the new width at the
 next save.
 
-A directory has no preview. On one, `^s |` warns you, or closes an open preview.
+A folder has no preview. On one, `^s |` warns you, or closes an open preview.
 
 If you close a preview by accident, press **`^s r`** in the file list. It opens again as it
 was: the file, your place in it, the side `m` chose, the search, the folds, and the split's
@@ -251,14 +251,14 @@ closed.
 
 ### A second file list
 
-`b` is a whole file list. It has its own directory, picks, filter, sort order, Git markers
+`b` is a whole file list. It has its own folder, picks, filter, sort order, Git markers
 and harpoon. It opens in `PROJECT_HOME`. What changes on the disk shows in both
 columns, whichever has the keyboard.
 
 Commands act on the column you are in:
 
 - moving, `V`, `D` and file operations such as `+` and `O`, which makes a new file
-- the directory where `!`, `;` and `$` run
+- the folder where `!`, `;` and `$` run
 - what agents see
 - `F`, `:grep`, the agents' searches and harpoon, which all use that column's worktree. So
   `b` in another worktree searches its own files, and has its own harpoon.
@@ -268,13 +268,13 @@ Commands act on the column you are in:
 and spyc says so. `^d` twice [detaches](projects.md#detaching-and-attaching), and the
 split comes back with the session.
 
-**`^s r`** opens a second list you closed again as it was: its directory, the file the cursor
+**`^s r`** opens a second list you closed again as it was: its folder, the file the cursor
 was on, the picks that are still there, the filter, the sort order, what it hides, and the
 split's width and height. The side that had the keyboard has it again. A pager or an editor
 that was open in the list doesn't come back.
 
-- If the directory is gone, spyc says so and opens nothing. Press `^s r` again once it is back.
-- If the list was inside an archive, it opens in the directory that holds the archive, with the
+- If the folder is gone, spyc says so and opens nothing. Press `^s r` again once it is back.
+- If the list was inside an archive, it opens in the folder that holds the archive, with the
   cursor on it.
 - A pick stays out if its file has gone, or if another file has its name by now. spyc says how
   many stayed out. Some editors make a new file each time they save, so a file saved in one
@@ -285,7 +285,7 @@ that was open in the list doesn't come back.
 
 ### Switch to another worktree
 
-A worktree is a second working directory of the same repository, on a branch of its own.
+A worktree is a second working folder of the same repository, on a branch of its own.
 **`W l`** lists them, and `Enter` takes the column you are in to one. To see it beside
 your main branch, go to `b` first.
 
@@ -300,7 +300,7 @@ your main branch, go to `b` first.
 The main worktree comes first, marked `(main worktree)`. The others follow, the one
 updated last first. Each row has the branch, cut with `…` past 40 columns, and when the
 worktree was last updated, in local time and how long ago. That is its newest commit,
-checkout or change to a file or directory that Git doesn't ignore. So a build into
+checkout or change to a file or folder that Git doesn't ignore. So a build into
 `target/` doesn't count. `← current` marks the worktree that the column is at the top of.
 
 Finding those times takes a look at every file, so the list waits for them for a moment
@@ -326,7 +326,7 @@ while `a` stays on your main branch ([Worktree tools](agents.md)).
 
 ## Picks and inventory
 
-A **pick** selects files in this directory for the next command. The **inventory** keeps
+A **pick** selects files in this folder for the next command. The **inventory** keeps
 copies of files, to put down somewhere else later.
 
 ### Pick files
@@ -341,14 +341,14 @@ copies of files, to put down somewhere else later.
 On a Mac, a file that another program renames only by case, `notes` to `Notes`, stays picked.
 If `Notes` is another file, which came where `notes` was, the pick ends.
 
-Picks end when you leave the directory. File operations act on them, and in a shell command
+Picks end when you leave the folder. File operations act on them, and in a shell command
 `%` [stands for them](shell.md#shell-integration).
 
 ### Carry files in the inventory
 
 - **`yy`** copies the picked files, or the one under the cursor, into the inventory. It
-  takes files only, not directories.
-- **`p`** puts them all in the current directory, or only those you tagged, and takes them
+  takes files only, not folders.
+- **`p`** puts them all in the current folder, or only those you tagged, and takes them
   out of the inventory. If you press it while `yy` still copies, it waits for that.
 - **`Y`** takes the file under the cursor out of the inventory.
 - **`z`** empties the inventory into the graveyard, without asking.
@@ -363,7 +363,7 @@ In the inventory view:
 - **`t`** or **`Space`** tags an item, so that you can put down only some.
 - **`p`** puts the tagged items down, or all of them when you tagged none.
 - **`x`** or **`d`** sends the item under the cursor to the graveyard.
-- **`Esc`** goes back to the directory.
+- **`Esc`** goes back to the folder.
 
 An empty inventory says so, with the key that takes files into it and the one that goes back.
 
@@ -394,8 +394,8 @@ put the host in front, as in `buildbox:/srv/app/a.rs`:
 
 | Key | What it copies |
 |---|---|
-| `yf` | The absolute path of the file or directory under the cursor, or of all picks, one a line. Handy for `git restore $(pbpaste)` |
-| `yd` | The absolute path of the column's directory. In an archive, that is the path inside it, such as `/work/pkg.zip/src` |
+| `yf` | The absolute path of the file or folder under the cursor, or of all picks, one a line. Handy for `git restore $(pbpaste)` |
+| `yd` | The absolute path of the column's folder. In an archive, that is the path inside it, such as `/work/pkg.zip/src` |
 | `yp` | What the pane shows |
 | `yP` | The last prompt you typed into the pane |
 | `ya` | The pane's output, up to its last 10,000 lines |
@@ -436,7 +436,7 @@ These act on your picks, or on the entry under the cursor.
 - **`M`** moves, or renames. `%` stands for each file's own name, so `%.bak` renames every
   pick.
 - **`R`** removes, after a question, as `dd` does.
-- **`+`** makes a directory.
+- **`+`** makes a folder.
 - **`L`** shows size, dates, owner and more ([below](#see-sizes-and-details)).
 - **`:chmod`** makes files executable, as `chmod +x` does.
 - **`:filetype`** says what kind of file each one is.
@@ -446,9 +446,9 @@ add a line such as `map f command filetype` to `keymap`, as above.
 
 ### Remove files
 
-`R` asks first, and counts the files in the directories you picked:
+`R` asks first, and counts the files in the folders you picked:
 `remove 2 files, and 1 folder with 40 files in it? [y/N]`. While it counts a large
-directory it says `counting its files…`. `y` removes the same files, counted or not. On a
+folder it says `counting its files…`. `y` removes the same files, counted or not. On a
 disk that doesn't answer it says so until the disk does. The count stops when you answer.
 
 What you remove goes to the [graveyard](#graveyard--soft-delete-recovery). `:undo` and
@@ -468,16 +468,16 @@ a symlink), mode, size, date changed, owner, group, links, octal mode, bytes, bl
 and the other dates. The name comes first, so when a row wraps, only the columns you seldom
 need go to the next line.
 
-On one directory, `L` shows its row and then a tree of what takes the space:
+On one folder, `L` shows its row and then a tree of what takes the space:
 
 - Each entry has its size, its size on disk, its share of its parent and how many files it
   holds, the largest first. The numbers fill in while spyc counts.
-- Each directory lists its 20 largest entries and sums up the rest on one line.
+- Each folder lists its 20 largest entries and sums up the rest on one line.
 - A file with several hard links counts once. Links aren't followed, and other file systems
   aren't counted.
 
 The tree opens two levels deep. `zr` and `zm` open or close a level, `zR` and `zM` all of
-them, and `za` the directory at the top of the view.
+them, and `za` the folder at the top of the view.
 
 ### When a file of the same name is there
 
@@ -664,7 +664,7 @@ arrived stay, and the one on its way goes.
 Until a new file is whole, it is in a hidden `.spyc-copy-` folder beside its place. The list
 leaves that out as it does every dotfile, and `a` shows them. A spyc killed with `kill -9`,
 or ended while the disk doesn't answer, leaves the folder there. The next `c`, `p` or
-restore of a file into the same directory removes it, except:
+restore of a file into the same folder removes it, except:
 
 - one spyc was killed in the middle of making. If a `.spyc-copy-` folder stays after your
   next copy there and no spyc is running, you can delete it.
@@ -680,13 +680,13 @@ tries again.
 On a Mac's own disk (APFS), a file in a folder that `c` has just made needs no hidden
 folder: the system makes the whole file in one step, or none of it.
 
-Some places can't have that folder: a directory that takes files and no folders, as an ACL
+Some places can't have that folder: a folder that takes files and no folders, as an ACL
 can say, or a path nearly as long as the system takes. There the new file itself is hidden
 beside its place, as `.spyc-copy-` and six letters, or a shorter name where there is no room
 for that. The old file is as safe, and the new one goes with a copy that fails or a spyc
 that ends. But what a `kill -9` leaves there stays until you delete it.
 
-Where an ACL lets nothing in the directory be deleted, spyc gives the old file an ACL entry
+Where an ACL lets nothing in the folder be deleted, spyc gives the old file an ACL entry
 that lets you delete it, a moment before it is replaced. A spyc that ends just then leaves
 the old file with it.
 
@@ -696,14 +696,14 @@ What you remove goes to the **graveyard**, compressed, and so do items you take 
 inventory. It is at `$XDG_STATE_HOME/spyc/graveyard/`, which is
 `~/.local/state/spyc/graveyard/` unless you set that variable.
 
-- **`:undo`** brings back the newest entry, where it was. Each file or directory you
+- **`:undo`** brings back the newest entry, where it was. Each file or folder you
   removed is an entry of its own, so after removing three, `:undo` three times.
 - **`:graveyard`** lists the entries, newest first. It has no key. To give it one, use
   `map <KEY> command graveyard`.
 
 In the graveyard view:
 
-- **`p`** restores the entry under the cursor into the current directory.
+- **`p`** restores the entry under the cursor into the current folder.
 - **`P`** restores it where it was. If something is there already, spyc says so and
   restores nothing. Then use `p`.
 - **`dd`** or **`x`** moves the entry to the system trash, without asking. It stays in the
@@ -772,28 +772,28 @@ both: spyc names it, and `p` restores the entry somewhere else. A quit asks firs
 
 A mark is a place you save under a letter.
 
-- **`ma`** saves the directory and the file under the cursor as `a`. Any letter from `a` to
+- **`ma`** saves the folder and the file under the cursor as `a`. Any letter from `a` to
   `z` works.
 - **`'a`** goes back there.
-- **`''`** goes to the directory you were in before, as `cd -` does.
-- **`` ` ``** goes to the start directory, the one you opened the project in. To choose
+- **`''`** goes to the folder you were in before, as `cd -` does.
+- **`` ` ``** goes to the start folder, the one you opened the project in. To choose
   another, press `gS` in it, or give its path to `:startdir`.
 
 ## Harpoon — pinned working set
 
 Harpoon keeps a short list of the files you are working on, so that two keys reach each
 one. It comes from ThePrimeagen's Neovim plugin. The list has up to nine slots for files
-or directories, and spyc saves it on every change.
+or folders, and spyc saves it on every change.
 
 - **`Ha`** adds what is under the cursor at the end. Adding it twice changes nothing.
 - **`Hx`** takes it out.
-- **`H1`** to **`H9`** go to that slot: into the directory, or to the file with the cursor
+- **`H1`** to **`H9`** go to that slot: into the folder, or to the file with the cursor
   on it. They don't open the file, so you choose what comes next, such as `Enter`, `V`, or
   `^a s` to send its path to the pane. If the file is gone, spyc says so and keeps the slot.
   For one in an archive it still opens the folder that the file was in. If that archive is
   inside another one, open it yourself first.
 - **`Hh`** opens the list.
-- **`=h`**, or `:limit h`, shows only what is in the list. The directories on the way to it
+- **`=h`**, or `:limit h`, shows only what is in the list. The folders on the way to it
   show too. If you pinned `src/foo/bar/hello.c` and are in `src/`, you see `foo/`. The
   filter ends as you go in, so type `=h` again there.
 
@@ -821,7 +821,7 @@ Two masks hide files you seldom want to see. Both are on when spyc starts.
 A file that a mask hides still has its name: a `c`, an `M` or a `p` that is refused for one
 says [which key shows it](#when-a-file-of-the-same-name-is-there).
 
-When the masks hide everything in a directory, the list says how many entries are hidden and
+When the masks hide everything in a folder, the list says how many entries are hidden and
 which key shows them. When nothing matches a filter, it says that too.
 
 You can choose the patterns of each in `.spycrc.toml`
@@ -832,17 +832,17 @@ A **filter** hides what doesn't match for a while. Press `=` and type:
 - **`=env`** shows the names that hold `env`, in any case. `=*.rs` is a pattern, `=^2026`
   shows names that start with `2026`, and `$` at the end matches the end of a name. This is
   how `/` matches too. `=*.sh` finds the scripts you can run too, though the list puts a `*`
-  after their names. The `/` after a directory's name counts: `=*.d` misses `conf.d/`, and
-  `=*/` shows directories only.
+  after their names. The `/` after a folder's name counts: `=*.d` misses `conf.d/`, and
+  `=*/` shows folders only.
 - **`=!`** shows your picks only.
 - **`=git`** or **`=g`** shows only what `git status` lists: modified, staged, untracked,
-  deleted, renamed and conflicted files, and the directories that hold them. It follows Git
+  deleted, renamed and conflicted files, and the folders that hold them. It follows Git
   as files change.
-- **`=h`** shows only your [harpoon](#harpoon--pinned-working-set) and the directories on
+- **`=h`** shows only your [harpoon](#harpoon--pinned-working-set) and the folders on
   the way to it.
 - **`=`** and nothing else clears the filter.
 
-The status bar shows the filter. It ends when you change directory.
+The status bar shows the filter. It ends when you change folder.
 
 ## When a folder is slow to open
 
@@ -901,7 +901,7 @@ it opens. spyc says `This folder is empty` only of a folder it has read that hol
 ### Files that aren't on your Mac
 
 macOS can keep a file in iCloud, or in a service like it, and leave only its name on your
-Mac. The list shows a dim `⇣` right after such a name, as in `report.pdf⇣`. A directory
+Mac. The list shows a dim `⇣` right after such a name, as in `report.pdf⇣`. A folder
 can be like that too. The mark never moves the list.
 
 - **To open it downloads it.** So does anything else that reads it. `L` on the file says
@@ -909,9 +909,9 @@ can be like that too. The mark never moves the list.
 - **The mark goes** once the file is there: when you open it, or when the list next looks,
   as it does at `^L`.
 - **Searches pass over it.** `:grep` and the agents' searches don't read such a file or go
-  into such a directory. `F` lists the file, but doesn't go into the directory. If something
+  into such a folder. `F` lists the file, but doesn't go into the folder. If something
   was passed over, the search says so: `3 files not on this Mac weren't searched`.
-- **The [tree that `L` shows](#see-sizes-and-details)** does go into such a directory. That
+- **The [tree that `L` shows](#see-sizes-and-details)** does go into such a folder. That
   fetches the names in it, but no file.
 - **Git may download it.** The list shows no Git marker for such a file, so as not to
   download it. `gd`, and an agent's `git_status` or `git_diff`, read a file that may have

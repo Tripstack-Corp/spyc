@@ -14,7 +14,7 @@ alphabetical order. Each entry is short: the page it links to has the rest.
   with facts about its session such as its model and usage. It is on, with all four
   rows where there is room. `:agent hud off` hides it, so some pages call it the
   agent HUD ([details](config/agent-hud.md)).
-- **Archive**: a zip file or a tarball. `Enter` opens one as if it were a directory
+- **Archive**: a zip file or a tarball. `Enter` opens one as if it were a folder
   ([details](features/archives.md)).
 - **Attach**: connect your terminal, with `spyc attach`, to a spyc that you detached
   from or whose window closed.
@@ -29,15 +29,15 @@ alphabetical order. Each entry is short: the page it links to has the rest.
   claimed, spyc doesn't remove it. A claim on files is a scope claim: see
   **Scope**.
 - **Column**: one of the two file lists you can have side by side, `a` and `b`. Each
-  has its own directory, picks and filter. Some pages call it a commander.
+  has its own folder, picks and filter. Some pages call it a commander.
 - **Detach**: free your terminal while spyc runs on, with `^d` twice
   ([details](features/projects.md#detaching-and-attaching)).
 - **Filter**: a pattern you type after `=` to hide the files that don't match, until
-  you change directory.
+  you change folder.
 - **Graveyard**: where spyc puts the files you remove. `:undo` brings the last one
   back, and `:graveyard` lists them all
   ([details](features/browsing.md#graveyard--soft-delete-recovery)).
-- **Harpoon**: a list of up to nine files or directories that you pin in a worktree.
+- **Harpoon**: a list of up to nine files or folders that you pin in a worktree.
   `Ha` adds one, and `H1` to `H9` jump to them
   ([details](features/browsing.md#harpoon--pinned-working-set)).
 - **Held tab**: a tab that `spyc -r` brings back without starting its program, for example
@@ -68,13 +68,13 @@ alphabetical order. Each entry is short: the page it links to has the rest.
 - **Pane**: the terminal in the bottom part of the screen, where your tabs are.
 - **Pick**: a file you select with `t`. Most commands act on your picks, or on the
   file under the cursor when you have none.
-- **Project**: a directory you work in, with its own columns, tabs and settings. One
+- **Project**: a folder you work in, with its own columns, tabs and settings. One
   spyc can have several open ([details](features/projects.md#projects)).
-- **Project home**: the directory a project belongs to, also written
+- **Project home**: the folder a project belongs to, also written
   `PROJECT_HOME`. `Space p` takes you there.
 - **Prompt row**: the line where you type a command or an answer, and where spyc shows
   its messages. Some pages call it the status line.
-- **Put**: move files from the inventory into the current directory, with `p`.
+- **Put**: move files from the inventory into the current folder, with `p`.
 - **Remote tab**: a tab whose program runs on another machine, over SSH. `:tab @host` opens
   one ([details](features/pane.md#tabs-on-a-remote-host)).
 - **Scope**: the files an agent says it is about to edit or merge. Other agents can
@@ -83,7 +83,7 @@ alphabetical order. Each entry is short: the page it links to has the rest.
 - **Session**: your open projects with their tabs and columns, saved under a name such
   as `SAFFRON_CUMIN`. `spyc -r` brings one back
   ([details](features/projects.md#session-management)).
-- **Start directory**: the directory a project was opened in, unless you move it with
+- **Start folder**: the folder a project was opened in, unless you move it with
   `gS`. `` ` `` takes you there.
 - **Status bar**: the line with the session, project, path and branch. It is at the
   top of the screen, or at the bottom if you set `[layout] status_position`.

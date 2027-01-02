@@ -32,7 +32,7 @@ and `environment.toml`. To be more exact:
 | `/env$` | names that end with it: `.env`, not `.envrc` |
 | `/^env$` | the name `env` alone |
 | `/*.rs` | names that fit the whole pattern, as in a shell. `*`, `?` and `[` do this |
-| `/^a?c$` | the whole name again: `abc`, and the directory `abc/` too |
+| `/^a?c$` | the whole name again: `abc`, and the folder `abc/` too |
 
 The `*` that spyc shows after a program's name counts as part of it, so use `/*.sh$` to find
 scripts you can run too. A `$` that isn't last is plain text, so `/$RECYCLE` finds `$RECYCLE.BIN`.
@@ -51,7 +51,7 @@ You don't have to learn the keys first:
 - **Press `.`** for what you can do to the entry under the cursor, or **`^a .`** for the active
   tab. The arrows and `Enter` choose a row. Any other key closes the menu and does its own work.
 - **Right-click** for the menu of what is under the pointer. In iTerm2, hold Ctrl too.
-- **Click the `=` or `#`** left of a file or a directory for the agents that claimed it.
+- **Click the `=` or `#`** left of a file or a folder for the agents that claimed it.
 - **Press `?`** or `F1` for every key. You can search it with `/`.
 - **Look at the prompt row.** While it is idle, it shows
   [a few keys of the view you are in](docs/KEYBINDINGS.md#keys-of-the-view-you-are-in).
@@ -62,17 +62,17 @@ that key three times, and `:hints` lists those keys. The popup comes after 300 m
 
 ## Browsing files
 
-`Enter` opens a directory, a file or a picture. `=` shows only the names that match. Pick files
+`Enter` opens a folder, a file or a picture. `=` shows only the names that match. Pick files
 with `t`, then copy, move or remove them with `c`, `M` and `R`. A copy or a move asks
 once before it replaces files. What you remove goes to the graveyard, and `:graveyard` or `:undo`
 brings it back. `yy` copies files into the inventory, which keeps them until you put them down in
-another directory with `p`.
+another folder with `p`.
 
 - **A second column:** `^s |` shows a file beside the list, and `^s n` opens a second file list
   there. Close that list with `^s x` before you show a file again.
 - **Worktrees**, Git's extra checkouts of a repo: `W l` lists them, to take the column to one.
 - **Places:** `ma` marks this place as `a`, and `'a` goes back to it. Harpoon (`H`) pins up to nine
-  files or directories to jump to.
+  files or folders to jump to.
 - **Hidden files:** spyc hides dotfiles and what builds make. `a` shows the first and `o` the
   second, and hides them again.
 
@@ -147,7 +147,7 @@ See [Shell and the command line](docs/features/shell.md).
 
 ## Archives
 
-`Enter` opens a zip file or a tarball as if it were a directory, and `u` leaves it. spyc unpacks a
+`Enter` opens a zip file or a tarball as if it were a folder, and `u` leaves it. spyc unpacks a
 file in it only when you open that file. A compressed tar is different: spyc unpacks it all to a
 temporary place when you open it. You can remove, rename, add and edit files, and
 `:archive write` writes your changes.
@@ -175,7 +175,7 @@ From left to right, it shows:
 2. `⚠N` if spyc's own error log has lines you haven't seen. `:stderr` shows them.
 3. The session's name, then the project's. With several projects open, each has its name and
    the dot of its most urgent agent.
-4. The directory you are in. If there is no room, its middle is left out.
+4. The folder you are in. If there is no room, its middle is left out.
 5. The git branch, with a `*` if there are changes, such as `main*`.
 6. The active tab's agent.
 7. What is out of the ordinary in this file list, such as `[picks:3 hidden:14]`. If there is no
@@ -193,8 +193,8 @@ the bar is plain text, with no pepper, branch or agent.
 - The file list's cursor is duller while the pane has the keyboard.
 - The pane's cursor is a block. A full-screen program, such as vim, draws its own.
 
-If there is room, the divider also shows the active tab's directory. A `↪` before it says that
-the program has moved from where it started. A directory you opened through a link keeps the link's
+If there is room, the divider also shows the active tab's folder. A `↪` before it says that
+the program has moved from where it started. A folder you opened through a link keeps the link's
 name there.
 
 ## Configuration
@@ -221,6 +221,6 @@ See [Configuring spyc](CONFIGURATION.md).
   `:activity transparent` without one. `:activity dump` lists each agent's connection, its tab and
   its calls.
 - **`:dump-scrollback`**: writes the active tab's scrollback to `spyc-scrollback.txt` in spyc's
-  state directory, for when text seems to be missing from `^a v`.
+  state folder, for when text seems to be missing from `^a v`.
 
 To build spyc yourself, see [BUILD.md](BUILD.md).

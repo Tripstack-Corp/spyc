@@ -16,7 +16,7 @@
 #   map <KEY> lua <name>            — run ~/.config/spyc/lua/<name>.lua
 #   map <KEY> prompt <name>         — type the [prompts] template <name> into the pane
 #   map <KEY> patternpick =<glob>   — pick files matching a glob
-#   map <KEY> jump =<path>          — jump to a directory
+#   map <KEY> jump =<path>          — jump to a folder
 #   map <KEY> <action>              — any built-in action by name (docs/config/keymap.md → "Action names")
 #   map <KEY> <action> =<value>     — one with a parameter, e.g. harpoon_jump =3
 #   unmap <KEY>                     — the key does nothing (a later map rebinds it)
@@ -104,7 +104,7 @@
 # Falls back to "claude" if unset. The $SPYC_PANE_CMD env var still
 # overrides this value, so per-shell experimentation keeps working.
 #
-# `new_tab_cwd` (default "project_home"): the working directory `^a c`
+# `new_tab_cwd` (default "project_home"): the working folder `^a c`
 # and a bare spawn open a new pane tab in (`^a C` asks). "project_home"
 # pins to the sticky session project root, wherever the columns are
 # browsing (accepts the "project_root" spelling), or the project's start
@@ -113,7 +113,7 @@
 # `^a k` returns to — so opening nvim/codex/zsh while browsing a linked
 # worktree lands them at that worktree's root, falling back to the browse
 # dir without a repo. "browse_dir" opens "here", the focused column's
-# current directory.
+# current folder.
 #
 # `claude_transcript_scrollback` (default false): when true, `^a v` on
 # a Claude pane reads Claude's on-disk conversation JSONL and renders
@@ -293,7 +293,7 @@
 # you have fired the action by that key `menu_hints_fade_after` times (at
 # least 1); "always" never stops; "off" names no key, counts nothing, and
 # hides the idle prompt row's keys and the `. menu` a status bar shows, until
-# you first open an object's menu, where that row can't. The counts live in learned.json in spyc's state directory: `:hints`
+# you first open an object's menu, where that row can't. The counts live in learned.json in spyc's state folder: `:hints`
 # lists what has faded and `:hints reset` forgets it all.
 [ui]
 # menu_hints = "fade"
@@ -331,7 +331,7 @@
 # confirm = true
 
 # ── archive ───────────────────────────────────────────────────────────
-# Entering a zip / tarball as if it were a directory (`Enter` on it; `u`
+# Entering a zip / tarball as if it were a folder (`Enter` on it; `u`
 # climbs back out). A mount is an *index*, so entering even a huge zip
 # extracts nothing — a member's bytes are read only when you open one.
 #   enable             (default true)   false pages the archive as bytes.
@@ -342,7 +342,7 @@
 #                        is refused rather than filling the disk.
 #   warn_over_mb       (default 128)    confirm before extracting more.
 #   max_entries        (default 200000) cap on indexed members, including
-#                        the directories spyc synthesizes for them; past it
+#                        the folders spyc synthesizes for them; past it
 #                        the listing shows itself as truncated. Bounds
 #                        spyc's index, not the zip parser's own read of
 #                        the central directory, which happens first.
@@ -492,8 +492,8 @@
 # The two groups below are spyc's own. Group 1 is toggled with `a`, group 2
 # with `o`. What you write for a group replaces spyc's patterns for that
 # group, so repeat those you want to keep; the other group stays as it is.
-# Patterns are globs matched against the name of a file or directory, so a
-# directory's has no `/` at its end. `enabled = true` makes the mask hide
+# Patterns are globs matched against the name of a file or folder, so a
+# folder's has no `/` at its end. `enabled = true` makes the mask hide
 # files at startup.
 #
 # [[ignore_masks]]
@@ -526,8 +526,8 @@
 # [remote.hosts]
 # buildbox = "buildbox"
 #
-# As a table, a host also has a `map`: which directory there is which one
-# here. An agent there may read everything in those directories here, and
+# As a table, a host also has a `map`: which folder there is which one
+# here. An agent there may read everything in those folders here, and
 # nothing else of this machine's. The connection is compressed; with
 # `compression = false`, spyc leaves that to your ssh configuration.
 #
@@ -547,7 +547,7 @@
 # Prompt templates: a message typed into the active pane tab by
 # `map KEY prompt <name>` or `:prompt <name>`, with tokens filled in:
 #   %   the picks, else the cursor row     %i  the inventory
-#   %d  the focused column's directory     %%  a literal %
+#   %d  the focused column's folder        %%  a literal %
 # Paths go out relative to the pane's own cwd, the way `^a s` sends them.
 # Nothing is submitted: the pane gets the keyboard and Enter sends it.
 # Only your own files (~/.spycrc.toml, or one under ~/.config/spyc/projects/)

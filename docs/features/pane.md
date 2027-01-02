@@ -112,13 +112,13 @@ Without picks, `^a s` and `^a P` use the file under the cursor.
 
 ### How paths are written
 
-spyc looks up the directory the tab's program is in at the moment you press `^a s`.
+spyc looks up the folder the tab's program is in at the moment you press `^a s`.
 
-- A path under that directory is relative to it, so an agent in its own worktree can
+- A path under that folder is relative to it, so an agent in its own worktree can
   open it as it stands.
 - Any other path is absolute, and never shortened to `~`.
-- When spyc can't read that directory, every path is absolute.
-- A directory ends in `/`, such as `src/` or `./`. A symlink to a directory doesn't.
+- When spyc can't read that folder, every path is absolute.
+- A folder ends in `/`, such as `src/` or `./`. A symlink to a folder doesn't.
 - A relative path that starts with `-` has `./` before it, so that no command takes it
   for an option.
 - A name with characters that don't show, such as a line break, or one that isn't UTF-8 text
@@ -472,7 +472,7 @@ history. `^a v` can't show it, so spyc says to use the program's own view.
 ### Read an agent's transcript
 
 Claude Code, Codex and Antigravity save each conversation in a file. Codex's are the
-`rollout-*.jsonl` files under `sessions/` in its own directory, `~/.codex` unless
+`rollout-*.jsonl` files under `sessions/` in its own folder, `~/.codex` unless
 `CODEX_HOME` says otherwise. Antigravity's are under `~/.gemini/antigravity-cli/`. From
 such a file `^a v` can show the conversation itself: what you asked, what the agent
 answered and the tools it called. The title then says `(transcript)` and not
@@ -581,9 +581,9 @@ the screen.
 A path that starts with `~/` is looked for in your home folder. A relative path is looked
 for in these places, in this order:
 
-1. the tab's directory
+1. the tab's folder
 2. the root of its worktree, since `cargo` run in `src/` prints paths from the root
-3. the directory of the column you were in last
+3. the folder of the column you were in last
 4. the root of that column's worktree
 5. the project home
 
@@ -595,7 +595,7 @@ for in these places, in this order:
 | Key | What it does |
 |---|---|
 | `^a c` | Opens a tab: asks for the command |
-| `^a C` | Opens a tab: asks for the command, then the directory |
+| `^a C` | Opens a tab: asks for the command, then the folder |
 | `^a 1` to `^a 9` | Goes to that tab |
 | `^a n` or `^a ]` | Goes to the next tab |
 | `^a p` or `^a [` | Goes to the previous tab |
@@ -626,26 +626,26 @@ there is room.
 In the command:
 
 - `%` stands for the files you have picked, or the one under the cursor when you have
-  none, as it does after `!`. Each path is written from the tab's directory, so
+  none, as it does after `!`. Each path is written from the tab's folder, so
   `tail -f %` follows the file under the cursor. For a plain `%`, type `%%`.
 - You can set variables first, as in a shell.
   `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 claude` is still a Claude tab.
 - A line of several commands, such as `cd api && npm run dev`, runs as it does in a shell,
-  but its tab is named after the first word, so to start an agent in another directory
+  but its tab is named after the first word, so to start an agent in another folder
   use `^a C`: spyc doesn't see the one in `cd api && claude`.
   When you close the tab, the command that runs is asked to end, as any program is, and
   the ones after it never start. What the line starts with `&` runs on.
 
-`[pane] new_tab_cwd` says which directory a new tab opens in, from `^a c` or `F9`:
+`[pane] new_tab_cwd` says which folder a new tab opens in, from `^a c` or `F9`:
 
 - `"project_home"`, the default, is the project home, wherever you are browsing. A
-  project without a home uses its start directory.
+  project without a home uses its start folder.
 - `"worktree_root"` is the root of the worktree or repository that the column you were
   in last is in. `gw` goes to the same place.
-- `"browse_dir"` is that column's own directory.
+- `"browse_dir"` is that column's own folder.
 
-Inside an archive no program can start, so the last two use the directory that holds the
-archive. `^a C` asks for the directory each time, as `:cd` does, and offers the worktree root.
+Inside an archive no program can start, so the last two use the folder that holds the
+archive. `^a C` asks for the folder each time, as `:cd` does, and offers the worktree root.
 
 While the file list shows [a folder on a host](#folders-on-a-host), a new tab opens on that
 host, in that folder, whatever `new_tab_cwd` says ([more](#a-new-tab-from-a-folder-on-a-host)).
@@ -676,10 +676,10 @@ agent's.
 - A list in a project's own `.spycrc.toml` opens only after you approve it. In the
   pop-up `y` runs it, `n` never does and `Esc` means not now. Any other key or a click
   only makes the screen's border pulse. The approval is for those exact commands and
-  directories, so spyc asks again when the list changes. Once you approve it, it opens
+  folders, so spyc asks again when the list changes. Once you approve it, it opens
   in place of your own list. After `n` or `Esc`, your own list opens.
 - `:startup-tabs` shows your answer, and `:startup-tabs forget` clears it.
-- When a tab's `cwd` isn't a directory, the tab opens in the default one and the message
+- When a tab's `cwd` isn't a folder, the tab opens in the default one and the message
   at launch names it. A long path is cut at its front, so you see its last folders.
 - `spyc -r` brings back the saved tabs and doesn't open these.
 
@@ -693,7 +693,7 @@ More: [Startup tabs](../../CONFIGURATION.md#startup-tabs--pane-tabs).
 - the tab's label and id, its project and its agent
 - the command spyc started, its process id (pid), how long ago it started and its version
 - its jar's socket, pid, version and build, if it is in one
-- the process now in front in the terminal, with its pid, command line, directory and version
+- the process now in front in the terminal, with its pid, command line, folder and version
 
 So a shell tab where you run `vim` shows the shell as started and `vim` in front. What
 spyc knows shows at once, and the rest follows. If a jar doesn't answer, the rest says
@@ -721,7 +721,7 @@ An agent gets the same from the `get_pane_info` tool ([agents](agents.md)).
 
 ### Restart a tab
 
-**`^a R`** starts the tab's command again in the same directory. The tab keeps its
+**`^a R`** starts the tab's command again in the same folder. The tab keeps its
 number and the name you gave it. While the program still runs, spyc asks first. It also asks
 before it starts a tab that a restore left unstarted, if that may send an agent [its prompt
 again](projects.md#tabs-that-were-given-a-prompt).
@@ -732,7 +732,7 @@ one that `spyc -r` would resume. **So after you update Claude or another agent, 
 
 - A tab with no conversation yet starts afresh and says so.
 - So does a Codex or zot tab whose conversation spyc never learned, because the last one
-  in the directory may be another tab's. Type `/resume` in Codex or `/sessions` in zot
+  in the folder may be another tab's. Type `/resume` in Codex or `/sessions` in zot
   to go back to one.
 - spyc never takes a conversation that an earlier tab is in.
 - A shell in which you started an agent comes back as the shell.
@@ -763,7 +763,7 @@ tab stays as it was.
 - **A line that runs more than Claude**, such as `claude && make`, is refused.
 - **A Codex command** that spyc can't rewrite exactly is refused, rather than forked
   with other settings.
-- **Any other program** gets a second tab with the same command, in the directory the
+- **Any other program** gets a second tab with the same command, in the folder the
   first one is in now. A line such as `cd api && npm run dev` starts where the first tab did.
 
 [`docs/HARNESS.md`](../HARNESS.md) §4 has the details for each agent.
@@ -790,7 +790,7 @@ Closing the tab ends that program too. It gets a hangup and a kill two seconds l
 still runs. If you quit or detach in those two seconds, spyc waits. Only when spyc itself
 is killed then can a program that ignores the hangup run on.
 
-### Codex's own directory
+### Codex's own folder
 
 A Codex tab keeps the `CODEX_HOME` it started with. spyc uses it to restart, save,
 restore and fork the tab and to find its transcript. The default is `$HOME/.codex`,
@@ -939,7 +939,7 @@ on by itself.
 **`spyc --jars`** lists every jar: its tab's label, whether it is a pane, a task or a
 `!` command, its agent and project, the pids of its program and of the jar, the build
 the jar runs and the spyc that owns it, if any. A jar without a label goes by its
-command, or else by the directory its program started in.
+command, or else by the folder its program started in.
 
 A jar keeps a record beside its socket, `<socket>.log`, when it fails or its program
 ends before spyc has collected the exit. It has the reason or the exit code or signal.
@@ -1031,13 +1031,13 @@ There is one exception. If spyc noted that nothing had begun yet, as with a slow
 
 Some tabs can start as soon as the cause is gone, with `^a R`:
 
-- one whose directory isn't there
+- one whose folder isn't there
 - one whose jar ended before spyc asked it for the program, or for want of a thread
 - one whose new jar couldn't start after `^a R` had ended the old program
 - one whose start spyc couldn't note in its state folder, as on a full disk
 
-If the path of the directory for the jars is too long for a socket, the tab names the
-directory and the variable that sets it. It starts nothing.
+If the path of the folder for the jars is too long for a socket, the tab names the
+folder and the variable that sets it. It starts nothing.
 
 **A slow start isn't a failure.** A program can be slow on a busy machine, or while
 macOS checks a new one. spyc waits for as long as the jar runs. After 10 seconds the tab
@@ -1058,7 +1058,7 @@ program running.
 | Another spyc has the jar. The tab names its pid | Use the tab in that spyc. `^a R` starts nothing here while that spyc has it |
 | This spyc has no token for the jar. The token is a small file that lets spyc talk to it | `spyc --jars` lists the jar and its pid. `^a R` starts nothing |
 | Nothing can tell whether the jar still runs | `^a R` starts nothing while that is so |
-| The jar runs but can't be reached. Its socket went with the runtime directory, as when you log out and in again within a minute | Wait up to a minute for the jar to put the socket back. Then `^a R` takes the tab back with its program untouched. If the jar ends first, the tab becomes `jar lost` |
+| The jar runs but can't be reached. Its socket went with the runtime folder, as when you log out and in again within a minute | Wait up to a minute for the jar to put the socket back. Then `^a R` takes the tab back with its program untouched. If the jar ends first, the tab becomes `jar lost` |
 | The jar sent a message that this spyc doesn't know, as the jar of a newer spyc can | See [below](#a-jar-from-a-newer-spyc) |
 | The program outlived its jar | See [When a jar is lost](#when-a-jar-is-lost) |
 
@@ -1172,7 +1172,7 @@ jar to go and starts again.
   it doesn't hold the jar, the jar is offered. If it does, or doesn't answer because it
   is suspended or in a debugger, spyc names it by its pid, adds "not answering" if so,
   and leaves the jar to it.
-- a jar in a session saved on another machine that shares your home directory. spyc names
+- a jar in a session saved on another machine that shares your home folder. spyc names
   that machine and leaves the jar to it. `spyc -r` lists the session, and `t` there takes
   it over.
 
@@ -1190,22 +1190,22 @@ spyc never runs its program outside a jar. Put it right, then press `^a R` in th
 - **No `spyc-jar` beside spyc works:** it isn't there, may not run or is another build's.
   Install spyc again, `spyc-jar` with it. If you upgraded spyc while it ran, start it
   again.
-- **The directory for jars can't be made, or isn't yours alone.** Mend it, or set
-  `$XDG_RUNTIME_DIR` to a directory of yours, or `$TMPDIR` where that isn't set, and start
+- **The folder for jars can't be made, or isn't yours alone.** Mend it, or set
+  `$XDG_RUNTIME_DIR` to a folder of yours, or `$TMPDIR` where that isn't set, and start
   spyc again. One whose path is too long for a socket needs a shorter one, set the same way.
   Until then `^a R` ends no program that still runs.
-- **spyc's state directory can't be written.** spyc notes each tab's start there. Mend it, or
-  set `$XDG_STATE_HOME` to a directory of yours and start spyc again. Until then `^a R`
+- **spyc's state folder can't be written.** spyc notes each tab's start there. Mend it, or
+  set `$XDG_STATE_HOME` to a folder of yours and start spyc again. Until then `^a R`
   ends no program that still runs.
 - **The machine is short** of processes, memory, open files or room on disk. Free some.
 - When spyc's own copy of `spyc-jar` can't run, spyc uses the one beside it for the
   session, and says so once.
 - When `spyc-jar` is only slow to start, tabs and `!` commands wait for it. After a
   minute spyc says so.
-- spyc trusts only a directory that is yours alone. On Linux with neither
+- spyc trusts only a folder that is yours alone. On Linux with neither
   `XDG_RUNTIME_DIR` nor `TMPDIR` set, another user can have made `/tmp/spyc-<uid>` first
   or be able to write in it. Then `spyc attach`, `spyc shutdown`, `spyc --jars` and new
-  tabs refuse it and say why, until the directory is yours again.
+  tabs refuse it and say why, until the folder is yours again.
 
 Every tab runs in a jar. `[pane] jars = false` in your config, which turned jars off in
 3.0, does nothing. spyc says so once, when it starts, and you can remove the line.
@@ -1272,7 +1272,7 @@ buildbox = "buildbox"
 
 **`:remote connect buildbox`** connects to it and gets it ready. spyc asks the host what
 system it runs, then puts its own `spyc-jar` and `spyc` for that system in its state
-directory there, `~/.local/state/spyc/jar-bin`, unless they are there already.
+folder there, `~/.local/state/spyc/jar-bin`, unless they are there already.
 
 The small `spyc-jar` (about 1.3 MB) goes first, and a tab can start as soon as it is there.
 `spyc` itself (about 40 MB) follows behind it, slowly enough to leave room for what you type.
@@ -1337,14 +1337,14 @@ Otherwise it says one of these:
   `make install-targets`.
 - **`restart spyc, then connect again`**. spyc was upgraded, or its file moved, while it
   ran. It sends nothing until you restart it.
-- **`can't write spyc's store`** or **`can't run there`**. spyc's state directory on the
+- **`can't write spyc's store`** or **`can't run there`**. spyc's state folder on the
   host is read-only, on a full disk or on a disk mounted `noexec`.
 - **`… on the host has …, so spyc can't use it in a command`** or
   **`… on the host has a line break`**. The host's `HOME`, `XDG_STATE_HOME`, `XDG_RUNTIME_DIR` or
   `TMPDIR` has a space, a quote, an invisible character or another one that a shell
   reads in its own way. Letters of any language are fine.
 - **`spyc won't use its store there: … is a link`** or **`… is not yours`**. spyc's
-  state directory on the host, its `jar-bin` or the entry in it is a link or belongs to
+  state folder on the host, its `jar-bin` or the entry in it is a link or belongs to
   another user. spyc runs and writes nothing there until you remove it.
 
 ### What spyc does with ssh and the host
@@ -1361,9 +1361,9 @@ Otherwise it says one of these:
   `ForwardX11 yes`.
 - Only you can name a host, in your own config files or with `:remote add`. spyc ignores
   one in a repository's `.spycrc.toml` and warns you.
-- From its directory on the host spyc runs only this build's two files, and only when
+- From its folder on the host spyc runs only this build's two files, and only when
   they are yours alone. It replaces a file that another build left, that is a link or
-  that someone else could have written. If others can write in one of spyc's directories
+  that someone else could have written. If others can write in one of spyc's folders
   there, spyc first makes it yours alone.
 
 ### Your hosts: `Space h`
@@ -1434,7 +1434,7 @@ A disconnect lasts as long as this spyc: after `:upgrade`, or `spyc -r`, the tab
 hosts again.
 
 **`Enter` on a connected host lists the programs spyc started there**, each with who has it,
-its project and its directory.
+its project and its folder.
 `q` goes back to the hosts. spyc asks each connected host once when you open the list. A
 host that doesn't answer in time says so on its own row, and holds up nothing else.
 
@@ -1519,13 +1519,13 @@ less ([its tools](#spycs-tools-for-an-agent-on-a-host)).
 ## Tabs on a remote host
 
 **`:tab @buildbox claude`** opens a tab whose program runs on buildbox, in your home
-directory there. **`:tab @buildbox`** runs your own shell there. spyc connects first if
+folder there. **`:tab @buildbox`** runs your own shell there. spyc connects first if
 it has to. A startup tab does the same with `host` ([details](../config/remote.md)).
 
-The divider shows `buildbox:~`: the host, then the directory the program started in.
+The divider shows `buildbox:~`: the host, then the folder the program started in.
 
-If a tab's directory on the host is gone, or your user there can't go into it, the tab starts
-in the project's directory there, which the host's
+If a tab's folder on the host is gone, or your user there can't go into it, the tab starts
+in the project's folder there, which the host's
 [`map`](../config/remote.md#files-you-open-from-a-host-map) names, or else in your home there.
 The tab and a message say which one it took, and the tab keeps that one from then on.
 
@@ -1694,7 +1694,7 @@ spyc starts nothing. The tab ends as `jar unreachable` and says why:
 
 - The host has no record of the program, for example because its name now leads to
   another machine or its files are gone.
-- It is another machine that shares the first one's home directory.
+- It is another machine that shares the first one's home folder.
 - The jar there was killed, and the program runs on without it.
 
 `^a R` then asks before it starts another copy, which may run beside the first. Until
@@ -1980,7 +1980,7 @@ settings on the host, as an agent here does: spyc doesn't put it there yet, so r
   Of another tab's claim it learns only the paths your `map` gives. A claim with a wildcard
   needs the whole path on the host (`/srv/app/src/*`), and one that spells a host
   (`gpu:/srv/app`) is refused.
-- **It reads and searches files here**, and asks git, only in the directories the host's
+- **It reads and searches files here**, and asks git, only in the folders the host's
   [`map`](../config/remote.md#files-an-agent-there-may-read-map) names. With no `map` it is
   refused.
 
@@ -1996,7 +1996,7 @@ It reaches spyc through the ssh connection, by a socket on the host that only yo
 can open. The socket goes when the tab closes or spyc ends. When the link drops, the tab that
 comes back has a new one, and the agent finds it by itself. A tab starts without the tools
 where the host allows a connection one session only (`MaxSessions 1`), and `mcp.log` in spyc's
-state directory says why. They are tried once in a start; `^a R` tries again.
+state folder says why. They are tried once in a start; `^a R` tries again.
 
 ## Quick Select — labelled overlay picker
 
@@ -2007,8 +2007,8 @@ IPv4 address that the pane shows. Type a label to use what it is on. The idea co
 - **A lowercase label** copies the text to the clipboard and closes Quick Select.
 - **An uppercase label** opens it:
   - a **URL** in your system's handler (`open` on macOS, `xdg-open` on Linux)
-  - a **path** in the file list: spyc opens a directory, and for a file goes to its
-    directory with the cursor on it. A `.`, `?` or `!` right after the path is taken for the
+  - a **path** in the file list: spyc opens a folder, and for a file goes to its
+    folder with the cursor on it. A `.`, `?` or `!` right after the path is taken for the
     sentence's, unless there is a file whose own name ends that way. In a tab on another host,
     [the host's file](#files-on-a-host) opens in the pager, or as a picture if it is one
   - a **commit** in the pager, in the view that `gd` uses, where `|` changes the layout

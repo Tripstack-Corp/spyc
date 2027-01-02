@@ -2,7 +2,7 @@
 
 Part of spyc's [feature reference](../../FEATURES.md). How a hosted agent works with spyc: the tools it reaches, the skill that teaches it, and what spyc shows about it.
 
-An agent that runs in spyc's pane can see what you see: the directory you are in, the files
+An agent that runs in spyc's pane can see what you see: the folder you are in, the files
 you picked and the filter you set. It can also open a place for you, make a worktree and
 say when it needs you. It does all this through **MCP**, the Model Context Protocol, which is
 the way an agent asks a program for things.
@@ -106,7 +106,7 @@ which runs the session on its own.
   `codex --no-daemon`. Its tab shows Codex, with a dot that only follows whether text
   appears. `:why-status` says how to do better.
 - A session on the server never lights another tab's dot, or answers for another tab. One
-  started in a project's directory can reach the spyc that has that project open, even from
+  started in a project's folder can reach the spyc that has that project open, even from
   outside spyc.
 
 More: [`docs/HARNESS.md`](../HARNESS.md) → "codex's shared daemon".
@@ -133,19 +133,19 @@ only in [`:events`](shell.md#the-sessions-event-log). When the agent names a fil
 
 ### See where you are
 
-- **`get_spyc_context`** tells the agent your directory, the file under the cursor, your
+- **`get_spyc_context`** tells the agent your folder, the file under the cursor, your
   picks, the inventory, the filter, the Git branch, `project_home` and `session_name`. It
   gives the running spyc's `pid` and `version` (`<x.y.z> (<git-sha>)`) too. If a tool the
   agent expects is missing, that spyc is older than the agent thinks: restart it. From an
   agent's tab, there is more:
-  - `pane` is the agent's own tab: its id, number, label, directory, worktree and branch. So
+  - `pane` is the agent's own tab: its id, number, label, folder, worktree and branch. So
     an agent in one worktree knows that, whichever one you are looking at.
   - `project` is that tab's project: its id, label and home, and whether you are in it.
   - Both are left out when that worktree's disk doesn't answer within a few seconds.
 - **`get_file_content`** reads a text file of up to 100 KB. It refuses a larger one.
 - **`get_pane_info([pane_id], [all])`** says what a tab runs, as [`:pane-info`](pane.md)
   does: its label, id, project and agent, the command spyc started with its pid and age, its
-  jar, and the program in front of its terminal with its pid, command line and directory. Each
+  jar, and the program in front of its terminal with its pid, command line and folder. Each
   has its version, if it is known, and spyc's own is there too. It answers for the agent's own
   tab, for another tab of its project by `pane_id`, or for all of them. When the jar doesn't
   answer within a few seconds, the program in front is "not known yet". An agent that has no
@@ -206,7 +206,7 @@ tab closes, when spyc removes the worktree it is in or when you drop it from the
 
 ### Move around and pick for you
 
-- **`navigate_to`** goes to a directory, or puts the cursor on a file. `~` and a whole path
+- **`navigate_to`** goes to a folder, or puts the cursor on a file. `~` and a whole path
   are this machine's, also while your list is on another host. The answer comes once
   the folder has opened, or says why it didn't. If its disk takes longer than 5 seconds, the
   answer says that the folder may still open. While a folder that you, the user, asked for
@@ -217,7 +217,7 @@ tab closes, when spyc removes the worktree it is in or when you drop it from the
 
 ### Worktrees
 
-A worktree is a second working directory of the same repository, on a branch of its own. Each
+A worktree is a second working folder of the same repository, on a branch of its own. Each
 agent can have one, so they don't get in each other's way.
 
 - **`create_worktree(branch, [base], [open])`** makes one beside the repository, in
@@ -243,10 +243,10 @@ agent can have one, so they don't get in each other's way.
 
 `create_worktree` and `list_worktrees` use the repository that `PROJECT_HOME` is in. The
 others act on whatever worktree the path names. A project without a
-`PROJECT_HOME` uses its start directory. If there is no repository there, or only a `.git`
+`PROJECT_HOME` uses its start folder. If there is no repository there, or only a `.git`
 that isn't one, spyc takes the one that the agent's tab is in. It never takes the one you
 happen to be browsing. A relative path given to the other tools starts from `PROJECT_HOME`
-too, or from the start directory.
+too, or from the start folder.
 
 **What removing one keeps, and what it doesn't:**
 
@@ -298,7 +298,7 @@ to the nearest folder above that is still there. spyc says `folder not found; �
   spyc's copy.
 
 The first two look in the worktree of the column you are in. If that isn't in a repository,
-they look in `PROJECT_HOME`, or else in the column's directory. They leave out what
+they look in `PROJECT_HOME`, or else in the column's folder. They leave out what
 `.gitignore` names. The other two read just the files listed, ignored or not.
 
 None of them downloads what [isn't on your Mac](browsing.md#files-that-arent-on-your-mac). If
@@ -336,8 +336,8 @@ An empty diff means that there is no change it can show. It says nothing of:
 `get_file_content`, `search_paths`, `search_content`, `git_status`, `git_log` and `git_diff`
 follow the column you are in. An agent that works in another worktree should give that one's
 absolute path as **`root`**, as `create_worktree` and `list_worktrees` return it. The three
-`git_` tools take any directory in a worktree, and answer for the whole worktree. If the
-directory is in no repository, they say so.
+`git_` tools take any folder in a worktree, and answer for the whole worktree. If the
+folder is in no repository, they say so.
 
 A call with a value of the wrong type, such as `limit: "5"` or `open: "true"`, is refused, and
 the refusal names it. So is a call whose `arguments` are a string or a list, and one with an
@@ -375,7 +375,7 @@ spyc --install-skill
 #  → ~/.gemini/config/skills/spyc/   (agy / Antigravity)
 ```
 
-That writes the same guide into each agent's **personal** directory. So it applies in every
+That writes the same guide into each agent's **personal** folder. So it applies in every
 project, and no repository changes.
 
 If you set `$CLAUDE_CONFIG_DIR`, spyc puts Claude's copy there. One that is in `~/.claude`
@@ -405,7 +405,7 @@ pulse so that you see it.
 
 **What you wrote stays.** You may have edited spyc's skill, or have one of your own named
 `spyc`. `spyc --install-skill`, `:skill update` and `:skill remove` leave it as it is and
-say so. `:skill` then opens a page that names its directory and what you can do:
+say so. `:skill` then opens a page that names its folder and what you can do:
 
 - Move it away, then install spyc's.
 - Type `:skill update replace claude`, or `codex` or `agy`. It puts spyc's skill in the place
@@ -429,7 +429,7 @@ leads to. Move the link away and try again. The whole `spyc` folder can be a lin
 | `:skill update` | Installs it now, or updates a copy you haven't edited, for all three agents. It also forgets that you said no |
 | `:skill update replace` | Does the same, and replaces the copy you wrote or edited, if there is only one |
 | `:skill update replace AGENT` | Replaces the copy you wrote or edited for that agent, and leaves the others |
-| `:skill remove` | Deletes spyc's files from the three directories above, without asking. A directory goes only once it is empty |
+| `:skill remove` | Deletes spyc's files from the three folders above, without asking. A folder goes only once it is empty |
 | `:skill ask` | Forgets that you said no, so the next launch asks again |
 
 ## Native agent HUD

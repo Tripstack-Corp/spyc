@@ -4,8 +4,8 @@ Part of spyc's [feature reference](../../FEATURES.md). The built-in pager, its b
 
 The pager is spyc's built-in viewer. Files, the output of commands and Git's changes all
 open in it. Press `Enter` on a file to open it, and `q` or `Esc` to close it. **`H`** or
-**`F1`** shows its keys. A picture opens [full-screen](browsing.md#directory-browsing) instead, and
-an archive as a [directory](archives.md).
+**`F1`** shows its keys. A picture opens [full-screen](browsing.md#folder-browsing) instead, and
+an archive as a [folder](archives.md).
 
 Settings such as `[pager] tab_width` go in `~/.spycrc.toml`. The
 [glossary](../GLOSSARY.md) has the words spyc uses in its own sense.
@@ -131,7 +131,7 @@ You can't sort or filter a table.
 |---|---|
 | `v` | Opens the text in your editor |
 | `p` | Opens a text file in `$PAGER` |
-| `s` | Saves output, such as a command's or a diff's, to a new file in the current directory, `spyc_output_<time>.txt`, or `…-2.txt` where that name is taken. It never writes over a file. It does nothing on a file, which is on your disk already |
+| `s` | Saves output, such as a command's or a diff's, to a new file in the current folder, `spyc_output_<time>.txt`, or `…-2.txt` where that name is taken. It never writes over a file. It does nothing on a file, which is on your disk already |
 
 ### Copy text
 
@@ -256,7 +256,7 @@ A folded heading ends in `▸ N lines`. A fold takes the smaller sections in it 
 stops at the next heading of its own level or a higher one. A search goes to what is still
 in view: `0 shown` says that all it found is folded away.
 
-A diff folds [by file](#go-through-a-large-diff-by-file-and-hunk). The tree of sizes that `L` shows for a directory folds with `za`, `zM` and `zR` too, and
+A diff folds [by file](#go-through-a-large-diff-by-file-and-hunk). The tree of sizes that `L` shows for a folder folds with `za`, `zM` and `zR` too, and
 `zr` and `zm` open or close one level ([See sizes and
 details](browsing.md#file-operations)).
 
@@ -292,7 +292,7 @@ pagers without a file go last, and say that their text is gone.
 
 These show Git's changes in the pager, with syntax colours. spyc reads them itself, so you
 don't need `git` installed. All but `gM` and `:diff` cover **only your picks, or the file or
-directory under the cursor**. To see every change you haven't committed, anywhere in the
+folder under the cursor**. To see every change you haven't committed, anywhere in the
 repository, type `:diff HEAD`.
 
 | Key | What it shows |

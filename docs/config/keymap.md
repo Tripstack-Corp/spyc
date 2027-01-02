@@ -31,7 +31,7 @@ starts the harpoon keys, and `z` empties the inventory.
 | `map <KEY> lua <name>` | runs [the script](lua.md) `~/.config/spyc/lua/<name>.lua` |
 | `map <KEY> prompt <name>` | types the [`[prompts]`](../../CONFIGURATION.md#prompt-templates--prompts) template `<name>` into the active tab |
 | `map <KEY> patternpick =<glob>` | picks the files that match a glob |
-| `map <KEY> jump =<path>` | takes the file list to a directory |
+| `map <KEY> jump =<path>` | takes the file list to a folder |
 | `map <KEY> <action>` | does an action, by its [name](#action-names) |
 | `map <KEY> <action> =<value>` | does an action that needs a value, as in `harpoon_jump =3` |
 | `unmap <KEY>` | does nothing; the same as `map <KEY> noop` |
@@ -109,11 +109,11 @@ same names, except `set_mark` and `jump_mark`. It can't give a value, so
 | `jump_prev_git_change` | go to the previous entry with git changes |
 | `jump_next_pick` | go to the next pick |
 | `jump_prev_pick` | go to the previous pick |
-| `enter_or_display` | open the directory, or the file in the pager |
-| `enter_or_edit` | open the directory, or the file in your editor on the whole screen |
+| `enter_or_display` | open the folder, or the file in the pager |
+| `enter_or_edit` | open the folder, or the file in your editor on the whole screen |
 | `execute_entry` | run the executable, with its output in the pager |
-| `climb` | go up to the parent directory |
-| `home` | go to your home directory |
+| `climb` | go up to the parent folder |
+| `home` | go to your home folder |
 | `toggle_pick` | pick the entry, or unpick it |
 | `pick_pattern_prompt` | pick by a pattern you type |
 | `pick_toggle_all` | pick all, or none |
@@ -126,7 +126,7 @@ same names, except `set_mark` and `jump_mark`. It can't give a value, so
 | `yank_last_prompt` | copy the last prompt you typed to the clipboard |
 | `yank_scrollback` | copy the pane's scrollback, up to 10,000 lines, to the clipboard |
 | `yank_paths` | copy the path of the entry under the cursor, or of the picks, to the clipboard |
-| `yank_dir` | copy the path of the column's directory to the clipboard |
+| `yank_dir` | copy the path of the column's folder to the clipboard |
 | `toggle_mask =N` | turn ignore mask `N` on or off (1 or 2) |
 | `limit_prompt` | filter the file list (a glob, `!` for picks, empty to clear) |
 | `command_prompt` | open the `:` line |
@@ -141,18 +141,18 @@ same names, except `set_mark` and `jump_mark`. It can't give a value, so
 | `copy_prompt` | copy, asking where |
 | `move_prompt` | move, asking where |
 | `remove_prompt` | remove, asking first |
-| `make_dir_prompt` | make a directory, asking its name |
+| `make_dir_prompt` | make a folder, asking its name |
 | `new_file_prompt` | make a file in your editor, asking its name |
-| `long_list` | long listing; for one directory, the sizes beneath it, except in an archive |
+| `long_list` | long listing; for one folder, the sizes beneath it, except in an archive |
 | `file_type` | say what type the file is |
 | `sort_cycle` | change the sort: name, size, time, extension |
 | `set_mark =LETTER` | set mark `LETTER` (a to z) |
 | `jump_mark =LETTER` | go to mark `LETTER` |
-| `jump_prev_dir` | go to the previous directory |
-| `jump_start_dir` | go to the start directory |
+| `jump_prev_dir` | go to the previous folder |
+| `jump_start_dir` | go to the start folder |
 | `jump_project_home` | go to the project home |
 | `jump_worktree_root` | go to the root of the focused column's worktree or repo |
-| `set_project_home_here` | make the current directory the project home |
+| `set_project_home_here` | make the current folder the project home |
 | `project_open` | open a folder as a project (`Space n`) |
 | `project_close` | close the project in view (`Space x`) |
 | `project_list` | list the open projects, to go to one (`Space j`) |
@@ -163,7 +163,7 @@ same names, except `set_mark` and `jump_mark`. It can't give a value, so
 | `project_next` | go to the next open project; after the last comes the first (`Space ]`) |
 | `project_prev` | go to the previous open project; before the first comes the last (`Space [`) |
 | `project_by_index =N` | go to open project `N` (1 to 9; `Space 1`..`Space 9`) |
-| `set_start_dir_here` | make the current directory the start directory |
+| `set_start_dir_here` | make the current folder the start folder |
 | `edit_in_pane` | open the editor above the pane |
 | `display_in_pane` | open the file in the pager, above the pane; in `$PAGER` if it is over 64 MB |
 | `date` | show the date |
