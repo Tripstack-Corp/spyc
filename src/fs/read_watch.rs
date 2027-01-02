@@ -259,9 +259,11 @@ mod tests {
         assert!(!super::holds_since(mark, 1), "it was held before");
 
         let second = read_elsewhere(tmp.path());
-        crate::patience::until("the second read", std::time::Duration::from_millis(1), || {
-            super::holds(2)
-        });
+        crate::patience::until(
+            "the second read",
+            std::time::Duration::from_millis(1),
+            || super::holds(2),
+        );
         assert!(super::holds_since(mark, 1));
         assert!(!super::holds_since(mark, 2));
         watch.let_go();
