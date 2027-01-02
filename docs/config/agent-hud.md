@@ -126,7 +126,7 @@ The dump adds how long the latest script ran and the longest. After `hooks` and 
 tab's Claude Code is logged into, cut past 32 columns, and follows a `/login`
 to another organization or a logout as Claude Code saves it. It is
 `oauthAccount.organizationName` in Claude Code's own config file, the only key
-read from it: `.claude.json` in the tab's configuration directory when
+read from it: `.claude.json` in the tab's configuration folder when
 `$CLAUDE_CONFIG_DIR` names one, else `~/.claude.json`, or a legacy
 `.config.json` there, which Claude Code also prefers. A session with no
 account login has no `org` cell, and neither has one whose organization's name
@@ -167,13 +167,13 @@ happens only when Claude Code redraws its line, never at idle unless your
 `statusLine` sets a `refreshInterval`.
 
 The strip reads `projects/*/<session>.jsonl` in the tab's own Claude Code
-configuration directory: the `$CLAUDE_CONFIG_DIR` its claude runs with, as its
+configuration folder: the `$CLAUDE_CONFIG_DIR` its claude runs with, as its
 status hooks report it, so a wrapper that picks a profile per folder is
 followed; for a restored tab, the one it was saved with; else spyc's own,
 `$CLAUDE_CONFIG_DIR` or else `~/.claude`, as spyc's environment names it at
-startup. Only an absolute directory counts. The session is the one the tab's
+startup. Only an absolute folder counts. The session is the one the tab's
 status hooks reported, so the strip waits for the first report. Claude Code files a session under the
-directory it started in, so every project is asked for that exact name, and a
+folder it started in, so every project is asked for that exact name, and a
 session found in two projects is not guessed between. Claude Code reports its
 session at startup but writes the transcript only with the first prompt, so a
 transcript not found yet is looked up again on the tab's next status report.

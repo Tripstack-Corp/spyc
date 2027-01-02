@@ -12,7 +12,7 @@ buildbox = "buildbox"
 
 `:remote connect buildbox` connects to it, and `:tab @buildbox claude` opens a
 tab whose program runs there, connecting first when spyc isn't connected. A
-startup tab runs there with `host`; its `cwd` is then a directory on the host
+startup tab runs there with `host`; its `cwd` is then a folder on the host
 (an absolute one, or one from `~/`, your home there), and without one the program
 starts in your home there:
 
@@ -23,10 +23,10 @@ host = "buildbox"
 cwd = "~/src/app"
 ```
 
-If that directory is gone, the tab starts in the project's directory there, by the host's
+If that folder is gone, the tab starts in the project's folder there, by the host's
 [`map`](#files-you-open-from-a-host-map), or else in your home there, and says so.
 
-`[pane] new_tab_cwd` names directories of this machine. When the file list shows a folder on a
+`[pane] new_tab_cwd` names folders of this machine. When the file list shows a folder on a
 host, `^a c` and `F9` open the tab there, in that folder, whatever it says
 ([details](../features/pane.md#a-new-tab-from-a-folder-on-a-host)).
 
@@ -68,8 +68,8 @@ added in spyc has its mark in spyc's own file, by `P` in `Space h` or
 An agent in a tab on the host can use some of [spyc's
 tools](../features/pane.md#spycs-tools-for-an-agent-on-a-host). The ones that search,
 read a file or ask git read the files of this machine, so they answer only for
-directories you name. Write the host as a table, with its ssh alias and a `map` from
-a directory there to the same checkout here:
+folders you name. Write the host as a table, with its ssh alias and a `map` from
+a folder there to the same checkout here:
 
 ```toml
 [remote.hosts.buildbox]
@@ -82,10 +82,10 @@ Without a `map` those tools are refused, and the refusal says so. `alias` can be
 out when it is the host's name.
 
 - Both sides are whole paths with no `..`; `~` is allowed on this machine's side.
-- **Everything in a mapped directory can be read from the host**, a `.env` or another
+- **Everything in a mapped folder can be read from the host**, a `.env` or another
   file git ignores included. Only git folders are kept back, a
-  `.git` or a bare repository of any name, and a link that leads out of the directory is
-  refused. Map a checkout, not your home directory.
+  `.git` or a bare repository of any name, and a link that leads out of the folder is
+  refused. Map a checkout, not your home folder.
 - git's tools want the whole repository mapped, not a part of it. That goes for its git folder
   too: for a linked worktree, map the repository it belongs to as well. A repository whose own
   configuration names a folder outside your map, as its working folder or for its objects, is
@@ -93,15 +93,15 @@ out when it is the host's name.
 - For the host, a file your git configuration includes isn't read, and no filter is run
   (git-lfs's, for one). A changed submodule shows when it is at another commit, not when a file
   in it has changed.
-- Don't map a directory the host can write to, such as one mounted from it. It could change
+- Don't map a folder the host can write to, such as one mounted from it. It could change
   what is there while spyc reads it, and what it writes into a `.git` there your own git obeys.
 
 ## Files you open from a host: `map`
 
 The same `map` serves your own keys. When a tab on the host prints a path under a mapped
-directory and the file is here too, `gf`, `gF`, `J` and `^a u` open the one here. One that
+folder and the file is here too, `gf`, `gF`, `J` and `^a u` open the one here. One that
 isn't here is [read from the host](../features/pane.md#files-on-a-host). `^a s` types the
-host's path for a file you selected here, and refuses one outside the mapped directories.
+host's path for a file you selected here, and refuses one outside the mapped folders.
 Give this machine's side by its real path, not through a link, or `^a s` won't know the files
 under it. A path with `..` in it is always read from the host.
 

@@ -47,16 +47,16 @@ pane.
 | `gg` / `G` | Top / bottom of the column of names the cursor is in |
 | `^B` / `PageUp` | Previous page |
 | `^F` / `PageDown` | Next page |
-| `:cd [<path>]` | Go to a directory. Alone, go to your home directory |
+| `:cd [<path>]` | Go to a folder. Alone, go to your home folder |
 | `:cd <host>:[<path>]` | Show a folder [on another host](features/pane.md#folders-on-a-host), to look only. With no path, your home there |
-| `:cd :<path>` | Go to a directory on this machine, from a list on a host. There a path without the colon [is the host's](features/pane.md#folders-on-a-host) |
-| `Enter` | Open the directory or archive, or the file in the pager. An image fills the screen |
-| `e` / `v` | Open the directory or archive, or the file in your editor (`$VISUAL`, then `$EDITOR`, then `vi`) |
+| `:cd :<path>` | Go to a folder on this machine, from a list on a host. There a path without the colon [is the host's](features/pane.md#folders-on-a-host) |
+| `Enter` | Open the folder or archive, or the file in the pager. An image fills the screen |
+| `e` / `v` | Open the folder or archive, or the file in your editor (`$VISUAL`, then `$EDITOR`, then `vi`) |
 | `V` | Open the file in your editor, above the pane |
 | `D` | Open the file in the pager, above the pane |
-| `u` / `-` | Go up to the parent directory |
-| `Esc` | While a directory is slow to open, give up and stay where you are. While `:remote connect` or `c` in `Space h` connects to a host, give that up |
-| `~` / `Home` | Go to your home directory. In a list on a host, your home there |
+| `u` / `-` | Go up to the parent folder |
+| `Esc` | While a folder is slow to open, give up and stay where you are. While `:remote connect` or `c` in `Space h` connects to a host, give that up |
+| `~` / `Home` | Go to your home folder. In a list on a host, your home there |
 | `gw` | Go to the root of the column's worktree or repo |
 | `J` | Go to a path you type, on the host if the list is on one. Type nothing, and `Enter` takes the newest path the pane printed. `<host>:<path>` shows a file [on another host](features/pane.md#files-on-a-host), or goes to a folder there |
 | `/` | Search the names here as you type. Takes a glob, and `^` and `$` for the start and end |
@@ -75,9 +75,9 @@ Half a page (`^d`, `^u`) is for the pager only. In the file list, `^d` twice [de
 | `M` | Move or rename the selection; asks where, and again before it replaces files |
 | `R` / `dd` | Remove the selection to the graveyard; asks first |
 | `Ndd` | Remove `N` entries from the cursor down, picked or not: `4dd`. Asks first |
-| `+` | Make a directory; asks its name |
+| `+` | Make a folder; asks its name |
 | `O` | Make a file in your editor; asks its name |
-| `L` | Long listing: name, permissions, size, time and more. On one directory, [the tree of sizes](#directory-tree) in it |
+| `L` | Long listing: name, permissions, size, time and more. On one folder, [the tree of sizes](#folder-tree) in it |
 | `S` | Change the sort: name → size → mtime → ext |
 | `:sort [name\|size\|mtime\|ext\|reverse]` | Sort by one of these, or turn the order around. Alone, say what it is |
 | `:longlist` | The same as `L` |
@@ -95,7 +95,7 @@ After the half second a no does nothing more, but `^d`, a count, the first key o
 
 ## Picks & inventory
 
-You **pick** files in a directory to act on them all at once. The picks end when you leave it. The
+You **pick** files in a folder to act on them all at once. The picks end when you leave it. The
 **inventory** keeps copies of files until you put them somewhere, even in a later session.
 
 | Key | Action |
@@ -104,7 +104,7 @@ You **pick** files in a directory to act on them all at once. The picks end when
 | `T` | Pick by a glob you type |
 | `^T` | Pick all, or none |
 | `]p` / `[p` | Next / previous pick; goes round at the end |
-| `yy` | Copy the selected files into the inventory. It takes no directories |
+| `yy` | Copy the selected files into the inventory. It takes no folders |
 | `p` | Put the inventory's files here, or only the tagged ones, and take them out of it. Never replaces a file |
 | `i` | Show or hide the inventory |
 | `Y` | Take the file under the cursor out of the inventory |
@@ -115,7 +115,7 @@ These copy text to the clipboard:
 | Key | Action |
 |-----|--------|
 | `yf` | The full path of the entry under the cursor, or of the picks. On another host, `<host>:<path>` |
-| `yd` | The full path of the column's directory (in an archive, the path in it; on another host, `<host>:<path>`) |
+| `yd` | The full path of the column's folder (in an archive, the path in it; on another host, `<host>:<path>`) |
 | `yp` | What the pane shows |
 | `yP` | The last prompt you typed |
 | `ya` | The pane's scrollback, up to 10,000 lines |
@@ -133,7 +133,7 @@ In the inventory (`i`):
 | `t` / `Space` | Tag an item, or untag it |
 | `p` | Put the tagged items here, or all when none is tagged |
 | `x` / `d` | Remove an item, to the graveyard |
-| `Enter` | Go to the directory it came from, and open it |
+| `Enter` | Go to the folder it came from, and open it |
 | `Esc` / `i` | Go back to the files |
 
 ## Graveyard (R-undo + soft-delete recovery)
@@ -194,7 +194,7 @@ You can keep Ctrl down for the second key if it is a small letter. The exception
 | Key | Action |
 |-----|--------|
 | `^a c` | New tab: asks for the command, and starts in the project home. With [a folder on a host](features/pane.md#a-new-tab-from-a-folder-on-a-host) in the list, it opens there, in that folder |
-| `^a C` | New tab: asks for the command, then the directory. On a host the path is the host's, and `:~/src` is one of this machine. `buildbox:~/src` is on that host, from any list |
+| `^a C` | New tab: asks for the command, then the folder. On a host the path is the host's, and `:~/src` is one of this machine. `buildbox:~/src` is on that host, from any list |
 | `F9` | (from the file list) New tab with `claude --resume`, on the host when the list shows a folder there |
 | `^a n` / `^a ]` | Next tab |
 | `^a p` / `^a [` | Previous tab |
@@ -203,7 +203,7 @@ You can keep Ctrl down for the second key if it is a small letter. The exception
 | `^a r` | Rename the tab |
 | `^a K` / `^a x` | Close the tab and end its program. Asks first while the program runs, or may run (its mark is `?`). If the tab has gone by the time you answer, no other one closes |
 | `^a R` | Restart the tab's program in place. An agent goes on with its conversation, if spyc knows it. One that a script starts begins afresh, except Claude. Asks first while the program runs, or if starting the tab may send a prompt again |
-| `^a F` | Fork the tab: claude and codex go on with a copy of the conversation in a new tab. A shell opens again in the same directory. agy and zot can't, nor an agent that a script starts |
+| `^a F` | Fork the tab: claude and codex go on with a copy of the conversation in a new tab. A shell opens again in the same folder. agy and zot can't, nor an agent that a script starts |
 | `^z` | Suspend the tab's program (💤), or go on. In a shell, `^z` is the shell's |
 | `^a .` | Menu for the tab, with why its agent needs you. Works as `.` does |
 | `^a !` | Go to the agent that needs you, in any project (as `Space !`) |
@@ -237,7 +237,7 @@ of the pane's height.
 
 | Key | Action |
 |-----|--------|
-| `^a s` | The selection's paths, relative to the program's directory if they are in it. A directory ends in `/`. For a tab on another host, the paths there, by its `map`. [A file on a host](features/pane.md#send-the-path-of-a-file-on-a-host) goes as `host:/path`. [Nothing is sent](features/pane.md#when-an-agent-asks-you-something) while an agent asks you something |
+| `^a s` | The selection's paths, relative to the program's folder if they are in it. A folder ends in `/`. For a tab on another host, the paths there, by its `map`. [A file on a host](features/pane.md#send-the-path-of-a-file-on-a-host) goes as `host:/path`. [Nothing is sent](features/pane.md#when-an-agent-asks-you-something) while an agent asks you something |
 | `^a P` | The text in the selected files, but not in those of a list on a host |
 | `^a i` | The text in the inventory's tagged files, or in all of them |
 | `^a >` | Send the lines spyc holds. It holds what you paste into a shell that [would run each line at once](features/pane.md#paste-lines-into-a-shell). Later pastes then go straight in |
@@ -377,15 +377,15 @@ Any other key does what it does in the text.
 
 A folded heading is marked `▸ N lines`. The smaller headings under it fold with it.
 
-### Directory tree
+### Folder tree
 
-`L` on one directory shows the sizes in it, two levels deep:
+`L` on one folder shows the sizes in it, two levels deep:
 
 | Key | Action |
 | --- | --- |
 | `zr` / `zm` | Open one more level / close the deepest open one |
 | `zR` / `zM` | Open every level / only the first |
-| `za` | Open or close the directory at the top of the view |
+| `za` | Open or close the folder at the top of the view |
 
 ## Shell
 
@@ -396,8 +396,8 @@ A folded heading is marked `▸ N lines`. The smaller headings under it fold wit
 | `!?` | The history of your commands: search it, or edit one and run it |
 | `;` | Run a program that needs the screen, such as `htop` or `vim`, above the pane |
 | `$` | Open your `$SHELL` |
-| `Space m` | The make menu: the targets of the Makefile under the cursor, or in this directory. Type to filter them, and choose one to run it as `!` does |
-| `:make [target…]` | Run Makefile targets from this directory, each word its own argument (`:make check V=1`). Alone, open the make menu |
+| `Space m` | The make menu: the targets of the Makefile under the cursor, or in this folder. Type to filter them, and choose one to run it as `!` does |
+| `:make [target…]` | Run Makefile targets from this folder, each word its own argument (`:make check V=1`). Alone, open the make menu |
 | `:exec` | Run the program under the cursor and show its output in the pager |
 | `:setenv [-p] NAME=VALUE` / `:unsetenv NAME` | Set an environment variable for this project, or take one back. `-p` keeps it, as plain text, so not for a secret |
 | `:remote connect <host>` | Connect to a remote host, and put this spyc there if it isn't. A message says how it went |
@@ -405,11 +405,11 @@ A folded heading is marked `▸ N lines`. The smaller headings under it fold wit
 | `:remote add <host> [ssh alias]` / `:remote remove <host>` | Put a host on this project's list, or take it off. With an alias, a host your configuration doesn't name; `Tab` completes the alias from your ssh configuration. `user@address` alone names the host after its address |
 | `:remote production <host> [off]` | Mark a host you added as a [production host](features/pane.md#production-hosts), or clear the mark |
 | `:remote list` | This project's remote hosts and the others, as `Space h` shows them |
-| `:tab @<host> [command]` | Open a tab whose program runs on that host, in your home directory there. Without a command, your shell |
+| `:tab @<host> [command]` | Open a tab whose program runs on that host, in your home folder there. Without a command, your shell |
 | `:tab [command]` | With a folder on a host in the list: open a tab there, in that folder |
 | `:` | Type one of spyc's own commands. They are in the tables of this page |
 
-`%` in a `!` or `;` command is the selection, relative to the directory the command runs in, so
+`%` in a `!` or `;` command is the selection, relative to the folder the command runs in, so
 `./%` runs the script you selected. A file elsewhere gets its full path. `%%` is a plain `%`:
 `!printf '%%s\n' %` prints each selected name. For more, see
 [Shell and the command line](features/shell.md).
@@ -466,9 +466,9 @@ output back later.
 |-----|--------|
 | `m{a-z}` | Mark this place with a letter, also [on a host](features/pane.md#folders-on-a-host) |
 | `'{a-z}` | Go to a mark. One on a host connects it if need be |
-| `''` | Go back to the directory you were in before |
+| `''` | Go back to the folder you were in before |
 | `:marks` | List the marks |
-| `` ` `` | Go to the start directory (set it with `gS` or `:startdir`) |
+| `` ` `` | Go to the start folder (set it with `gS` or `:startdir`) |
 | `a` | Show or hide dotfiles |
 | `o` | Show or hide what builds make, such as `target` and `*.o` |
 | `=` | Show only what matches: part of a name, a glob (`=*.rs`), the start of a name (`=^2026`), your picks (`=!`), git's changes (`=git`) or harpoon (`=h`). Empty shows all again |
@@ -479,7 +479,7 @@ hide.
 
 ## Harpoon (per-worktree pinned files)
 
-A list of up to nine files and directories you go back to often
+A list of up to nine files and folders you go back to often
 ([more](features/browsing.md#harpoon--pinned-working-set)). Each worktree has its own, so a second
 column in another worktree has another list. Outside a repo, the list is the project home's.
 
@@ -487,13 +487,13 @@ column in another worktree has another list. Outside a repo, the list is the pro
 |-----|--------|
 | `Ha` | Add the entry under the cursor |
 | `Hx` | Take it out |
-| `H1`..`H9` | Go to entry N: open a directory, or put the cursor on a file |
+| `H1`..`H9` | Go to entry N: open a folder, or put the cursor on a file |
 | `Hh` | Show the list (`j`/`k` move, `K`/`J` change the order, `dd` takes one out) |
-| `=h` | Show only these entries, and the directories that lead to them |
+| `=h` | Show only these entries, and the folders that lead to them |
 
 ## Project home & session
 
-A project has a home directory, `PROJECT_HOME`: at first the one you opened it in. The session
+A project has a home folder, `PROJECT_HOME`: at first the one you opened it in. The session
 is all your open projects, and has a name such as `SAFFRON_CUMIN`. Both show on the status bar,
 and `spyc -r` brings them back.
 
@@ -504,7 +504,7 @@ lists its keys.
 
 | Key | Action |
 |-----|--------|
-| `Space n` | Open a directory as a project, and go to it |
+| `Space n` | Open a folder as a project, and go to it |
 | `Space x` | Close this project, but not the last one. Asks first while a tab or an editor in it runs, or may run (a tab marked `?`) |
 | `Space j` | List the open projects and the last few you closed (`j`/`k` and `Enter`, or `1`-`9`; `K`/`J` change the order, `/` searches, `H` explains the list, `q` closes) |
 | `Space Space` | Go to the project you were in last |
@@ -520,15 +520,15 @@ lists its keys.
 | Key | Action |
 |-----|--------|
 | `Space p` | Go to `PROJECT_HOME` |
-| `gP` / `Space P` | Make this directory `PROJECT_HOME` |
-| `gS` | Make this directory the start directory, where `` ` `` goes |
+| `gP` / `Space P` | Make this folder `PROJECT_HOME` |
+| `gS` | Make this folder the start folder, where `` ` `` goes |
 | `:project [.\|<path>\|clear\|config\|name [NEW]]` | Set or clear `PROJECT_HOME`. `config` opens the project's own settings, and `name` shows or changes its name |
-| `:startdir [.\|<path>]` | Set the start directory |
+| `:startdir [.\|<path>]` | Set the start folder |
 
-Both begin as the directory you opened the project in. `PROJECT_HOME` is where new tabs start. The
-start directory is only where `` ` `` goes, and where tabs start if you cleared `PROJECT_HOME`.
+Both begin as the folder you opened the project in. `PROJECT_HOME` is where new tabs start. The
+start folder is only where `` ` `` goes, and where tabs start if you cleared `PROJECT_HOME`.
 [`[pane] new_tab_cwd`](../CONFIGURATION.md#spycrctoml-at-a-glance) can change that to the root of
-the worktree you are in, or the directory you are in.
+the worktree you are in, or the folder you are in.
 
 ### Worktrees
 
@@ -613,7 +613,7 @@ In the pane, `^d` goes to the program, so press `^a Space d`. From another termi
 | `:archive` | Open archives: `info` / `list` / `write` / `discard` / `unmount` / `cancel`. `Enter` on an archive opens it |
 | `:agent` | `list` / `registry`: the agent tabs, and the files agents claimed. `hud off\|compact\|full\|info\|dump`: the agent strip |
 | `:why-status` / `:why-git` | Why the active tab has its dot / where each column's git marks come from |
-| `:dump-scrollback` | Write the active tab's scrollback to `spyc-scrollback.txt` in the state directory |
+| `:dump-scrollback` | Write the active tab's scrollback to `spyc-scrollback.txt` in the state folder |
 | `:set KEY=VALUE` | Change a setting for this run: `sort` (as `:sort`, but not `reverse`), or `flags`, how the status bar shows [what is out of the ordinary](../CONFIGURATION.md#status-bar-state--layout-status_flags): `auto`, `short` or `full` |
 | `:hooks` | How each agent is connected to spyc: `on` / `on!` / `off` / `ask` `[agent]`. Alone, list your answers |
 | `:hints` | When you choose a menu row, a message names its key, until you have used that key three times. This lists the keys it no longer names. `reset` brings them back. `off` hides all key hints for this run, and `on` undoes that |

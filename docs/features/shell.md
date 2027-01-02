@@ -38,13 +38,13 @@ All three use your `$SHELL` as a new terminal tab would. So your aliases, functi
 `PATH` from `.zshrc` or `.bashrc` work, with zsh, bash, fish and ksh. A plain `sh` or `dash`
 reads no such file, and just runs the command.
 
-They run in the directory of the column you are in.
+They run in the folder of the column you are in.
 
 ### Name the selected files with `%`
 
 In a command, `%` stands for the files you picked, or the one under the cursor.
 
-- A name is relative to the directory the command runs in, so `./%` runs the selected
+- A name is relative to the folder the command runs in, so `./%` runs the selected
   script. A file elsewhere gets its absolute path.
 - A name that starts with `-` gets a `./` before it, so it isn't taken for an option.
 - `%%` is a plain `%`. So `!printf '%%s\n' %` prints each selected name.
@@ -83,7 +83,7 @@ These endings have no exit code to show. They come with `?`, never as a success:
 | `jar lost` | Its jar went away |
 | `not started` | It never ran |
 | `detached` | It runs on in its jar without this spyc. The reason follows, as in `detached: its program is running in another spyc` |
-| `jar unreachable` | `spyc -r` can't find or reach its jar, and nothing shows that it ended. This can follow a logout that emptied the jars' directory. It may still run |
+| `jar unreachable` | `spyc -r` can't find or reach its jar, and nothing shows that it ended. This can follow a logout that emptied the jars' folder. It may still run |
 
 A command that reads `detached` or `jar unreachable` stays in the background tasks, where
 you can [take it back](#a-task-that-spyc-lost-touch-with).
@@ -118,7 +118,7 @@ without the executable bit. For a program that needs the whole screen, use `;`.
 
 ### Open a shell: `$`
 
-`$` opens your shell in the current directory. `exit` or `^D` brings you back. It starts with
+`$` opens your shell in the current folder. `exit` or `^D` brings you back. It starts with
 the line `spyc subshell: exit or ^D returns` and sets the window's title. That line
 scrolls away. For a reminder in every prompt, add one of these to your shell's own file:
 
@@ -180,7 +180,7 @@ mode, where these keys work:
 
 spyc keeps the history for your next sessions. A command you use again moves to the end
 instead of appearing twice. The pane's prompts have histories of their own, so your shell
-commands don't mix with them: one for the command of a new tab, and one for its directory,
+commands don't mix with them: one for the command of a new tab, and one for its folder,
 which only `^a C` asks for.
 
 ## Make targets
@@ -188,11 +188,11 @@ which only `^a C` asks for.
 **`Space m`** lists the targets of a Makefile. Click one, or go to it with the arrows and
 press `Enter`, to run it.
 
-It takes the Makefile under the cursor, or else the one in the column's directory. Of
+It takes the Makefile under the cursor, or else the one in the column's folder. Of
 several there, it takes the one make would: `GNUmakefile`, then `makefile`, then `Makefile`.
 On a Makefile, a right-click or `.` offers `make target …` first.
 
-The target runs as a `!` command in the Makefile's directory, so `^C`, `^Z` and `:fg` work
+The target runs as a `!` command in the Makefile's folder, so `^C`, `^Z` and `:fg` work
 as they do there. The prompt row shows the `:make <target>` that does the same.
 
 ### What the menu shows
@@ -215,7 +215,7 @@ reference, as elsewhere.
 
 ### `:make`
 
-- **`:make <target>`** runs a target of the Makefile in the column's directory. **`:make`**
+- **`:make <target>`** runs a target of the Makefile in the column's folder. **`:make`**
   alone opens the menu.
 - Each word is an argument of its own. `:make fmt lint` runs both targets, and
   `:make check V=1` gives `V` to make.
@@ -230,7 +230,7 @@ the menu runs it with `-f`, and its rows show what to type: `:make -f Makefile <
 Yes. To list the targets, spyc only reads the Makefile, and runs nothing in it. `make -p`
 would run every `$(shell …)`. spyc follows an `include` only if its path is written out,
 exists and is inside the repository. Outside a repository, it must be inside the Makefile's
-directory.
+folder.
 
 A name or label is the Makefile's own text. spyc cuts a long one and says how much it cut.
 A control character or an invisible one shows as a code such as `\u{202e}`, and the target
@@ -246,12 +246,12 @@ prompt](#edit-a-line) does, with a history of its own: `Up` and `Down` step thro
 
 **Go somewhere and arrange the list**
 
-- **`:cd <path>`** changes directory. `~` and `$VAR` work, and a relative path starts from
-  the column's directory. `:cd` alone goes home. `:cd <host>:<path>` shows a folder
+- **`:cd <path>`** changes folder. `~` and `$VAR` work, and a relative path starts from
+  the column's folder. `:cd` alone goes home. `:cd <host>:<path>` shows a folder
   [on another host](pane.md#folders-on-a-host). While the list is there, a path is that
   host's, and one with a colon in front, `:cd :~/src`, is this machine's.
 - **`:sort <mode>`** sorts by `name`, `size`, `mtime` or `ext`. The order stays when you
-  change directory, and the cursor stays on its file. **`:sort reverse`** turns it round, or
+  change folder, and the cursor stays on its file. **`:sort reverse`** turns it round, or
   back.
 - **`:limit <text>`** is the [`=` filter](browsing.md#ignore-masks--filtering), such as
   `:limit *.rs`. **`:limit !`** shows only picks, **`:limit git`** or `:limit g` only what
@@ -263,7 +263,7 @@ prompt](#edit-a-line) does, with a history of its own: `Up` and `Down` step thro
 
 - **`:grep <pattern>`** searches the text of files, as ripgrep does, and lists
   `path:line:col: text` as it finds them. It looks through the column's worktree, or else
-  `PROJECT_HOME`, or else the current directory. It leaves out what `.gitignore` names. The
+  `PROJECT_HOME`, or else the current folder. It leaves out what `.gitignore` names. The
   pattern is a regular expression, and ignores case unless it holds a capital. It
   stops at 5,000 matches, so make the pattern narrower if you reach that. It passes over
   files that [aren't on your Mac](browsing.md#files-that-arent-on-your-mac), and then the
@@ -303,7 +303,7 @@ answered any question spyc asks at the start.
 
 ## `cd` to where you quit
 
-When you quit spyc, your shell is still in the directory you started from. This function
+When you quit spyc, your shell is still in the folder you started from. This function
 takes it to where you were browsing. Put it in `~/.zshrc` or `~/.bashrc`. It is named `spyc`,
 so it wraps every launch, and it keeps spyc's exit status:
 
@@ -322,17 +322,17 @@ spyc() {
 }
 ```
 
-It uses **`spyc --cwd-file <path>`**, which writes the directory to that file when you quit
+It uses **`spyc --cwd-file <path>`**, which writes the folder to that file when you quit
 with `Q`, `ZZ` or `:q`.
 
-- The directory is that of the column you are in, in the project in view. In an archive, it
-  is the directory that holds the archive.
+- The folder is that of the column you are in, in the project in view. In an archive, it
+  is the folder that holds the archive.
 - A session you came back to with `spyc attach` writes it too, for the shell you attached
   from.
 - Detaching with `^d`, or `^D` with Shift, writes nothing, since spyc hasn't quit. Your shell
   stays where it was.
 - `$SPYC_CWD_FILE` can name the file too. The flag wins over it. A relative path starts from
-  the directory you started spyc in.
+  the folder you started spyc in.
 - The file holds only the path, with no newline. spyc replaces it in one step, so nothing
   reads half a path. If spyc can't write it, it quits all the same and prints why.
 
@@ -411,7 +411,7 @@ does as it next starts.
   is closed instead. One marked `?`, whose program may still run, is closed after a
   question, as with `^a x`. Made a tab again, it is still the tab its agent knows: the
   agent's reports and posts reach it, and what it claimed is its own. It keeps its
-  directory and its agent's conversation too, for `^a R` and a restore. If a Claude hasn't
+  folder and its agent's conversation too, for `^a R` and a restore. If a Claude hasn't
   been given its `/resume` yet ([Projects](projects.md)), spyc types nothing into the
   task, and gives it the `/resume` once it is a tab again.
 

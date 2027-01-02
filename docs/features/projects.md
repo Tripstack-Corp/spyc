@@ -5,7 +5,7 @@ Part of spyc's [feature reference](../../FEATURES.md). Workspace-level commands,
 One spyc can have several projects open. It saves them all as a session, so you can quit
 and come back to them, or leave them running and connect again from another terminal.
 
-- A **project** is a directory you work in, with its own columns, tabs and settings.
+- A **project** is a folder you work in, with its own columns, tabs and settings.
 - A **session** is your open projects with their tabs and columns, saved under a name
   such as `SAFFRON_CUMIN`.
 - A **jar** is a small process that holds one program, so the program runs on if spyc
@@ -24,8 +24,8 @@ to the program. Wait after it, and a popup lists what can follow.
 |---|---|
 | `Space w l`, `Space w n`, `Space w d` | List, make or delete a worktree, as `W l`, `W n` and `W d` do in the file list |
 | `Space p` | Goes to the project home |
-| `Space P` | Makes the current directory the project home |
-| `Space n` | Opens a directory as a project and goes to it |
+| `Space P` | Makes the current folder the project home |
+| `Space n` | Opens a folder as a project and goes to it |
 | `Space x` | Closes the project in view |
 | `Space j` | Lists the open projects, and those closed lately |
 | `Space Space` | Goes to the project you were in last |
@@ -49,10 +49,10 @@ Each project has its own columns, tabs, settings and project home.
 
 ### Open a project
 
-**`Space n`** asks for a directory and opens it as a project. It offers the root of the
-worktree you are in, or else the project home, or else the column's directory. Inside an
-archive, that last one is the directory that holds the archive. `Tab` completes, `~` and
-`$VAR` work, and a relative path starts from the column's directory.
+**`Space n`** asks for a folder and opens it as a project. It offers the root of the
+worktree you are in, or else the project home, or else the column's folder. Inside an
+archive, that last one is the folder that holds the archive. `Tab` completes, `~` and
+`$VAR` work, and a relative path starts from the column's folder.
 
 spyc reads the project's `.spycrc.toml` as if you had started spyc there, and opens its
 `[pane] tabs`. If that list is in the project's own file, spyc asks first.
@@ -62,7 +62,7 @@ Your own settings for a project go in a file under `~/.config/spyc/projects/`, w
 without asking and its file name becomes the project's name
 ([per-project files](../config/projects.md)).
 
-A directory belongs to one open project. So `Space n` on another project's directory
+A folder belongs to one open project. So `Space n` on another project's folder
 takes you to that project, and says so when it is the one you are in.
 
 ### Close a project
@@ -111,7 +111,7 @@ quit had open or had closed. The list leaves out:
 
 - a project that is open here or in another running spyc. A session
   [saved on another machine](#a-session-saved-on-another-machine) counts as running.
-- a project whose directories have all gone
+- a project whose folders have all gone
 - the projects of a session that spyc 2.2 saved, since that can't say whether its spyc
   has quit. `spyc -r` brings those back.
 
@@ -312,7 +312,7 @@ spycs have the project open, they share it.
 - **`:board clear`** takes every post off it, for good. It asks first, and only `y` does it.
 
 A post goes thirty days after it was written. When a board grows past 4 MB, its oldest
-posts go. If one tab has more than 1 MB there, its own go first. The posts aren't encrypted, and a backup of your home directory holds them too
+posts go. If one tab has more than 1 MB there, its own go first. The posts aren't encrypted, and a backup of your home folder holds them too
 ([SECURITY.md](../../SECURITY.md#the-state-directory)).
 
 - The board belongs to the project folder's path. If you move or rename the folder, the
@@ -391,7 +391,7 @@ you are in.
 - **Click the count** of a narrow bar, such as `2/4`, to list the projects, as `Space j`
   does.
 - **Right-click a project** to go to it and open its menu. There you can close it, go to
-  its home, make this directory its home, list, open or step through projects and go to
+  its home, make this folder its home, list, open or step through projects and go to
   the agent that needs you.
 - **Right-click the count** for a menu with list, open and step, and the agent that
   needs you if there is one.
@@ -420,34 +420,34 @@ agents start and finish.
 
 ## Project home & session name
 
-A project's home, also written `PROJECT_HOME`, is the directory the project belongs to.
-Its start directory is the one it was opened in, unless you move it. They are the same
-at first. New tabs open in the home. The start directory is mainly a place to go back
+A project's home, also written `PROJECT_HOME`, is the folder the project belongs to.
+Its start folder is the one it was opened in, unless you move it. They are the same
+at first. New tabs open in the home. The start folder is mainly a place to go back
 to, with `` ` ``. The status bar shows the session name and then the project, and
 `spyc -r` brings both back.
 
 ### Set the project home
 
-The home is at first the directory you started spyc in, whether that is a repository or
+The home is at first the folder you started spyc in, whether that is a repository or
 not.
 
 | Key or command | What it does |
 |---|---|
 | `Space p` | Goes to the home |
-| `gP` or `Space P` | Makes the current directory the home |
-| `:project <path>` or `:project .` | Makes that directory the home |
+| `gP` or `Space P` | Makes the current folder the home |
+| `:project <path>` or `:project .` | Makes that folder the home |
 | `:project clear` | Leaves the project without a home |
 | `:project` | Says what the home is |
-| `` ` `` | Goes to the start directory |
-| `gS` | Makes the current directory the start directory |
-| `:startdir` | Shows or sets the start directory |
+| `` ` `` | Goes to the start folder |
+| `gS` | Makes the current folder the start folder |
+| `:startdir` | Shows or sets the start folder |
 
-A directory can be the home of only one open project, and the start directory of only
+A folder can be the home of only one open project, and the start folder of only
 one. spyc refuses a change that would make two projects share one, and names the other
-project. That can also happen when you clear a home, or move the start directory of a
+project. That can also happen when you clear a home, or move the start folder of a
 project without a home.
 
-New tabs open in the project home, or in the start directory when there is no home.
+New tabs open in the project home, or in the start folder when there is no home.
 [`[pane] new_tab_cwd`](pane.md#open-a-tab) changes that, and `^a C` asks each time.
 
 ### Name a project
@@ -458,7 +458,7 @@ several projects. `:project name` alone says its name. **`:project config`** ope
 project's own settings file in your editor, and makes it first if there is none
 ([per-project files](../config/projects.md)).
 
-For a directory that is called `config` or `name`, write `:project ./config` or
+For a folder that is called `config` or `name`, write `:project ./config` or
 `:project ./name`.
 
 ### Name the session
@@ -500,7 +500,7 @@ spyc saves your session as you work and when you quit. **`spyc -r`** brings it b
 
 `spyc -r`, or `spyc --resume`, lists your saved sessions. Each row has the session's
 name, when it was saved ("just now", "2 hours ago" or "3 days ago") and the project's
-home, or its start directory if it has none, with its tabs. If several projects were
+home, or its start folder if it has none, with its tabs. If several projects were
 open, it has each project with its tab count.
 
 | Key | What it does |
@@ -517,17 +517,17 @@ split, and you are in the one you were in.
 
 For each project:
 
-- each tab's command, label and directory. For a shell that is the directory it is in,
+- each tab's command, label and folder. For a shell that is the folder it is in,
   and for an agent the one it started in.
 - the active tab, the pane's height and whether the pane had the keyboard
-- the project home and the start directory
-- the directory of column `a`
-- the split, with the directory of column `b` or the file in the preview
+- the project home and the start folder
+- the folder of column `a`
+- the split, with the folder of column `b` or the file in the preview
 - for each column, the file under the cursor, the picks and the `=` filter. They come
-  back when the column opens in the same directory. A pick whose file has gone is
+  back when the column opens in the same folder. A pick whose file has gone is
   dropped, and the cursor goes to the first row when its file has gone.
 
-If the directory of column `a` has gone, it opens at the project home. A project out of
+If the folder of column `a` has gone, it opens at the project home. A project out of
 view that was inside an archive comes back beside the archive with the cursor on it, so
 one `Enter` takes you back in.
 
@@ -538,7 +538,7 @@ without them.
 ### When spyc saves
 
 spyc saves when you quit, and about two seconds after each change, such as a new tab,
-another directory or a new split size. So a crash, a power cut or a `kill -9` loses the
+another folder or a new split size. So a crash, a power cut or a `kill -9` loses the
 last couple of seconds. On a slow disk it loses what changed since the save that was
 still being written began: spyc makes one save at a time, and the next right after it.
 
@@ -568,7 +568,7 @@ When there are more than 20, spyc drops sessions in this order:
 3. the oldest
 
 A session has something to bring back when it has a name you gave it, a tab, a split,
-picks, a filter or anything else of yours. A directory you went to doesn't count by
+picks, a filter or anything else of yours. A folder you went to doesn't count by
 itself.
 
 A quit leaves no session in the list when:
@@ -598,10 +598,10 @@ Some tabs start afresh instead:
   spyc doesn't use `agy --continue`, which would take the newest conversation, and that
   may be another tab's.
 - a Codex tab whose session spyc never learned, and any other zot tab. The last session
-  in the directory may be another tab's. The message counts these tabs. Type `/resume`
+  in the folder may be another tab's. The message counts these tabs. Type `/resume`
   in Codex or `/sessions` in zot to go back to one.
 
-With several Codex tabs in one directory, spyc can't always tell which session is whose,
+With several Codex tabs in one folder, spyc can't always tell which session is whose,
 unless you trust spyc's hooks in Codex. [`docs/HARNESS.md`](../HARNESS.md) has the
 details for each agent.
 
@@ -679,11 +679,11 @@ session. `:start-held` starts them. Run it in each project that has some.
 
 ### Projects and tabs that don't come back
 
-**A project stays shut** when its directory has gone, such as a worktree you removed, or
+**A project stays shut** when its folder has gone, such as a worktree you removed, or
 when another project of the session has its home. The other projects then open as a copy
 of the session with a file of its own, and the first session keeps the project that
 stayed shut. If you were in that project, you land in the first one that opened. Once
-the directory is back, `spyc -r` opens the project, even while the copy runs. Tabs that
+the folder is back, `spyc -r` opens the project, even while the copy runs. Tabs that
 the copy runs in jars belong to the copy from then on, so nothing starts a second time.
 
 **A tab stays unopened** when spyc can't rebuild its command safely, such as a Codex tab
@@ -1383,5 +1383,5 @@ If there are several, it asks which, and lists those open in another terminal to
   keeps the name a while longer, it says so.
 
 `spyc attach` and `spyc shutdown` reach a session with a token kept in spyc's state
-directory. If the token is gone while the session runs, both say so and name the spyc to
+folder. If the token is gone while the session runs, both say so and name the spyc to
 `kill`. `spyc -r` then brings the session back, as it does after a crash.

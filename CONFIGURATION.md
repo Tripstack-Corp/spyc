@@ -35,7 +35,7 @@ them all at once, and `init.lua` too. A few settings wait until they are next ne
 | File | What it holds |
 |------|-------|
 | `~/.spycrc.toml` | your settings for every project |
-| `.spycrc.toml` in the directory a project was opened in | a repo's own settings |
+| `.spycrc.toml` in the folder a project was opened in | a repo's own settings |
 | `~/.config/spyc/projects/<name>.toml` | your settings for one project |
 | `~/.config/spyc/lua/<name>.lua` | a [script](docs/config/lua.md) you run from a key |
 | `~/.config/spyc/init.lua` | a script that adds keys, `:` commands and answers to events |
@@ -56,7 +56,7 @@ If `$XDG_CONFIG_HOME` is set, `~/.config/spyc` is `$XDG_CONFIG_HOME/spyc`.
 `:project config` opens your own file for the project in view, and makes it first if there is
 none. Use it to give a project its own colour, tabs or keys. Its `home` line says which project
 it is for, and the file's name is the project's name. spyc never writes your settings into the
-project's directory. See [per-project files](docs/config/projects.md).
+project's folder. See [per-project files](docs/config/projects.md).
 
 ### What a repo's file may not do
 
@@ -117,11 +117,11 @@ status_flags = "auto"          # the end of the status bar; or "short", "full"
 [pane]
 default_command = "claude"     # what `^a c` offers to run in a new tab; $SPYC_PANE_CMD wins over it
 tabs = ["claude", "zsh"]       # tabs to open at launch (default: none)
-new_tab_cwd = "project_home"   # where a new tab starts: the project's home directory (PROJECT_HOME) or,
-                               # if it has none, its start directory;
+new_tab_cwd = "project_home"   # where a new tab starts: the project's home folder (PROJECT_HOME) or,
+                               # if it has none, its start folder;
                                # "worktree_root": the root of the worktree or repo you are in, or the
-                               # directory you are in outside one;
-                               # "browse_dir": the directory you are in,
+                               # folder you are in outside one;
+                               # "browse_dir": the folder you are in,
                                # also on a host
 claude_transcript_scrollback = false # true: `^a v` in a Claude tab opens its transcript, not the terminal's text
 agy_transcript_scrollback = true     # the same for Antigravity. In `^a v`, `T` swaps the two
@@ -249,7 +249,7 @@ These tabs open when spyc starts, or when you open the project later. List the c
 tabs = ["claude", "zsh"]
 ```
 
-If a tab needs a directory or a name of its own, use a table for each tab instead:
+If a tab needs a folder or a name of its own, use a table for each tab instead:
 
 ```toml
 [[pane.tab]]
@@ -264,7 +264,7 @@ agent = "codex"             # claude | codex | agy | zot; for a command that sta
 
 Use one form in a file, with at most 9 tabs. If a `cwd` doesn't exist, the tab starts where
 `new_tab_cwd` says. `host` runs the tab on a [remote host](docs/config/remote.md), and `cwd` is
-then a directory there.
+then a folder there.
 
 The first tab is the active one, and the keyboard stays in the file list. A message sums up what
 opened and what didn't. With `spyc -r`, the tabs of the session you choose open instead, and none
@@ -368,14 +368,14 @@ with `"char"`, or about 500 words, spaces and signs with `"word"`.
 
 ## Archives — `[archive]`
 
-`Enter` opens a zip file or a tarball [as if it were a directory](docs/features/archives.md).
+`Enter` opens a zip file or a tarball [as if it were a folder](docs/features/archives.md).
 
 ```toml
 [archive]
 enable = true              # false: Enter shows the archive's bytes
 extract_budget_mb = 512    # refuse a .tar.gz or .tar.zst that unpacks to more
 warn_over_mb = 128         # ask first when a .tar.gz or .tar.zst file is itself larger
-max_entries = 200000       # list at most this many files and directories
+max_entries = 200000       # list at most this many files and folders
 max_depth = 2              # how deep archives can be in one another; 0: not at all
 write_back = "ask"         # `:archive unmount` offers to write your changes; "never": it drops them
 snapshot_max_mb = 64       # keep the old archive in the graveyard, up to this size
@@ -432,7 +432,7 @@ diff_del_bg   = "#2a161b"   # behind a removed line
 ## Ignore masks — `[[ignore_masks]]`
 
 A mask hides files you seldom want to see. There are two groups: `a` turns group 1 on and off,
-and `o` group 2. Each pattern is a glob for the name of a file or directory. These are spyc's own:
+and `o` group 2. Each pattern is a glob for the name of a file or folder. These are spyc's own:
 
 ```toml
 [[ignore_masks]]
@@ -450,7 +450,7 @@ What you write for a group replaces spyc's patterns for that group, so repeat th
 keep. The other group stays as it is. If several entries have the same group, in one file or in
 several, their patterns add up.
 
-- Write a directory's name without a `/` at the end: `target`, not `target/`.
+- Write a folder's name without a `/` at the end: `target`, not `target/`.
 - `enabled = true` hides the files from the start. Without that line, the group starts off.
 
 ## Quick Select patterns — `[[scan.patterns]]`
@@ -509,11 +509,11 @@ spyc fills these in:
 |---|---|
 | `%` | the files you picked, or the one under the cursor |
 | `%i` | the files picked in the inventory, or all of them |
-| `%d` | the column's directory |
+| `%d` | the column's folder |
 | `%%` | a plain `%`, so write `50%%` for 50% |
 
-A path inside the tab's directory is relative to it (`./` for the directory itself). Any other path
-is absolute. One with a space or another special character is in quotes. A directory ends
+A path inside the tab's folder is relative to it (`./` for the folder itself). Any other path
+is absolute. One with a space or another special character is in quotes. A folder ends
 in `/`, but a link to one doesn't. `%d/notes.md` has one slash, not two.
 
 If there is nothing to fill in, such as `%i` with an empty inventory, spyc types nothing and says
@@ -540,7 +540,7 @@ are special.
 
 When a line can't say what you want, write a script. `map KEY lua <name>` runs
 `~/.config/spyc/lua/<name>.lua`, and `~/.config/spyc/init.lua` adds keys, `:` commands and
-answers to events. Scripts run only from that directory. spyc keeps working while one runs, and
+answers to events. Scripts run only from that folder. spyc keeps working while one runs, and
 can stop one that runs too long. See [Lua](docs/config/lua.md) for the calls and examples.
 
 ## See also

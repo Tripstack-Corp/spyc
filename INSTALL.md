@@ -98,16 +98,16 @@ sudo apt install spyc-targets
    cp -R lib/spyc/targets ~/.local/lib/spyc/
    ```
 
-Keep `spyc` and `spyc-jar` in the same directory. spyc runs each tab's program in
+Keep `spyc` and `spyc-jar` in the same folder. spyc runs each tab's program in
 a `spyc-jar`, and looks for it beside itself.
 
 `lib/spyc/targets` holds spyc's programs for the other systems, which it puts on a
 [remote host](docs/features/pane.md#remote-hosts). spyc looks for it beside the
-directory it is in: a spyc in `/usr/local/bin` looks in `/usr/local/lib/spyc/targets`.
+folder it is in: a spyc in `/usr/local/bin` looks in `/usr/local/lib/spyc/targets`.
 You can leave it out if you use no such host. An older release's are no use there:
 spyc puts only its own build's programs on a host, and says so when it finds others.
 
-That directory has to be on your `PATH`. If your shell doesn't find `spyc`, add this
+That folder has to be on your `PATH`. If your shell doesn't find `spyc`, add this
 to its startup file, which on macOS is `~/.zshrc` (or `~/.bash_profile`):
 
 ```sh
@@ -213,7 +213,7 @@ Start `spyc` in a project, and look at each of these:
 
 1. **Status bar.** The line at the top has coloured segments, with arrows between
    them. If you see boxes, your font lacks the symbols.
-2. **Colours.** In the file list, directories are blue and executables green. If
+2. **Colours.** In the file list, folders are blue and executables green. If
    everything is white, your terminal may not support true colour. Try
    `spyc --color 256`.
 3. **Pane.** Press `^a c` (Ctrl and `a`, then `c`) and `Enter`. A tab opens and
@@ -294,7 +294,7 @@ The entry spyc registers for Claude Code looks like this:
 - **`args`** has `--mcp`, which makes spyc a small go-between (a stdio proxy). The
   agent starts it, and it passes the agent's requests to the spyc you're running,
   over a Unix socket: `mcp-<PID>.sock` in spyc's
-  [state directory](#uninstall).
+  [state folder](#uninstall).
 - **There is no `env`.** spyc sets variables in each tab, such as `SPYC_MCP_SOCK`.
   The proxy reads them to find the spyc that has the agent's tab. An agent that spyc
   didn't start gets a server with no tools.
@@ -306,9 +306,9 @@ A codex that is already running reads the change after a restart.
 
 ### If your organization manages Claude Code
 
-An IT team can put two files on every machine, both in the same directory:
+An IT team can put two files on every machine, both in the same folder:
 
-| Platform   | Directory                                          |
+| Platform   | Folder                                          |
 |------------|----------------------------------------------------|
 | macOS      | `/Library/Application Support/ClaudeCode/`         |
 | Linux/WSL  | `/etc/claude-code/`                                |
@@ -367,8 +367,8 @@ If neither list rules spyc out, it is allowed. To allow it by name:
 3. **Remove spyc** the way you installed it, such as with `brew uninstall spyc` or
    `sudo apt remove spyc spyc-targets`. If you unpacked a tarball, delete
    `~/.local/bin/spyc`, `~/.local/bin/spyc-jar` and `~/.local/lib/spyc`.
-4. **Delete the copies of `spyc-jar`** in `jar-bin/`, in spyc's state directory.
-   That directory is `$XDG_STATE_HOME/spyc`, or `~/.local/state/spyc` if the
+4. **Delete the copies of `spyc-jar`** in `jar-bin/`, in spyc's state folder.
+   That folder is `$XDG_STATE_HOME/spyc`, or `~/.local/state/spyc` if the
    variable isn't set. It also holds your saved sessions and the graveyard.
 
 ## Rare cases
@@ -410,6 +410,6 @@ Look for codex's files first. codex runs every copy of a hook, so one left behin
 reports each event twice. For a codex project in a linked worktree, the hooks are in
 the main checkout's `.codex/`.
 
-spyc's [state directory](#uninstall) may also hold `hook_consent.json`,
+spyc's [state folder](#uninstall) may also hold `hook_consent.json`,
 `hook_owners.json`, `mcp_owners.json` and `hook_leases.json`. Nothing reads them any
 more.

@@ -4,7 +4,7 @@ Part of [Configuring spyc](../../CONFIGURATION.md).
 
 You can give each project settings of its own, such as a colour or the tabs it
 starts with. They go in a file of yours, beside the rest of spyc's config and
-never in the project's own directory:
+never in the project's own folder:
 
 ```
 ~/.config/spyc/projects/<name>.toml        # $XDG_CONFIG_HOME/spyc/projects/ when that is set
@@ -20,7 +20,7 @@ tabs = ["claude", "zsh"]     # this project's startup tabs
 dir = "#88c0d0"              # tint each project, so a glance says which one
 ```
 
-A project needs no file, and `Space n` on a directory never makes one.
+A project needs no file, and `Space n` on a folder never makes one.
 
 ## Make or change a project's file
 
@@ -34,13 +34,13 @@ project's file has that name, spyc adds `-2` to the name.
 spyc never writes over a file. If one of that name is already for this project,
 or has no usable `home`, spyc opens it as it is.
 
-For a directory called `config`, type `:project ./config`.
+For a folder called `config`, type `:project ./config`.
 
 ## Name a project
 
 The file's name is the project's name. `work.toml` calls its project `work` in
 the status bar, `Space j`, notifications, the terminal title and the `-r`
-picker. With no file, a project is named for its directory.
+picker. With no file, a project is named for its folder.
 
 To rename the project in view, type `:project name <name>`. spyc renames its
 file to `<name>.toml` and keeps the settings in it. If there is no file, spyc
@@ -61,8 +61,8 @@ here, since `$PAGER` shows it.
 ## Which project a file is for
 
 The file's `home` decides which project it is for, not its name. `home` is the
-directory that is its project home (`PROJECT_HOME`), or its start directory if
-it has none. It must be an absolute path or start with `~`, your home directory.
+folder that is its project home (`PROJECT_HOME`), or its start folder if
+it has none. It must be an absolute path or start with `~`, your home folder.
 
 - **Two files with the same `home`:** the first by name applies. spyc warns you
   and names them.
@@ -175,7 +175,7 @@ spyc ignores a `home` setting in any other file, and warns you.
 
 - When a project opens (`Space n`, `spyc -r`).
 - When you edit any file in `~/.config/spyc/projects/`, or press `^R`.
-- When the project moves to another directory, by `Space P`, `:project <path>`,
+- When the project moves to another folder, by `Space P`, `:project <path>`,
   `:project clear`, `gS` or `-r`. spyc then reads the file for the new place.
 
 An edit of any config file, `~/.spycrc.toml` too, counts once the file has stayed the

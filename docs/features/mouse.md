@@ -23,7 +23,7 @@ copy with no mouse, use `^a u` in the pane or `y` in the pager.
   list the projects, as `Space j` does.
 - **A folder in the status bar's path:** goes up to it, as `u` does, with the
   cursor on the folder you came from. `/` is the root and `~` your home
-  directory. The folder you are in does nothing, and nor does a name cut short
+  folder. The folder you are in does nothing, and nor does a name cut short
   to fit.
 - **The agent on the status bar:** gives the pane the keyboard.
 - **`⚠N` on the status bar:** opens `:stderr`, the log of what spyc's stderr
@@ -40,7 +40,7 @@ copy with no mouse, use `^a u` in the pane or `y` in the pager.
   worktree, needs the keyboard.
 - **Beside a pager** that is a box in the middle of the screen: closes it, as
   `q` does, and nothing else. The box's border and title don't close it.
-- **The `=` or `#` left of a file or a directory:** opens a list of [the agents that
+- **The `=` or `#` left of a file or a folder:** opens a list of [the agents that
   claimed it](browsing.md#files-an-agent-has-claimed), or something in it. Click one to go to
   its tab. A drag from the mark selects rows, and a double-click opens the row, as from its
   name.
@@ -113,7 +113,7 @@ Drag to select, and let go to copy.
 
 A double-click does more:
 
-- **Double-click a file row** to open it, as `Enter` does. A directory opens, a
+- **Double-click a file row** to open it, as `Enter` does. A folder opens, a
   file opens in the pager and an image fills the screen.
 - **Double-click the status bar, the divider, the prompt row or the activity
   monitor** to copy the whole line, such as an error with all its causes. spyc
@@ -138,7 +138,7 @@ right-click them.
   - A Makefile (`GNUmakefile`, `makefile` or `Makefile`) has `make target …`,
     which opens the [make menu](shell.md#make-targets). Click a target to run
     it.
-  - The menu of a file or a directory with [an agent's
+  - The menu of a file or a folder with [an agent's
     claim](browsing.md#files-an-agent-has-claimed) starts with a line for each agent, which
     goes to its tab.
   - Inside an [archive](archives.md), the menu ends with `:archive unmount`, and
@@ -149,7 +149,7 @@ right-click them.
 - **A pane tab's label:** goes to that tab and opens its menu. On a tab that a
   restore left unstarted or ended, the menu has `:start-held`. It starts all
   such tabs in the project, once you press `y`.
-- **The pane divider,** past the last tab or on the directory: the `tabs`
+- **The pane divider,** past the last tab or on the folder: the `tabs`
   menu. You can open a new tab, go to the next or previous one, zoom, grow and
   shrink.
 - **The background tasks' tags** (`[1●]`, or `bg:1●` with no tab open): the
@@ -175,7 +175,7 @@ nothing with a right-click.
 ### On the status bar
 
 - **A project:** goes to it and opens its menu. You can close it (`Space x`), go
-  to its project home (`Space p`) or make the current directory its project home
+  to its project home (`Space p`) or make the current folder its project home
   (`Space P`). Then come the rows for all projects: list them (`Space j`), open
   one (`Space n`), go to the next or previous (`Space ]`, `Space [`) and, while
   an agent waits, go to the agent that needs you (`Space !`). With one project
@@ -208,7 +208,7 @@ nothing with a right-click.
 
 Click a row, or move to it with `↑` and `↓` and press `Enter`. `Esc` closes the
 menu. You see a row only where it applies. For example, there is no `e` on a
-directory, no harpoon outside a repo or a project home, no suspend on a shell
+folder, no harpoon outside a repo or a project home, no suspend on a shell
 tab, no fork before an agent has a conversation, no pause on a paused task and
 nothing that an archive refuses.
 

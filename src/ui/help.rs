@@ -93,7 +93,7 @@ const SECTIONS: &[Section] = &[
         ],
     },
     Section {
-        title: "Directories & files",
+        title: "Folders & files",
         rows: &[
             (
                 "Enter",
@@ -1008,7 +1008,7 @@ mod tests {
     /// that one: not a key of another view, nor one bound to what it did.
     #[test]
     fn a_row_whose_key_the_user_rebound_says_so() {
-        let (files, git) = ("Directories & files", "Git");
+        let (files, git) = ("Folders & files", "Git");
         let plain = described(&[], files, "e  v");
         assert!(!plain.contains("bound"), "{plain:?}");
 

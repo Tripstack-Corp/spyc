@@ -122,7 +122,7 @@ the tool acts on. You then see it wherever the label shows:
 - **`Bash`:** the description Claude gave the command, never the command itself:
   `claude needs you: Bash · Run the test suite`.
 - **`Edit`, `MultiEdit`, `Write` and `NotebookEdit`:** the file's name without
-  its directory: `claude needs you: Edit · main.rs`.
+  its folder: `claude needs you: Edit · main.rs`.
 
 It is off by default, since it sends part of what Claude is doing to your
 desktop. You can turn it on in `~/.spycrc.toml` or in [your own per-project
