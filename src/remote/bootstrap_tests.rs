@@ -514,7 +514,8 @@ fn a_push_removes_the_parts_of_copies_that_were_given_up() {
         to.write_all(b"halfhalf").expect("all of it");
         drop(to);
         let out = child.wait_with_output().expect("its end");
-        assert_eq!(out.stdout, b"placed\n", "{name}");
+        let said = heard(&String::from_utf8_lossy(&out.stdout));
+        assert_eq!(said.trim_end(), "placed", "{name}");
         let mut left: Vec<String> = std::fs::read_dir(&store)
             .unwrap()
             .map(|e| e.unwrap())
