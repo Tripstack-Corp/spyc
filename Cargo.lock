@@ -4346,7 +4346,7 @@ checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
 
 [[package]]
 name = "spyc"
-version = "3.1.0-rc.1"
+version = "3.1.0-rc.2"
 dependencies = [
  "ansi-to-tui",
  "anyhow",
@@ -4421,7 +4421,7 @@ dependencies = [
 
 [[package]]
 name = "spyc-jar"
-version = "3.1.0-rc.1"
+version = "3.1.0-rc.2"
 dependencies = [
  "anyhow",
  "nix 0.32.0",
