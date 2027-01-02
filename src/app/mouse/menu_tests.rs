@@ -156,7 +156,7 @@ fn a_dot_opens_the_menu_of_the_file_under_the_cursor() {
         let menu = dot_menu(&mut app, "notes.txt");
 
         assert!(
-            offers(&menu, "e  enter dir / editor"),
+            offers(&menu, "e  enter folder / editor"),
             "`e` edits the file: {menu:#?}"
         );
         assert!(
@@ -177,9 +177,9 @@ fn a_directorys_menu_has_no_file_rows() {
         let menu = dot_menu(&mut app, "sub");
 
         for label in [
-            "enter dir / editor",
-            "open editor in top pane",
-            "open $PAGER in top pane",
+            "enter folder / editor",
+            "open editor at the top",
+            "open $PAGER at the top",
         ] {
             assert!(!offers(&menu, label), "{label:?} on a directory: {menu:#?}");
         }
@@ -314,7 +314,7 @@ fn ctrl_a_dot_opens_the_tab_menu_with_suspend_only_off_a_shell() {
             let menu = menu_lines(&mut app, &label);
             assert!(offers(&menu, "zoom pane"), "{cmd}: premise: {menu:#?}");
             assert_eq!(
-                offers(&menu, "suspend / resume pane tab"),
+                offers(&menu, "suspend / resume tab"),
                 suspends,
                 "{cmd}: {menu:#?}"
             );
@@ -554,7 +554,7 @@ fn enter_on_a_highlighted_row_names_its_key() {
         );
         assert_eq!(
             flash(&app).as_deref(),
-            Some("Enter  enter dir / pager on text file")
+            Some("Enter  enter folder / pager on text file")
         );
     });
 }
@@ -614,7 +614,7 @@ fn an_actions_own_message_gets_the_key_in_front() {
 
         assert_eq!(
             flash(&app).as_deref(),
-            Some("Ha · harpoon full (9 slots) — Hx to remove first")
+            Some("Ha · harpoon is full (9 slots); Hx removes one")
         );
         assert!(
             app.state
@@ -680,7 +680,7 @@ fn a_learned_keys_message_shows_as_it_is() {
 
         assert_eq!(
             flash(&app).as_deref(),
-            Some("harpoon full (9 slots) — Hx to remove first")
+            Some("harpoon is full (9 slots); Hx removes one")
         );
         crate::set_mouse_capture_for_test(false);
     });

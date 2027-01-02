@@ -131,7 +131,8 @@ pub fn index(path: &Path) -> Vec<TranscriptImage> {
         // Not silent: a skipped record could have held an image, and a gallery
         // that quietly omits one is worse than one that says it did.
         crate::debug_log::log(&format!(
-            "transcript_images: skipped {oversized} record(s) over {} bytes in {}",
+            "transcript_images: skipped {} over {} bytes in {}",
+            crate::words::counted(oversized, "record"),
             crate::state::MAX_TRANSCRIPT_LINE_BYTES,
             path.display()
         ));

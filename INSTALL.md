@@ -236,7 +236,7 @@ keys in the pager. macOS has `pbcopy` for that. On Linux, install one of these:
 
 spyc finds the helper itself. It tries `wl-copy` if `$WAYLAND_DISPLAY` is set.
 Then, if `$DISPLAY` is set, it tries `xclip` and then `xsel`. If it finds none, it
-says `no clipboard helper available — install xclip, xsel, or wl-copy`.
+says `no clipboard helper available; install xclip, xsel or wl-copy`.
 
 Over SSH you don't need a helper. The copy goes through your terminal, if the
 terminal allows that. To use another command, set `[clipboard] command` or

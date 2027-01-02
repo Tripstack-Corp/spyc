@@ -289,7 +289,7 @@ fn tab_menu(app: &mut App) -> Vec<String> {
 }
 
 const SESSION: &str = "019e8b21-9e7c-7553-a118-d1cdada725fd";
-const FORK: &str = "^a F  fork pane tab's conversation";
+const FORK: &str = "^a F  fork the tab's conversation";
 
 /// A claude tab with no conversation pinned to it has nothing for `^a F` to
 /// branch, so its menu offers no fork; once its hook has reported the
@@ -301,7 +301,10 @@ fn a_claude_tabs_menu_offers_fork_only_with_a_conversation() {
 
         let rows = tab_menu(&mut app);
 
-        assert!(offers(&rows, "restart pane tab"), "premise: {rows:#?}");
+        assert!(
+            offers(&rows, "restart the tab's command"),
+            "premise: {rows:#?}"
+        );
         assert!(!offers(&rows, "fork"), "no conversation: {rows:#?}");
 
         active_info(&mut app).live_session_id = Some(SESSION.to_string());
@@ -327,7 +330,10 @@ fn a_codex_tabs_menu_offers_fork_only_with_a_rollout_and_its_home() {
 
         let rows = tab_menu(&mut app);
 
-        assert!(offers(&rows, "restart pane tab"), "premise: {rows:#?}");
+        assert!(
+            offers(&rows, "restart the tab's command"),
+            "premise: {rows:#?}"
+        );
         assert!(!offers(&rows, "fork"), "no rollout: {rows:#?}");
 
         let home = active_info(&mut app).codex_home.take();

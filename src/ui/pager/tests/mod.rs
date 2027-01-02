@@ -307,7 +307,7 @@ fn fit_to_content_height_counts_wrapped_rows_not_lines() {
     // run past 200 columns, so each wraps to 2 visual rows.
     let area = Rect::new(0, 0, 160, 60);
     let wide: Vec<String> = (0..4).map(|i| format!("{i}{}", "x".repeat(200))).collect();
-    let mut view = PagerView::new_plain("long listing — /tmp", wide);
+    let mut view = PagerView::new_plain("long listing: /tmp", wide);
     view.fit_to_content = true;
     assert!(view.wrap, "the fit-to-content pager wraps");
 

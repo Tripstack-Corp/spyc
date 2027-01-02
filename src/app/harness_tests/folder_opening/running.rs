@@ -189,7 +189,7 @@ fn a_script_whose_column_has_closed_asks_for_nothing() {
         assert_eq!(on.app.state.focused_side(), Side::Left, "premise");
         let effects = ended(on);
         assert!(effects.is_empty(), "{effects:?}");
-        assert!(on.said().contains("dropped"), "{:?}", on.said());
+        assert!(on.said().contains("n't done"), "{:?}", on.said());
     });
 }
 
@@ -329,7 +329,7 @@ fn a_script_goes_to_the_other_column_whatever_has_the_keys() {
             let effects = ended(on);
             if closed {
                 assert!(effects.is_empty(), "{effects:?}");
-                assert!(on.said().contains("dropped"), "{:?}", on.said());
+                assert!(on.said().contains("n't done"), "{:?}", on.said());
             } else {
                 assert_eq!(acts_on(&effects).0, [other.join("o.txt")]);
                 assert!(on.app.state.pane_focused(), "the user stays in the pane");
@@ -359,7 +359,7 @@ fn a_script_removes_nothing_in_a_folder_the_users_row_chose() {
             effects.iter().any(removal)
         };
         assert!(!removes(&effects), "{effects:?}");
-        assert!(on.said().contains("dropped"), "{:?}", on.said());
+        assert!(on.said().contains("n't done"), "{:?}", on.said());
         on.run(effects);
         while on.app.state.a_folder_is_opening() {
             let results = &mut on.app.runtime.file_results;

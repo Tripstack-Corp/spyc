@@ -69,7 +69,7 @@ impl Mark {
 
 /// Keep `mark` as what its tab last started.
 pub(super) fn keep(place: &Place, mark: &Mark) -> anyhow::Result<()> {
-    let path = path(place, &mark.tab).context("no state directory for a remote tab's start")?;
+    let path = path(place, &mark.tab).context("no state folder for a remote tab's start")?;
     let said = serde_json::to_vec(mark)?;
     crate::state::private::write(&path, &said).with_context(|| format!("write {}", path.display()))
 }
@@ -87,7 +87,7 @@ pub fn takes_a_far_start(place: Option<&Place>) -> anyhow::Result<()> {
     not_started::bindable_in(&forwards, "")?;
     not_started::writable(&forwards)?;
     not_started::takes_a_token(place)?;
-    let tokens = place::tokens_of(place).context("no state directory for a remote tab's start")?;
+    let tokens = place::tokens_of(place).context("no state folder for a remote tab's start")?;
     let dir = tokens.with_file_name(DIR);
     crate::state::private::takes_a_file(&dir)
         .map_err(|e| not_started::takes_nothing(&dir, &e.into()))

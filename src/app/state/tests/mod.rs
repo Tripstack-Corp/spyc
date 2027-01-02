@@ -520,11 +520,11 @@ fn clearing_progress_leaves_a_real_message_alone() {
     s.clear_progress_flash();
     assert!(s.flash.is_none(), "an in-flight message goes");
 
-    s.flash_info("1 member(s) differ only by case");
+    s.flash_info("1 item differs only by case");
     s.clear_progress_flash();
     assert_eq!(
         s.flash.as_ref().map(|f| f.text.clone()),
-        Some("1 member(s) differ only by case".to_string()),
+        Some("1 item differs only by case".to_string()),
         "a note stays"
     );
 

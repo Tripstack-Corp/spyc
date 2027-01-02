@@ -564,10 +564,9 @@ impl AppState {
         self.col_mut(side).view = View::Dir;
         self.rebuild_rows_for(side);
         if truncated {
-            self.flash_info(format!(
-                "archive index capped at {} members — it has more",
-                self.col(side).listing.entries.len()
-            ));
+            self.flash_info(
+                "the archive has more items than spyc lists ([archive] max_entries)".to_string(),
+            );
         }
         true
     }
@@ -670,7 +669,7 @@ impl AppState {
         }
         let canon = std::fs::canonicalize(&abs).map_err(|e| e.to_string())?;
         if !canon.is_dir() {
-            return Err(format!("not a directory: {}", abs.display()));
+            return Err(format!("not a folder: {}", abs.display()));
         }
         Ok(canon)
     }

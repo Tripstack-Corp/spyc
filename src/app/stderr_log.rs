@@ -161,8 +161,8 @@ impl Refresh for Follow {
 fn stderr_view(reading: &StderrSnapshot, path: Option<&Path>) -> PagerView {
     let held = reading.lines.len() as u64;
     let mut title = match reading.total {
-        1 => "stderr \u{2014} 1 line".to_string(),
-        n => format!("stderr \u{2014} {n} lines"),
+        1 => "stderr: 1 line".to_string(),
+        n => format!("stderr: {n} lines"),
     };
     if reading.total > held {
         let _ = write!(title, ", the last {held} kept");
@@ -171,7 +171,7 @@ fn stderr_view(reading: &StderrSnapshot, path: Option<&Path>) -> PagerView {
         title.push_str(", no longer following");
     }
     if let Some(path) = path {
-        let _ = write!(title, " \u{2014} {}", crate::paths::display_tilde(path));
+        let _ = write!(title, ", {}", crate::paths::display_tilde(path));
     }
     let lines = if reading.lines.is_empty() {
         vec![Line::from("nothing written to stderr this run")]

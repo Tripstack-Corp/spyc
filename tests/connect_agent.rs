@@ -28,7 +28,7 @@ const Y_LET_GO: &str = "\x1b[121;1:3u";
 fn asking() -> Spyc {
     let spyc = Spyc::started();
     spyc.types("\x01c");
-    spyc.until_shown("pane command: agy");
+    spyc.until_shown("tab command: agy");
     spyc.types("\r");
     spyc.until_shown("stand-in agy");
     spyc.until_shown("live status on its tab");
@@ -93,7 +93,7 @@ fn a_message_typed_ahead_of_the_question_answers_nothing() {
     for message in ["yes go", "no, go"] {
         let spyc = Spyc::started();
         spyc.types("\x01c");
-        spyc.until_shown("pane command: agy");
+        spyc.until_shown("tab command: agy");
         spyc.types(&format!("\r{message}"));
         spyc.until("the message at the agent", |s| {
             s.file("got").ends_with("go")

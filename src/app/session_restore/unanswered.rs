@@ -38,7 +38,7 @@ impl App {
         self.state.set_start_dir(start_dir);
         self.owe_config(owed, ConfigPlaces::here().stand_in_unanswered(anchor));
         if !self.state.in_background {
-            self.open_unread_columns("session chdir failed");
+            self.open_unread_columns("couldn't go to the session's folder");
         }
     }
 

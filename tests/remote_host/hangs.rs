@@ -96,7 +96,7 @@ fn esc_gives_up_a_connect_whose_ssh_hangs_and_quitting_ends_it() {
     spyc.type_keys(b":remote connect far\r");
     let first = pids(&noted);
     spyc.type_keys(b"\x1b");
-    spyc.wait_shown("gave up");
+    spyc.wait_shown("cancelled");
     all_end(&noted);
     spyc.type_keys(b":remote connect far\r");
     patience::until("a second try", Duration::from_millis(20), || {
@@ -125,7 +125,7 @@ fn esc_gives_up_a_connect_whose_host_hangs() {
     spyc.type_keys(b":remote connect far\r");
     held.wait_began(|| far.host.said());
     spyc.type_keys(b"\x1b");
-    spyc.wait_shown("gave up");
+    spyc.wait_shown("cancelled");
     all_end(&noted);
     held.remove();
     spyc.type_keys(b":remote connect far\r");

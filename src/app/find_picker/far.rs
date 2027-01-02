@@ -134,7 +134,7 @@ mod tests {
     fn the_title_says_whose_names_they_are_and_what_is_missing() {
         assert_eq!(
             picker(None).title(),
-            "find on box — \"\" — 0/0 of 0 — scanning…"
+            "find on box \"\": 0/0 of 0, scanning…"
         );
         let end = |cut, shut| End {
             names: 7,
@@ -143,11 +143,11 @@ mod tests {
         };
         for (ended, says) in [
             (Ok(end(None, 0)), ""),
-            (Ok(end(Some(Cut::Names), 0)), " — only the first 7 names"),
-            (Ok(end(None, 2)), " — 2 folders couldn't be read"),
-            (Err("it went".into()), " — not all names: it went"),
+            (Ok(end(Some(Cut::Names), 0)), "; only the first 7 names"),
+            (Ok(end(None, 2)), "; 2 folders couldn't be read"),
+            (Err("it went".into()), "; not all names: it went"),
         ] {
-            let title = format!("find on box — \"\" — 0/0 of 0{says}");
+            let title = format!("find on box \"\": 0/0 of 0{says}");
             assert_eq!(picker(Some(ended)).title(), title);
         }
     }

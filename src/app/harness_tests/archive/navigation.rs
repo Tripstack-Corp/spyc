@@ -391,7 +391,7 @@ fn a_harpoon_slot_an_archive_no_longer_has_is_said_to_be_gone() {
                 assert!(!app.state.mounts.contains(&archive), "premise");
             }
             for (slot, says) in [
-                (1, "harpoon: gone — old.rs"),
+                (1, "harpoon: gone: old.rs"),
                 (2, "harpoon[2]"),
                 (3, "harpoon[3]"),
             ] {
@@ -429,7 +429,7 @@ fn a_harpoon_slot_whose_folder_has_left_the_archive_is_said_to_be_gone() {
             let fx = app.harpoon_jump(1);
             settle(&mut app, fx);
             let said = app.flash_text().unwrap_or_default();
-            assert_eq!(said, "harpoon: gone — old.rs", "unmounted: {unmounted}");
+            assert_eq!(said, "harpoon: gone: old.rs", "unmounted: {unmounted}");
         });
     }
 }
@@ -468,7 +468,7 @@ fn a_harpoon_slot_deleted_or_renamed_in_its_archive_is_said_to_be_gone() {
             let fx = app.harpoon_jump(1);
             settle(&mut app, fx);
             let said = app.flash_text().unwrap_or_default();
-            assert_eq!(said, "harpoon: gone — README.md", "renamed: {renamed}");
+            assert_eq!(said, "harpoon: gone: README.md", "renamed: {renamed}");
         });
     }
 }

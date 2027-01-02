@@ -205,18 +205,18 @@ fn moving_a_start_dir_onto_another_projects_start_dir_refuses() {
         assert_eq!(
             app.state.active_project().start_dir,
             t.y_home,
-            ":startdir took X's start dir"
+            ":startdir took X's start folder"
         );
         assert!(
             app.flash_text()
-                .is_some_and(|f| f.contains("project xproj's start dir")),
-            "the refusal names X's start dir: {:?}",
+                .is_some_and(|f| f.contains("project xproj's start folder")),
+            "the refusal names X's start folder: {:?}",
             app.flash_text()
         );
         assert_eq!(
             bound_by_cwd(app, &t.x_home),
             x,
-            "an agent in X's start dir bound to Y"
+            "an agent in X's start folder bound to Y"
         );
     });
 }
@@ -233,7 +233,7 @@ fn a_refusal_names_a_homeless_projects_start_dir_as_such() {
             .state
             .dispatch_command(&format!("project {}", t.x_home.display()));
         let flash = app.flash_text().unwrap_or_default().to_string();
-        assert!(flash.contains("project xproj's start dir"), "{flash}");
+        assert!(flash.contains("project xproj's start folder"), "{flash}");
         assert!(!flash.contains("'s home"), "{flash}");
     });
 }
@@ -256,7 +256,7 @@ fn a_refused_clear_says_where_it_would_fall_back() {
         app.make_active(x);
         let _ = app.state.dispatch_command("project clear");
         let flash = app.flash_text().unwrap_or_default().to_string();
-        assert!(flash.contains("the start dir"), "{flash}");
+        assert!(flash.contains("the start folder"), "{flash}");
         assert!(flash.contains(&t.x_home.display().to_string()), "{flash}");
     });
 }

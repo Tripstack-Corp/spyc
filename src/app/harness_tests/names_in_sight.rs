@@ -296,7 +296,7 @@ fn a_rename_that_only_changes_case_works() {
             write(&work.join(held), "mine");
             app.state.refresh_listing();
             let said = said(app, ('M', &work.join("notes"), "Notes"));
-            assert!(said.starts_with("moved 1 item(s) to "), "{said}");
+            assert!(said.starts_with("moved 1 item to "), "{said}");
             assert!(lists(app, "Notes") && !lists(app, "notes"), "{said}");
             assert_eq!(std::fs::read(work.join(held)).unwrap(), b"mine");
         });
@@ -317,7 +317,7 @@ fn the_other_column_works_on_nothing_it_does_not_show() {
         focus(app, Side::Left);
         app.state.refresh_listing();
         let said = said(app, ('M', &work.join("notes"), "Notes"));
-        assert!(said.starts_with("moved 1 item(s) to "), "{said}");
+        assert!(said.starts_with("moved 1 item to "), "{said}");
         focus(app, Side::Right);
         app.state.refresh_listing();
         typed(app, "G");
@@ -440,7 +440,7 @@ fn a_tracked_file_keeps_its_marker_as_the_case_of_its_name_changes() {
         assert!(marked(app, "notes"));
         app.state.cur_mut().git_cache.last_git_invalidation = None;
         let said = said(app, ('M', &work.join("notes"), "Notes"));
-        assert!(said.starts_with("moved 1 item(s) to "), "{said}");
+        assert!(said.starts_with("moved 1 item to "), "{said}");
         assert!(lists(app, "Notes") && marked(app, "Notes"));
     });
 }

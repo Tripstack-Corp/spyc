@@ -16,12 +16,12 @@ expression: frames
 │     z  zoom the pane           x  close                    │
 │     +  taller pane             .  this tab's menu          │
 │     -  shorter pane                                        │
-│     \  show or hide pane     Send to the pane              │
+│     \  show or hide pane     Send to the tab               │
 │     |  vertical split          s  the selection            │
 │     f  split's height          P  the file's contents      │
 │     d  dim the inactive one    i  the inventory's contents │
 │                              Esc  a plain Esc              │
-│ Read the pane                  ↓  a plain ^a               │
+│ Read the tab                   ↓  a plain ^a               │
 │     v  scroll its history      >  the held lines           │
 │     u  pick a URL or path    Del  drop the held lines      │
 │     g  images it received                                  │

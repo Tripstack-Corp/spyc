@@ -74,7 +74,7 @@ fn a_restore_starts_an_agent_whose_conversation_isnt_known_fresh_and_says_so() {
             app.land_starting_tabs();
             assert_eq!(agent_argv(dir, agent), own, "{agent}");
             let said = flash(&app);
-            assert!(said.contains("1 tab(s) start fresh"), "{said}");
+            assert!(said.contains("1 tab starts fresh"), "{said}");
             assert!(said.contains(back) && !said.contains('\n'), "{said}");
             let noted = events(&mut app);
             assert!(
@@ -102,10 +102,10 @@ fn several_tabs_started_fresh_are_said_at_once() {
         app.land_starting_tabs();
         let said = flash(&app);
         for part in [
-            "3 tab(s) start fresh",
+            "3 tabs start fresh",
             "/resume",
             "/sessions",
-            "1 tab(s) not started",
+            "1 tab not started",
         ] {
             assert!(said.contains(part), "{part}: {said}");
         }
@@ -126,7 +126,7 @@ fn a_tab_started_fresh_in_a_jar_is_said_in_the_restores_line() {
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
         app.restore_session(&session_of(&[unknown(dir.path(), "zot", "mine")]));
         let said = flash(&app);
-        assert!(said.contains("1 tab(s) start fresh"), "{said}");
+        assert!(said.contains("1 tab starts fresh"), "{said}");
         let noted = events(&mut app);
         assert!(noted.iter().all(|e| !e.contains("fresh")), "{noted:?}");
         land(&mut app);

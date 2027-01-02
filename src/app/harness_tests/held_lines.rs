@@ -190,7 +190,7 @@ fn the_drop_chord_drops_the_lines_and_what_came_behind_them() {
             assert!(held.contains("2 lines and 1 key"), "{code:?}: {held:?}");
             ctrl_a(&mut app, code);
             let said = flash(&app);
-            assert!(said.contains("dropped 2 lines and 1 key"), "{said:?}");
+            assert!(said.contains("discarded 2 lines and 1 key"), "{said:?}");
         }
         type_keys(&mut app, "z");
         let got = slow.got_up_to(&mut app, 'z');
@@ -232,7 +232,7 @@ fn the_mouse_presses_the_chords_in_the_line() {
         paste(&mut app, "three\nfour\n");
         let sent = click_on(&mut app, "^a >");
         crate::set_mouse_capture_for_test(false);
-        assert!(dropped.contains("dropped 2 lines"), "{dropped:?}");
+        assert!(dropped.contains("discarded 2 lines"), "{dropped:?}");
         assert!(sent.contains("sent 2 lines"), "{sent:?}");
         type_keys(&mut app, "z");
         let got = slow.got_up_to(&mut app, 'z');

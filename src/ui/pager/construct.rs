@@ -378,7 +378,7 @@ const PAGER_HELP_SECTIONS: &[(&str, &[(&str, &str)])] = &[
             ("w", "toggle whitespace markers (·, ^M, $, → tab)"),
             ("W", "toggle line wrap (default on for content pagers)"),
             ("m", "formatted ↔ source (.md .json .csv .tsv)"),
-            ("f", "toggle full-width / centered"),
+            ("f", "toggle full-width / centred"),
         ],
     ),
     (
@@ -422,7 +422,7 @@ const PAGER_HELP_SECTIONS: &[(&str, &[(&str, &str)])] = &[
         &[
             ("zr  zm", "open one more level / close one"),
             ("zR  zM", "open every level / only the first"),
-            ("za", "open / close the directory at the top"),
+            ("za", "open / close the folder at the top"),
         ],
     ),
     (
@@ -444,7 +444,7 @@ const PAGER_HELP_SECTIONS: &[(&str, &[(&str, &str)])] = &[
             ),
             (
                 "p",
-                "open in $PAGER (less, full-screen takeover — for huge files)",
+                "open in $PAGER (less, takes the whole screen; for huge files)",
             ),
             ("s", "save to file (command output, a task, a scrollback)"),
         ],
@@ -497,10 +497,10 @@ pub fn build_pager_help(theme: &Theme) -> PagerView {
 /// The scrollback help's intro: the "extended support" the generic pager
 /// help doesn't cover.
 const SCROLLBACK_BLURB: &[&str] = &[
-    "Scrollback shows the pane's history in the in-app pager.",
+    "Scrollback shows the tab's history in the in-app pager.",
     "For an agent tab (Claude / codex / agy) it engages the agent's",
-    "on-disk transcript JSONL instead — real text, searchable, not a",
-    "terminal-grid snapshot — whenever the terminal has nothing to show,",
+    "on-disk transcript JSONL instead (real text, searchable, not a",
+    "terminal-grid snapshot) whenever the terminal has nothing to show,",
     "and `T` swaps between the two whenever both exist. A transcript",
     "shows the local time a message was written in a column left of it",
     "wherever the minute changes, and a date line wherever the day does.",
@@ -546,7 +546,7 @@ pub fn build_scrollback_help(theme: &Theme) -> PagerView {
             &[
                 (
                     "V",
-                    "visual line mode — double-tap to arm (place, then anchor)",
+                    "visual line mode; double-tap to arm (place, then anchor)",
                 ),
                 ("^v", "visual block mode"),
                 ("y  Y", "yank source / visible to clipboard"),
@@ -572,7 +572,7 @@ pub fn build_scrollback_help(theme: &Theme) -> PagerView {
         (
             "Exit",
             &[
-                ("q  Q  Esc", "back to the live pane"),
+                ("q  Q  Esc", "back to the live tab"),
                 ("H", "toggle the full pager-keys help"),
             ],
         ),

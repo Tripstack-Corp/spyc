@@ -118,7 +118,7 @@ fn a_large_pipes_question_waits_to_be_drawn() {
                 },
             ));
         },
-        "to pane? [y/N]",
+        "to this tab? [y/N]",
         KeyCode::Char('y'),
     );
 }
@@ -326,7 +326,7 @@ fn asked_over_a_task(test: impl FnOnce(&mut App, &str)) {
         tick(&mut app, &mut RunCtx::for_test());
         assert!(app.runtime.pending_capture.is_some(), "premise: it runs");
         let asked = question(&app).expect("premise: asked");
-        assert!(asked.contains("to pane? [y/N]"), "premise: {asked}");
+        assert!(asked.contains("to this tab? [y/N]"), "premise: {asked}");
         test(&mut app, &asked);
     });
 }
@@ -402,7 +402,7 @@ fn a_question_over_a_task_is_drawn_over_its_screen() {
         let buf = super::clicks::drawn(app);
         let shown = buf.content().iter().map(ratatui::buffer::Cell::symbol);
         let shown: String = shown.collect();
-        assert!(shown.contains("to pane? [y/N]"), "it isn't drawn");
+        assert!(shown.contains("to this tab? [y/N]"), "it isn't drawn");
     });
 }
 

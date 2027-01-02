@@ -825,7 +825,10 @@ impl App {
         });
         let footer = footer.unwrap_or_else(|| {
             let (yank, open) = if iv.origin.mermaid_source().is_some() {
-                ("Y copy source \u{00b7} c theme \u{00b7} ", "o open \u{00b7} ")
+                (
+                    "Y copy source \u{00b7} c theme \u{00b7} ",
+                    "o open \u{00b7} ",
+                )
             } else if far.is_some() {
                 ("Y copy path \u{00b7} ", "")
             } else {
@@ -833,7 +836,7 @@ impl App {
             };
             let (w, h) = iv.dims;
             format!(
-                " {} \u{00b7} {w}\u{00d7}{h} \u{2014} s save \u{00b7} y copy image \u{00b7} {yank}b base64 \u{00b7} {open}q/Esc dismiss",
+                " {} · {w}×{h} · s save · y copy image · {yank}b base64 · {open}q/Esc dismiss",
                 iv.origin.label()
             )
         });
@@ -908,7 +911,7 @@ impl App {
                 .add_modifier(Modifier::BOLD);
             frame.render_widget(
                 Paragraph::new(Line::from(Span::styled(
-                    "[process exited — press any key to continue]",
+                    "[the program has ended; press any key to continue]",
                     style,
                 ))),
                 prompt_rect,

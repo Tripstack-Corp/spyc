@@ -355,7 +355,7 @@ pub fn report(info: &std::panic::PanicHookInfo<'_>) {
         ),
         None => writeln!(
             err,
-            "\nspyc crashed, and couldn't write a report to its state directory."
+            "\nspyc crashed, and couldn't write a report to its state folder."
         ),
     };
     let _ = writeln!(

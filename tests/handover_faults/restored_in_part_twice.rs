@@ -80,7 +80,7 @@ pub fn settles(world: &World, r: &Spyc) {
     let one = said.contains("session restored") && !said.contains("projects");
     let without = || {
         let noted = noted_by(world, r.pid());
-        let none = |l: &&String| l.contains("no pane tab is open") || l.contains("no pane open");
+        let none = |l: &&String| l.contains("no tab is open");
         noted.iter().filter(none).count()
     };
     let before = without();

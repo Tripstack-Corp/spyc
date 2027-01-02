@@ -264,7 +264,7 @@ impl App {
             return false;
         };
         self.state.flash_error(format!(
-            "{changed}: unwritten changes — :archive write or :archive discard first"
+            "{changed}: unwritten changes; :archive write or :archive discard first"
         ));
         true
     }
@@ -337,8 +337,10 @@ impl App {
                 .flash_error("archive: nothing readable in the selection");
             return None;
         }
-        self.state
-            .flash_progress(format!("extracting {} member(s)…", entries.len()));
+        self.state.flash_progress(format!(
+            "extracting {}…",
+            crate::words::counted(entries.len(), "item")
+        ));
         Some(Effect::Archive(ArchiveOp::MaterializeMany {
             from,
             entries,
@@ -504,7 +506,7 @@ impl App {
             .collect();
         let still_dirty = touched.iter().any(|a| self.mount_is_dirty(a));
         self.state.flash_info(if still_dirty {
-            format!("{what} — :archive write to apply")
+            format!("{what}; :archive write applies it")
         } else {
             what
         });

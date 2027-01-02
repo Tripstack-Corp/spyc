@@ -6,6 +6,7 @@
 
 use super::ArchiveFormat;
 use super::index::{ArchiveIndex, Reject};
+use crate::words::{counted, plural};
 
 /// Everything unusual seen while indexing. Defaults to "nothing odd".
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -128,14 +129,17 @@ impl Capability {
 pub fn assess(facts: &IndexFacts, format: ArchiveFormat) -> Capability {
     if facts.skipped() > 0 {
         return Capability::ReadOnly(format!(
-            "{} member(s) had unsafe paths and were skipped — rewriting would drop them",
-            facts.skipped()
+            "{} had {} and {} skipped; rewriting would drop {}",
+            counted(facts.skipped(), "item"),
+            plural(facts.skipped(), "an unsafe path", "unsafe paths"),
+            plural(facts.skipped(), "was", "were"),
+            plural(facts.skipped(), "it", "them")
         ));
     }
     if facts.duplicates > 0 {
         return Capability::ReadOnly(format!(
-            "{} duplicate member name(s) — rewriting would drop the shadowed copies",
-            facts.duplicates
+            "{}; rewriting would drop the hidden copies",
+            counted(facts.duplicates, "duplicate item name")
         ));
     }
     // Same rule as a skipped name: we declined to extract these, so a repack
@@ -144,126 +148,159 @@ pub fn assess(facts: &IndexFacts, format: ArchiveFormat) -> Capability {
     // rather than merely possible.
     if facts.link_traversals > 0 {
         return Capability::ReadOnly(format!(
-            "{} member(s) were reachable only through a symlink and were not \
-             extracted — rewriting would drop them",
-            facts.link_traversals
+            "{} {were} reachable only through a symlink and {were} not extracted; rewriting \
+             would drop {}",
+            counted(facts.link_traversals, "item"),
+            plural(facts.link_traversals, "it", "them"),
+            were = plural(facts.link_traversals, "was", "were")
         ));
     }
     if facts.capped {
         return Capability::ReadOnly(
-            "spyc lists only part of it ([archive] max_entries) — rewriting would drop the rest"
+            "spyc lists only part of it ([archive] max_entries); rewriting would drop the rest"
                 .to_string(),
         );
     }
     if facts.damaged > 0 && format.is_tar() {
-        return Capability::ReadOnly(format!("{CUT} — rewriting would drop it"));
+        return Capability::ReadOnly(format!("{CUT}; rewriting would drop it"));
     }
     if facts.damaged > 0 {
         return Capability::ReadOnly(format!(
-            "{} damaged member(s) can't be read — rewriting would drop what they hold",
-            facts.damaged
+            "{} can't be read; rewriting would drop what {}",
+            counted(facts.damaged, "damaged item"),
+            plural(facts.damaged, "it holds", "they hold")
         ));
     }
     if facts.unlisted {
         return Capability::ReadOnly(
-            "it holds data that belongs to no member — rewriting would drop it".to_string(),
+            "it holds data that belongs to no item; rewriting would drop it".to_string(),
         );
     }
     if format.is_tar() && facts.unrebuildable() > 0 {
         return Capability::ReadOnly(format!(
-            "{} member(s) are hardlinks, device nodes or other kinds spyc can't rebuild",
-            facts.unrebuildable()
+            "{} {} spyc can't rebuild",
+            counted(facts.unrebuildable(), "item"),
+            plural(
+                facts.unrebuildable(),
+                "is a hardlink, a device node or another kind",
+                "are hardlinks, device nodes or other kinds"
+            )
         ));
     }
     Capability::ReadWrite
 }
 
-/// Human-readable notes about a mount, for the mount flash and `:archive info`.
-/// Empty when the archive is unremarkable.
-pub fn warnings(facts: &IndexFacts, index: &ArchiveIndex) -> Vec<String> {
+/// What a listing did with items' names: skipped, changed or shown once.
+fn of_names(facts: &IndexFacts) -> Vec<String> {
     let mut out = Vec::new();
     if facts.traversal_names > 0 {
         out.push(format!(
-            "{} member(s) skipped: `..` path traversal",
-            facts.traversal_names
+            "{} skipped: `..` path traversal",
+            counted(facts.traversal_names, "item")
         ));
     }
     if facts.empty_names + facts.nul_names > 0 {
         out.push(format!(
-            "{} member(s) skipped: unusable name",
-            facts.empty_names + facts.nul_names
+            "{} skipped: unusable name",
+            counted(facts.empty_names + facts.nul_names, "item")
         ));
     }
     if facts.reserved_names > 0 {
         out.push(format!(
-            "{} member(s) skipped: named spyc's reserved `{}` staging directory",
-            facts.reserved_names,
+            "{} skipped: named spyc's reserved `{}` staging folder",
+            counted(facts.reserved_names, "item"),
             crate::archive::index::STAGING_RESERVED
         ));
     }
     if facts.absolute_names > 0 {
         out.push(format!(
-            "{} absolute member path(s) made relative",
-            facts.absolute_names
+            "{} made relative",
+            counted(facts.absolute_names, "absolute item path")
         ));
     }
     if facts.backslash_names > 0 {
         out.push(format!(
-            "{} member(s) had `\\` read as a path separator — a name that meant \
-             a literal backslash is shown split",
-            facts.backslash_names
+            "{} had `\\` read as a path separator; a name that meant a literal backslash is \
+             shown split",
+            counted(facts.backslash_names, "item")
         ));
     }
     if facts.duplicates > 0 {
         out.push(format!(
-            "{} duplicate member name(s) — showing the last",
-            facts.duplicates
+            "{}; showing the last",
+            counted(facts.duplicates, "duplicate item name")
         ));
     }
     if facts.case_collisions > 0 {
         out.push(format!(
-            "{} member(s) differ only by case or an accent's form",
-            facts.case_collisions
+            "{} {} only by case or an accent's form",
+            counted(facts.case_collisions, "item"),
+            plural(facts.case_collisions, "differs", "differ")
         ));
     }
+    out
+}
+
+/// Human-readable notes about a mount, for the mount flash and `:archive info`.
+/// Empty when the archive is unremarkable.
+pub fn warnings(facts: &IndexFacts, index: &ArchiveIndex) -> Vec<String> {
+    let mut out = of_names(facts);
     if facts.encrypted > 0 {
-        out.push(format!("{} member(s) are encrypted", facts.encrypted));
+        out.push(format!(
+            "{} {} encrypted",
+            counted(facts.encrypted, "item"),
+            plural(facts.encrypted, "is", "are")
+        ));
     }
     if facts.unsupported_method > 0 {
         out.push(format!(
-            "{} member(s) use an unsupported compression method",
-            facts.unsupported_method
+            "{} {} an unsupported compression method",
+            counted(facts.unsupported_method, "item"),
+            plural(facts.unsupported_method, "uses", "use")
         ));
     }
     if facts.unrebuildable() > 0 {
         out.push(format!(
-            "{} hardlink, device or other member(s) spyc doesn't list",
-            facts.unrebuildable()
+            "{} {} spyc doesn't list",
+            facts.unrebuildable(),
+            plural(
+                facts.unrebuildable(),
+                "hardlink, device or other item",
+                "hardlinks, devices or other items"
+            )
         ));
     }
     if facts.escaping_links > 0 {
         out.push(format!(
-            "{} symlink(s) point outside the archive and were not created",
-            facts.escaping_links
+            "{} {} not created",
+            counted(facts.escaping_links, "symlink"),
+            plural(
+                facts.escaping_links,
+                "points outside the archive and was",
+                "point outside the archive and were"
+            )
         ));
     }
     if facts.link_traversals > 0 {
         out.push(format!(
-            "{} member(s) reachable only through a symlink and not extracted",
-            facts.link_traversals
+            "{} reachable only through a symlink and not extracted",
+            counted(facts.link_traversals, "item")
         ));
     }
     if facts.damaged > 0 && index.format.is_tar() {
         out.push(CUT.to_string());
     } else if facts.damaged > 0 {
-        out.push(format!("{} damaged member(s) left out", facts.damaged));
+        out.push(format!(
+            "{} left out",
+            counted(facts.damaged, "damaged item")
+        ));
     }
     if facts.unlisted {
-        out.push("data that belongs to no member".to_string());
+        out.push("data that belongs to no item".to_string());
     }
     if index.truncated {
         out.push(format!(
-            "index capped at {} members — the archive has more",
+            "the list stops at {} items; the archive has more",
             index.entries.len()
         ));
     }
@@ -343,7 +380,7 @@ mod tests {
         ] {
             let cap = assess(&facts, format);
             assert!(!cap.is_writable(), "{format:?}");
-            assert!(cap.reason().unwrap().contains("hardlinks"));
+            assert!(cap.reason().unwrap().contains("1 item is a hardlink"));
         }
         // The same members in a zip are impossible, and the rule doesn't apply.
         assert!(assess(&facts, ArchiveFormat::Zip).is_writable());
@@ -430,6 +467,6 @@ mod tests {
         index.truncated = true;
         let notes = warnings(&zip_facts(), &index);
         assert_eq!(notes.len(), 1);
-        assert!(notes[0].contains("capped"));
+        assert!(notes[0].contains("the list stops at"));
     }
 }

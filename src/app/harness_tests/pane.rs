@@ -552,7 +552,7 @@ fn capital_t_on_a_plain_pane_names_the_missing_source() {
         let mut app = App::test_app_in_jars(dir, &tmp);
         app.open_landed_tab("cat"); // plain child — no transcript spec
         app.flip_scrollback_source();
-        assert_eq!(app.flash_text(), Some("no agent transcript for this pane"));
+        assert_eq!(app.flash_text(), Some("no agent transcript for this tab"));
     });
 }
 
@@ -741,7 +741,7 @@ fn capture_backgrounds_with_ctrl_z_then_foregrounds_with_fg() {
         ));
         assert_eq!(
             app.flash_text(),
-            Some("task #1 backgrounded — :fg to resume")
+            Some("task #1 is in the background; :fg brings it back")
         );
 
         app.foreground_task(None); // :fg
@@ -832,7 +832,7 @@ fn capture_ctrl_backslash_tears_down() {
             .pager
             .as_ref()
             .expect("the pager stays open");
-        assert_eq!(view.title, "\u{2717} ! cat — interrupted");
+        assert_eq!(view.title, "✗ ! cat: interrupted");
         assert!(!view.streaming, "an interrupted capture stops streaming");
         assert!(view.saveable, "what it printed can still be saved");
     });
@@ -1400,7 +1400,7 @@ fn the_prompt_row_shows_over_a_full_screen_v_editor() {
 
         app.apply(&Action::PaneNewTab).unwrap();
         assert!(
-            screen(&mut app).contains("pane commands paused"),
+            screen(&mut app).contains("tab commands wait"),
             "the paused hint is drawn"
         );
 
@@ -1408,7 +1408,7 @@ fn the_prompt_row_shows_over_a_full_screen_v_editor() {
         app.apply(&Action::PaneNewTab).unwrap();
         assert!(matches!(app.state.mode, Mode::Prompting(_)));
         assert!(
-            screen(&mut app).contains("pane command:"),
+            screen(&mut app).contains("tab command:"),
             "the new-tab prompt is drawn"
         );
 
@@ -1453,7 +1453,7 @@ fn the_prompt_row_borrows_the_tab_bar_and_gives_it_back() {
         app.apply(&Action::PaneNewTab).unwrap();
         assert_eq!(app.displaced_prompt_row(&layout), Some(divider));
         let shown = bar(&mut app);
-        assert!(shown.starts_with("pane commands paused"), "{shown:?}");
+        assert!(shown.starts_with("tab commands wait"), "{shown:?}");
         assert!(
             !shown.contains("cat"),
             "no tab label survives under it: {shown:?}"
@@ -1574,7 +1574,7 @@ fn the_prompt_row_shows_over_a_full_screen_d_pager() {
         assert!(
             screen_rows(&mut app, 80, 24)
                 .join("\n")
-                .contains("pane command:"),
+                .contains("tab command:"),
             "the new-tab prompt is drawn"
         );
     });
@@ -1832,7 +1832,7 @@ fn with_no_pane_the_prompt_row_takes_the_editors_last_row() {
         app.apply(&Action::PaneNewTab).unwrap();
         let rows = screen_rows(&mut app, 80, 24);
         let last = rows.last().expect("rows");
-        assert!(last.starts_with("pane commands paused"), "{last:?}");
+        assert!(last.starts_with("tab commands wait"), "{last:?}");
     });
 }
 

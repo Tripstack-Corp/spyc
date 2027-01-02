@@ -506,7 +506,7 @@ fn a_column_whose_folder_has_gone_is_sent_home_off_the_loop() {
         land_all(on);
         assert_eq!(on.dir(), other);
         assert_eq!(on.asked_to_delete(), None);
-        assert!(on.said().contains("directory not found"), "{:?}", on.said());
+        assert!(on.said().contains("folder not found"), "{:?}", on.said());
         assert_eq!(slow.reads_on_this_thread(), 0);
     });
 }

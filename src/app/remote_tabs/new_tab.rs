@@ -40,11 +40,11 @@ impl App {
     /// the tab goes.
     pub(in crate::app) fn new_tab_question(&self) -> String {
         self.state.far_folder().map_or_else(
-            || "pane command: ".to_string(),
+            || "tab command: ".to_string(),
             |(host, folder)| {
                 let ready = ssh::hosts().connected(&host).map(|(_, ready)| ready);
                 let home = ready.as_ref().map(|ready| ready.home.as_str());
-                format!("pane command on {}: ", named(&host, &folder, home))
+                format!("tab command on {}: ", named(&host, &folder, home))
             },
         )
     }

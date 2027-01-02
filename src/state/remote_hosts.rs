@@ -64,7 +64,7 @@ fn disk_path() -> Option<PathBuf> {
 
 /// What the file has, `Err` when it is there and can't be read.
 fn read() -> anyhow::Result<Added> {
-    let path = disk_path().context("spyc has no state directory")?;
+    let path = disk_path().context("spyc has no state folder")?;
     let text = match crate::state::private::read_to_string(&path) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Added::new()),
@@ -79,7 +79,7 @@ fn read() -> anyhow::Result<Added> {
 fn write(added: &Added) -> anyhow::Result<()> {
     #[cfg(test)]
     tests::takes_a_write()?;
-    let path = disk_path().context("spyc has no state directory")?;
+    let path = disk_path().context("spyc has no state folder")?;
     let text = serde_json::to_string(added)?;
     crate::state::private::write(&path, text.as_bytes())
         .with_context(|| format!("write {}", path.display()))
@@ -102,7 +102,7 @@ const LOCK_RETRY: Duration = Duration::from_millis(2);
 /// write replaces.
 fn lock() -> anyhow::Result<std::fs::File> {
     use rustix::fs::{FlockOperation, OFlags, flock};
-    let path = disk_path().context("spyc has no state directory")?;
+    let path = disk_path().context("spyc has no state folder")?;
     let path = path.with_extension("lock");
     let file = crate::state::private::open_file(&path, OFlags::empty())
         .with_context(|| format!("open {}", path.display()))?;

@@ -230,11 +230,18 @@ fn x_takes_a_thread_off_after_a_question() {
         assert!(!question.contains("secret"), "{question}");
         press(t, KeyCode::Char('n'));
         assert!(asked(t).is_none());
+        // Enter is the `N` of `[y/N]`.
+        press(t, KeyCode::Char('x'));
+        press(t, KeyCode::Enter);
+        assert!(asked(t).is_none());
         // The boards' thread does what it was told in order, so with this one
         // in the file nothing told before it is still to come.
         posts(t, 0, tab, json!({"text": "to be kept"}));
         let text = std::fs::read_to_string(&files()[0]).unwrap();
-        assert!(text.contains("the secret itself"), "n leaves it: {text}");
+        assert!(
+            text.contains("the secret itself"),
+            "n and Enter leave it: {text}"
+        );
         settle(t, 1, &mut RunCtx::for_test());
         assert!(highlighted(t).contains(" #1 "), "the board is still there");
         press(t, KeyCode::Enter);

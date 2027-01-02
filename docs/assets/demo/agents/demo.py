@@ -160,24 +160,24 @@ class Demo:
 
     def new_tab(self, command):
         self.chord("c")
-        self.wait("pane command:", 5000)
+        self.wait("tab command:", 5000)
         # `^a c` prefills the default command; typing on top of it would
         # spawn `claudeclaude`.
         self.key("Ctrl+u")
         self.cli("type", command)
         self.key("Enter")
-        self.wait("pane cwd:", 5000)
+        self.wait("tab folder:", 5000)
         self.key("Enter")
 
     def answer_consent(self):
         # Modal, and only y/n close it: anything else typed is swallowed while
         # it stays up. A fresh state dir asks on the first agent pane.
         try:
-            self.wait("spyc — agent status", 6000)
+            self.wait("spyc: agent status", 6000)
         except AssertionError:
             return
         self.cli("type", "y")
-        self.wait("spyc — agent status", 5000, "--not")
+        self.wait("spyc: agent status", 5000, "--not")
 
     def arrange(self):
         self.new_tab("claude worker")

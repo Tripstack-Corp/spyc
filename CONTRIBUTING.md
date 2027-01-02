@@ -253,6 +253,22 @@ To show what a performance change gains, run `cargo run --release --example perf
 - Before you rewrite a page, list its facts. Afterwards find each one in the new page, and check it against the code.
 - Read the result as someone who has never used the feature. There is no limit on sentence length and no readability score, because a page can meet either and still not help its reader.
 
+### Messages
+
+What spyc says on the status line, in a pop-up or in a tab is for the person at the keyboard.
+
+- Say what happened, in words a person would use. If they can do something about it, say what.
+- Leave out why spyc works that way, how it works inside, what it left alone and what will happen by itself. Keep a warning that work could be lost or that a program may still run.
+- A message with nothing lost and nothing to do goes to the debug log.
+- Call things by [`docs/GLOSSARY.md`](docs/GLOSSARY.md)'s names. The pane is the area at the bottom, and a tab is one program in it. Write "folder", and "directory" only where a name or a setting has it.
+- For a failure write "couldn't", then what, a colon and why: `couldn't copy notes.txt: no space left`.
+- Join what happened and what to do with a semicolon, and put a key in brackets: `no tab is open (^a c opens one)`. Use no dash.
+- Write a real plural: `1 file`, `3 files` (`crate::words::counted`), never `file(s)`.
+- End a question in `[y/N]`. Use `[Y/n]`, where Enter means yes, only when nothing is lost by it or `n` loses work and the question says so.
+- The status line and errors start in lower case and have no full stop. A pop-up and a tab's own screen use whole sentences.
+
+A message that changes takes its tests and the pages that quote it along. Some tests quote one with its spaces taken out, so look for that too. Guard: `messages_keep_the_simple_rules` (`src/message_guard.rs`), for plurals, questions, dashes, chords and spelling.
+
 ### Guards and tests
 
 **Test the requirement, not the implementation** (charter: `docs/archive/TESTING_STRATEGY.md`): start from an invariant, add negative tests, reach for `proptest` on wide input spaces, and generate edge-case *data* (not assertions) with AI. Decouple assertions from struct layout — assert intent via the test-only matchers in `effect.rs` (`fx.change_dir()`, …), the single place that destructures (with `..`).

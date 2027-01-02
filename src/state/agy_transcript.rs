@@ -480,7 +480,8 @@ fn index_images_with_limits(
     let (candidates, needed_steps, oversized) = scan_image_candidates(file, max_scan_bytes);
     if oversized > 0 {
         crate::debug_log::log(&format!(
-            "agy_transcript: skipped {oversized} record(s) over {} bytes in {}",
+            "agy_transcript: skipped {} over {} bytes in {}",
+            crate::words::counted(oversized, "record"),
             crate::state::MAX_TRANSCRIPT_LINE_BYTES,
             path.display()
         ));

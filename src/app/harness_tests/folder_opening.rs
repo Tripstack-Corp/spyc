@@ -291,7 +291,7 @@ fn a_newer_open_drops_the_older() {
         on.run(open(&on.sub.clone()));
         on.keys("dd");
         on.run(open(&other));
-        assert!(on.said().contains("dropped"), "{:?}", on.said());
+        assert!(on.said().contains("wasn't done"), "{:?}", on.said());
 
         last.let_go();
         on.land();
@@ -312,7 +312,7 @@ fn a_move_made_meanwhile_drops_the_open_and_its_keys() {
         let other = on.here.parent().unwrap().join("other");
         on.keys("\ndd");
         on.app.state.chdir(&other).unwrap();
-        assert!(on.said().contains("dropped"), "{:?}", on.said());
+        assert!(on.said().contains("wasn't done"), "{:?}", on.said());
         slow.let_go();
         on.land();
         assert_eq!(on.dir(), other);

@@ -177,7 +177,7 @@ pub fn generation(record: &Manifest) -> String {
 /// Where claims are kept: `claims/` under the sessions directory.
 fn claims_dir() -> anyhow::Result<PathBuf> {
     Ok(super::sessions_dir()
-        .context("no state directory for sessions")?
+        .context("no state folder for sessions")?
         .join("claims"))
 }
 

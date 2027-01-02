@@ -72,7 +72,8 @@ impl App {
     /// outside a jar, or its input not all read.
     pub(in crate::app) fn tab_to_move(&mut self, n: &str) -> Option<usize> {
         let Some(tabs) = self.runtime.project_mut().pane_tabs.as_mut() else {
-            self.state.flash_error("detach tab: no tab is open");
+            self.state
+                .flash_error("detach tab: no tab is open (^a c opens one)");
             return None;
         };
         let index = if n.is_empty() {
@@ -84,7 +85,8 @@ impl App {
                     let count = tabs.len();
                     let shown = crate::shell::assignments::without_values(n);
                     self.state.flash_error(format!(
-                        "detach tab: no tab {shown}; this project's are 1 to {count}"
+                        "detach tab: no tab {shown} ({} {count})",
+                        crate::words::there(count)
                     ));
                     return None;
                 }

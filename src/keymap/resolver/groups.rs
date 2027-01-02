@@ -117,7 +117,7 @@ pub(super) fn leader(f: &KeyFacts) -> Vec<HintGroup> {
                     "project 1 to 9",
                 ),
                 (true, project("j", P::List), "list them"),
-                (true, project("n", P::Open), "open a directory as one"),
+                (true, project("n", P::Open), "open a folder as one"),
                 (several, project("x", P::Close), "close this one"),
             ],
         ),
@@ -201,7 +201,7 @@ pub(super) fn pane(prefix: PanePrefix, f: &KeyFacts) -> Vec<HintGroup> {
             ],
         ),
         group(
-            "Read the pane",
+            "Read the tab",
             [
                 (f.tab, Act("v", A::PaneScrollEnter), "scroll its history"),
                 (f.tab, Act("u", A::QuickSelectOpen), "pick a URL or path"),
@@ -229,7 +229,7 @@ pub(super) fn pane(prefix: PanePrefix, f: &KeyFacts) -> Vec<HintGroup> {
             ],
         ),
         group(
-            "Send to the pane",
+            "Send to the tab",
             [
                 (f.tab, Act("s", A::PaneSendSelection), "the selection"),
                 (f.tab, Act("P", A::PanePipeContent), "the file's contents"),

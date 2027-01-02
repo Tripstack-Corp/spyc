@@ -61,7 +61,7 @@ pub(super) fn finish_with_its_start(view: &mut PagerView) {
             format!("{} MiB", CAPTURE_KEPT_MAX / 1_048_576)
         };
         view.lines.push_back(eof_marker_line(&format!(
-            "capture exceeded {limit} — tail omitted"
+            "the output went over {limit}; the end is left out"
         )));
         view.eof_in_content = true;
         view.scroll_to_bottom_auto();
@@ -126,7 +126,7 @@ impl App {
             ExitOutcome::Errored(e) => (format!("error: {e}"), "\u{2717}"), // ✗
         };
         let title = format!(
-            "{glyph} {} — {exit_info}",
+            "{glyph} {}: {exit_info}",
             spyc_jar::clean::shown_name(&capture.title)
         );
         if let Some(view) = self.view.view_of_capture(capture.pager) {
@@ -175,7 +175,7 @@ impl App {
                     &crate::shell::assignments::without_values(&task.cmd_display),
                 );
                 self.state
-                    .flash_info(format!("task #{id}: {shown} — {status_text} ({secs}s)"));
+                    .flash_info(format!("task #{id} ({shown}): {status_text} ({secs}s)"));
                 if gone {
                     self.forget_was_tab(id);
                 }
@@ -224,7 +224,7 @@ impl App {
                 let elapsed = capture.started.elapsed().as_secs();
                 let human_time = super::format_elapsed_hms(elapsed);
                 let timer_title = format!(
-                    "\u{23f3} {} — running... ({human_time})",
+                    "⏳ {}: running... ({human_time})",
                     spyc_jar::clean::shown_name(&capture.title)
                 );
                 if let Some(view) = self.view.view_of_capture(capture.pager) {
@@ -754,10 +754,10 @@ mod drain_tests {
             let answers = drain_capture_to_exit(app);
             assert_eq!(answers.last(), Some(&true), "the exit frame must draw");
             let view = app.view.project().pager.as_ref().unwrap();
-            assert_eq!(view.title, "\u{2713} ! printf — exit 0");
+            assert_eq!(view.title, "\u{2713} ! printf: exit 0");
             assert!(!view.streaming, "a finished capture stops streaming");
             assert!(view.saveable, "a finished capture can be saved");
-            assert_eq!(pager_rows(app), ["one", "two", "[EOF — exit 0]"]);
+            assert_eq!(pager_rows(app), ["one", "two", "[EOF: exit 0]"]);
         });
     }
 
@@ -780,8 +780,8 @@ mod drain_tests {
             let answers = drain_capture_to_exit(app);
             assert_eq!(answers.last(), Some(&true), "the exit frame must draw");
             let view = app.view.project().pager.as_ref().unwrap();
-            assert_eq!(view.title, "\u{2717} ! fails — exit 3");
-            assert_eq!(pager_rows(app), ["x", "[EOF — exit 3]"]);
+            assert_eq!(view.title, "\u{2717} ! fails: exit 3");
+            assert_eq!(pager_rows(app), ["x", "[EOF: exit 3]"]);
         });
     }
 
@@ -836,8 +836,8 @@ mod drain_tests {
                 pager_rows(app),
                 [
                     "HEAD",
-                    "[EOF — capture exceeded 64 MiB — tail omitted]",
-                    "[EOF — exit 0]",
+                    "[EOF: the output went over 64 MiB; the end is left out]",
+                    "[EOF: exit 0]",
                 ]
             );
         });
@@ -923,7 +923,7 @@ mod drain_tests {
                 TaskStatus::Exited(crate::pane::pty_host::ProgramEnd::Code(3))
             ));
             let flash = app.flash_text().unwrap_or_default();
-            assert!(flash.starts_with("task #1: cat — exit 3 ("), "{flash}");
+            assert!(flash.starts_with("task #1 (cat): exit 3 ("), "{flash}");
         });
     }
 
@@ -943,7 +943,7 @@ mod drain_tests {
                 TaskStatus::Exited(crate::pane::pty_host::ProgramEnd::Code(0))
             ));
             let flash = app.flash_text().unwrap_or_default();
-            assert!(flash.starts_with("task #1: true — exit 0 ("), "{flash}");
+            assert!(flash.starts_with("task #1 (true): exit 0 ("), "{flash}");
         });
     }
 

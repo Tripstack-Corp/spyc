@@ -3,7 +3,7 @@ source: src/app/harness_tests/list_headers.rs
 expression: "frames.join(\"\\n\\n\")"
 ---
 60 by 24
-┌  git worktrees — not by time  ─────────────────────┐
+┌  git worktrees, not by time  ──────────────────────┐
 │ Enter switch   s sort by time   0-9 type its number│
 │ j/k move   / search   H help   q close             │
 ├────────────────────────────────────────────────────┤
@@ -27,7 +27,7 @@ expression: "frames.join(\"\\n\\n\")"
 └─────────────────────────────────────────────  All  ┘
 
 100 by 24
-┌  git worktrees — not by time  ─────────────────────────────────────────────────────────┐
+┌  git worktrees, not by time  ──────────────────────────────────────────────────────────┐
 │ Enter switch   s sort by time   0-9 type its number   j/k move   / search   H help     │
 │ q close                                                                                │
 ├────────────────────────────────────────────────────────────────────────────────────────┤
@@ -51,7 +51,7 @@ expression: "frames.join(\"\\n\\n\")"
 └─────────────────────────────────────────────────────────────────────────────────  All  ┘
 
 160 by 24
-┌  git worktrees — not by time  ───────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+┌  git worktrees, not by time  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
 │ Enter switch   s sort by time   0-9 type its number   j/k move   / search   H help   q close                                                 │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
 │       branch      commit   updated                    folder                                                                                 │
@@ -75,7 +75,7 @@ expression: "frames.join(\"\\n\\n\")"
 └───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────  All  ┘
 
 100 by 12
-┌  git worktrees — not by time  ─────────────────────────────────────────────────────────┐
+┌  git worktrees, not by time  ──────────────────────────────────────────────────────────┐
 │ Enter switch   s sort by time   0-9 type its number   j/k move   / search   q close    │
 ├────────────────────────────────────────────────────────────────────────────────────────┤
 │       branch      commit   updated                    folder                           │
@@ -88,7 +88,7 @@ expression: "frames.join(\"\\n\\n\")"
 └─────────────────────────────────────────────────────────────────────────────────  All  ┘
 
 100 by 8
-┌  git worktrees — not by time  ─────────────────────────────────────────────────────────┐
+┌  git worktrees, not by time  ──────────────────────────────────────────────────────────┐
 │  [1]  main        abc1234  2026-12-30 14:25   2d ago  /src/web (main worktree)         │
 │  [2]  docs/keys   abc1234  2026-12-30 14:25   1d ago  /src/web.worktrees/docs          │
 │  [3]  fix/menu    abc1234  2026-12-30 14:25   1h ago  /src/web.worktrees/menu          │

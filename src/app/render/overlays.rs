@@ -21,7 +21,7 @@ type ConsentFrame = (&'static str, u16, &'static [ConsentAnswer]);
 const fn discard_frame(asks: &OrphanDiscard) -> ConsentFrame {
     match asks {
         OrphanDiscard::Programs => (
-            " spyc — end their programs? ",
+            " spyc: end their programs? ",
             90,
             &[
                 ("[Y] ", "shift-y ends them     ", KeyCode::Char('Y')),
@@ -29,7 +29,7 @@ const fn discard_frame(asks: &OrphanDiscard) -> ConsentFrame {
             ],
         ),
         OrphanDiscard::Jar => (
-            " spyc — discard the jar? ",
+            " spyc: discard the jar? ",
             90,
             &[
                 ("[Y] ", "shift-y discards     ", KeyCode::Char('Y')),
@@ -37,7 +37,7 @@ const fn discard_frame(asks: &OrphanDiscard) -> ConsentFrame {
             ],
         ),
         OrphanDiscard::Jars => (
-            " spyc — discard jars? ",
+            " spyc: discard jars? ",
             90,
             &[
                 ("[Y] ", "shift-y discards     ", KeyCode::Char('Y')),
@@ -52,7 +52,7 @@ const fn discard_frame(asks: &OrphanDiscard) -> ConsentFrame {
 const fn consent_frame(kind: &PromptKind) -> Option<ConsentFrame> {
     Some(match kind {
         PromptKind::HookConsent { .. } => (
-            " spyc — agent status ",
+            " spyc: agent status ",
             68,
             &[
                 ("[y] ", "yes     ", KeyCode::Char('y')),
@@ -60,7 +60,7 @@ const fn consent_frame(kind: &PromptKind) -> Option<ConsentFrame> {
             ],
         ),
         PromptKind::BoardTakeOffConfirm(_) => (
-            " spyc — take a thread off the board ",
+            " spyc: take a thread off the board ",
             76,
             &[
                 ("[y] ", "take it off     ", KeyCode::Char('y')),
@@ -68,7 +68,7 @@ const fn consent_frame(kind: &PromptKind) -> Option<ConsentFrame> {
             ],
         ),
         PromptKind::ProjectTabsConsent { .. } => (
-            " spyc — project startup tabs ",
+            " spyc: project startup tabs ",
             100,
             &[
                 ("[y] ", "run them     ", KeyCode::Char('y')),
@@ -77,12 +77,12 @@ const fn consent_frame(kind: &PromptKind) -> Option<ConsentFrame> {
             ],
         ),
         PromptKind::OrphanJars { asking: true } => (
-            " spyc — jars no spyc owns ",
+            " spyc: jars no spyc owns ",
             90,
             &[("[Esc] ", "leave them", KeyCode::Esc)],
         ),
         PromptKind::OrphanJars { asking: false } => (
-            " spyc — jars no spyc owns ",
+            " spyc: jars no spyc owns ",
             90,
             &[
                 ("[r] ", "restore     ", KeyCode::Char('r')),
@@ -92,7 +92,7 @@ const fn consent_frame(kind: &PromptKind) -> Option<ConsentFrame> {
         ),
         PromptKind::OrphanJarsDiscard { asks } => discard_frame(asks),
         PromptKind::OlderUpgrade => (
-            " spyc — an older spyc is installed ",
+            " spyc: an older spyc is installed ",
             76,
             &[
                 ("[y] ", "move to it     ", KeyCode::Char('y')),
@@ -100,7 +100,7 @@ const fn consent_frame(kind: &PromptKind) -> Option<ConsentFrame> {
             ],
         ),
         PromptKind::TakeSession => (
-            " spyc — take a session from its terminal ",
+            " spyc: take a session from its terminal ",
             76,
             &[
                 ("[y] ", "bring it here     ", KeyCode::Char('y')),
@@ -108,7 +108,7 @@ const fn consent_frame(kind: &PromptKind) -> Option<ConsentFrame> {
             ],
         ),
         PromptKind::DisconnectHost(_) => (
-            " spyc — disconnect a host ",
+            " spyc: disconnect a host ",
             76,
             &[
                 ("[y] ", "disconnect     ", KeyCode::Char('y')),
@@ -116,7 +116,7 @@ const fn consent_frame(kind: &PromptKind) -> Option<ConsentFrame> {
             ],
         ),
         PromptKind::StartHeld { .. } => (
-            " spyc — start held tabs ",
+            " spyc: start held tabs ",
             100,
             &[
                 ("[y] ", "start them     ", KeyCode::Char('y')),
@@ -210,7 +210,7 @@ impl App {
         let mut body_lines: Vec<Line> = Vec::with_capacity(h.slots.len().max(1));
         if h.slots.is_empty() {
             body_lines.push(Line::from(Span::styled(
-                "  (empty — Ha to harpoon the cursor file/dir)",
+                "  (empty; Ha adds the file or folder under the cursor)",
                 Style::default().fg(self.view.theme.status_suffix),
             )));
         } else {
@@ -291,7 +291,7 @@ impl App {
         clear_box(frame, rect);
 
         let title = format!(
-            " harpoon — {} ",
+            " harpoon: {} ",
             h.project.file_name().map_or_else(
                 || h.project.display().to_string(),
                 |n| n.to_string_lossy().into_owned(),
@@ -383,10 +383,10 @@ impl App {
         clear_box(frame, rect);
 
         let title = if pending.is_empty() {
-            format!(" agent images — {} received ", g.received.len())
+            format!(" agent images: {} received ", g.received.len())
         } else {
             format!(
-                " agent images — {} unsent, {} received ",
+                " agent images: {} unsent, {} received ",
                 pending.len(),
                 g.received.len()
             )
@@ -544,7 +544,10 @@ impl App {
         if body.len() > max_body {
             let hidden = body.len() + 1 - max_body;
             body.truncate(max_body - 1);
-            body.push(format!("… {hidden} more row(s) hidden — {instead}"));
+            body.push(format!(
+                "… {} hidden; {instead}",
+                crate::words::counted(hidden, "more row")
+            ));
         }
         // 2 borders + body rows + 1 blank spacer + 1 footer.
         let height = (2 + body.len() as u16 + 2).min(area.height);

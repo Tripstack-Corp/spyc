@@ -627,7 +627,7 @@ fn copy_impl(
     }
     Err(io::Error::new(
         io::ErrorKind::NotFound,
-        "no clipboard helper available — install xclip, xsel, or wl-copy",
+        "no clipboard helper available; install xclip, xsel or wl-copy",
     ))
 }
 

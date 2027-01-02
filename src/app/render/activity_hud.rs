@@ -200,7 +200,7 @@ impl App {
         let pane_count = self.pane_tab_count();
         let rss_mb = self.view.activity.proc_rss_kb / 1024;
         let l3 = format!(
-            " pid:{pid}  up:{uptime_str}  rss:{rss_mb}m  thr:{}  panes:{pane_count} ",
+            " pid:{pid}  up:{uptime_str}  rss:{rss_mb}m  thr:{}  tabs:{pane_count} ",
             self.view.activity.proc_threads,
         );
 

@@ -55,7 +55,7 @@ pub fn render_mermaid_op(op: MermaidRenderOp, picker: Option<Picker>) -> ImageOu
     match mode {
         MermaidMode::Open => match render_to_png(&source, None, false) {
             Ok(bytes) => open_png(&source, &bytes),
-            Err(e) => ImageOutcome::Failed(format!("mermaid render failed: {e}")),
+            Err(e) => ImageOutcome::Failed(format!("couldn't draw the mermaid diagram: {e}")),
         },
         MermaidMode::View { cols, rows, dark } => {
             let Some(picker) = picker else {
@@ -73,7 +73,7 @@ pub fn render_mermaid_op(op: MermaidRenderOp, picker: Option<Picker>) -> ImageOu
                     origin: ImageOrigin::Mermaid { source },
                     dark,
                 },
-                Err(e) => ImageOutcome::Failed(format!("mermaid render failed: {e}")),
+                Err(e) => ImageOutcome::Failed(format!("couldn't draw the mermaid diagram: {e}")),
             }
         }
     }
@@ -90,11 +90,11 @@ fn open_png(source: &str, bytes: &[u8]) -> ImageOutcome {
     let name = format!("spyc-mermaid-{:016x}.png", h.finish());
     let path: PathBuf = match image_ops::write_viewer_file(&name, bytes) {
         Ok(p) => p,
-        Err(e) => return ImageOutcome::Failed(format!("mermaid render failed: {e}")),
+        Err(e) => return ImageOutcome::Failed(format!("couldn't draw the mermaid diagram: {e}")),
     };
     match open::that_detached(&path) {
         Ok(()) => ImageOutcome::Opened,
-        Err(e) => ImageOutcome::Failed(format!("mermaid render failed: open: {e}")),
+        Err(e) => ImageOutcome::Failed(format!("couldn't open the mermaid diagram: {e}")),
     }
 }
 

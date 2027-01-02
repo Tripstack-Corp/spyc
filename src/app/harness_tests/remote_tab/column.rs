@@ -381,7 +381,7 @@ fn a_slow_a_lost_and_an_odd_folder_each_say_so() {
         let notice = on.app.folder_notice().expect("the prompt row says so");
         assert!(notice.contains(&on.named("srv/sub")), "{notice}");
         on.keys("\u{1b}");
-        assert!(on.said().starts_with("gave up opening"), "{}", on.said());
+        assert!(on.said().starts_with("cancelled opening"), "{}", on.said());
         assert_eq!((on.title(), on.rows().len()), (on.named("srv"), 4));
         held.go();
         held.remove();

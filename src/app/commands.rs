@@ -229,9 +229,9 @@ pub(super) fn cmd_notify(app: &mut App, args: &str) -> Vec<Effect> {
     vec![Effect::Notify {
         system: Some((
             "spyc".to_string(),
-            "notification test — all channels".to_string(),
+            "notification test, all channels".to_string(),
         )),
-        osc9: Some("spyc — notification test (all channels)".to_string()),
+        osc9: Some("spyc: notification test (all channels)".to_string()),
         bell: true,
     }]
 }
@@ -263,13 +263,14 @@ pub(super) fn cmd_mouse(app: &mut App, args: &str) -> Vec<Effect> {
             // the whole config struct and would silently undo this.
             app.state.mouse_capture_override = Some(true);
             app.state.flash_info(
-                "mouse: reporting on — terminal text selection needs Shift (Option/Fn on iTerm2)",
+                "mouse: reporting on; selecting text in the terminal needs Shift (Option/Fn on \
+                 iTerm2)",
             );
         }
         "off" | "disable" | "no" | "n" => {
             app.state.mouse_capture_override = Some(false);
             app.state
-                .flash_info("mouse: reporting off — native text selection restored");
+                .flash_info("mouse: reporting off; the terminal selects text again");
         }
         "" | "status" => {
             let want = app.mouse_capture_wanted();
@@ -283,7 +284,7 @@ pub(super) fn cmd_mouse(app: &mut App, args: &str) -> Vec<Effect> {
                 ""
             };
             app.state.flash_info(format!(
-                "mouse: {}{note}{src} — `:mouse on|off` to change",
+                "mouse: {}{note}{src} (`:mouse on|off` changes it)",
                 if want { "on" } else { "off" }
             ));
         }
@@ -470,7 +471,10 @@ fn agent_registry_lines(app: &App) -> Vec<String> {
     let waiting = app.runtime.scope_waiters.len();
     if waiting > 0 {
         out.push(String::new());
-        out.push(format!("{waiting} agent(s) parked in wait_for_scope_clear"));
+        out.push(format!(
+            "{} parked in wait_for_scope_clear",
+            crate::words::counted(waiting, "agent")
+        ));
     }
     out
 }
@@ -684,8 +688,10 @@ pub(super) fn cmd_pane_to_task(app: &mut App, args: &str) -> Vec<Effect> {
                 .as_ref()
                 .map_or(0, PaneTabs::len);
             if idx >= len {
-                app.state
-                    .flash_error(format!("pane-to-task: no tab #{n} (have {len})"));
+                app.state.flash_error(format!(
+                    "pane-to-task: no tab {n} ({} {len})",
+                    crate::words::there(len)
+                ));
             } else {
                 if let Some(tabs) = app.runtime.project_mut().pane_tabs.as_mut() {
                     tabs.switch_to(idx);

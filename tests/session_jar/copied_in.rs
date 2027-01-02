@@ -62,7 +62,7 @@ fn a_write_waits_for_the_copy(by_c: bool) {
     spyc.type_keys(b":archive write\r");
     let refused = || a_frame_shows(&spyc.text(), before, "still being copied into pkg.zip");
     eventually("the write is answered", || {
-        let failed = a_frame_shows(&spyc.text(), before, "NOT written");
+        let failed = a_frame_shows(&spyc.text(), before, "not written");
         refused() || failed || in_zip(&zip, "big.txt").is_some()
     });
     assert_eq!(in_zip(&zip, "big.txt"), None, "a part of it is written");
@@ -201,7 +201,7 @@ fn a_copy_that_fails_brings_nothing(members: &[&str], by_c: bool) {
     }
     spyc.type_keys(b":archive write\r");
     eventually("the write is answered", || {
-        shows("nothing to write") || shows("NOT written") || in_zip(&zip, "big.txt") != was
+        shows("nothing to write") || shows("not written") || in_zip(&zip, "big.txt") != was
     });
     let now = in_zip(&zip, "big.txt");
     let len = |text: &Option<String>| text.as_ref().map(String::len);
@@ -343,7 +343,7 @@ fn a_put_leaves_the_file_saved_there_as_it_copied_and_keeps_the_item() {
     drop(held);
     let shows = |what: &str| a_frame_shows(&spyc.text(), 0, what);
     eventually("the put is answered", || {
-        shows("already exists") || shows("put 1 file(s)")
+        shows("already exists") || shows("put 1 file")
     });
     assert_eq!(std::fs::read_to_string(&big).unwrap(), THEIRS);
     let kept = std::fs::read_dir(dirs.state.join("spyc/inventory")).unwrap();
@@ -390,7 +390,7 @@ fn a_file_copied_in_over_one_still_being_put_in_stays_when_the_put_fails() {
     spyc.type_keys(b":archive write\r");
     let zip = dirs.project.join(ZIP);
     eventually("the write is answered", || {
-        shows("nothing to write") || shows("NOT written") || in_zip(&zip, "big.txt").is_some()
+        shows("nothing to write") || shows("not written") || in_zip(&zip, "big.txt").is_some()
     });
     assert_eq!(in_zip(&zip, "big.txt").as_deref(), Some(TEXT));
     spyc.quit_spyc();

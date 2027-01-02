@@ -127,7 +127,7 @@ impl App {
                 self.view.graveyard_pending_g = false;
                 self.state.mode = Mode::Prompting(Prompt::simple(
                     PromptKind::GraveyardPurgeAllConfirm(self.state.graveyard.clone()),
-                    "purge ALL graveyard entries to system trash? (y/N): ",
+                    "move everything in the graveyard to the system trash? [y/N] ",
                 ));
             }
             _ => {
@@ -262,13 +262,13 @@ mod tests {
             assert_eq!(rows, 1);
             Graveyard::delete_entry(&entry);
             let (said, rows) = landed(Ok(Purge::Moved));
-            assert_eq!(said, "→ system trash: a.txt");
+            assert_eq!(said, "moved to the system trash: a.txt");
             assert_eq!(rows, 0);
             let (said, _) = landed(Ok(Purge::Gone));
             assert_eq!(said, "a.txt has left the graveyard already");
             // Last, as nothing else is shown until an error has been drawn.
             let (said, _) = landed(Err("trash: no".into()));
-            assert_eq!(said, "purge failed: trash: no");
+            assert_eq!(said, "couldn't move it to the system trash: trash: no");
         });
     }
 

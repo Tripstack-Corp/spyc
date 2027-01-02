@@ -35,14 +35,13 @@ fn read_dir_error(dir: &Path, e: std::io::Error) -> anyhow::Error {
     #[cfg(target_os = "macos")]
     if is_privacy_denial(&e) {
         return anyhow::anyhow!(
-            "reading directory {}: {e} — macOS privacy protection, not file \
-             permissions: grant your terminal access to this folder under System \
-             Settings \u{2192} Privacy & Security \u{2192} Files and Folders (or \
-             Full Disk Access)",
+            "reading folder {}: {e}. This is macOS privacy protection, not file permissions: \
+             grant your terminal access to this folder under System Settings → Privacy & \
+             Security → Files and Folders (or Full Disk Access)",
             dir.display()
         );
     }
-    anyhow::Error::new(e).context(format!("reading directory {}", dir.display()))
+    anyhow::Error::new(e).context(format!("reading folder {}", dir.display()))
 }
 
 /// Sort order for the file listing. Dirs-first grouping is always applied;

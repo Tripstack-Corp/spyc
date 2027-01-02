@@ -144,17 +144,14 @@ fn a_search_of_contents_passes_by_what_isnt_here_and_says_so() {
         let (title, lines) = grepped(on);
         assert_eq!(hits(&lines), all);
         assert_eq!(lines.len(), 3, "{lines:?}");
-        assert!(title.ends_with("— 3 matches"), "{title}");
+        assert!(title.ends_with(": 3 matches"), "{title}");
 
         let file = NotHere::of(&on.here.join("b.txt"));
         let words = "1 file not on this Mac wasn't searched";
         let (title, lines) = grepped(on);
         assert_eq!(hits(&lines), all[..2]);
         assert_eq!(lines.last().unwrap(), words);
-        assert!(
-            title.ends_with(&format!("— 2 matches — {words}")),
-            "{title}"
-        );
+        assert!(title.ends_with(&format!(": 2 matches; {words}")), "{title}");
 
         let folder = NotHere::of(&on.here.join("0dir"));
         let words = "1 file and 1 folder not on this Mac weren't searched";

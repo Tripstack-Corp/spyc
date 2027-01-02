@@ -291,7 +291,11 @@ fn apply_macro_record_reserved_flashes_hint() {
     let result = s.apply(&Action::MacroRecordReserved);
     assert!(matches!(result, ApplyResult::Handled));
     let flash = s.flash.as_ref().unwrap();
-    assert!(flash.text.contains("reserved"), "got: {}", flash.text);
+    assert!(
+        flash.text.contains("kept for recording macros"),
+        "got: {}",
+        flash.text
+    );
     assert!(flash.text.contains('Q'), "should hint at Q: {}", flash.text);
 }
 
@@ -486,7 +490,7 @@ fn apply_jump_start_dir_emits_change_dir() {
     assert_eq!(cd.path(), Path::new("/tmp/test"));
     assert!(cd.focus().is_none());
     assert!(cd.on_ok().is_none());
-    assert_eq!(cd.err_prefix(), "jump to start failed");
+    assert_eq!(cd.err_prefix(), "couldn't jump to the start folder");
 }
 
 #[test]
@@ -498,7 +502,7 @@ fn apply_jump_prev_dir_emits_change_dir_when_set() {
     };
     let cd = fx.change_dir().expect("one ChangeDir effect");
     assert_eq!(cd.path(), Path::new("/tmp/prev"));
-    assert_eq!(cd.err_prefix(), "jump back failed");
+    assert_eq!(cd.err_prefix(), "couldn't jump back");
 }
 
 #[test]
@@ -511,7 +515,7 @@ fn apply_jump_project_home_emits_change_dir_when_set() {
     };
     let cd = fx.change_dir().expect("one ChangeDir effect");
     assert_eq!(cd.path(), Path::new("/tmp/proj"));
-    assert_eq!(cd.err_prefix(), "jump to project home failed");
+    assert_eq!(cd.err_prefix(), "couldn't jump to the project home");
 }
 
 #[test]
@@ -541,7 +545,7 @@ fn apply_jump_mark_emits_change_dir_with_focus_and_flash() {
     assert_eq!(cd.path(), Path::new("/tmp/marked"));
     assert_eq!(cd.focus(), Some(Path::new("/tmp/marked/file.rs")));
     assert_eq!(cd.on_ok(), Some("jumped to mark 'a'"));
-    assert_eq!(cd.err_prefix(), "jump failed");
+    assert_eq!(cd.err_prefix(), "couldn't jump there");
 }
 
 #[test]

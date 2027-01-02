@@ -93,9 +93,7 @@ pub(super) fn said_of_start(e: anyhow::Error, cwd: &std::path::Path) -> anyhow::
     }
     if matches!(cwd.try_exists(), Ok(false)) {
         let cwd = spyc_jar::clean::shown_path(&cwd.to_string_lossy(), CWD_AT_MOST);
-        return anyhow::anyhow!(
-            "this tab's program didn't start: its directory, {cwd}, isn't there"
-        );
+        return anyhow::anyhow!("this tab's program didn't start: its folder, {cwd}, isn't there");
     }
     e.context("this tab's jar has no program")
 }

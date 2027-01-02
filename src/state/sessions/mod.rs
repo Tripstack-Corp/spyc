@@ -375,7 +375,7 @@ pub fn save_session_in(dir: &std::path::Path, manifest: &Manifest) -> std::io::R
 #[track_caller]
 pub fn save_session_durably(manifest: &Manifest) -> std::io::Result<()> {
     let dir = sessions_dir()
-        .ok_or_else(|| std::io::Error::other("no state directory to save the session in"))?;
+        .ok_or_else(|| std::io::Error::other("no state folder to save the session in"))?;
     save_waited_for(&dir, manifest)
 }
 
@@ -447,7 +447,7 @@ fn session_file_name(id: u64) -> String {
 #[track_caller]
 pub fn remove_session(id: u64) -> std::io::Result<()> {
     let dir = sessions_dir()
-        .ok_or_else(|| std::io::Error::other("no state directory to remove the session from"))?;
+        .ok_or_else(|| std::io::Error::other("no state folder to remove the session from"))?;
     crate::state::private::remove(&dir.join(session_file_name(id)))?;
     crate::handover_fault::wrote(crate::handover_fault::Wrote::SessionRemoved);
     Ok(())

@@ -60,7 +60,7 @@ impl Waiting {
         // What a terminal of 100 columns shows of it.
         let seen: String = said.chars().take(100).collect();
         for part in [
-            "NOT written",
+            "not written",
             "copy your changed files out",
             ":archive unmount",
         ] {
@@ -283,7 +283,7 @@ fn a_change_two_deep_is_pending_when_the_one_in_the_middle_is_replaced() {
         let fx = t.app.cmd_archive("write");
         settle(&mut t.app, fx);
         let said = t.app.flash_text().unwrap_or_default().to_string();
-        assert!(said.contains("NOT written"), "{said:?}");
+        assert!(said.contains("not written"), "{said:?}");
         assert!(t.app.mount_is_dirty(&inner), "{said:?}");
     });
 }
@@ -380,7 +380,7 @@ fn a_change_isnt_written_into_a_member_that_is_to_go() {
         let fx = t.app.cmd_archive("write");
         settle(&mut t.app, fx);
         let said = t.app.flash_text().unwrap_or_default().to_string();
-        assert!(said.contains("NOT written"), "{said:?}");
+        assert!(said.contains("not written"), "{said:?}");
         assert!(t.app.mount_is_dirty(&inner), "{said:?}");
     });
 }

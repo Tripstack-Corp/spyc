@@ -436,7 +436,8 @@ impl App {
     /// The active tab's view in the pager, and the read that fills it in.
     pub(in crate::app) fn open_pane_info(&mut self) -> Vec<Effect> {
         let Some((facts, look)) = self.active_tab_facts() else {
-            self.state.flash_info("pane-info: no pane tab is open");
+            self.state
+                .flash_info("pane-info: no tab is open (^a c opens one)");
             return Vec::new();
         };
         let flight = &mut self.runtime.project_mut().pane_info;
@@ -996,7 +997,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut app = App::test_app(dir.path().to_path_buf());
         assert!(app.dispatch_command("pane-info").is_empty());
-        assert_eq!(app.flash_text(), Some("pane-info: no pane tab is open"));
+        assert_eq!(
+            app.flash_text(),
+            Some("pane-info: no tab is open (^a c opens one)")
+        );
         assert!(app.view.project().pager.is_none());
     }
 

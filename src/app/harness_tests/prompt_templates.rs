@@ -117,7 +117,11 @@ fn a_prompt_with_no_pane_open_types_nothing() {
             .unwrap();
 
         assert!(effects.is_empty());
-        assert!(app.flash_text().unwrap().contains("no pane open"));
+        assert!(
+            app.flash_text()
+                .unwrap()
+                .contains("no tab is open (^a c opens one)")
+        );
     });
 }
 

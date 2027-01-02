@@ -142,7 +142,7 @@ fn a_shutdown_names_the_archives_whose_changes_it_drops() {
     let (ok, said) = shutdown(&dirs, &[NAME, "-y"], "");
     assert!(ok && !said.contains("[y/N]"), "{said}");
     assert!(
-        said.contains("dropped") && said.contains("pkg.zip"),
+        said.contains("discarded") && said.contains("pkg.zip"),
         "it doesn't say what it dropped: {said}"
     );
     assert!(!kept(&dirs), "the changes let go are still kept");
@@ -315,7 +315,7 @@ fn an_archive_written_inside_another_is_a_change_to_write_there() {
         spyc.type_keys(b"\r");
         shows("an answer", &|now| {
             let asked = now.contains(":archive unmount");
-            !asked && (now.contains("unmounted inner.zip") || refused(now))
+            !asked && (now.contains("closed inner.zip") || refused(now))
         });
         if !refused(&screen()) {
             break;

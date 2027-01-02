@@ -74,7 +74,7 @@ impl AppState {
         let start = self.active_project().start_dir.clone();
         if let Some(taken) = self.anchored_elsewhere(&start) {
             self.flash_error(format!(
-                "PROJECT_HOME not cleared: the start dir {} is already {taken}",
+                "PROJECT_HOME not cleared: the start folder {} is already {taken}",
                 start.display()
             ));
             return;
@@ -92,7 +92,7 @@ impl AppState {
     /// another project's home.
     pub fn move_start_dir(&mut self, dir: PathBuf) {
         let taken = match self.start_taken(&dir) {
-            Some(other) => Some(format!("project {}'s start dir", other.label())),
+            Some(other) => Some(format!("project {}'s start folder", other.label())),
             None if self.active_project().home.is_none() => self.anchored_elsewhere(&dir),
             None => None,
         };
@@ -100,7 +100,7 @@ impl AppState {
             self.flash_error(format!("{} is already {taken}", dir.display()));
             return;
         }
-        self.flash_info(format!("start dir: {}", dir.display()));
+        self.flash_info(format!("start folder: {}", dir.display()));
         self.active_project_mut().start_dir = dir;
         self.keeps_session = true;
     }
@@ -133,7 +133,7 @@ impl AppState {
         let label = other.label();
         Some(match other.home {
             Some(_) => format!("project {label}'s home"),
-            None => format!("project {label}'s start dir (it has no home)"),
+            None => format!("project {label}'s start folder (it has no home)"),
         })
     }
 }

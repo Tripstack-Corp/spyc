@@ -71,8 +71,9 @@ impl App {
             && let Err(e) = capture.host.signal(JarSignal::Continue)
         {
             any = true;
-            self.state
-                .flash_error(format!("the program is stopped, and SIGCONT failed: {e:#}"));
+            self.state.flash_error(format!(
+                "the program is suspended, and couldn't be resumed: {e:#}"
+            ));
         }
         let mut run = Vec::new();
         for (_, tabs) in self.runtime.every_tab_set_mut() {

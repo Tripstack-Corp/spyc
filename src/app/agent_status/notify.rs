@@ -96,7 +96,7 @@ pub(super) fn notification_for_transition(
     let (system, osc9) = if want_system || want_osc9 {
         let (summary, body) = notification_text(who, new);
         // OSC-9 takes one line; fold the two parts into it.
-        let osc9 = want_osc9.then(|| format!("{summary} — {body}"));
+        let osc9 = want_osc9.then(|| format!("{summary}: {body}"));
         let system = want_system.then_some((summary, body));
         (system, osc9)
     } else {
@@ -150,7 +150,7 @@ pub(super) fn notification_text(who: &Subject, new: AgentActivity) -> (String, S
         }
         AgentActivity::Done => (
             format!("{agent} {}", ProjectAttention::UnseenDone.words()),
-            format!("{place} — done"),
+            format!("{place}: done"),
         ),
         AgentActivity::Error => (
             format!("{agent} failed"),

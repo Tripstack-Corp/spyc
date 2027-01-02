@@ -367,8 +367,8 @@ fn refusal_then(left: &Survivors, jar: LastJar, then: &str) -> String {
         LastJar::Unnamed | LastJar::Ended(..) => "",
     };
     format!(
-        "can't restart: {} ends with: {kill} — {then} and leaves that running.{unfound} \
-         Still running: {named}",
+        "can't restart: {} ends with: {kill}; {then} and leaves that running.{unfound} Still \
+         running: {named}",
         jar.survivors()
     )
 }

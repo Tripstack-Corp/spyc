@@ -136,8 +136,9 @@ impl App {
         }
         if plain(KeyCode::Esc) && far.gives_image_up().is_some() {
             self.took_key(key.code);
-            let (shown, kept) =
-                of_host(&host, |host| format!("gave up sending the image to {host}"));
+            let (shown, kept) = of_host(&host, |host| {
+                format!("cancelled sending the image to {host}")
+            });
             self.state.flash_info_noting(shown, &kept);
             return Some(Vec::new());
         }

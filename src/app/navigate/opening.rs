@@ -52,7 +52,7 @@ const fn changes_files(effect: &Effect) -> bool {
 const WAIT_FOR_FILES: &str = "working on files; your keys wait (Esc drops them)";
 
 /// What it says once the user has gone on from there.
-const LEFT_FILES: &str = "keys typed while spyc worked on files were dropped";
+const LEFT_FILES: &str = "keys typed while spyc worked on files were ignored";
 
 /// The folder an [`Effect::ChangeDir`] asks for; `None` for any other.
 fn folder_wanted(effect: Effect) -> Option<Want> {
@@ -776,13 +776,13 @@ impl App {
         };
         let folder = opening.shown_as();
         self.back_from(side, &opening);
-        let mut said = format!("gave up opening {folder}");
+        let mut said = format!("cancelled opening {folder}");
         // They were to run in it.
         let here = (self.state.active, side);
         if self.state.folders.startup_at == Some(here)
             && !std::mem::take(&mut self.state.startup_commands).is_empty()
         {
-            said.push_str("; the `-c` commands after it were dropped");
+            said.push_str("; the `-c` commands after it weren't run");
         }
         self.state.flash_info(said);
     }

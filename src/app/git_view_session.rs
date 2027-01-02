@@ -419,7 +419,7 @@ impl App {
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => return false,
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                Err("git: worker failed".to_string())
+                Err("git: couldn't finish".to_string())
             }
         };
         self.runtime.project_mut().pending_git_view = None;

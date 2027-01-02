@@ -423,7 +423,7 @@ impl InputWriter {
         if bytes.len() > MAX_BYTES {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "input exceeds the 8 MiB pane input limit; use file piping with confirmation",
+                "this is over the 8 MiB a tab takes at once; use file piping with confirmation",
             ));
         }
         self.enqueue_owned(bytes.to_vec(), false)
@@ -802,7 +802,7 @@ mod tests {
         assert!(
             error
                 .to_string()
-                .contains("input exceeds the 8 MiB pane input limit")
+                .contains("this is over the 8 MiB a tab takes at once")
         );
         drop(input);
         assert!(matches!(

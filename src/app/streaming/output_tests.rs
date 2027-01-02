@@ -189,7 +189,7 @@ fn a_capture_that_prints_nothing_shows_an_empty_line() {
             app.runtime.pending_capture.is_none()
         });
         let shown: Vec<String> = pager(app).lines.iter().map(text).collect();
-        assert_eq!(shown, ["", "[EOF \u{2014} exit 0]"]);
+        assert_eq!(shown, ["", "[EOF: exit 0]"]);
     });
 }
 
@@ -291,8 +291,8 @@ fn a_large_capture_ends_in_its_own_pager_from_another_project() {
         assert_eq!(pager(app).title, "other");
         assert_eq!(text(&pager(app).lines[0]), "mine");
         app.switch_project(first);
-        assert_eq!(pager(app).title, "\u{2713} ! cat — exit 0");
-        is_whole(pager(app), "[EOF — exit 0]");
+        assert_eq!(pager(app).title, "\u{2713} ! cat: exit 0");
+        is_whole(pager(app), "[EOF: exit 0]");
     });
 }
 
@@ -333,7 +333,7 @@ fn a_large_captures_start_goes_above_what_is_selected_and_searched_for() {
         let (from, to) = (text(&view.lines[502]), text(&view.lines[504]));
         finish(app);
         let view = pager(app);
-        is_whole(view, "[EOF — exit 0]");
+        is_whole(view, "[EOF: exit 0]");
         let hit = view.current_match_line().expect("a hit");
         assert!(text(&view.lines[hit]).contains(&top), "the hit stays");
         let selected = view.visual.expect("the selection stays");
@@ -376,7 +376,7 @@ fn a_large_capture_that_can_be_saved_is_whole() {
         app.runtime.pane_wake_tx = Some(wake);
         finish(app);
         assert!(pager(app).saveable);
-        is_whole(pager(app), "[EOF — exit 0]");
+        is_whole(pager(app), "[EOF: exit 0]");
         assert!(pager(app).save_content().starts_with("1\n2\n3\n"));
     });
 }
@@ -430,7 +430,7 @@ fn a_task_is_parsed_once_someone_looks() {
         });
         assert!(app.refresh_task_viewer());
         let mut shown = Vec::from(pager(app).lines.clone());
-        assert!(text(&shown.pop().unwrap()).starts_with("[EOF — exit 0 ("));
+        assert!(text(&shown.pop().unwrap()).starts_with("[EOF: exit 0 ("));
         assert_eq!(shown, task(app));
     });
 }
@@ -452,7 +452,7 @@ fn a_capture_interrupted_past_its_limit_shows_that_its_tail_is_omitted() {
         assert_eq!(text(&view.lines[0]), "1");
         assert_eq!(
             text(view.lines.back().unwrap()),
-            "[EOF \u{2014} capture exceeded 64 MiB \u{2014} tail omitted]"
+            "[EOF: the output went over 64 MiB; the end is left out]"
         );
         assert!(view.scroll_max(10) > 0, "premise: more than a screen");
         assert_eq!(view.scroll, view.scroll_max(10));
@@ -467,7 +467,7 @@ fn an_interrupted_large_capture_has_its_start() {
         app.apply_pager_action(PagerAction::Kill);
         let view = pager(app);
         assert!(view.saveable);
-        assert_eq!(view.title, "\u{2717} ! cat — interrupted");
+        assert_eq!(view.title, "✗ ! cat: interrupted");
         assert_eq!(view.lines.len(), LINES);
         assert!(view.save_content().starts_with("1\n2\n3\n"));
     });
@@ -627,8 +627,8 @@ fn a_capture_ends_in_its_pager_under_a_help_and_in_the_history() {
         assert_eq!(pager(app).title, "help");
         assert!(pager(app).lines.is_empty(), "the help is left alone");
         let own = pager(app).covered.as_deref_mut().expect("still there");
-        assert_eq!(own.title, "\u{2713} ! cat \u{2014} exit 0");
-        is_whole(own, "[EOF \u{2014} exit 0]");
+        assert_eq!(own.title, "\u{2713} ! cat: exit 0");
+        is_whole(own, "[EOF: exit 0]");
     });
     with_app(|app| {
         large(app);
@@ -637,7 +637,7 @@ fn a_capture_ends_in_its_pager_under_a_help_and_in_the_history() {
         assert_eq!(pager(app).title, "other");
         assert!(pager(app).lines.is_empty(), "the other is left alone");
         let own = app.view.project_mut().pager_history.pop_back();
-        is_whole(&own.expect("still there"), "[EOF \u{2014} exit 0]");
+        is_whole(&own.expect("still there"), "[EOF: exit 0]");
     });
 }
 
@@ -708,6 +708,6 @@ fn a_task_viewer_has_its_output_whenever_it_is_opened() {
         let after = Vec::from(pager(app).lines.clone());
         assert_eq!(seen, after, "watched, and opened after it");
         assert_eq!(after[..after.len() - 1], whole(app));
-        assert!(text(after.last().unwrap()).starts_with("[EOF \u{2014} exit 0"));
+        assert!(text(after.last().unwrap()).starts_with("[EOF: exit 0"));
     });
 }

@@ -41,7 +41,8 @@ impl App {
             return;
         }
         let Some(tabs) = self.runtime.project_mut().pane_tabs.as_mut() else {
-            self.state.flash_error("quick select: pane is closed");
+            self.state
+                .flash_error("quick select: no tab is open (^a c opens one)");
             return;
         };
         // Always scan the *visible* viewport — labels must land on

@@ -155,13 +155,13 @@ fn a_right_click_on_a_live_capture_offers_background_interrupt_and_kill() {
 
         right_click_the_pager(&mut app);
 
-        let (_, title, menu) = menu_holding(&mut app, "background the capture")
+        let (_, title, menu) = menu_holding(&mut app, "send it to the background")
             .expect("a right-click on the capture opened its menu");
         assert!(
             title.contains("! cat"),
             "titled with the pager's: {title:?}"
         );
-        assert!(offers(&menu, "^Z  background the capture"), "{menu:#?}");
+        assert!(offers(&menu, "^Z  send it to the background"), "{menu:#?}");
         assert!(offers(&menu, "^C  interrupt"), "{menu:#?}");
         assert!(offers(&menu, "^\\  kill"), "{menu:#?}");
         assert!(!offers(&menu, "close"), "`q` is the command's: {menu:#?}");
@@ -176,7 +176,7 @@ fn a_click_on_background_sends_the_capture_to_the_background() {
     with_mouse(|tmp| {
         let mut app = app_with_capture(tmp);
         right_click_the_pager(&mut app);
-        let row = row_at(&mut app, "background the capture");
+        let row = row_at(&mut app, "send it to the background");
 
         click(&mut app, row);
 
@@ -204,7 +204,7 @@ fn a_click_on_kill_tears_the_capture_down() {
 
         assert!(app.runtime.pending_capture.is_none(), "the capture is gone");
         let title = app.view.project().pager.as_ref().map(|v| v.title.clone());
-        assert_eq!(title.as_deref(), Some("\u{2717} ! cat — interrupted"));
+        assert_eq!(title.as_deref(), Some("✗ ! cat: interrupted"));
     });
 }
 
@@ -342,7 +342,7 @@ fn the_task_viewers_menu_offers_foreground_and_pause_and_no_background() {
         let menu = menu_lines(&mut app, "pause the task");
         assert!(offers(&menu, ":fg 1 (list)"), "{menu:#?}");
         assert!(offers(&menu, "S  pause the task"), "{menu:#?}");
-        assert!(!offers(&menu, "background the capture"), "{menu:#?}");
+        assert!(!offers(&menu, "send it to the background"), "{menu:#?}");
         assert!(!offers(&menu, "continue the task"), "it runs: {menu:#?}");
     });
 }
@@ -411,7 +411,7 @@ fn a_click_on_foreground_resumes_the_task_as_fg_does() {
     });
 }
 
-/// A click on "to pane tab" does what `:task-to-pane 1` does: the task becomes
+/// A click on "move it to a tab" does what `:task-to-pane 1` does: the task becomes
 /// a pane tab.
 #[test]
 fn a_click_on_to_pane_moves_the_task_to_a_tab() {
@@ -419,7 +419,7 @@ fn a_click_on_to_pane_moves_the_task_to_a_tab() {
         let mut app = app_in_the_task_viewer(tmp, 1);
         right_click_the_pager(&mut app);
         let menu = menu_lines(&mut app, ":task-to-pane 1 (list)");
-        assert!(offers(&menu, "pane tab"), "{menu:#?}");
+        assert!(offers(&menu, "move it to a tab"), "{menu:#?}");
         let row = row_at(&mut app, ":task-to-pane 1");
 
         click(&mut app, row);
@@ -502,7 +502,7 @@ fn the_scrollbacks_menu_offers_save_and_close_and_no_task_rows() {
             "foreground",
             "pause",
             "continue",
-            "pane tab",
+            "to a tab",
             "next task",
             "previous task",
         ] {
@@ -552,13 +552,13 @@ fn a_click_on_background_names_its_key_before_the_message() {
     with_mouse(|tmp| {
         let mut app = app_with_capture(tmp);
         right_click_the_pager(&mut app);
-        let row = row_at(&mut app, "background the capture");
+        let row = row_at(&mut app, "send it to the background");
 
         click(&mut app, row);
 
         assert_eq!(
             flash(&app).as_deref(),
-            Some("^Z · task #1 backgrounded — :fg to resume")
+            Some("^Z · task #1 is in the background; :fg brings it back")
         );
     });
 }

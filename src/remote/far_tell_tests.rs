@@ -469,7 +469,7 @@ fn what_a_host_has_in_name_only_is_said_to_be_missing_there() {
     let types = look(question(What::Types), SOON, &mut Vec::new()).unwrap();
     let want = [
         format!("not on that Mac: opening it has the host fetch {size}"),
-        "directory, not on that Mac: opening it has the host fetch its names".into(),
+        "folder, not on that Mac: opening it has the host fetch its names".into(),
     ];
     assert_eq!(types, Said::Types(want.into()));
     let asked = question(What::Rows);

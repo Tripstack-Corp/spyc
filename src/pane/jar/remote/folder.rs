@@ -130,7 +130,7 @@ impl FarFolder {
     pub fn now(&self, home: &str) -> Result<PathBuf> {
         let (socket, host, dirs) = match self {
             Self::Home => {
-                ensure!(home.starts_with('/'), "it gives no home directory");
+                ensure!(home.starts_with('/'), "it gives no home folder");
                 return Ok(PathBuf::from(home));
             }
             Self::OfProgram { socket, host, dirs } => (socket, host, dirs),

@@ -9,7 +9,7 @@ const TYPES_J: &[(&[u8], &[u8])] = &[KITTY[0], KITTY[1], (KITTY[2].0, b"j\x1b[?6
 
 /// What spyc asks of a script that runs on, and says of one it stopped.
 pub const ASKS: &str = "keep waiting?";
-pub const STOPPED: &str = "aborted";
+pub const STOPPED: &str = "cancelled";
 
 fn drawn(terminal: &Terminal) {
     eventually("spyc to draw on the terminal", || {

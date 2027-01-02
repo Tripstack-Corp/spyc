@@ -99,9 +99,9 @@ pub fn safe_remove_worktree(
     if let Some(reason) = worktree::lock_reason(path) {
         let reason = reason.trim();
         return Err(std::io::Error::other(if reason.is_empty() {
-            "worktree is locked (claimed) — release it first".to_string()
+            "worktree is locked (claimed); release it first".to_string()
         } else {
-            format!("worktree is locked (claimed): {reason} — release it first")
+            format!("worktree is locked (claimed): {reason}; release it first")
         }));
     }
 

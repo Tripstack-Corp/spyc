@@ -402,13 +402,13 @@ impl Action {
             Self::PageDown => "page down",
             Self::GotoFirst => "top of column",
             Self::GotoLast => "bottom of column",
-            Self::EnterOrDisplay => "enter dir / pager on text file",
-            Self::EnterOrEdit => "enter dir / editor on file (suspends TUI)",
+            Self::EnterOrDisplay => "enter folder / pager on text file",
+            Self::EnterOrEdit => "enter folder / editor on file (suspends TUI)",
             Self::ExecuteEntry => "run the executable, output in the pager",
-            Self::EditInPane => "open editor in top pane (bottom pane stays visible)",
-            Self::DisplayInPane => "open $PAGER in top pane (bottom pane stays visible)",
+            Self::EditInPane => "open editor at the top (the pane stays visible)",
+            Self::DisplayInPane => "open $PAGER at the top (the pane stays visible)",
             Self::Climb => "climb to parent",
-            Self::Home => "home directory",
+            Self::Home => "home folder",
             Self::TogglePick => "toggle pick",
             Self::PickPatternPrompt => "pick by pattern (prompt)",
             Self::PickToggleAll => "pick all / clear",
@@ -417,9 +417,9 @@ impl Action {
             Self::Drop => "drop from inventory",
             Self::ToggleInventoryView => "toggle inventory view",
             Self::EmptyInventory => "empty inventory",
-            Self::YankPrompt => "yank visible pane output to clipboard",
+            Self::YankPrompt => "yank the tab's visible output to clipboard",
             Self::YankLastPrompt => "yank last typed prompt to clipboard",
-            Self::YankScrollback => "yank full pane scrollback to clipboard",
+            Self::YankScrollback => "yank the tab's full scrollback to clipboard",
             Self::YankPaths | Self::YankDir => self.describe_path_yank(),
             Self::JumpNextGitChange => "jump to next git-changed entry",
             Self::JumpPrevGitChange => "jump to prev git-changed entry",
@@ -438,7 +438,7 @@ impl Action {
             Self::CopyPrompt => "copy (prompt)",
             Self::MovePrompt => "move (prompt)",
             Self::RemovePrompt(_) => "remove (confirm)",
-            Self::MakeDirPrompt => "make directory (prompt)",
+            Self::MakeDirPrompt => "make folder (prompt)",
             Self::NewFilePrompt => "new file in editor (prompt)",
             Self::LongList => "long listing",
             Self::FileType => "file type",
@@ -446,24 +446,24 @@ impl Action {
             Self::Help => "help",
             Self::About => "about spyc",
             Self::ReloadConfig => "reload config",
-            Self::TogglePane => "toggle split pane",
-            Self::ResumePane => "open pane with claude --resume",
+            Self::TogglePane => "show or hide the pane",
+            Self::ResumePane => "open a tab with claude --resume",
             Self::PaneFocusDown => "focus pane (down)",
             Self::PaneFocusUp => "focus list (up)",
-            Self::PaneSendSelection => "send selection to pane",
+            Self::PaneSendSelection => "send selection to the tab",
             Self::PaneSendPrefix | Self::PaneSendEsc | Self::PaneSendCtrlW => self.describe_send(),
             Self::PaneGrow | Self::PaneShrink => self.describe_resize(),
             Self::TogglePaneZoom => "zoom pane (toggle fullscreen)",
-            Self::PaneScrollEnter => "scroll pane history",
-            Self::PaneScrollSave => "save pane scrollback",
+            Self::PaneScrollEnter => "scroll the tab's history",
+            Self::PaneScrollSave => "save the tab's scrollback",
             Self::PaneNewTab | Self::PaneNewTabAskCwd => self.describe_new_tab(),
-            Self::PaneCloseTab => "close pane tab",
-            Self::PaneTabByIndex(_) => "switch pane tab",
+            Self::PaneCloseTab => "close tab",
+            Self::PaneTabByIndex(_) => "switch tab",
             Self::PaneNextTab | Self::PanePrevTab | Self::PaneLastTab => self.describe_tab_step(),
             Self::PaneTabMoveLeft | Self::PaneTabMoveRight => self.describe_tab_move(),
-            Self::PaneRenameTab => "rename pane tab",
+            Self::PaneRenameTab => "rename tab",
             Self::PaneRestartTab | Self::PaneStartHeld => self.describe_start_again(),
-            Self::PaneForkTab => "fork pane tab's conversation",
+            Self::PaneForkTab => "fork the tab's conversation",
             Self::PaneToggleSuspend | Self::PaneToTask | Self::PaneInfo => self.describe_aside(),
             Self::PanePipeContent | Self::PanePipeInventory => self.describe_pipe(),
             Self::PaneSendHeld | Self::PaneDropHeld => self.describe_held(),
@@ -472,15 +472,15 @@ impl Action {
             Self::VsplitFocusLeft => "focus column a (left)",
             Self::VsplitFocusRight => "focus column b (right)",
             Self::ToggleDim => "toggle dimming of the inactive pane",
-            Self::OpenSecondCommander => "open a second file-commander (right column)",
-            Self::CloseSecondCommander => "close the second file-commander",
+            Self::OpenSecondCommander => "open a second file list (column b)",
+            Self::CloseSecondCommander => "close column b",
             Self::OpenGraveyardView => "open graveyard viewer (recover deleted)",
-            Self::QuickSelectOpen => "quick select — pick URL/path/SHA/IP from pane",
+            Self::QuickSelectOpen => "quick select: pick a URL, path, SHA or IP from the tab",
             Self::OpenImageGallery => "gallery of images the agent received",
             Self::OpenThinkingHistory => "open agy thinking history in pager",
             Self::HarpoonJump(_) => "jump to harpoon slot N",
-            Self::HarpoonAppend => "harpoon — append cursor file",
-            Self::HarpoonRemove => "harpoon — remove cursor file",
+            Self::HarpoonAppend => "harpoon: append cursor file",
+            Self::HarpoonRemove => "harpoon: remove cursor file",
             Self::HarpoonOpenMenu | Self::ContextMenu | Self::PaneContextMenu => self.menu_label(),
             Self::WorktreeList | Self::WorktreeNew | Self::WorktreeDelete => self.worktree_label(),
             Self::MakeMenu => "make target …",
@@ -493,15 +493,15 @@ impl Action {
             Self::GotoFile | Self::GotoFileLine => self.describe_goto(),
             Self::SetMark(_) => "set mark",
             Self::JumpMark(_) => "jump to mark",
-            Self::JumpPrevDir => "jump to previous directory",
-            Self::JumpStartDir => "jump to starting directory",
+            Self::JumpPrevDir => "jump to previous folder",
+            Self::JumpStartDir => "jump to start folder",
             Self::Project(p) => p.describe(),
             Self::JumpWorktreeRoot => "jump the focused column to its worktree/repo root",
-            Self::SetStartDirHere => "set start dir to current dir (target of `)",
+            Self::SetStartDirHere => "set start folder to current folder (target of `)",
             Self::Date => "show date",
             Self::Version => "show version",
             Self::ShowMemory => "session info",
-            Self::ColorToggle => "toggle colors",
+            Self::ColorToggle => "toggle colours",
             Self::SetEnvPrompt => "set env var",
             Self::ToggleActivity => "toggle activity monitor",
             Self::Redraw => "redraw",
@@ -694,8 +694,8 @@ impl Action {
 
     const fn describe_goto(&self) -> &'static str {
         match self {
-            Self::GotoFileLine => "jump to path:line in pane output",
-            _ => "jump to path in pane output",
+            Self::GotoFileLine => "jump to path:line in the tab's output",
+            _ => "jump to path in the tab's output",
         }
     }
 
@@ -710,26 +710,26 @@ impl Action {
     /// pin.
     const fn describe_send(&self) -> &'static str {
         match self {
-            Self::PaneSendEsc => "send a plain Esc to pane",
-            Self::PaneSendCtrlW => "send literal ^w to pane",
-            _ => "send literal ^a to pane",
+            Self::PaneSendEsc => "send a plain Esc to the tab",
+            Self::PaneSendCtrlW => "send literal ^w to the tab",
+            _ => "send literal ^a to the tab",
         }
     }
 
     /// The new-tab arm of [`Self::describe`], which is at its length pin.
     const fn describe_new_tab(&self) -> &'static str {
         match self {
-            Self::PaneNewTabAskCwd => "new pane tab, asking for its directory",
-            _ => "new pane tab",
+            Self::PaneNewTabAskCwd => "new tab, asking for its folder",
+            _ => "new tab",
         }
     }
 
     /// The tab steps' arm of [`Self::describe`], which is at its length pin.
     const fn describe_tab_step(&self) -> &'static str {
         match self {
-            Self::PaneNextTab => "next pane tab",
-            Self::PanePrevTab => "prev pane tab",
-            _ => "last pane tab",
+            Self::PaneNextTab => "next tab",
+            Self::PanePrevTab => "prev tab",
+            _ => "last tab",
         }
     }
 
@@ -737,7 +737,7 @@ impl Action {
     const fn describe_start_again(&self) -> &'static str {
         match self {
             Self::PaneStartHeld => "start this project's held tabs",
-            _ => "restart pane tab command",
+            _ => "restart the tab's command",
         }
     }
 
@@ -746,9 +746,9 @@ impl Action {
     /// its length pin.
     const fn describe_aside(&self) -> &'static str {
         match self {
-            Self::PaneToggleSuspend => "suspend / resume pane tab",
+            Self::PaneToggleSuspend => "suspend / resume tab",
             Self::PaneInfo => "info: what this tab runs",
-            _ => "move pane tab to a background task",
+            _ => "move tab to a background task",
         }
     }
 
@@ -756,8 +756,8 @@ impl Action {
     const fn menu_label(&self) -> &'static str {
         match self {
             Self::ContextMenu => "menu for the entry under the cursor",
-            Self::PaneContextMenu => "menu for the active pane tab",
-            _ => "harpoon — open menu",
+            Self::PaneContextMenu => "menu for the active tab",
+            _ => "harpoon: open menu",
         }
     }
 
@@ -803,7 +803,7 @@ impl Action {
     const fn describe_git_diff(&self) -> &'static str {
         match self {
             Self::GitDiffCached => "git diff --cached (staged)",
-            Self::GitDiffUnstaged => "git diff (unstaged — since you staged)",
+            Self::GitDiffUnstaged => "git diff (unstaged, since you staged)",
             Self::GitDiffBranch => "git diff since the branch left its base (+ uncommitted)",
             _ => "git diff HEAD (staged + unstaged + new)",
         }
@@ -812,8 +812,8 @@ impl Action {
     /// The path yanks' arm of [`Self::describe`], which is at its length pin.
     const fn describe_path_yank(&self) -> &'static str {
         match self {
-            Self::YankDir => "yank path of the column's directory to clipboard",
-            _ => "yank path of file or dir under cursor (or picks) to clipboard",
+            Self::YankDir => "yank path of the column's folder to clipboard",
+            _ => "yank path of file or folder under cursor (or picks) to clipboard",
         }
     }
 

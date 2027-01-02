@@ -83,7 +83,7 @@ fn a_table_says_that_it_waits_after_a_key_too() {
         on.keys("j");
         assert!(said_in_the_pager(on).starts_with("reading (Esc gives up)"));
         on.press(KeyCode::Esc);
-        assert!(said_in_the_pager(on).starts_with("gave up opening"));
+        assert!(said_in_the_pager(on).starts_with("cancelled opening"));
         on.keys("j");
         assert_eq!(said_in_the_pager(on), "");
         slow.let_go();

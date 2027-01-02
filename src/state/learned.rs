@@ -93,12 +93,12 @@ impl Learned {
             Ok(text) => text,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Self::default(),
             Err(e) => {
-                crate::spyc_debug!("{}: {e} — menu hints start over", path.display());
+                crate::spyc_debug!("{}: {e}; menu hints start over", path.display());
                 return Self::default();
             }
         };
         Self::parse(&text).unwrap_or_else(|e| {
-            crate::spyc_debug!("{}: {e} — menu hints start over", path.display());
+            crate::spyc_debug!("{}: {e}; menu hints start over", path.display());
             Self::default()
         })
     }

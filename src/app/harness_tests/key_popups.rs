@@ -91,7 +91,7 @@ fn the_rows_are_under_headings() {
         for prefix in ['a', 'w'] {
             open(&mut t.app, &[ctrl(prefix)]);
             let drawn = popup(&mut t.app, 100, 30).join("\n");
-            for heading in ["Go", "Layout", "Read the pane", "Tabs", "Send to the pane"] {
+            for heading in ["Go", "Layout", "Read the tab", "Tabs", "Send to the tab"] {
                 assert!(drawn.contains(heading), "no {heading:?} in:\n{drawn}");
             }
             assert!(drawn.contains(" n ]  next "), "short labels:\n{drawn}");

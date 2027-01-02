@@ -105,7 +105,7 @@ impl BackgroundTask {
                 self.host.suspended_here();
                 None
             }
-            Err(e) => (self.paused).then(|| format!("still stopped: SIGCONT failed: {e:#}")),
+            Err(e) => (self.paused).then(|| format!("still paused: couldn't resume it: {e:#}")),
         }
     }
 }
@@ -227,7 +227,7 @@ impl App {
                 host.set_wake(wake);
                 host.fire_wake_now();
                 let mut view =
-                    PagerView::new_plain(format!("\u{23f3} {title} — running... (0s)"), Vec::new());
+                    PagerView::new_plain(format!("⏳ {title}: running... (0s)"), Vec::new());
                 view.streaming = true;
                 view.output = Some(super::streaming::capture_output());
                 let pager = self.set_capture_pager(view);
@@ -286,8 +286,9 @@ impl App {
         self.runtime.background_tasks.tasks.push(task);
         self.clear_pager();
         self.view.needs_full_repaint = true;
-        self.state
-            .flash_info(format!("task #{id} backgrounded — :fg to resume"));
+        self.state.flash_info(format!(
+            "task #{id} is in the background; :fg brings it back"
+        ));
     }
 
     /// Pause a backgrounded task by sending SIGSTOP to its process
@@ -311,7 +312,7 @@ impl App {
             .iter_mut()
             .find(|t| t.id == id)
         else {
-            self.state.flash_error(format!("no task with id {id}"));
+            self.state.flash_error(format!("no task #{id}"));
             return Vec::new();
         };
         if !matches!(task.status, TaskStatus::Running) {
@@ -334,7 +335,7 @@ impl App {
         vec![Effect::SignalGroup {
             sig: JarSignal::Stop,
             on_ok: SigOk::Pause(id),
-            on_err: format!("task #{id}: SIGSTOP failed"),
+            on_err: format!("task #{id}: couldn't pause it"),
         }]
     }
 
@@ -359,7 +360,7 @@ impl App {
             .tasks
             .iter()
             .find(|t| t.id == id)
-            .ok_or_else(|| format!("no task with id {id}"))?;
+            .ok_or_else(|| format!("no task #{id}"))?;
         if !matches!(task.status, TaskStatus::Running) {
             return Err("process already stopped".to_string());
         }
@@ -373,7 +374,7 @@ impl App {
         task.host
             .signal(JarSignal::Interrupt)
             .map(|()| format!("task #{id}: sent SIGINT"))
-            .map_err(|_| format!("task #{id}: SIGINT failed"))
+            .map_err(|_| format!("task #{id}: couldn't interrupt it"))
     }
 
     /// Resume a paused task with SIGCONT, or take back one that was let go.
@@ -389,7 +390,7 @@ impl App {
             .iter_mut()
             .find(|t| t.id == id)
         else {
-            self.state.flash_error(format!("no task with id {id}"));
+            self.state.flash_error(format!("no task #{id}"));
             return Vec::new();
         };
         if task.status.let_go() {
@@ -409,7 +410,7 @@ impl App {
         vec![Effect::SignalGroup {
             sig: JarSignal::Continue,
             on_ok: SigOk::Resume(id),
-            on_err: format!("task #{id}: SIGCONT failed"),
+            on_err: format!("task #{id}: couldn't resume it"),
         }]
     }
 
@@ -583,7 +584,7 @@ impl App {
             return;
         }
         let Some(tabs) = self.runtime.project_mut().pane_tabs.as_mut() else {
-            self.state.flash_error("no pane to demote");
+            self.state.flash_error("no tab to send to the background");
             return;
         };
         // Its start lands on the tab, so it moves once that has (#2595).
@@ -606,7 +607,7 @@ impl App {
             return;
         }
         let Some(entry) = tabs.take_active() else {
-            self.state.flash_error("no pane to demote");
+            self.state.flash_error("no tab to send to the background");
             return;
         };
         let TabEntry { pane, mut info, .. } = entry;
@@ -619,7 +620,8 @@ impl App {
         // (a stuck, invisible task). The tab's already been taken, so dropping
         // `pane` here closes it.
         if pane.is_closed() {
-            self.state.flash_info("pane already exited — closed it");
+            self.state
+                .flash_info("the program had already ended; its tab is closed");
             if self
                 .runtime
                 .project()
@@ -712,7 +714,7 @@ impl App {
     pub fn foreground_task(&mut self, target: Option<u32>) {
         if self.runtime.pending_capture.is_some() {
             self.state
-                .flash_error("already in a foreground task — ^Z to send to background first");
+                .flash_error("already in a foreground task; ^Z sends it to the background");
             return;
         }
         let Some(id) = target.or_else(|| self.runtime.background_tasks.most_recent()) else {
@@ -747,7 +749,7 @@ impl App {
                 let secs = task.started.elapsed().as_secs();
                 let mut view = PagerView::new_plain(
                     format!(
-                        "\u{23f3} {} — running... ({secs}s)",
+                        "⏳ {}: running... ({secs}s)",
                         spyc_jar::clean::shown_name(&task.title)
                     ),
                     Vec::new(),
@@ -769,8 +771,10 @@ impl App {
                 });
                 match still {
                     Some(why) => self.state.flash_error(format!("task #{id} is {why}")),
-                    None => (self.state)
-                        .flash_info(format!("task #{id} resumed — ^Z to background again")),
+                    None => (self.state).flash_info(format!(
+                        "task #{id} resumed; ^Z sends it to the background \
+                         again"
+                    )),
                 }
             }
             status => {
@@ -786,7 +790,7 @@ impl App {
                     TaskStatus::Running => unreachable!(),
                 };
                 let title = format!(
-                    "{} {} — {status_text} ({elapsed_secs}s)",
+                    "{} {}: {status_text} ({elapsed_secs}s)",
                     status_glyph(&status),
                     spyc_jar::clean::shown_name(&task.title)
                 );

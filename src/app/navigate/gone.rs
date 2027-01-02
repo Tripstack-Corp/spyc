@@ -66,7 +66,7 @@ impl App {
                 side,
                 Want {
                     after: After::SentHome,
-                    ..Want::new(dir, Seek::Home(home), "directory not found")
+                    ..Want::new(dir, Seek::Home(home), "folder not found")
                 },
             );
         } else if let Some((listing, repo)) = listing

@@ -400,7 +400,7 @@ impl Master {
         // ssh has no way to be given a `${` it won't read as a variable's.
         if control.to_string_lossy().contains("${") {
             return Err(Failure::Other(format!(
-                "the runtime directory {} has ${{ in its name, which ssh can't use",
+                "the runtime folder {} has ${{ in its name, which ssh can't use",
                 ssh.control_dir.display()
             )));
         }

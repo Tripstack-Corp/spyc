@@ -89,7 +89,7 @@ fn the_last_whole_answer_is_copied_while_codex_works() {
 fn a_refusal_says_why_and_leaves_the_clipboard() {
     type Set = fn(&mut App, &Path);
     let cases: [(&str, Set); 6] = [
-        ("no pane open", |_, _| {}),
+        ("no tab is open (^a c opens one)", |_, _| {}),
         ("no agent runs in this tab", |app, dir| {
             agent_tab(app, dir, "sh");
         }),

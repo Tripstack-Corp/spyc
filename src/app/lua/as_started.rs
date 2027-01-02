@@ -69,7 +69,7 @@ impl App {
             effects.extend(self.answering(None, |app| app.apply_lua_requests(rest)));
             if dropped {
                 self.state
-                    .flash_info("lua: the rest was dropped: you moved to the other column");
+                    .flash_info("lua: the rest wasn't done: you moved to the other column");
             }
             rest = after;
             if self.state.folders.asked != asked
@@ -92,7 +92,7 @@ impl App {
         let moves = rest.iter().any(goes_to_a_column);
         if !self.state.can_show(&then) || (moves && !self.state.has_the_columns_of(&then)) {
             self.state
-                .flash_info("lua: the rest was dropped: a column opened or closed");
+                .flash_info("lua: the rest wasn't done: a column opened or closed");
             self.runtime.lua_events.asked_on = Some(then);
             return effects;
         }

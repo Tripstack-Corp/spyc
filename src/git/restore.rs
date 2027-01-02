@@ -44,7 +44,7 @@ pub fn restore_to_worktree(repo_root: &Path, rela_path: &str) -> Result<usize, S
         .data;
 
     if let Some(parent) = dest.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("create dir: {e}"))?;
+        std::fs::create_dir_all(parent).map_err(|e| format!("couldn't create the folder: {e}"))?;
     }
     std::fs::write(&dest, &data).map_err(|e| format!("write {rela_path}: {e}"))?;
 

@@ -301,7 +301,7 @@ fn esc_space_opens_each_prompts_own_history_or_none() {
             press(&mut app, KeyCode::Char(key));
             let title = app.view.project().pager.as_ref().map(|v| v.title.clone());
             assert_eq!(
-                title.as_deref().and_then(|t| t.split(" — ").next()),
+                title.as_deref().and_then(|t| t.split(": ").next()),
                 opens,
                 "`Esc {key}` in the {label} prompt"
             );

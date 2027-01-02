@@ -1599,7 +1599,7 @@ fn spyc_attach_from_inside_spyc_is_refused_unless_forced() {
     let pane = ("SPYC_PANE_ID", std::ffi::OsStr::new("a-pane"));
     let said = attach(pane, &["attach", NAME]);
     assert!(
-        said.contains("runs in a spyc pane") && said.contains("--force"),
+        said.contains("runs in a spyc tab") && said.contains("--force"),
         "{said}"
     );
     let said = attach(("SPYC_JAR_SOCKET", live.as_os_str()), &["attach", NAME]);
@@ -2310,7 +2310,7 @@ fn spyc_shutdown_from_inside_spyc_is_refused() {
     let said = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success(), "{out:?}");
     assert!(
-        said.contains("runs in a spyc pane") && said.contains("outside spyc"),
+        said.contains("runs in a spyc tab") && said.contains("outside spyc"),
         "{said}"
     );
     assert_eq!(jar.described("exit"), None, "the session ended");

@@ -301,9 +301,8 @@ impl App {
     /// the outer spyc matters more than a stale config note.
     fn flash_if_already_in_subshell(&mut self) {
         if crate::envset::var("SPYC_SUBSHELL").is_some() {
-            self.state.flash_error(
-                "spyc: you're already inside a spyc $ subshell — exit or ^D to get back",
-            );
+            self.state
+                .flash_error("spyc: you're already inside a spyc $ subshell; exit or ^D goes back");
         }
     }
 }
@@ -393,8 +392,12 @@ pub(super) fn launch_config(cwd: &std::path::Path) -> (Config, Option<String>) {
     let files = crate::config::project_file::scan();
     match Config::load_for_project(cwd, cwd, &files) {
         Ok(c) => {
-            let note = (!c.sources.is_empty())
-                .then(|| format!("loaded {} config file(s)", c.sources.len()));
+            let note = (!c.sources.is_empty()).then(|| {
+                format!(
+                    "loaded {}",
+                    crate::words::counted(c.sources.len(), "config file")
+                )
+            });
             (c, note)
         }
         Err(e) => (

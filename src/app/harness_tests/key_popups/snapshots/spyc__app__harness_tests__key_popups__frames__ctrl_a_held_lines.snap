@@ -16,9 +16,9 @@ expression: frames
 │     -  shorter pane            x  close                 │
 │     \  show or hide pane       .  this tab's menu       │
 │     |  vertical split                                   │
-│     d  dim the inactive one  Send to the pane           │
+│     d  dim the inactive one  Send to the tab            │
 │                                s  the selection         │
-│ Read the pane                  P  the file's contents   │
+│ Read the tab                   P  the file's contents   │
 │     v  scroll its history    Esc  a plain Esc           │
 │     u  pick a URL or path      ↓  a plain ^a            │
 │     g  images it received      >  the held lines        │
@@ -26,7 +26,7 @@ expression: frames
 └─────────────────────────────────────────────────────────┘
 100x30
 ┌ ^a ───────────────────────────────────────────────────────────────────────────────┐
-│ Go                           Read the pane               Send to the pane         │
+│ Go                           Read the tab                Send to the tab          │
 │     j  the pane                v  scroll its history       s  the selection       │
 │     k  the list                u  pick a URL or path       P  the file's contents │
 │     !  agent that needs you    g  images it received     Esc  a plain Esc         │
@@ -45,7 +45,7 @@ expression: frames
 └───────────────────────────────────────────────────────────────────────────────────┘
 160x50
 ┌ ^a ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
-│ Go                           Layout                     Read the pane            Tabs                        Send to the pane         │
+│ Go                           Layout                     Read the tab             Tabs                        Send to the tab          │
 │     j  the pane                z  zoom the pane           v  scroll its history  n ]  next                     s  the selection       │
 │     k  the list                +  taller pane             u  pick a URL or path  p [  previous                 P  the file's contents │
 │     !  agent that needs you    -  shorter pane            g  images it received  1-9  tab 1 to 9             Esc  a plain Esc         │

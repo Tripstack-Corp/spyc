@@ -141,7 +141,7 @@ pub fn run_capture(
 /// Send the capture in front of `a` to the background, as task `id`.
 pub fn background(world: &World, a: &Spyc, id: usize) {
     a.type_keys(b"\x1a");
-    let noted = format!("task #{id} backgrounded");
+    let noted = format!("task #{id} is in the background");
     eventually(
         &noted,
         || noted_by(world, a.pid()).iter().any(|l| l.contains(&noted)),
@@ -182,10 +182,7 @@ fn all_end(world: &World, every: &[(i32, i32)], said: impl Fn() -> String) {
 /// Spyc `pid`'s quit noted that `what` ended on `signal`.
 fn ended_on(world: &World, pid: i32, what: &str, signal: i32) {
     let noted = noted_by(world, pid);
-    let (start, end) = (
-        format!("quit: {what} ("),
-        format!("ended \u{2014} signal {signal}"),
-    );
+    let (start, end) = (format!("quit: {what} ("), format!("ended: signal {signal}"));
     assert!(
         noted
             .iter()
@@ -418,9 +415,8 @@ fn quit_ends_a_starting_task(prints: Prints) {
     a.type_keys(b"y");
     // Let go only once spyc waits for it, or has left: sooner, the start
     // could land before the quit, and prove nothing.
-    let waits = || {
-        (noted_by(&world, pid).iter()).any(|l| l.contains("quit: ending 1 task(s) still starting"))
-    };
+    let waits =
+        || (noted_by(&world, pid).iter()).any(|l| l.contains("quit: ending 1 task still starting"));
     eventually(
         "spyc leaves, or notes that it waits for the task still starting",
         || a.child.try_wait().unwrap().is_some() || waits(),
@@ -431,7 +427,7 @@ fn quit_ends_a_starting_task(prints: Prints) {
     ended_on(&world, pid, "task #1", 15);
     all_end(&world, &every, || a.tail());
     assert!(
-        squeezed(&a.text()).contains("ending1task(s)stillstarting"),
+        squeezed(&a.text()).contains("ending1taskstillstarting"),
         "the terminal wasn't told what the quit waited for: {}",
         a.tail()
     );

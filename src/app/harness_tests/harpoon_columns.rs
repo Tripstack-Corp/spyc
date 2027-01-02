@@ -160,7 +160,7 @@ fn an_entry_removed_in_one_column_stays_out_when_the_other_changes_the_list() {
         press_on(&mut app, &wt.join("three"), "Ha");
         assert_one_list(&app, wt, &["two", "three"]);
         press_on(&mut app, &wt.join("one"), "Hx");
-        assert_eq!(app.flash_text(), Some("harpoon: not in list — one"));
+        assert_eq!(app.flash_text(), Some("harpoon: not in the list: one"));
     });
 }
 
@@ -364,7 +364,7 @@ fn a_column_opened_after_a_failed_save_keeps_the_unsaved_entry() {
         std::fs::create_dir(&file).unwrap();
         press_on(&mut app, &wt.join("two"), "Ha");
         let flash = app.flash_text().unwrap_or_default().to_owned();
-        assert!(flash.contains("harpoon save failed"), "premise: {flash}");
+        assert!(flash.contains("couldn't save"), "premise: {flash}");
         std::fs::remove_dir(&file).unwrap();
 
         ctrl(&mut app, 's');
@@ -431,7 +431,7 @@ fn an_unsaved_change_is_said_and_saved_as_the_column_leaves() {
         press_on(&mut app, &wt.join("one"), "Ha");
         let said = app.flash_text().unwrap_or_default().to_string();
         assert!(
-            said.starts_with("harpoon save failed: "),
+            said.starts_with("harpoon: couldn't save: "),
             "the failed save wasn't said: {said:?}"
         );
         assert_eq!(held(&app, Side::Left), ["one"], "premise: it is kept");

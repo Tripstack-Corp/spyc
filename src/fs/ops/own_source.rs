@@ -186,7 +186,7 @@ impl Sources {
 
     fn onto(&self, dst: &Path, source: &Path) -> io::Error {
         let (verb, dst, source) = (self.verb, dst.display(), source.display());
-        let why = format!("cannot {verb} onto its own source: '{dst}' is '{source}'");
+        let why = format!("can't {verb} onto its own source: '{dst}' is '{source}'");
         io::Error::new(io::ErrorKind::InvalidInput, why)
     }
 

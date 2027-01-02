@@ -112,7 +112,7 @@ pub fn put(link: &Link, spot: Spot, image: &[u8], wanted: &Weak<()>) -> Result<(
         Ok(ran) => ran,
         Err(ended) => {
             let why = match ended {
-                Ended::NotWanted => anyhow!("given up"),
+                Ended::NotWanted => anyhow!("cancelled"),
                 Ended::Lost => anyhow!(
                     "the connection was lost, or the host allows no more sessions. Press the key \
                      again once the tab is back"

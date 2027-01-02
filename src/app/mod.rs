@@ -309,16 +309,16 @@ pub enum FlashKind {
 /// Which persistent history bucket a prompt kind browses and records
 /// into. Kept as a single pure mapping so the *browse* path
 /// (`history_for_prompt`) and the *record-on-submit* path can't drift.
-/// They did drift once: the `^a c` "pane cwd:" prompt recorded into the
-/// same bucket as "pane command:", so directory paths leaked into the
+/// They did drift once: the `^a c` "tab folder:" prompt recorded into the
+/// same bucket as "tab command:", so directory paths leaked into the
 /// command history's Up/Down browse. One mapping, two callers, no skew.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum HistoryBucket {
     /// `!` and `;`, whose lines `!?` lists and runs.
     Shell,
-    /// "pane command:" — commands tabs were launched with.
+    /// "tab command:" — commands tabs were launched with.
     PaneCmd,
-    /// "pane cwd:" — working directories tabs were launched in.
+    /// "tab folder:" — working directories tabs were launched in.
     PaneCwd,
     /// `J` jump-to-path destinations.
     Jump,
@@ -412,7 +412,7 @@ impl RowData {
 impl App {
     /// Title used for the help pager. Also used by the resize handler to
     /// detect when help is open and needs rebuilding for the new width.
-    const HELP_TITLE: &'static str = "spyc — key bindings";
+    const HELP_TITLE: &'static str = "spyc: key bindings";
 
     /// Show the help pager, led by the keys of the view that has the keyboard.
     fn open_help(&mut self) {

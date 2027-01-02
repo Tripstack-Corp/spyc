@@ -787,8 +787,7 @@ impl<'t> Renderer<'t> {
             .fg(self.theme.status_suffix)
             .add_modifier(Modifier::DIM);
         self.lines.push(Line::from(Span::styled(
-            "\u{25a3} mermaid diagram \u{2014} i: view in terminal \u{00b7} o: open in image viewer"
-                .to_string(),
+            "▣ mermaid diagram (i: view in terminal · o: open in image viewer)".to_string(),
             header,
         )));
         self.lines

@@ -251,7 +251,7 @@ impl App {
             .retain(|claim| !ids.contains(&claim.id));
         let n = before - self.state.scope_registry.len();
         let s = if n == 1 { "" } else { "s" };
-        self.state.flash_info(format!("dropped {n} claim{s}"));
+        self.state.flash_info(format!("released {n} claim{s}"));
         Vec::new()
     }
 

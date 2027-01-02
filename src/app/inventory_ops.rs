@@ -350,8 +350,10 @@ impl App {
                 first_err,
             } => {
                 if count > 0 {
-                    self.state
-                        .flash_info(format!("yanked {count} file(s) to inventory"));
+                    self.state.flash_info(format!(
+                        "yanked {} to the inventory",
+                        crate::words::counted(count, "file")
+                    ));
                 }
                 match (first_err, count + skipped) {
                     (Some(e), 1) => self.state.flash_error(e),
@@ -394,8 +396,11 @@ impl App {
                 let err = hidden.or(err);
                 if count > 0 {
                     let dest = self.shown_dest(&dest_dir);
-                    self.state
-                        .flash_info(format!("put {count} file(s) to {}", dest.display()));
+                    self.state.flash_info(format!(
+                        "put {} in {}",
+                        crate::words::counted(count, "file"),
+                        dest.display()
+                    ));
                 }
                 let failed = (failed, err.as_deref());
                 let lost = (lost, refused.as_ref());
@@ -700,7 +705,7 @@ mod tests {
     #[test]
     fn a_put_whose_file_has_its_mode_anyway_says_no_mode_was_refused() {
         let said = said_of(&[("key.txt", 0o600)], &[], true);
-        assert!(said.starts_with("put 1 file(s) to "), "{said}");
+        assert!(said.starts_with("put 1 file in "), "{said}");
     }
 
     #[test]

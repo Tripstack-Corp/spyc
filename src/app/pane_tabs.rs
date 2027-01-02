@@ -49,7 +49,7 @@ pub(super) fn lacks_its_codex_home(info: &TabInfo) -> bool {
 }
 
 /// What needs a tab says when the pane has none.
-pub(super) const NO_PANE: &str = "no pane open (^a c opens one)";
+pub(super) const NO_PANE: &str = "no tab is open (^a c opens one)";
 
 impl App {
     /// [`needs_live_child_confirm`] over a snapshot of the active tab. False
@@ -97,7 +97,7 @@ impl App {
     /// and the flash says so.
     pub(super) fn toggle_suspend_action(&mut self) -> Vec<Effect> {
         if self.runtime.project().pane_tabs.is_none() {
-            self.state.flash_info("no pane tab to suspend");
+            self.state.flash_info("no tab to suspend");
             return Vec::new();
         }
         if self.active_tab_shell_and_suspended().0 {
@@ -131,16 +131,15 @@ impl App {
         let tabs = self.runtime.project().pane_tabs.as_ref();
         match tabs.map(|t| t.active().earlier()) {
             None | Some(Earlier::None | Earlier::Ended) => {
-                "pane exited — `^a R` to restart, `^a x` to close"
+                "this tab's program has ended (`^a R` restarts it, `^a x` closes the tab)"
             }
             Some(Earlier::Unknown { .. } | Earlier::Starting { .. })
                 if tabs.is_some_and(|t| self.held_jar_of(t.active_index()).is_none()) =>
             {
-                "pane exited — spyc doesn't know its program, so it can't be restarted; `^a x` \
-                 closes it"
+                "this tab's terminal has closed and can't be restarted; `^a x` closes the tab"
             }
             Some(_) => {
-                "pane exited — `^a R` restarts it once its program has ended, `^a x` closes it"
+                "terminal closed; `^a R` restarts it once its program ends, `^a x` closes it"
             }
         }
     }
@@ -208,7 +207,7 @@ impl App {
                 // newly-resized area.
                 self.state.active_project_mut().focus = state::Focus::FileList;
                 self.state.active_project_mut().pane.zoom = state::ZoomTarget::None;
-                self.state.flash_info("pane hidden — F10/^a-\\ to show");
+                self.state.flash_info("pane hidden (F10 or ^a \\ shows it)");
             } else {
                 // Re-show: focus the pane so the next keystroke
                 // lands in the child. Matches the "I'm opening this
@@ -224,7 +223,7 @@ impl App {
         // which surprised users expecting a no-op (reported by
         // Justin: "I see ^a-c defaults to claude, but POLA"). Point
         // the user at the explicit creation binding instead.
-        self.state.flash_info("no pane — ^a-c to create one");
+        self.state.flash_info("no tab is open (^a c opens one)");
     }
 
     /// Spawn a new pane tab. If no tabs exist, creates the container.
@@ -428,7 +427,7 @@ impl App {
                 }
                 self.state.active_project_mut().focus = state::Focus::Pane;
                 self.state.flash_hint(format!(
-                    "pane: {} (^W k for list)",
+                    "tab: {} (^W k for list)",
                     super::capture_starts::at_quit::shown(cmd)
                 ));
                 self.put_in_slot(TabEntry::new(p, info), slot);
@@ -439,7 +438,8 @@ impl App {
                 true
             }
             Err(e) => {
-                self.state.flash_error(format!("pane spawn failed: {e:#}"));
+                self.state
+                    .flash_error(format!("couldn't start the tab: {e:#}"));
                 false
             }
         }
@@ -495,7 +495,8 @@ impl App {
                     .or_else(|| active.process_id())
                     .is_none()
             {
-                self.state.flash_error("pane: no process group to suspend");
+                self.state
+                    .flash_error("couldn't suspend the tab: it has no process group");
                 return Vec::new();
             }
             let info = tabs.active_info_mut();
@@ -507,7 +508,7 @@ impl App {
                 self.state.flash_info(format!("resumed {label}"));
             } else {
                 self.state
-                    .flash_info(format!("suspended {label} — ^z to resume"));
+                    .flash_info(format!("suspended {label}; ^z resumes it"));
             }
             // The frozen/woken child won't repaint the pane itself; force a
             // redraw so the 💤 marker (and, on resume, fresh output) lands.
@@ -519,7 +520,8 @@ impl App {
         }
         #[cfg(not(unix))]
         {
-            self.state.flash_error("pane suspend is unix-only");
+            self.state
+                .flash_error("a tab can be suspended only on Unix");
             Vec::new()
         }
     }
@@ -643,12 +645,12 @@ impl App {
             self.runtime.project_mut().pane_tabs = None;
             self.state.active_project_mut().focus = state::Focus::FileList;
             self.view.needs_full_repaint = true;
-            self.state.flash_info("pane: last tab closed");
+            self.state.flash_info("last tab closed");
         }
         self.say_never_sent(held);
         if let Some(socket) = told {
             self.state.flash_info(format!(
-                "pane: tab closed: {}",
+                "tab closed: {}",
                 crate::pane::jar::ToldToEnd(socket)
             ));
         }

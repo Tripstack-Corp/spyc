@@ -33,7 +33,7 @@ fn asked_of_three(on: &mut Loop) {
 fn refused(on: &mut Loop) {
     crate::patience::until("the refusal", Duration::from_millis(5), || {
         on.pass();
-        on.said().contains("NOT removed")
+        on.said().contains("not removed")
     });
 }
 

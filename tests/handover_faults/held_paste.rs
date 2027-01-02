@@ -139,7 +139,7 @@ impl Shell {
         self.shows("2 lines held");
         assert_eq!(self.file("ran"), "", "a line ran by itself: {when}");
         self.a.type_keys(b"\x01\x7f");
-        self.shows("dropped 2 lines");
+        self.shows("discarded 2 lines");
     }
 
     /// Let what reads the fifo `name` go on.
@@ -280,7 +280,7 @@ fn marks_a_job_behind_macoss_bash_asks_for_let_nothing_in() {
     sh.shows("2 lines held");
     assert_eq!(sh.file("ran"), "", "a line ran by itself");
     sh.a.type_keys(b"\x01\x7f");
-    sh.shows("dropped 2 lines");
+    sh.shows("discarded 2 lines");
     sh.is_back(2);
     sh.holds("after a job behind asked");
     sh.quit();

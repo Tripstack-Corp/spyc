@@ -466,7 +466,12 @@ fn a_confirmed_pipe_never_answers_a_question() {
             tab_id: info(app).id.clone(),
         };
         let target = crate::app::PaneTarget::Active;
-        app.execute_pane_input(target, input, Some("piped".into()), Some("pipe failed"));
+        app.execute_pane_input(
+            target,
+            input,
+            Some("piped".into()),
+            Some("couldn't send to the tab"),
+        );
         assert!(!got_it(app), "{}", said(app));
         assert!(
             said(app).starts_with("the files weren't sent: "),

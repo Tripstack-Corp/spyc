@@ -664,10 +664,7 @@ impl App {
             ),
             View::Graveyard => (
                 "<GRAVEYARD>".to_string(),
-                status_flags::Suffix::fixed(format!(
-                    "[{} item(s)]  (p: put cwd, P: restore orig, dd/x: trash, Z: trash all, ESC: return)",
-                    self.state.graveyard.len()
-                )),
+                status_flags::graveyard(self.state.graveyard.len()),
             ),
         }
     }

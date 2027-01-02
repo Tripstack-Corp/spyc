@@ -420,7 +420,7 @@ fn zeros_after_a_gzip_are_filling() {
         for after in [&b"x"[..], &gzip(b"more")] {
             let more = [&*packed, &[0; 512], after].concat();
             let why = written_with("pkg.tar.gz", &more, add_a_file).unwrap_err();
-            assert!(why.contains("no member"), "{what}: {why}");
+            assert!(why.contains("no item"), "{what}: {why}");
         }
     }
 }
@@ -443,7 +443,7 @@ fn one_newline_after_a_zip_is_carried_across() {
     assert_eq!(now[end + 20..], *b"\0\0\n");
     for more in [&b"\n\n"[..], b" ", b"\nx", b"\n\0"] {
         let why = written_with("pkg.zip", &after(more), add_a_file).unwrap_err();
-        assert!(why.contains("no member"), "{more:?}: {why}");
+        assert!(why.contains("no item"), "{more:?}: {why}");
     }
 }
 

@@ -52,7 +52,7 @@ impl App {
         ends.extend(self.end_task_starts_in_flight());
         for e in ends.iter().filter(|e| e.ran) {
             self.state
-                .note_event(&format!("quit: {} ended — {}", e.what, e.how));
+                .note_event(&format!("quit: {} ended: {}", e.what, e.how));
         }
         let gone: Vec<PathBuf> = ends.into_iter().filter_map(|e| e.gone).collect();
         self.forget_ended_tasks(&gone);
@@ -85,11 +85,10 @@ impl App {
             }
             if !said {
                 said = true;
-                crate::stderr_capture::say(format_args!(
-                    "spyc: ending {left} task(s) still starting…"
-                ));
+                let tasks = crate::words::counted(left, "task");
+                crate::stderr_capture::say(format_args!("spyc: ending {tasks} still starting…"));
                 self.state
-                    .note_event(&format!("quit: ending {left} task(s) still starting"));
+                    .note_event(&format!("quit: ending {tasks} still starting"));
                 self.flush_events();
             }
             self.runtime.capture_starts.wait_for_one();

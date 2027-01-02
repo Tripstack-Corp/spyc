@@ -96,7 +96,7 @@ fn an_upgrade_asks_about_what_was_typed_into_a_tab_being_taken_back() {
     let (own, _, terminal, _, silent) = typed_as_taken_back(&world);
     let from = terminal.text().len();
     terminal.type_keys(b":upgrade\r");
-    let asks = || squeezed(&terminal.text()[from..]).contains("mayloseit—upgradeanyway?");
+    let asks = || squeezed(&terminal.text()[from..]).contains("mayloseit;upgradeanyway?");
     eventually(
         "spyc asks before it upgrades, or upgrades",
         || asks() || upgrade::images(&world, own) >= 2,

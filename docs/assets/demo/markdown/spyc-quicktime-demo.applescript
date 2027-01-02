@@ -470,14 +470,14 @@ on run argv
 		delay 2.72
 
 		-- Quitting vim does NOT remove the tab: spyc keeps it and shows
-		-- "pane exited — ^a-R to restart, ^a-x to close". So close the tab
+		-- "this tab's program has ended (^a R restarts it, ^a x closes the tab)". So close the tab
 		-- explicitly, and use the ^a | ALIAS for the split, because plain ^s
 		-- never reaches spyc while a pane holds focus.
 		my chordA("j")
 		delay 0.54
 		my typeSlow(":q")
 		my enter()
-		my waitFor("── exited", 15)   -- the DIVIDER, not the flash: "pane exited" fades
+		my waitFor("── exited", 15)   -- the DIVIDER, not the flash, which fades
 		my chordA("x")      -- close the exited tab (no confirm once the child is gone)
 		delay 1.36
 		my chordA("|")      -- close the vsplit

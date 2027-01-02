@@ -56,7 +56,7 @@ impl App {
         };
         if !row.deleted {
             self.state
-                .flash_error("g r restores a deleted file — cursor isn't on one");
+                .flash_error("g r restores a deleted file; the cursor isn't on one");
             return Vec::new();
         }
         let path = row.path.clone();
@@ -195,7 +195,7 @@ impl App {
     /// and renders it in-house via the git-view session.
     pub fn open_git_show_pager(&mut self, sha: &str) {
         let Some(root) = self.state.cur().git_cache.current_repo_root.clone() else {
-            self.state.flash_error("git show: not a git repository");
+            self.state.flash_error("git show: not in a git repository");
             return;
         };
         self.open_git_view(
@@ -281,7 +281,7 @@ impl App {
     /// branch left `base`, or the repo's default base, wherever the cursor is.
     fn open_whole_branch_diff(&mut self, base: Option<String>) {
         let Some(repo_root) = self.state.asked_repo_root() else {
-            self.state.flash_error("git diff: not a git repository");
+            self.state.flash_error("git diff: not in a git repository");
             return;
         };
         self.open_since_base(repo_root, Vec::new(), base);
@@ -311,7 +311,7 @@ impl App {
             return None;
         }
         let Some(root) = self.state.asked_repo_root() else {
-            self.state.flash_error("git diff: not a git repository");
+            self.state.flash_error("git diff: not in a git repository");
             return None;
         };
         let rel = paths
@@ -331,11 +331,12 @@ impl App {
         };
         let path = row.path.clone();
         if row.kind == crate::fs::EntryKind::Dir {
-            self.state.flash_error("git blame: cursor is a directory");
+            self.state
+                .flash_error("git blame: the cursor is on a folder");
             return;
         }
         let Some(root) = self.state.cur().git_cache.current_repo_root.clone() else {
-            self.state.flash_error("git blame: not a git repository");
+            self.state.flash_error("git blame: not in a git repository");
             return;
         };
         let Some(rel) = repo_relative(&path, &root) else {
@@ -604,7 +605,7 @@ mod tests {
     /// column. `rebuild_rows()` targets `cur()` — wherever the keyboard is — so
     /// with `a` focused, every status change in `b` rebuilt `a` and left `b`
     /// drawing whatever markers its row cache was built with. That is the
-    /// split-view staleness: `:why-git` reporting `0 marker(s)` while the screen
+    /// split-view staleness: `:why-git` reporting `0 markers` while the screen
     /// still drew `~` on `b`'s rows.
     ///
     /// Asserts the RENDERED rows, not `git.files`: the model half is already

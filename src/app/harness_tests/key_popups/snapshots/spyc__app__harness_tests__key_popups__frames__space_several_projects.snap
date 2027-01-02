@@ -10,7 +10,7 @@ expression: "drawn(app, key(' '), all, &WINDOWS)"
 │ Space  the last one you were in │
 │   1-9  project 1 to 9           │
 │     j  list them                │
-│     n  open a directory as one  │
+│     n  open a folder as one     │
 │     x  close this one           │
 │ This project                    │
 │     w  worktrees                │
@@ -35,7 +35,7 @@ expression: "drawn(app, key(' '), all, &WINDOWS)"
 │ Space  the last one you were in    P  make this its home    h  remote hosts          │
 │   1-9  project 1 to 9              m  make targets                                   │
 │     j  list them                                          spyc                       │
-│     n  open a directory as one                              ?  every key             │
+│     n  open a folder as one                                 ?  every key             │
 │     x  close this one                                       s  session info          │
 │                                                             d  detach (spyc runs on) │
 │                                                             a  about                 │
@@ -48,6 +48,6 @@ expression: "drawn(app, key(' '), all, &WINDOWS)"
 │ Space  the last one you were in    P  make this its home    h  remote hosts            d  detach (spyc runs on) │
 │   1-9  project 1 to 9              m  make targets                                     a  about                 │
 │     j  list them                                                                                                │
-│     n  open a directory as one                                                                                  │
+│     n  open a folder as one                                                                                     │
 │     x  close this one                                                                                           │
 └─────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘

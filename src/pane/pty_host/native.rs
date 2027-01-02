@@ -164,7 +164,7 @@ pub(in crate::pane) fn spawn(
     let dir = if cwd.is_dir() {
         cwd.to_path_buf()
     } else {
-        std::env::home_dir().context("no home directory to start in")?
+        std::env::home_dir().context("no home folder to start in")?
     };
     let path = vars.iter().rev().find(|(k, _)| k == "PATH").map(|(_, v)| v);
     let mut cmd = Command::new(resolve(program.as_ref(), &dir, path)?);
@@ -307,7 +307,7 @@ fn unrunnable(path: &Path) -> Option<&'static str> {
     match std::fs::metadata(path) {
         Err(e) if matches!(e.kind(), NotFound | NotADirectory) => Some(MISSING),
         Err(_) => Some("can't be read"),
-        Ok(meta) if meta.is_dir() => Some("is a directory"),
+        Ok(meta) if meta.is_dir() => Some("is a folder"),
         Ok(_) if rustix::fs::access(path, Access::EXEC_OK).is_err() => Some("isn't executable"),
         Ok(_) => None,
     }
@@ -438,7 +438,7 @@ mod tests {
     fn a_program_that_cannot_run_says_why() {
         let tmp = programs();
         let dir = tmp.path();
-        assert!(failure("./dir", dir, "").contains("is a directory"));
+        assert!(failure("./dir", dir, "").contains("is a folder"));
         assert!(failure("./plain", dir, "").contains("isn't executable"));
         assert!(failure("./gone", dir, "").contains("doesn't exist"));
         let on_path = failure("plain", Path::new("/"), &dir.display().to_string());

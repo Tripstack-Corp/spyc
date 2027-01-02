@@ -209,7 +209,7 @@ fn a_purge_goes_to_the_home_trash_with_the_temporary_directory_on_another_disk()
         let disks = disks();
         let said = disks.purge(keys, &[]);
         disks.is_in(&disks.home_trash(), &said);
-        assert!(!said.contains("failed"), "{keys}: {said}");
+        assert!(!said.contains("couldn't"), "{keys}: {said}");
     }
 }
 
@@ -266,7 +266,7 @@ fn a_purge_to_a_trash_in_memory_keeps_the_file() {
         let data = disks.memory.path();
         let said = disks.purge(keys, &[("XDG_DATA_HOME", Some(data))]);
         disks.stays(&said);
-        assert!(said.contains("failed"), "{keys}: {said}");
+        assert!(said.contains("couldn't"), "{keys}: {said}");
         if keys != "start" {
             assert!(said.contains("in memory"), "{keys}: {said}");
         }
@@ -284,7 +284,7 @@ fn a_purge_from_a_graveyard_in_memory_goes_to_a_trash_in_memory() {
         let home = disks.memory.path().join("home");
         let said = disks.purge(keys, &[("HOME", Some(&home))]);
         disks.is_in(&home.join(".local/share/Trash"), &said);
-        assert!(!said.contains("failed"), "{keys}: {said}");
+        assert!(!said.contains("couldn't"), "{keys}: {said}");
     }
 }
 
@@ -392,7 +392,7 @@ fn a_purge_whose_flush_fails_keeps_the_entry_and_says_so() {
             let disks = disks();
             let n = PathBuf::from(n.to_string());
             let said = disks.purge(keys, &[(FAILS, Some(&n))]);
-            if !said.contains("failed") {
+            if !said.contains("couldn't") {
                 disks.is_in(&disks.home_trash(), &said);
                 break;
             }

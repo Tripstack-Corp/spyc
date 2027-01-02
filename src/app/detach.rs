@@ -295,7 +295,7 @@ impl App {
             name = self.take_unbound_name(&name);
         }
         let ready = crate::paths::installed_spyc().and_then(|exe| {
-            let cwd = std::env::current_dir().context("spyc's directory")?;
+            let cwd = std::env::current_dir().context("spyc's folder")?;
             Ok((exe, cwd))
         });
         let (exe, cwd) = match ready {

@@ -261,7 +261,7 @@ impl App {
             return false;
         }
         self.state.flash_error(format!(
-            "archive: a file is still being copied into {} — try again once it finishes",
+            "archive: a file is still being copied into {}; try again once it finishes",
             display_name(archive)
         ));
         true
@@ -446,7 +446,7 @@ impl App {
             self.state.flash_info(added_again(archive, was, inner));
         } else if !pending.is_empty() {
             self.state.flash_info(format!(
-                "{} changed while {name} was written — pending again",
+                "{} changed while {name} was written; :archive write again",
                 pending.join(", "),
             ));
         }
@@ -479,7 +479,7 @@ impl App {
 
     fn say_being_written(&mut self, archive: &Path) {
         self.state.flash_error(format!(
-            "archive: {} is being written — try again once it finishes",
+            "archive: {} is being written; try again once it finishes",
             display_name(archive)
         ));
     }

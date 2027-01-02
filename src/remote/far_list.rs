@@ -634,6 +634,6 @@ mod tests {
         assert!(said.contains("bad answer from"), "{said}");
         // Its column gone, before its time is up.
         let said = ask_for(&Weak::new(), "exec sleep 600", Duration::from_secs(5));
-        assert_eq!(said, "given up");
+        assert_eq!(said, "cancelled");
     }
 }

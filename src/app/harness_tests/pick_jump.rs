@@ -129,7 +129,7 @@ fn with_no_picks_the_chord_flashes_and_leaves_the_cursor() {
             assert_eq!(at(&app), "charlie.txt", "{chord} left the cursor");
             assert_eq!(
                 app.flash_text(),
-                Some("no picks in this directory"),
+                Some("no picks in this folder"),
                 "{chord} flashes"
             );
         }
@@ -196,6 +196,6 @@ fn a_pick_the_filter_hides_is_not_a_jump_target() {
         press(&mut app, "t");
         press(&mut app, "]p");
         assert_eq!(at(&app), "bravo.txt");
-        assert_eq!(app.flash_text(), Some("no picks in this directory"));
+        assert_eq!(app.flash_text(), Some("no picks in this folder"));
     });
 }

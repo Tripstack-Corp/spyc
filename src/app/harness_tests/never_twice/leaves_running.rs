@@ -98,7 +98,7 @@ fn a_restart_names_what_its_ended_program_left_running() {
         let (left, inputs) = exited_leaving(&mut app, dir.path(), &words);
         eventually("the job to run as itself", || runs_as(left, &words));
         let said = restarts(&mut app, dir.path(), |said| said.contains("left running"));
-        assert!(said.contains("pane: restarted"), "{said}");
+        assert!(said.contains("restarted"), "{said}");
         assert!(
             said.contains(&format!("pid {left}: ")),
             "the restart doesn't name pid {left}: {said}"

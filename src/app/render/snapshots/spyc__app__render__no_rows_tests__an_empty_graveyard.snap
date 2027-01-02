@@ -3,7 +3,7 @@ source: src/app/render/no_rows_tests.rs
 expression: both_sizes(app)
 ---
 80 x 24
- 🌶️   <GRAVEYARD> 
+ 🌶️   <GRAVEYARD>  [0 items]  (p: put, P: restore, x: trash, Z: all) 
 
 
 
@@ -26,7 +26,7 @@ expression: both_sizes(app)
 
 
 
- p restore here  P restore  x purge  Z purge all  Esc back  ? help
+ p restore here  P restore  x purge  Z all to the system trash  Esc back  ? help
 40 x 10
  🌶️   <GRAVEYARD> 
 

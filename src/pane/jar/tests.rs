@@ -607,7 +607,7 @@ fn a_socket_directory_others_could_reach_is_refused() {
         ..place
     };
     let e = place.prepare().unwrap_err();
-    assert!(format!("{e:#}").contains("isn't a directory"), "{e:#}");
+    assert!(format!("{e:#}").contains("isn't a folder"), "{e:#}");
 }
 
 /// A sweep removes a socket nothing answers, and its token, but not one too

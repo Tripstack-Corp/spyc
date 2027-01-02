@@ -192,7 +192,11 @@ impl App {
             .collect();
         let dirty = (!dirty.is_empty()).then(|| {
             let n = dirty.len();
-            format!("{n} archive(s) have unwritten changes (:archive write)")
+            format!(
+                "{} {} unwritten changes (:archive write)",
+                crate::words::counted(n, "archive"),
+                crate::words::plural(n, "has", "have")
+            )
         });
         let later = match later[..] {
             [] => None,

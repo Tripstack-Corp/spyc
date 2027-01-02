@@ -508,7 +508,7 @@ impl Install {
 /// what a link leads to nor takes the link away.
 pub fn install_to(mut targets: Vec<(Host, PathBuf)>, which: Install) -> anyhow::Result<Outcome> {
     if targets.is_empty() {
-        anyhow::bail!("cannot resolve $HOME — no place to install the skill");
+        anyhow::bail!("can't resolve $HOME; no place to install the skill");
     }
     let mut outcome = Outcome::default();
     match which {

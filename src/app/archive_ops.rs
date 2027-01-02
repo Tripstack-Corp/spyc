@@ -1033,7 +1033,7 @@ mod tests {
         let ArchiveOutcome::NeedsConfirm { question, .. } = out else {
             panic!("expected a confirm, got {out:?}");
         };
-        assert!(question.contains("mount anyway?"), "{question}");
+        assert!(question.contains("open it anyway?"), "{question}");
 
         // Answering yes re-issues the same op with `confirmed`.
         let out = mount_op(&archive, &staging, limits, true);
@@ -1118,8 +1118,8 @@ mod tests {
     #[test]
     fn mount_notes_lead_with_the_capability_demotion() {
         let notes = mount_notes(
-            &Capability::ReadOnly("2 duplicate member name(s)".to_string()),
-            &["1 member(s) differ only by case".to_string()],
+            &Capability::ReadOnly("2 duplicate item names".to_string()),
+            &["1 item differs only by case".to_string()],
         );
         assert_eq!(notes.len(), 2);
         assert!(notes[0].starts_with("read-only:"), "{notes:?}");

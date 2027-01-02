@@ -95,12 +95,12 @@ fn ambiguous_names_are_listed_then_cycled() {
     browsing(&["ca", "cb", "d"], |app, _| {
         open(app, PromptKind::MoveTo, true, "c");
         assert_eq!(press_tab(app), "c", "no progress to make");
-        assert_eq!(app.flash_text(), Some("ca  cb  — Tab to cycle"));
+        assert_eq!(app.flash_text(), Some("ca  cb  (Tab shows the next)"));
         assert_eq!(listed(app), ["ca", "cb"], "the listing narrows to them");
         assert_eq!(press_tab(app), "ca");
-        assert_eq!(app.flash_text(), Some("ca — 1/2"));
+        assert_eq!(app.flash_text(), Some("ca (1/2)"));
         assert_eq!(press_tab(app), "cb");
-        assert_eq!(app.flash_text(), Some("cb — 2/2"));
+        assert_eq!(app.flash_text(), Some("cb (2/2)"));
         assert_eq!(press_tab(app), "ca", "cycling wraps");
     });
 }
@@ -176,14 +176,17 @@ fn ambiguous_command_names_advance_then_cycle() {
         assert_eq!(press_tab(app), "why-", "as far as the names agree");
         assert_eq!(
             app.flash_text(),
-            Some("why-git  why-status  — Tab to cycle")
+            Some("why-git  why-status  (Tab shows the next)")
         );
         assert_eq!(press_tab(app), "why-git");
         assert_eq!(press_tab(app), "why-status");
 
         open(app, PromptKind::Command, true, "gr");
         assert_eq!(press_tab(app), "gr", "no progress to make");
-        assert_eq!(app.flash_text(), Some("graveyard  grep  — Tab to cycle"));
+        assert_eq!(
+            app.flash_text(),
+            Some("graveyard  grep  (Tab shows the next)")
+        );
         assert_eq!(press_tab(app), "graveyard");
     });
 }
@@ -239,7 +242,10 @@ fn several_visited_matches_fill_the_most_visited_then_cycle() {
         open(app, PromptKind::Jump, true, "projx");
         let first = format!("{}/", often.display());
         assert_eq!(press_tab(app), first);
-        assert_eq!(app.flash_text(), Some(&*format!("{first} — 1/2 frecency")));
+        assert_eq!(
+            app.flash_text(),
+            Some(&*format!("{first} (1 of 2, most used first)"))
+        );
         assert_eq!(press_tab(app), format!("{}/", once.display()));
     });
 }

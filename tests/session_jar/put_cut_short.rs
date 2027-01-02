@@ -118,7 +118,7 @@ pub fn removed(dirs: &Dirs, at: &Path) {
     // The only thing there, so the cursor is on it.
     spyc.wait_drawn(&at.file_name().unwrap().to_string_lossy());
     spyc.type_keys(b"R");
-    wait_shown(&spyc, "it asks", "(y/N)");
+    wait_shown(&spyc, "it asks", "[y/N]");
     spyc.type_keys(b"y");
     wait_shown(&spyc, "it is removed", "removed 1 item");
     spyc.quit_spyc();

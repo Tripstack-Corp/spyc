@@ -200,7 +200,7 @@ impl App {
         let empty = posts.is_empty();
         files.asked = (empty && more).then(|| whose.clone());
         if !empty {
-            let title = format!("the board of {label}, newest first \u{2014} q to close");
+            let title = format!("the board of {label}, newest first (q closes it)");
             let mut view = page(title, posts);
             view.board_page = Some(whose);
             self.set_pager(view);

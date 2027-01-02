@@ -81,6 +81,7 @@ mod threads;
 mod ui;
 mod version_order;
 mod wiring;
+mod words;
 
 /// Human-readable build identity, e.g. `1.59.0 (25abd0a)`.
 ///
@@ -1018,6 +1019,9 @@ mod comment_label_guard;
 
 #[cfg(test)]
 mod label_guard;
+
+#[cfg(test)]
+mod message_guard;
 
 #[cfg(test)]
 mod mcp_answer_guard;

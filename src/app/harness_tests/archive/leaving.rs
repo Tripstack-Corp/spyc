@@ -55,7 +55,7 @@ fn asks(app: &App, verb: &str) {
     assert_eq!(
         question(app).as_deref(),
         Some(
-            format!("1 archive(s) have unwritten changes (:archive write) — {verb} anyway? [y/N] ")
+            format!("1 archive has unwritten changes (:archive write); {verb} anyway? [y/N] ")
                 .as_str()
         ),
         "flash: {:?}",
@@ -271,7 +271,7 @@ fn an_upgrade_spyc_attach_asks_for_is_refused_over_unwritten_changes() {
         let answer = app.execute_mcp_command(McpCommand::Upgrade { ask: 1 });
         assert!(
             matches!(&answer, McpResponse::Error { message }
-                if message.contains("1 archive(s) have unwritten changes (:archive write)")),
+                if message.contains("1 archive has unwritten changes (:archive write)")),
             "{answer:?}"
         );
         assert!(!app.runtime.upgrade_pending, "an upgrade was left pending");
@@ -360,7 +360,7 @@ fn another_spycs_attach_is_refused_over_unwritten_changes() {
         let answer = app.execute_mcp_command(release());
         assert!(
             matches!(&answer, McpResponse::Error { message }
-                if message.contains("1 archive(s) have unwritten changes (:archive write)")
+                if message.contains("1 archive has unwritten changes (:archive write)")
                     && message.contains("so it stays")),
             "{answer:?}"
         );
@@ -387,7 +387,7 @@ fn ctrl_d_asks_about_the_changes_and_an_unread_paste_at_once() {
         let question = question(app).unwrap_or_default();
         end(app);
         assert!(
-            question.starts_with("1 archive(s) have unwritten changes (:archive write); ")
+            question.starts_with("1 archive has unwritten changes (:archive write); ")
                 && question.contains("hasn't read all its input and may lose it"),
             "{question:?}"
         );

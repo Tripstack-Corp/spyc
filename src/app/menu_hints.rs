@@ -178,7 +178,10 @@ fn label_of(name: &str) -> Option<&'static str> {
                 .map(PagerAction::describe)
         })
         .or_else(|| {
-            (name == super::pane_history_key::LEARNED_AS).then_some("pane history (Shift-PgUp)")
+            (name == super::pane_history_key::LEARNED_AS).then_some(
+                "the tab's history \
+                 (Shift-PgUp)",
+            )
         })
 }
 

@@ -116,7 +116,10 @@ fn a_tab_whose_stop_never_went_says_it_runs() {
         });
         ctrl_z(&mut app);
         let said = app.flash_text().unwrap_or_default().to_owned();
-        assert!(said.contains("signal failed"), "premise: ^z said {said:?}");
+        assert!(
+            said.contains("couldn't signal it"),
+            "premise: ^z said {said:?}"
+        );
         eventually("the tab's lease lapsed", || {
             app.drain_pane_output();
             tabs(&mut app).active().lease_lapsed()
@@ -839,9 +842,9 @@ fn brought_back_out_of_reach(brings: impl Fn(&mut App)) -> (String, Option<bool>
 #[test]
 fn a_paused_task_that_cant_be_woken_is_said_to_be_stopped_still() {
     let (said, tab) = brought_back_out_of_reach(|app| app.foreground_task(None));
-    assert!(tab.is_none() && said.contains("still stopped"), "{said}");
+    assert!(tab.is_none() && said.contains("still paused"), "{said}");
     let (said, tab) = brought_back_out_of_reach(|app| app.promote_task_to_pane(None));
-    assert!(said.contains("still stopped"), "{said}");
+    assert!(said.contains("still paused"), "{said}");
     assert_eq!(tab, Some(true), "the tab says that its program runs");
 }
 
@@ -861,7 +864,7 @@ fn a_program_that_cant_be_woken_once_its_jar_says_it_is_stopped_is_said_at_once(
         });
         let said = app.flash_text().unwrap_or_default();
         assert!(stopped(program(first)), "premise: no signal went");
-        assert!(said.contains("SIGCONT failed"), "{said}");
+        assert!(said.contains("couldn't be resumed"), "{said}");
         assert!(draws, "nothing draws it");
     });
 }

@@ -201,7 +201,7 @@ pub fn repack(
         && free < index.compressed_size.saturating_add(opts.free_space_margin)
     {
         bail!(
-            "{} free where the archive lives — not enough room to write it safely",
+            "{} free where the archive is: not enough room to write it safely",
             crate::fs::ops::format_size(free)
         );
     }
@@ -239,7 +239,7 @@ pub fn repack(
     let snapshot = if opts.snapshot_original {
         crate::state::graveyard::Graveyard::write_entry(archive)
             .map(|entry| entry.filename)
-            .map_err(|e| anyhow::anyhow!("snapshotting the original failed: {e}"))
+            .map_err(|e| anyhow::anyhow!("couldn't copy the original first: {e}"))
             .map(Some)?
     } else {
         None
@@ -390,7 +390,7 @@ fn write_zip(
         index.carried.iter().map(|&pos| (pos, None)).collect();
     for (entry, step) in placed.into_values() {
         let Locator::Zip { index: pos } = entry.locator else {
-            bail!("{} is not a zip member", entry.inner);
+            bail!("{} isn't a zip item", entry.inner);
         };
         members.push((pos, Some((entry, step))));
     }

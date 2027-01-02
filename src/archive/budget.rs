@@ -110,7 +110,7 @@ pub enum MountDecision {
 pub fn decide_mount(facts: &MountFacts, limits: &BudgetLimits) -> MountDecision {
     if facts.entries == 0 {
         return MountDecision::Refuse(if facts.skipped > 0 {
-            format!("every member ({}) has an unsafe path", facts.skipped)
+            format!("every item ({}) has an unsafe path", facts.skipped)
         } else {
             "archive is empty".to_string()
         });
@@ -119,7 +119,8 @@ pub fn decide_mount(facts: &MountFacts, limits: &BudgetLimits) -> MountDecision 
     if facts.needs_extraction {
         if facts.total_uncompressed > limits.extract_budget {
             return MountDecision::Refuse(format!(
-                "{}{} to extract, over the {} budget — raise [archive] extract_budget_mb to mount it",
+                "{}{} to extract, over the {} budget; raise [archive] extract_budget_mb to open \
+                 it",
                 facts.at_least(),
                 format_size(facts.total_uncompressed),
                 format_size(limits.extract_budget),
@@ -142,7 +143,7 @@ pub fn decide_mount(facts: &MountFacts, limits: &BudgetLimits) -> MountDecision 
 
     if is_bomb(facts, limits) {
         return MountDecision::Confirm(format!(
-            "expands {}× to {} — mount anyway?",
+            "expands {}× to {}; open it anyway?",
             facts.total_uncompressed / facts.compressed_size.max(1),
             format_size(facts.total_uncompressed),
         ));
@@ -150,7 +151,7 @@ pub fn decide_mount(facts: &MountFacts, limits: &BudgetLimits) -> MountDecision 
 
     if facts.needs_extraction && facts.total_uncompressed > limits.warn_over {
         return MountDecision::Confirm(format!(
-            "extracting {}{} — mount anyway?",
+            "extracting {}{}; open it anyway?",
             facts.at_least(),
             format_size(facts.total_uncompressed)
         ));

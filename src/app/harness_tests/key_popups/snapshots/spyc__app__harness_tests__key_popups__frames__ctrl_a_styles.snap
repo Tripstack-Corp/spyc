@@ -4,7 +4,7 @@ expression: out
 ---
 100x30
 ┌ ^a ───────────────────────────────────────────────────────────────────────────────┐
-│ Go                           Read the pane               Send to the pane         │
+│ Go                           Read the tab                Send to the tab          │
 │     j  the pane                v  scroll its history       s  the selection       │
 │     k  the list                u  pick a URL or path       P  the file's contents │
 │     !  agent that needs you    g  images it received     Esc  a plain Esc         │
@@ -22,7 +22,7 @@ expression: out
 │                                .  this tab's menu                                 │
 └───────────────────────────────────────────────────────────────────────────────────┘
 in colour: H the colour of the headings of `?`, k of its keys, . of its text
-  HH                           HHHH HHH HHHH               HHHH HH HHH HHHH
+  HH                           HHHH HHH HHH                HHHH HH HHH HHH
       k  ... ....                k  ...... ... .......       k  ... .........
       k  ... ....                k  .... . ... .. ....       k  ... ...... ........
       k  ..... .... ..... ...    k  ...... .. ........     kkk  . ..... ...
@@ -40,7 +40,7 @@ in colour: H the colour of the headings of `?`, k of its keys, . of its text
                                  k  .... ..... ....
 100x30
 ┌ ^a ───────────────────────────────────────────────────────────────────────────────┐
-│ Go                           Read the pane               Send to the pane         │
+│ Go                           Read the tab                Send to the tab          │
 │     j  the pane                v  scroll its history       s  the selection       │
 │     k  the list                u  pick a URL or path       P  the file's contents │
 │     !  agent that needs you    g  images it received     Esc  a plain Esc         │
@@ -58,7 +58,7 @@ in colour: H the colour of the headings of `?`, k of its keys, . of its text
 │                                .  this tab's menu                                 │
 └───────────────────────────────────────────────────────────────────────────────────┘
 no colour: H bold and underlined, k bold, . plain
-  HH                           HHHH HHH HHHH               HHHH HH HHH HHHH
+  HH                           HHHH HHH HHH                HHHH HH HHH HHH
       k  ... ....                k  ...... ... .......       k  ... .........
       k  ... ....                k  .... . ... .. ....       k  ... ...... ........
       k  ..... .... ..... ...    k  ...... .. ........     kkk  . ..... ...

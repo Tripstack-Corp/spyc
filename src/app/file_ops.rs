@@ -18,6 +18,7 @@ use crate::fs::entry::Seen;
 use crate::fs::listing::Listing;
 use crate::remote::files::Progress;
 use crate::state::inventory::Inventory;
+use crate::words::counted;
 
 mod asks;
 pub mod copying;
@@ -555,7 +556,7 @@ impl App {
             }
             // `PaneTarget::Active` names no tab: delivered now, it would type
             // into the agent the user is looking at.
-            FileOutcome::PipedContent { .. } => self.drop_landing(origin, "pipe dropped"),
+            FileOutcome::PipedContent { .. } => self.drop_landing(origin, "nothing was sent"),
             other if !self.state.has_project(origin) => {
                 if let Some(why) = self.named_failure(&other) {
                     let did = match &other {
@@ -596,7 +597,7 @@ impl App {
                 ..
             } => {
                 let dest = self.shown_dest(&dest);
-                let done = format!("copied {count} item(s) to {}", dest.display());
+                let done = format!("copied {} to {}", counted(count, "item"), dest.display());
                 self.flash_brought(result, &skips, done);
                 // A copy-in lands in staging, which is where an addition's row
                 // gets its size — before the listing is rebuilt, not after.
@@ -611,7 +612,7 @@ impl App {
                 result,
                 ..
             } => {
-                let done = format!("moved {count} item(s) to {}", dest.display());
+                let done = format!("moved {} to {}", counted(count, "item"), dest.display());
                 self.flash_brought(result, &skips, done);
                 self.state.refresh_listing();
             }
@@ -623,7 +624,7 @@ impl App {
                 ..
             } => {
                 let verb = if is_move { "renamed" } else { "copied" };
-                self.flash_brought(result, &skips, format!("{verb} {count} item(s)"));
+                self.flash_brought(result, &skips, format!("{verb} {}", counted(count, "item")));
                 // Files copied into an archive come this way too, when one goes
                 // over a member whose copy isn't at its name.
                 self.record_staged_additions();
@@ -633,7 +634,7 @@ impl App {
             FileOutcome::Restored { rela_path, result } => {
                 match result {
                     Ok(()) => self.state.flash_info(format!("restored {rela_path}")),
-                    Err(e) => self.state.flash_error(format!("restore failed: {e:#}")),
+                    Err(e) => self.state.flash_error(format!("couldn't restore: {e:#}")),
                 }
                 // The file is back on disk (so its ghost row clears) and the
                 // git status changes — refresh both.
@@ -709,23 +710,26 @@ impl App {
         if self.files_would_answer() {
             return;
         }
+        let files = counted(count, "file");
         let msg = if skipped > 0 {
-            format!("piped {count} file(s), skipped {skipped} binary/unreadable")
+            format!("sent {files}, skipped {skipped} binary or unreadable")
         } else {
-            format!("piped {count} file(s) to pane")
+            format!("sent {files} to the tab")
         };
         if payload.len() > crate::pane::pty_host::MAX_INPUT_BYTES {
             let Some(info) = self.active_tab_info() else {
-                self.state.flash_error("pipe failed: no pane open");
+                self.state.flash_error("no tab is open (^a c opens one)");
                 return;
             };
             if !matches!(self.state.mode, super::Mode::Normal) {
-                self.state
-                    .flash_error("pipe failed: finish the current prompt, then retry");
+                self.state.flash_error(
+                    "couldn't send to the tab: finish the open prompt, then try \
+                     again",
+                );
                 return;
             }
             let prefix = format!(
-                "Pipe {:.1} MiB from {count} file(s) to pane? [y/N] ",
+                "Send {:.1} MiB from {files} to this tab? [y/N] ",
                 payload.len() as f64 / 1_048_576.0
             );
             self.state.mode = super::Mode::Prompting(super::Prompt::simple(
@@ -742,7 +746,7 @@ impl App {
             target: PaneTarget::Active,
             input: PaneInput::Bytes(payload),
             on_ok: Some(msg),
-            err_prefix: Some("pipe failed"),
+            err_prefix: Some("couldn't send to the tab"),
         });
     }
 
@@ -872,7 +876,7 @@ impl App {
                 ..
             } => {
                 let work = if *is_move { "move" } else { "copy" };
-                failed(format!("the {work} of {count} file(s)"), result)
+                failed(format!("the {work} of {}", counted(*count, "file")), result)
             }
             FileOutcome::Restored { rela_path, result } => {
                 let name = spyc_jar::clean::shown_path(rela_path, 40);
@@ -1321,12 +1325,12 @@ mod tests {
         let a = write_file(work.path(), "hello.txt", "hi");
         let out = run_file_op(FileOp::LongList {
             paths: vec![a],
-            title: "long listing — x".to_string(),
+            title: "long listing: x".to_string(),
         });
         let FileOutcome::LongListReady { title, lines } = out else {
             panic!("expected LongListReady");
         };
-        assert_eq!(title, "long listing — x");
+        assert_eq!(title, "long listing: x");
         assert!(lines[0].contains("MODE"), "header row: {lines:?}");
         assert!(
             lines.iter().any(|l| l.contains("hello.txt")),
@@ -1505,7 +1509,7 @@ mod tests {
         app.runtime.file_results.land((
             app.state.active,
             FileOutcome::LongListReady {
-                title: "long listing — x".to_string(),
+                title: "long listing: x".to_string(),
                 lines: vec!["INODE  MODE".to_string(), "1  -rw-".to_string()],
             },
         ));
@@ -1518,7 +1522,7 @@ mod tests {
             .pager
             .as_ref()
             .expect("pager opened from outcome");
-        assert_eq!(pager.title, "long listing — x");
+        assert_eq!(pager.title, "long listing: x");
         assert!(pager.fit_to_content, "L pager is fit-to-content");
     }
 

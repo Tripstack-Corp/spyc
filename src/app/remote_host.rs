@@ -93,7 +93,7 @@ impl App {
         }
         let names = names.join(", ");
         self.state
-            .flash_info(format!("remote: gave up connecting to {names}"));
+            .flash_info(format!("remote: cancelled connecting to {names}"));
         true
     }
 
@@ -325,7 +325,7 @@ mod tests {
             app.handle_key(esc()).expect("Esc");
             assert!(app.runtime.connects_to("build"), "it was the count's");
             app.handle_key(esc()).expect("Esc");
-            assert_eq!(flash(app), "remote: gave up connecting to build");
+            assert_eq!(flash(app), "remote: cancelled connecting to build");
             assert_eq!(asked.strong_count(), 0, "its worker goes on");
             app.dispatch_command("remote connect build");
             app.runtime.project().remote_results.land(RemoteLanded {

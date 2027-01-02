@@ -1498,7 +1498,8 @@ fn bring_back(world: &World, before: &Before, back: Back) -> Vec<Spyc> {
                     .iter()
                     .filter(|l| l.contains("startup tab ") && l.contains(" not opened"))
                     .count();
-                opened = noted.into_iter().find(|l| l.contains("startup tab(s)"));
+                opened = (noted.into_iter())
+                    .find(|l| l.contains("startup tab") && !l.contains(" not opened"));
                 opened.is_some() || declined >= TABS
             },
             || r.tail(),

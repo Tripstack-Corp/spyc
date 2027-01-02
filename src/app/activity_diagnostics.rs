@@ -67,7 +67,8 @@ fn live_report(e: &TabEntry) -> Option<&ReportedStatus> {
 /// report, so it can be searched, copied and saved.
 pub(super) fn cmd_why_status(app: &mut App, _args: &str) -> Vec<Effect> {
     let Some(tabs) = app.runtime.project().pane_tabs.as_ref() else {
-        app.state.flash_info("why-status: no pane open");
+        app.state
+            .flash_info("why-status: no tab is open (^a c opens one)");
         return Vec::new();
     };
     let mut view = crate::ui::pager::PagerView::new_plain("why-status", why_status_lines(tabs));
@@ -425,7 +426,8 @@ impl App {
     /// snapshot time.
     pub fn dump_scrollback_snapshot(&mut self) {
         let Some(tabs) = self.runtime.project_mut().pane_tabs.as_mut() else {
-            self.state.flash_error("dump-scrollback: no pane open");
+            self.state
+                .flash_error("dump-scrollback: no tab is open (^a c opens one)");
             return;
         };
         let active = tabs.active_mut();
@@ -454,11 +456,11 @@ impl App {
                     .flash_info(format!("wrote {} lines to {display}", lines.len())),
                 Err(e) => self
                     .state
-                    .flash_error(format!("dump-scrollback: write failed: {e:#}")),
+                    .flash_error(format!("dump-scrollback: couldn't write the file: {e:#}")),
             },
             None => self
                 .state
-                .flash_error("dump-scrollback: no state dir for the output file".to_string()),
+                .flash_error("dump-scrollback: no state folder for the output file".to_string()),
         }
     }
 }

@@ -124,12 +124,12 @@ fn copy_headline(name: &str, taken: Taken, pid: Option<u32>, by: Option<&str>) -
         format!(
             "some tabs weren't started, as the originals may still run. Once spyc can write to \
              its state folder, quit and run `spyc -r` ({})",
-            by.unwrap_or("its claim failed")
+            by.unwrap_or("couldn't claim it")
         )
     } else {
         "its agents start fresh here".to_owned()
     };
-    format!("restored a copy of {name}, {whose} — {here}")
+    format!("restored a copy of {name}, {whose}; {here}")
 }
 
 impl App {
@@ -160,12 +160,12 @@ impl App {
         // restore that isn't one says what it left alone.
         let unanswered = (judged.taken.is_none() && !judged.unanswered.is_empty()).then(|| {
             format!(
-                "{} jar(s) didn't answer, {kept} for a later restore",
-                judged.unanswered.len()
+                "{} didn't answer, {kept} for a later restore",
+                crate::words::counted(judged.unanswered.len(), "jar")
             )
         });
         let headline = if let Some(saved) = manifest.saved_where() {
-            format!("restored a copy of {name}, {saved} — its agents start fresh here")
+            format!("restored a copy of {name}, {saved}; its agents start fresh here")
         } else if let Some(taken) = judged.taken {
             copy_headline(&name, taken, manifest.pid, others.taken_by.as_deref())
         } else if !others.unopened.is_empty() {
@@ -219,20 +219,27 @@ impl App {
         }
         if !others.held.is_empty() {
             parts.push(format!(
-                "{} tab(s) start fresh: another spyc has their conversations",
-                others.held.len()
+                "{} {}",
+                crate::words::counted(others.held.len(), "tab"),
+                crate::words::plural(
+                    others.held.len(),
+                    "starts fresh: another spyc has its conversation",
+                    "start fresh: another spyc has their conversations"
+                )
             ));
         }
         parts.extend(self.fresh_starts());
         let unstarted = self.unstarted_for_their_prompts();
         if unstarted > 0 {
             parts.push(format!(
-                "{unstarted} tab(s) not started: ^a R starts one and may send its prompt again"
+                "{} not started: ^a R starts one and may send its prompt again",
+                crate::words::counted(unstarted, "tab")
             ));
         }
         if unopened > 0 {
             parts.push(format!(
-                "{unopened} tab(s) not opened, {kept} (session info says why)"
+                "{} not opened, {kept} (session info says why)",
+                crate::words::counted(unopened, "tab")
             ));
         }
         parts.extend(unsaved);

@@ -406,7 +406,7 @@ fn a_host_that_stands_still_and_comes_back() {
         assert!(on.app.state.a_folder_is_opening(), "{}", on.said());
         assert_eq!(on.title(), on.named("srv"));
         on.keys("\u{1b}");
-        assert!(on.said().starts_with("gave up opening"), "{}", on.said());
+        assert!(on.said().starts_with("cancelled opening"), "{}", on.said());
         on.go(&format!(":cd :{}\n", on.here.display()));
         assert_eq!(on.app.state.cur().listing.dir, on.here, "{}", on.said());
         drop(stall);
@@ -439,7 +439,7 @@ fn a_file_with_an_odd_name_is_said_to_have_one() {
 fn where_a_script_went_is_said_as_the_hosts_path() {
     with_column("fk-said", |on| {
         on.far();
-        on.app.navigate("sub", "lua: navigate failed");
+        on.app.navigate("sub", "lua: couldn't go there");
         on.app.land_open_folders();
         assert_eq!(on.title(), on.named("srv/sub"), "{}", on.said());
         assert!(on.said().contains(&on.named("srv/sub")), "{}", on.said());

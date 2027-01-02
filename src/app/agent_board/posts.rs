@@ -252,7 +252,7 @@ impl App {
             return;
         }
         let title = format!(
-            "what {} ({}) says, newest first \u{2014} q to go back",
+            "what {} ({}) says, newest first (q goes back)",
             row.agent, row.place
         );
         self.put_over(page(title, posts));

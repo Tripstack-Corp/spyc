@@ -46,10 +46,10 @@ impl App {
             self.runtime.archive_shared.copies.let_go(&staging);
             self.state.show_mounts();
             self.state
-                .flash_info(format!("unmounted {}", display_name(archive)));
+                .flash_info(format!("closed {}", display_name(archive)));
             clean_effects(vec![staging])
         } else {
-            self.state.flash_error("archive: not mounted");
+            self.state.flash_error("archive: it isn't open");
             Vec::new()
         }
     }
@@ -92,7 +92,7 @@ impl App {
             return false;
         }
         self.state.flash_error(format!(
-            "archive: one inside {} is being read — try again once it has opened",
+            "archive: one inside {} is being read; try again once it has opened",
             display_name(archive)
         ));
         true
@@ -327,7 +327,7 @@ impl App {
             format!("archive: {}", mount.archive().display()),
             format!("format:  {}", mount.format().label()),
             format!(
-                "members: {}{}",
+                "items: {}{}",
                 mount.index.entries.len(),
                 if mount.index.truncated {
                     " (capped)"
@@ -345,7 +345,7 @@ impl App {
                 mount
                     .capability
                     .reason()
-                    .map_or_else(|| "yes".to_string(), |why| format!("no — {why}")),
+                    .map_or_else(|| "yes".to_string(), |why| format!("no: {why}")),
             ),
             format!("staging: {}", mount.staging_root.display()),
             format!("here:    /{inner}"),
@@ -364,7 +364,7 @@ impl App {
     /// Every mounted archive, for when several are open at once.
     fn archive_list(&mut self) {
         if self.state.mounts.is_empty() {
-            self.state.flash_info("archive: nothing mounted");
+            self.state.flash_info("no archive is open");
             return;
         }
         let lines: Vec<String> = self
@@ -383,16 +383,16 @@ impl App {
                     " (ro)"
                 };
                 format!(
-                    "{} — {} members, {}{}{}",
+                    "{}: {}, {}{}{}",
                     m.archive().display(),
-                    m.index.entries.len(),
+                    crate::words::counted(m.index.entries.len(), "item"),
                     m.format().label(),
                     ro,
                     badge
                 )
             })
             .collect();
-        self.open_archive_dump("mounted archives", lines);
+        self.open_archive_dump("open archives", lines);
     }
 
     /// Open a text dump in the pager — the same shape as `:activity dump` and
@@ -413,7 +413,7 @@ impl App {
             named: Box::new(named),
         };
         let name = display_name(archive);
-        let question = format!("{why}write {counts} back to {name}? [Y/n] ");
+        let question = format!("{why}write {counts} back to {name}? n loses them [Y/n] ");
         self.state.mode = Mode::Prompting(Prompt::simple(kind, question));
     }
 
@@ -441,7 +441,7 @@ impl App {
             self.state.change_dir(&parent, Some(archive), None, "chdir");
         }
         self.state
-            .flash_info("archive: unmounted, changes discarded");
+            .flash_info("archive closed; its changes were discarded");
         self.unmount_archive(archive)
     }
 
@@ -555,7 +555,7 @@ impl App {
 fn unmount_first(name: &str, at: &Path, cols: usize) -> String {
     let at = at.display();
     let whole = [
-        format!("archive: unmount {name} first — :cd {at}, then :archive unmount"),
+        format!("archive: close {name} first: :cd {at}, then :archive unmount"),
         format!("archive: first :cd {at}, then :archive unmount"),
     ];
     let fits = |said: &String| display_width(said) <= cols;

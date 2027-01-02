@@ -207,7 +207,7 @@ fn a_key_at_an_exited_tab_promises_no_restart_beside_what_may_run() {
             "a program that runs on reads as {earlier:?}"
         );
         assert!(
-            said.contains("once its program has ended"),
+            said.contains("once its program ends"),
             "above it: {shown}; the status line: {said:?}"
         );
         end_it(first);
@@ -221,14 +221,14 @@ fn a_key_at_an_exited_tab_promises_no_restart_beside_what_may_run() {
             "premise: nothing ran in it"
         );
         assert!(
-            said.contains("`^a R` to restart,"),
+            said.contains("`^a R` restarts it,"),
             "it never had a program: {said:?}"
         );
         app.open_tab_outside_a_jar("true", dir.path());
         its_end_is_seen(&mut app);
         let said = said_at_a_key(&mut app);
         assert!(
-            said.contains("`^a R` to restart,"),
+            said.contains("`^a R` restarts it,"),
             "its end was seen: {said:?}"
         );
     });
@@ -253,7 +253,7 @@ fn a_key_at_a_tab_whose_program_outlives_its_terminal_promises_a_restart_at_its_
             "premise: its program runs on: {earlier:?}"
         );
         assert!(
-            said.contains("once its program has ended"),
+            said.contains("once its program ends"),
             "its program runs on: {said:?}"
         );
         // The program ends as its directory goes.
@@ -261,7 +261,7 @@ fn a_key_at_a_tab_whose_program_outlives_its_terminal_promises_a_restart_at_its_
         its_end_is_seen(&mut app);
         let said = said_at_a_key(&mut app);
         assert!(
-            said.contains("`^a R` to restart,"),
+            said.contains("`^a R` restarts it,"),
             "its end was seen: {said:?}"
         );
     });
@@ -317,6 +317,6 @@ fn said_at_a_key(app: &mut App) -> String {
     app.state.flash = None;
     app.handle_key(key('x')).unwrap();
     let said = app.flash_text().unwrap_or_default().to_string();
-    assert!(said.contains("pane exited"), "premise: {said:?}");
+    assert!(said.contains("`^a x` closes"), "premise: {said:?}");
     said
 }

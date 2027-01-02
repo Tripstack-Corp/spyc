@@ -210,7 +210,7 @@ fn a_paste_at_a_one_key_question_is_said_to_be_dropped() {
         );
         assert!(app.handle_paste("yes".into()).is_empty());
         let shown = drawn(&mut app);
-        assert!(shown.contains("paste dropped"), "{shown}");
+        assert!(shown.contains("not pasted"), "{shown}");
         assert!(matches!(&app.state.mode, Mode::Prompting(p) if p.buffer.is_empty()));
     });
 }

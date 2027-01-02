@@ -674,7 +674,7 @@ fn a_session_whose_asking_stopped_keeps_its_jars_for_a_later_restore() {
         assert!(restored(&app), "premise: the session was restored");
         let flash = app.flash_text().unwrap_or_default();
         assert!(
-            flash.contains("1 jar(s) didn't answer"),
+            flash.contains("1 jar didn't answer"),
             "the restore left no jar alone: {flash}"
         );
         assert!(
@@ -753,7 +753,7 @@ fn a_restore_says_which_session_has_the_tabs_it_left() {
         );
         let said = app.flash_text().unwrap_or_default().to_owned();
         assert!(
-            said.contains("2 tab(s)") && said.contains(&format!("HOLDER (pid {live})")),
+            said.contains("2 tabs") && said.contains(&format!("HOLDER (pid {live})")),
             "the restore doesn't say where its tabs are: {said:?}"
         );
     });
@@ -816,7 +816,7 @@ fn a_restore_counts_the_closed_projects_tabs_it_left() {
         let said = app.flash_text().unwrap_or_default().to_owned();
         assert!(
             said.contains(&format!(
-                "; 1 tab(s) of closed projects left to HOLDER (pid {live}), still running there"
+                "; 1 tab of a closed project left to HOLDER (pid {live}), still running there"
             )),
             "the restore doesn't say what it left: {said:?}"
         );

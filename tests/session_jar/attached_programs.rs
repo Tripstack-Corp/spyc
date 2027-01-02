@@ -129,7 +129,12 @@ fn ends_in_spyc(mut term: Attached, name: &str, way: &Way) {
     term.type_keys(way.end);
     if name == ";" {
         // The program's last screen stays until a key.
-        wait_from(&term, from, "the end of `;`'s program", "[process");
+        wait_from(
+            &term,
+            from,
+            "the end of `;`'s program",
+            "[the program has ended",
+        );
         from = term.text().len();
         term.type_keys(b" ");
     }

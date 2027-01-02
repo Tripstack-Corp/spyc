@@ -20,6 +20,7 @@ use super::{AppState, ApplyResult, Commander};
 use crate::app::graveyard_ops::GraveyardOp;
 use crate::app::{Effect, Mode, Prompt, PromptKind, View};
 use crate::fs::EntryKind;
+use crate::words::{counted, plural};
 
 /// Upper bound on the files counted inside the folders asked about. The count
 /// says how much a delete takes, so past an "obviously huge" tree the exact
@@ -28,8 +29,8 @@ const COUNT_CAP: u64 = 50_000;
 
 /// What the question says in place of a number of files: until the count lands,
 /// and if there is to be none.
-const COUNTING: &str = "counting its files…";
-const NOT_COUNTED: &str = "its files not counted";
+const COUNTING: [&str; 2] = ["counting its files…", "counting their files…"];
+const NOT_COUNTED: [&str; 2] = ["its files not counted", "their files not counted"];
 
 /// What a delete takes: the files and folders asked about, and the files
 /// `inside` those folders, `None` while they are being counted.
@@ -69,17 +70,28 @@ impl Removal {
 
     fn question(self) -> String {
         let Self { files, dirs, .. } = self;
+        let it = plural(dirs, "it", "them");
         let inside = match self.inside {
-            None => COUNTING.to_owned(),
-            Some(COUNT_CAP..) => format!("{COUNT_CAP}+ file(s)"),
-            Some(n) => format!("{n} file(s)"),
+            None => {
+                let [one, many] = COUNTING;
+                format!("all in {it} ({})", plural(dirs, one, many))
+            }
+            Some(COUNT_CAP..) => format!("{COUNT_CAP}+ files in {it}"),
+            Some(n) => format!("{} in {it}", counted(n, "file")),
         };
-        match (files, dirs) {
-            (_, 0) => format!("remove {files} file(s)? (y/N): "),
-            (0, 1) => format!("remove DIR (recursive, {inside})? (y/N): "),
-            (0, _) => format!("remove {dirs} dir(s) (recursive, {inside})? (y/N): "),
-            _ => format!("remove {files} file(s) + {dirs} dir(s) (recursive, {inside})? (y/N): "),
-        }
+        // "12 files" are "the 12 files" of the folders named before them.
+        let the = if self.inside.is_some() { "the " } else { "" };
+        let what = match (files, dirs) {
+            (_, 0) => counted(files, "file"),
+            (0, 1) => format!("this folder and {the}{inside}"),
+            (0, _) => format!("{dirs} folders and {the}{inside}"),
+            _ => format!(
+                "{}, and {} with {inside}",
+                counted(files, "file"),
+                counted(dirs, "folder")
+            ),
+        };
+        format!("remove {what}? [y/N] ")
     }
 }
 
@@ -184,7 +196,10 @@ impl AppState {
     /// The `ask`th question's files won't be counted: say so, as
     /// [`Self::show_removal`] says a count.
     pub fn show_uncounted(&mut self, ask: u64) -> bool {
-        self.reword_removal(ask, |asked| asked.replace(COUNTING, NOT_COUNTED))
+        self.reword_removal(ask, |asked| {
+            let asked = asked.replace(COUNTING[0], NOT_COUNTED[0]);
+            asked.replace(COUNTING[1], NOT_COUNTED[1])
+        })
     }
 
     fn reword_removal(&mut self, ask: u64, reworded: impl FnOnce(&str) -> String) -> bool {
@@ -329,13 +344,13 @@ mod tests {
         asked(|state, _, ask, paths| {
             assert_eq!(
                 question(state),
-                "remove DIR (recursive, counting its files…)? (y/N): "
+                "remove this folder and all in it (counting its files…)? [y/N] "
             );
             assert_eq!(state.pending_delete_preview.as_ref(), Some(&paths));
             assert!(state.show_removal(ask, counted(&paths)));
             assert_eq!(
                 question(state),
-                "remove DIR (recursive, 3 file(s))? (y/N): "
+                "remove this folder and the 3 files in it? [y/N] "
             );
         });
     }
@@ -354,7 +369,7 @@ mod tests {
             assert!(state.show_removal(second, counted(&both)));
             assert_eq!(
                 question(state),
-                "remove 1 file(s) + 1 dir(s) (recursive, 3 file(s))? (y/N): "
+                "remove 1 file, and 1 folder with 3 files in it? [y/N] "
             );
         });
     }
@@ -379,7 +394,7 @@ mod tests {
             state.mode = Mode::Normal;
             state.cur_mut().cursor.index = 1;
             let (ask, paths) = ask(state, None);
-            assert_eq!(question(state), "remove 1 file(s)? (y/N): ");
+            assert_eq!(question(state), "remove 1 file? [y/N] ");
             assert!(
                 !state.show_removal(ask, counted(&paths)),
                 "nothing to draw again"
@@ -389,7 +404,7 @@ mod tests {
             assert!(state.show_removal(ask, counted(&paths)));
             assert_eq!(
                 question(state),
-                "remove DIR (recursive, 0 file(s))? (y/N): "
+                "remove this folder and the 0 files in it? [y/N] "
             );
         });
     }
@@ -401,7 +416,7 @@ mod tests {
             assert!(state.show_uncounted(ask));
             assert_eq!(
                 question(state),
-                "remove DIR (recursive, its files not counted)? (y/N): "
+                "remove this folder and all in it (its files not counted)? [y/N] "
             );
         });
     }
@@ -415,7 +430,7 @@ mod tests {
         };
         assert_eq!(
             huge.question(),
-            "remove 2 dir(s) (recursive, 50000+ file(s))? (y/N): "
+            "remove 2 folders and the 50000+ files in them? [y/N] "
         );
     }
 

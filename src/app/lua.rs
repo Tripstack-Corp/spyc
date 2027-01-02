@@ -156,7 +156,7 @@ impl App {
         }
         let Some(lua_dir) = crate::state::config_root().map(|r| r.join("lua")) else {
             self.state
-                .flash_error("lua: no config dir ($HOME / $XDG_CONFIG_HOME unset)");
+                .flash_error("lua: no config folder ($HOME / $XDG_CONFIG_HOME unset)");
             return Vec::new();
         };
         if self.lua_busy_flash() {
@@ -333,13 +333,13 @@ impl App {
         }
         if dropped && held {
             self.state.flash_info(format!(
-                "lua: the script's actions were dropped; {}",
+                "lua: the script's actions weren't done; {}",
                 super::detach::MID_HANDOVER
             ));
         } else if dropped {
             self.drop_landing(
                 origin,
-                "lua: the script's actions were dropped; run it again there",
+                "lua: the script's actions weren't done; run it again there",
             );
         }
         // Fire `startup` once, AFTER the last load's `on` handlers are installed. Not
@@ -416,7 +416,7 @@ impl App {
                     let dropped = if requests.as_slice().is_empty() {
                         ""
                     } else {
-                        "the rest of the script was dropped: "
+                        "the rest of the script wasn't done: "
                     };
                     self.flash_lua_error(dropped, &why);
                     break;
@@ -449,7 +449,7 @@ impl App {
                 if let Some(McpResponse::Error { message }) = self.mcp_refused_mid_handover(&cmd) {
                     self.state.flash_error(format!("lua: {message}"));
                 } else if let McpCommand::NavigateTo { path } = cmd {
-                    self.navigate(&path, "lua: navigate failed");
+                    self.navigate(&path, "lua: couldn't go there");
                 }
                 Vec::new()
             }
@@ -702,7 +702,7 @@ impl App {
                     .prompted = true;
                 self.state.mode = Mode::Prompting(Prompt::simple(
                     PromptKind::LuaRunaway,
-                    format!("lua '{name}' running {secs}s — keep waiting? [y/N] "),
+                    format!("lua '{name}' has run for {secs} s; keep waiting? [y/N] "),
                 ));
                 ctx.scheduler.disarm(Deadline::LuaRunaway);
                 return true;
@@ -753,7 +753,7 @@ impl App {
             worker.request_abort();
         }
         self.runtime.lua_inflight = None;
-        self.state.flash_info(format!("lua: '{name}' aborted"));
+        self.state.flash_info(format!("lua: '{name}' cancelled"));
         Vec::new()
     }
 }
@@ -771,7 +771,11 @@ pub(super) fn cmd_lua(app: &mut App, args: &str) -> Vec<Effect> {
             } else if app.runtime.lua.as_ref().is_some_and(LuaWorker::is_busy) {
                 "running a script".to_string()
             } else if app.runtime.lua.is_some() {
-                format!("ready — {maps} map(s), {cmds} command(s)")
+                format!(
+                    "ready: {}, {}",
+                    crate::words::counted(maps, "map"),
+                    crate::words::counted(cmds, "command")
+                )
             } else {
                 "enabled (not yet spawned)".to_string()
             };
@@ -1102,7 +1106,7 @@ mod tests {
             });
             app.state.mode = Mode::Prompting(Prompt::simple(
                 PromptKind::LuaRunaway,
-                "lua 'loop' running 1s — keep waiting? [y/N] ",
+                "lua 'loop' running 1s; keep waiting? [y/N] ",
             ));
             let _ = app.handle_lua_runaway_confirm_key(key(KeyCode::Char('n')));
             assert!(matches!(app.state.mode, Mode::Normal), "n closes the modal");
@@ -1110,7 +1114,7 @@ mod tests {
                 app.runtime.lua_inflight.is_none(),
                 "n clears the inflight slot (the job is being aborted)"
             );
-            assert_eq!(app.flash_text(), Some("lua: 'loop' aborted"));
+            assert_eq!(app.flash_text(), Some("lua: 'loop' cancelled"));
         });
     }
 
@@ -1129,7 +1133,7 @@ mod tests {
             });
             app.state.mode = Mode::Prompting(Prompt::simple(
                 PromptKind::LuaRunaway,
-                "lua 'slow' running 5s — keep waiting? [y/N] ",
+                "lua 'slow' running 5s; keep waiting? [y/N] ",
             ));
             let _ = app.handle_lua_runaway_confirm_key(key(KeyCode::Char('y')));
             assert!(matches!(app.state.mode, Mode::Normal), "y closes the modal");

@@ -149,7 +149,7 @@ fn a_yes_to_the_row_of_a_gone_file_removes_nothing_that_came() {
             });
             let said = on.said().to_owned();
             assert!(since.is_whole(&y), "{since:?}: it went: {said:?}");
-            assert!(said.contains("NOT removed"), "{since:?}: {said:?}");
+            assert!(said.contains("not removed"), "{since:?}: {said:?}");
         });
     }
 }
@@ -431,15 +431,12 @@ fn an_archives_question_names_the_archive() {
     with_loop(|on| {
         on.app.file_archive_outcome(ArchiveOutcome::NeedsConfirm {
             path: on.here.join("one.zip"),
-            question: "extracting 3.1 GB \u{2014} mount anyway?".to_owned(),
+            question: "extracting 3.1 GB; open it anyway?".to_owned(),
             then: None,
         });
         on.pass();
         let asks = question(on).unwrap_or_default();
-        assert_eq!(
-            asks,
-            "one.zip: extracting 3.1 GB \u{2014} mount anyway? [Y/n] "
-        );
+        assert_eq!(asks, "one.zip: extracting 3.1 GB; open it anyway? [Y/n] ");
     });
 }
 

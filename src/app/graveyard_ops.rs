@@ -109,8 +109,8 @@ impl RestoredBy {
     fn failed(self, why: &NotBack) -> String {
         match self {
             Self::Undo if matches!(why, NotBack::Taken(_)) => format!("undo: {why}"),
-            Self::Undo => format!("undo: {why} — try `:graveyard` then `p` to restore to cwd"),
-            Self::ToCwd | Self::ToOriginal => format!("restore failed: {why}"),
+            Self::Undo => format!("undo: {why}; try `:graveyard`, then `p` to restore it here"),
+            Self::ToCwd | Self::ToOriginal => format!("couldn't restore: {why}"),
         }
     }
 }
@@ -170,7 +170,7 @@ fn remove_each(paths: &[PathBuf], seen: &Seen) -> (GraveyardOutcome, Vec<PathBuf
     let mut failures = Vec::new();
     for p in paths {
         let done = match left_alone(p) {
-            Some(why) => Err(format!("{}: {why} — NOT removed", p.display())),
+            Some(why) => Err(format!("not removed: {}: {why}", p.display())),
             None => bury(p, seen.get(p)),
         };
         if let Err(said) = done {
@@ -272,14 +272,14 @@ fn bury_by<K>(
     // What was not done comes first, where a long path can't push it off the row.
     let not_removed = |why: String| {
         let at = spyc_jar::clean::shown_path(&path.to_string_lossy(), 40);
-        format!("NOT removed: {at}: {why}")
+        format!("not removed: {at}: {why}")
     };
     if let Some(why) = another() {
         return Err(not_removed(why));
     }
     let _held = keep(path).map_err(|e| {
         let at = path.display();
-        format!("{at}: graveyard archive failed: {e} — file NOT removed")
+        format!("not removed: {at}: couldn't put it in the graveyard: {e}")
     })?;
     if let Some(why) = another() {
         return Err(not_removed(format!("{why}; a copy is in the graveyard")));
@@ -305,7 +305,7 @@ fn half_done(path: &std::path::Path, why: &std::io::Error) -> String {
 }
 
 fn items(count: usize) -> String {
-    format!("{count} item{}", if count == 1 { "" } else { "s" })
+    crate::words::counted(count, "item")
 }
 
 impl App {
@@ -439,7 +439,9 @@ impl App {
             GraveyardOutcome::Archived { archived, failures } => {
                 if failures.is_empty() {
                     self.state.flash_info(format!(
-                        "removed {archived} item(s) (:undo or :graveyard brings them back)"
+                        "removed {} (:undo or :graveyard brings {} back)",
+                        items(archived),
+                        crate::words::plural(archived, "it", "them")
                     ));
                 } else {
                     // First failure in the flash; the rest in the debug log.
@@ -471,21 +473,7 @@ impl App {
                 }
             },
             GraveyardOutcome::PurgedOne { filename, result } => {
-                match result {
-                    Ok(Purge::Moved) => {
-                        self.state.flash_info(format!("→ system trash: {filename}"));
-                    }
-                    Ok(Purge::Underway) => self.state.flash_info(format!(
-                        "{filename} is already being moved to the system trash"
-                    )),
-                    Ok(Purge::Restoring) => self
-                        .state
-                        .flash_info(format!("{filename} is being restored")),
-                    Ok(Purge::Gone) => self
-                        .state
-                        .flash_info(format!("{filename} has left the graveyard already")),
-                    Err(e) => self.state.flash_error(format!("purge failed: {e:#}")),
-                }
+                self.flash_purged_one(&filename, result);
                 self.reload_graveyard_rows();
             }
             GraveyardOutcome::Purged {
@@ -502,11 +490,15 @@ impl App {
                 if errors > 0 {
                     let why = why.map_or_else(String::new, |why| format!(": {why}"));
                     self.state.flash_error(format!(
-                        "graveyard: trashed {trashed}{already}, {errors} failed{why}"
+                        "graveyard: moved {} to the system trash{already}; couldn't move \
+                         {errors}{why}",
+                        items(trashed)
                     ));
                 } else {
-                    self.state
-                        .flash_info(format!("graveyard: trashed {trashed} item(s){already}"));
+                    self.state.flash_info(format!(
+                        "graveyard: moved {} to the system trash{already}",
+                        items(trashed)
+                    ));
                 }
                 self.reload_graveyard_rows();
             }
@@ -522,12 +514,14 @@ impl App {
                     // entries) retried every entry on every launch in silence.
                     // Name it, because the user has to act to clear it.
                     self.state.flash_error(format!(
-                        "graveyard: {trashed} moved to system trash, {errors} failed \
-                         — still over cap (see :graveyard)"
+                        "graveyard: moved {} to the system trash, but couldn't move {errors}; \
+                         it is still over its limit (see :graveyard)",
+                        items(trashed)
                     ));
                 } else {
                     self.state.flash_info(format!(
-                        "graveyard: {trashed} item(s) moved to system trash (cap reached)"
+                        "the graveyard was full: moved {} to the system trash",
+                        items(trashed)
                     ));
                 }
                 self.reload_graveyard_rows();
@@ -543,6 +537,23 @@ impl App {
                 self.state.refresh_listing();
             }
         }
+    }
+
+    /// Say what became of `filename`, purged from the graveyard.
+    fn flash_purged_one(&mut self, filename: &str, result: Result<Purge, String>) {
+        let said = match result {
+            Ok(Purge::Moved) => format!("moved to the system trash: {filename}"),
+            Ok(Purge::Underway) => {
+                format!("{filename} is already being moved to the system trash")
+            }
+            Ok(Purge::Restoring) => format!("{filename} is being restored"),
+            Ok(Purge::Gone) => format!("{filename} has left the graveyard already"),
+            Err(e) => {
+                return (self.state)
+                    .flash_error(format!("couldn't move it to the system trash: {e:#}"));
+            }
+        };
+        self.state.flash_info(said);
     }
 
     /// Reload the graveyard from disk into every column showing it, each
@@ -705,7 +716,7 @@ mod tests {
             assert_eq!(std::fs::read_to_string(theirs).unwrap(), "theirs", "{said}");
             assert_eq!(kept, usize::from(while_kept), "{said}");
             assert_eq!(said.contains("a copy is in the graveyard"), while_kept);
-            assert!(said.starts_with("NOT removed: "), "{said}");
+            assert!(said.starts_with("not removed: "), "{said}");
         }
     }
 
@@ -818,7 +829,7 @@ mod tests {
                 assert_eq!((archived, left, kept), (1, 0, 1), "{said:?}");
             } else {
                 assert_eq!((archived, left, kept), (0, files.len(), 0), "{said:?}");
-                assert!(said[0].contains("NOT removed"), "{said:?}");
+                assert!(said[0].contains("not removed"), "{said:?}");
             }
         }
     }
@@ -881,7 +892,7 @@ mod tests {
         assert_eq!(archived, 0);
         assert!(folder.join("a").exists(), "{said:?}");
         assert_eq!(kept, 0, "a copy of what is still there");
-        assert!(said[0].contains("NOT removed"), "{said:?}");
+        assert!(said[0].contains("not removed"), "{said:?}");
     }
 
     /// What is left is said on one row, whatever the name has in it.
@@ -946,7 +957,7 @@ mod tests {
             panic!("{failures:?}");
         };
         assert!(said.contains("closed/p3"), "{said}");
-        assert!(said.contains("NOT removed"), "{said}");
+        assert!(said.contains("not removed"), "{said}");
     }
 
     /// The folder that has the graveyard in it can't go, and is picked again by itself.
@@ -1053,7 +1064,7 @@ mod tests {
             };
             assert_eq!(archived, 0);
             assert_eq!(failures.len(), 1);
-            assert!(failures[0].contains("NOT removed"), "{}", failures[0]);
+            assert!(failures[0].contains("not removed"), "{}", failures[0]);
         });
     }
 
@@ -1070,7 +1081,7 @@ mod tests {
         assert!(app.apply_graveyard_outcomes());
         assert_eq!(
             app.flash_text(),
-            Some("removed 3 item(s) (:undo or :graveyard brings them back)")
+            Some("removed 3 items (:undo or :graveyard brings them back)")
         );
         assert!(!app.apply_graveyard_outcomes());
     }
@@ -1129,7 +1140,7 @@ mod tests {
             "should name the failure count: {flash}"
         );
         assert!(
-            flash.contains("still over cap"),
+            flash.contains("still over its limit"),
             "should say the state persists: {flash}"
         );
     }
@@ -1149,7 +1160,7 @@ mod tests {
             app.apply_graveyard_outcomes();
             assert_eq!(
                 app.flash_text(),
-                Some("graveyard: trashed 0 item(s), 1 on its way there already")
+                Some("graveyard: moved 0 items to the system trash, 1 on its way there already")
             );
         });
     }
@@ -1176,7 +1187,7 @@ mod tests {
                 app.flash_text().unwrap_or_default().to_owned()
             };
             let taken = undo();
-            assert!(taken.contains("then `p` to restore to cwd"), "{taken}");
+            assert!(taken.contains("then `p` to restore it here"), "{taken}");
             let first = crate::state::graveyard::on_its_way(&entry);
             assert_eq!(
                 undo(),

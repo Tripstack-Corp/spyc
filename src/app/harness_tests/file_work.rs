@@ -59,7 +59,7 @@ fn asks(app: &App, verb: &str) {
     let question = question(app);
     assert!(question.starts_with("the copy to "), "{question:?}");
     assert!(
-        question.ends_with(&format!("{SAID} — {verb} anyway? [y/N] ")),
+        question.ends_with(&format!("{SAID}; {verb} anyway? [y/N] ")),
         "{question:?}"
     );
 }
@@ -372,7 +372,7 @@ fn follows_the_copy(ask: impl Fn(&mut App), left: &str, verb: &str) {
         assert!(question(app).contains(SAID), "premise: {:?}", question(app));
         finish(app);
         assert!(pass(app), "no frame asked for");
-        let now = format!("{left} — {verb}? [y/N] ");
+        let now = format!("{left}; {verb}? [y/N] ");
         assert_eq!(question(app), now);
         pass(app);
         assert_eq!(question(app), now);
@@ -426,7 +426,7 @@ fn a_question_that_changed_is_answered_only_once_drawn() {
         app.runtime.inputs_handled += 1;
         let _ = app.handle_key(KeyEvent::from(KeyCode::Char('y')));
         assert!(!app.state.should_quit, "answered unseen");
-        assert_eq!(question(app), format!("{NOTHING} — quit? [y/N] "));
+        assert_eq!(question(app), format!("{NOTHING}; quit? [y/N] "));
         answer_up(app, 'y');
         assert!(app.state.should_quit);
     });

@@ -262,7 +262,7 @@ fn a_dead_folder_to_start_in_leaves_no_blank_screen() {
     let gate = stands_at(&spyc, &fifo, FOLDER);
     spyc.wait_shown("Esc gives up");
     spyc.type_keys(b"\x1b");
-    spyc.wait_shown("gave up opening");
+    spyc.wait_shown("cancelled opening");
     takes_a_key_and_quits(&mut spyc);
     drop(gate);
 }

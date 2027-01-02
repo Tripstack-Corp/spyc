@@ -11,7 +11,7 @@ use super::*;
 /// with its program when this drops.
 pub fn open_tab(dirs: &Dirs, term: &Attached, command: &str) -> EndTabJar {
     term.type_keys(b"\x01c");
-    term.wait_for("the new tab's prompt", "pane command:");
+    term.wait_for("the new tab's prompt", "tab command:");
     // The prompt offers `claude`: rubbed out first.
     term.type_keys(b"\x7f\x7f\x7f\x7f\x7f\x7f");
     term.type_keys(format!("{command}\r").as_bytes());

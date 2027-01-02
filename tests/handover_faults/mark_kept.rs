@@ -535,7 +535,7 @@ fn a_quit_never_saves_a_failed_starts_program_as_ended() {
     a.type_keys(b"\x01k:q\r");
     shown("quitanyway?");
     a.type_keys(b"y");
-    shown("stillstarting,toendthem");
+    shown("stillstarting,toend");
     assert!(alive(program), "premise: nothing told it to end");
     drop(held);
     assert!(a.exit().success(), "{}", a.tail());

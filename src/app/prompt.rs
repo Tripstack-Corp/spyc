@@ -155,7 +155,7 @@ pub enum PromptKind {
     PaneRenameTab,
     /// W n — branch name for new worktree.
     WorktreeNewBranch,
-    /// W d — confirm removing the worktree the question names (y/N).
+    /// W d — confirm removing the worktree the question names (`[y/N]`).
     WorktreeDeleteConfirm(std::path::PathBuf),
     /// `=` — temporary file list filter (glob pattern, `!` for picks, empty clears).
     Limit,
@@ -415,7 +415,9 @@ impl App {
             Ok(()) => self
                 .state
                 .flash_info(format!("created {}", resolved.display())),
-            Err(e) => self.state.flash_error(format!("error: {e:#}")),
+            Err(e) => self
+                .state
+                .flash_error(format!("couldn't create the folder: {e:#}")),
         }
         self.state.refresh_listing();
     }

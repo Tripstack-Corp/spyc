@@ -70,7 +70,7 @@ fn esc_gives_up_a_file_its_host_fetches() {
         on.far();
         let (held, _) = waits(on);
         on.keys("\u{1b}");
-        assert!(on.said().starts_with("gave up opening"), "{}", on.said());
+        assert!(on.said().starts_with("cancelled opening"), "{}", on.said());
         assert!(on.app.folder_notice().is_none());
         held.go();
         let then = on.app.land_open_folders();

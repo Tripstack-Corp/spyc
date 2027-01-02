@@ -1,12 +1,12 @@
 ---
 source: src/app/harness_tests/list_headers.rs
-expression: out
+expression: "frames.join(\"\\n\\n\")"
 ---
 60 by 24
 ┌  programs on studio  ──────────────────────────────┐
 │ Enter open in a tab   / search   H help   q back   │
 ├────────────────────────────────────────────────────┤
-│  program  who has it            project  directory │
+│  program  who has it            project  folder    │
 │  claude   no tab has it         web      /srv/web  │
 │  zsh      in a tab here         api      /srv/api  │
 │  make     starte…rom elsewhere  web      /srv/web  │
@@ -30,7 +30,7 @@ expression: out
 ┌  programs on studio  ──────────────────────────────────────────────────────────────────┐
 │ Enter open in a tab   / search   H help   q back                                       │
 ├────────────────────────────────────────────────────────────────────────────────────────┤
-│  program  who has it              project  directory                                   │
+│  program  who has it              project  folder                                      │
 │  claude   no tab has it           web      /srv/web                                    │
 │  zsh      in a tab here           api      /srv/api                                    │
 │  make     started from elsewhere  web      /srv/web                                    │
@@ -54,7 +54,7 @@ expression: out
 ┌  programs on studio  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
 │ Enter open in a tab   / search   H help   q back                                                                                             │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
-│  program  who has it              project  directory                                                                                         │
+│  program  who has it              project  folder                                                                                            │
 │  claude   no tab has it           web      /srv/web                                                                                          │
 │  zsh      in a tab here           api      /srv/api                                                                                          │
 │  make     started from elsewhere  web      /srv/web                                                                                          │
@@ -78,7 +78,7 @@ expression: out
 ┌  programs on studio  ──────────────────────────────────────────────────────────────────┐
 │ Enter open in a tab   / search   H help   q back                                       │
 ├────────────────────────────────────────────────────────────────────────────────────────┤
-│  program  who has it              project  directory                                   │
+│  program  who has it              project  folder                                      │
 │  claude   no tab has it           web      /srv/web                                    │
 │  zsh      in a tab here           api      /srv/api                                    │
 │  make     started from elsewhere  web      /srv/web                                    │

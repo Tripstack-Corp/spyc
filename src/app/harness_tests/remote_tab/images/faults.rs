@@ -205,7 +205,7 @@ fn the_event_log_has_no_path_and_no_host() {
             // One given up, and one the message went without.
             let held = held_half_way(scene);
             for (key, told) in [
-                (KeyCode::Esc, "gave up"),
+                (KeyCode::Esc, "cancelled"),
                 (KeyCode::Enter, "without the image"),
             ] {
                 half_way(scene, &mut app, &held);

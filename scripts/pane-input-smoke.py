@@ -60,9 +60,9 @@ def main():
 
     def open_pane():
         key("Ctrl+a", "c")
-        wait("pane command:")
+        wait("tab command:")
         key("Enter")
-        wait("pane cwd:")
+        wait("tab folder:")
         key("Enter")
         wait("PIPE_READER_READY" if args.scenario == "pipe" else
              "OUTPUT_FIREHOSE" if args.scenario == "firehose" else "NON_READING_CHILD_READY")
@@ -147,14 +147,14 @@ def main():
             cli("type", ":limit large.txt")
             key("Enter")
             key("Ctrl+a", "P")
-            wait("Pipe 9.0 MiB")
+            wait("Send 9.0 MiB")
             capture("confirmation")
             assert not (root / "received.bin").exists(), "content sent before confirmation"
             key("Enter")
             wait("pipe cancelled")
             assert not (root / "received.bin").exists(), "cancelled pipe sent content"
             key("Ctrl+a", "P")
-            wait("Pipe 9.0 MiB")
+            wait("Send 9.0 MiB")
             key("y")
             wait("PIPE_RECEIVED", 15000)
             assert (root / "received.bin").read_bytes() == expected_pipe, "pipe was truncated or reordered"

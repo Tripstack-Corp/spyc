@@ -227,7 +227,7 @@ fn off_the_task_tags_the_divider_is_as_before() {
         assert_eq!(viewed_task(&app), None, "no task viewer");
 
         right_click(&mut app, beside);
-        let menu = menu_lines(&mut app, "pane tabs");
+        let menu = menu_lines(&mut app, "tabs");
         assert!(offers(&menu, "^a c"), "{menu:#?}");
     });
 }

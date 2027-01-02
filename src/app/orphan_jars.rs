@@ -1047,16 +1047,13 @@ mod tests {
             ..orphan("test", "make test", "", "")
         };
         let all_run = offer_text(std::slice::from_ref(&running), &[]);
-        assert!(
-            all_run.contains("their programs still running"),
-            "{all_run}"
-        );
+        assert!(all_run.contains("its program still running"), "{all_run}");
         let one_ended = offer_text(&[running, ended], &[]);
         assert!(!one_ended.contains("still running:"), "{one_ended}");
         assert!(!one_ended.contains("ending their programs"), "{one_ended}");
         assert!(one_ended.contains("test, its program ended"), "{one_ended}");
         assert!(
-            one_ended.starts_with("2 jar(s) left by another spyc: "),
+            one_ended.starts_with("2 jars left by another spyc: "),
             "{one_ended}"
         );
     }

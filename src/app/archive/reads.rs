@@ -137,7 +137,7 @@ impl App {
             if let Some(at) = mounts.read_again_at(dir) {
                 let name = display_name(at);
                 return Some(format!(
-                    "archive: {name} is being read after its write — try again in a moment"
+                    "archive: {name} is being read after its write; try again in a moment"
                 ));
             }
             let (mount, inner) = mounts.resolve(dir)?;
@@ -150,7 +150,7 @@ impl App {
             let name = file.into_iter().find(is_file)?;
             let name = display_name(&mount.index.mount_path(name));
             Some(format!(
-                "archive: {name} isn't open — leave it (u) and open it again"
+                "archive: {name} isn't open; leave it (u) and open it again"
             ))
         });
         let refused = why.is_some();

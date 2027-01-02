@@ -24,12 +24,12 @@ use own_spyc::Spyc;
 fn answered(keys: &str, meanwhile: impl Fn(&Path)) -> (Spyc, String) {
     let spyc = Spyc::started();
     spyc.types(keys);
-    spyc.until_shown("remove 1 file(s)?");
+    spyc.until_shown("remove 1 file?");
     meanwhile(&spyc.home.join("p/notes.txt"));
     spyc.types("y");
     spyc.until("the removal's end", |s| {
         let shown = s.screen();
-        shown.contains("NOT removed") || shown.contains("removed 1 item(s)")
+        shown.contains("not removed") || shown.contains("removed 1 item")
     });
     let shown = spyc.screen();
     (spyc, shown)
@@ -67,9 +67,9 @@ fn another_file_that_came_to_the_path_is_not_removed() {
     assert!(shown.contains("the file there isn't the one"), "{shown}");
     // What is there now is on the list by then, and the same keys are for that.
     spyc.types("dd");
-    spyc.until_shown("remove 1 file(s)?");
+    spyc.until_shown("remove 1 file?");
     spyc.types("y");
-    spyc.until_shown("removed 1 item(s)");
+    spyc.until_shown("removed 1 item");
     assert!(!spyc.home.join("p/notes.txt").exists());
 }
 

@@ -275,7 +275,7 @@ fn safe_remove_message(
 ) -> String {
     let mut parts = vec![if report.resumed {
         format!(
-            "finished removing worktree {} (an earlier removal had failed partway)",
+            "finished removing worktree {} (an earlier removal stopped partway)",
             target.display()
         )
     } else {

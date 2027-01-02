@@ -433,7 +433,7 @@ impl FarTab {
         };
         anyhow::ensure!(
             home.starts_with('/'),
-            "{} has no home directory set: give a path from /",
+            "{} has no home folder set: give a path from /",
             self.host
         );
         Ok(Path::new(home).join(under_home))

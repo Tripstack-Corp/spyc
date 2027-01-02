@@ -132,7 +132,7 @@ pub fn refusal(dir: &Path, what: &str) -> Option<String> {
     let host = spyc_jar::clean::seen(host);
     if what == CONTENTS {
         return Some(format!(
-            "can't {what} from {host} to a pane: ^a s types its path"
+            "can't {what} from {host} to a tab: ^a s types its path"
         ));
     }
     if what == RUN {
@@ -194,7 +194,7 @@ const fn words(action: &Action) -> &'static str {
         | A::StartShell
         | A::MakeMenu => RUN,
         A::EditInPane => "edit files",
-        A::DisplayInPane | A::VsplitToggle => "open a file beside a pane",
+        A::DisplayInPane | A::VsplitToggle => "open a file beside a tab",
         A::HarpoonAppend | A::HarpoonRemove => HARPOON,
         A::Project(_) | A::SetStartDirHere => "have a project's home",
         A::PanePipeContent => CONTENTS,

@@ -85,16 +85,20 @@ static INVENTORY: [ViewKey; 5] = [
     ),
     own(&["p"], "put the tagged items, or all, here", "put"),
     own(&["x", "d"], "remove the item (to the graveyard)", "remove"),
-    own(&["Esc"], "back to the directory", "back"),
+    own(&["Esc"], "back to the folder", "back"),
     act(&["?", "F1", "^a Space ?"], Action::Help, "help"),
 ];
 
 static GRAVEYARD: [ViewKey; 6] = [
     own(&["p"], "restore the entry here", "restore here"),
     own(&["P"], "restore the entry to its original path", "restore"),
-    own(&["x"], "purge the entry to the system trash", "purge"),
-    own(&["Z"], "purge every entry (confirm)", "purge all"),
-    own(&["Esc"], "back to the directory", "back"),
+    own(&["x"], "move the entry to the system trash", "purge"),
+    own(
+        &["Z"],
+        "move every entry to the system trash (confirm)",
+        "all to the system trash",
+    ),
+    own(&["Esc"], "back to the folder", "back"),
     own(&["?"], "help", "help"),
 ];
 

@@ -41,7 +41,7 @@ fn a_kill_line_beside_a_lost_jar_says_what_starts_the_tab_after_it() {
             && flat.contains("then^aRstartsthistab")
             && !super::says_no_restart(&flat)
             && flat.contains("^ax");
-        let noted_a_start = said.contains("pane: restarted") || said.contains("tab started:");
+        let noted_a_start = said.contains("restarted") || said.contains("tab started:");
         assert!(
             kill_line && !noted_a_start,
             "the kill line says ^a R starts the tab after it, with ^a x ({kill_line}), \

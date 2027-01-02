@@ -1545,7 +1545,7 @@ fn a_quit_that_ended_all_its_session_had_leaves_none() {
                 "with a split: {split}: {said}"
             );
             assert_eq!(said.contains("no session saved"), !split, "{said}");
-            assert!(said.contains("cwd NOT written to"), "{said}");
+            assert!(said.contains("cwd not written to"), "{said}");
         });
     }
 }

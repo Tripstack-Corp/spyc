@@ -177,7 +177,11 @@ fn with_one_tab_or_none_it_says_so() {
         }
         app.runtime.project_mut().pane_tabs = None;
         command(&mut app, "tab-order 1");
-        assert!(flash(&app).contains("no pane open"), "{:?}", flash(&app));
+        assert!(
+            flash(&app).contains("no tab is open (^a c opens one)"),
+            "{:?}",
+            flash(&app)
+        );
     });
 }
 

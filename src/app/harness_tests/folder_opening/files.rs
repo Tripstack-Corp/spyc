@@ -147,7 +147,10 @@ fn esc_gives_a_file_up_and_its_late_read_opens_nothing() {
             until_read(on, &slow);
             on.press(KeyCode::Esc);
             let gave_up = on.said().to_owned();
-            assert!(gave_up.starts_with("gave up opening"), "{name}: {gave_up}");
+            assert!(
+                gave_up.starts_with("cancelled opening"),
+                "{name}: {gave_up}"
+            );
             on.keys("G");
             let at = on.app.state.cur().cursor.index;
             assert_eq!(at, on.app.state.cur().rows.len() - 1, "{name}: the list's");
@@ -393,7 +396,7 @@ fn a_split_given_up_never_opens() {
             split(on);
             slow.until_held();
             gives_up(on);
-            assert!(on.said().starts_with("gave up opening"), "{}", on.said());
+            assert!(on.said().starts_with("cancelled opening"), "{}", on.said());
             slow.let_go();
             on.land();
             assert!(on.app.state.active_project().vsplit.is_none());

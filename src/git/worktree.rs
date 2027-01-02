@@ -469,8 +469,8 @@ fn write_index_with_lock_retry(index: &mut gix::index::File) -> std::io::Result<
             }
             Err(e) => {
                 return Err(std::io::Error::other(format!(
-                    "write index ({} attempt(s)): {}{}",
-                    attempt,
+                    "write index ({}): {}{}",
+                    crate::words::counted(attempt, "attempt"),
                     crate::git::error_chain(&e),
                     describe_index_parent(index.path())
                 )));
@@ -773,9 +773,9 @@ fn refuse_if_locked(admin_dir: &Path) -> std::io::Result<()> {
     let claim = super::claim::Claim::of_admin_dir(admin_dir);
     let reason = claim.as_ref().map_or("", |c| c.reason.as_str());
     Err(std::io::Error::other(if reason.is_empty() {
-        "worktree is locked (claimed) — release it to remove".to_string()
+        "worktree is locked (claimed); release it to remove it".to_string()
     } else {
-        format!("worktree is locked (claimed): {reason} — release it to remove")
+        format!("worktree is locked (claimed): {reason}; release it to remove it")
     }))
 }
 
@@ -808,7 +808,7 @@ fn tear_down(
         std::fs::remove_dir_all(admin_dir).map_err(|e| {
             std::io::Error::new(
                 e.kind(),
-                format!("removing admin dir {}: {e}", admin_dir.display()),
+                format!("removing git's admin folder {}: {e}", admin_dir.display()),
             )
         })?;
     }
@@ -841,7 +841,7 @@ pub fn show_paths(paths: &[PathBuf]) -> String {
 fn aside_path(path: &Path) -> std::io::Result<PathBuf> {
     let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
         return Err(std::io::Error::other(format!(
-            "can't remove {}: no parent directory",
+            "can't remove {}: no folder above it",
             path.display()
         )));
     };
@@ -1905,7 +1905,7 @@ mod tests {
         // rather than fail on the first attempt — the classifier added alongside
         // this fails fast on deterministic faults, and must not catch this one.
         assert!(
-            err.to_string().contains("10 attempt(s)"),
+            err.to_string().contains("10 attempts"),
             "contention should exhaust the retries, got: {err}"
         );
         // The write never landed while the lock was held.
@@ -1951,7 +1951,7 @@ mod tests {
         let msg = err.to_string();
         // Failed fast — this is deterministic, not contention.
         assert!(
-            msg.contains("1 attempt(s)"),
+            msg.contains("1 attempt)"),
             "a missing directory must not burn the retry budget: {msg}"
         );
         assert!(

@@ -255,7 +255,7 @@ fn an_old_save_leaves_a_tab_a_running_spyc_has_in_another_folder() {
         other.wait().unwrap();
         assert_eq!(copies.len(), 2, "started beside {}: {said}", copies[1]);
         let whose = format!("(pid {})", other.id());
-        assert!(said.contains("1 tab(s) left to"), "{said}");
+        assert!(said.contains("1 tab left to"), "{said}");
         assert!(said.contains(&whose), "it doesn't name that spyc: {said}");
     });
 }

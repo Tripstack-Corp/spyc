@@ -138,11 +138,11 @@ impl App {
             }
             crate::state::harpoon::AppendResult::AlreadyPresent => {
                 self.state
-                    .flash_info(format!("harpoon: already in list — {label}"));
+                    .flash_info(format!("harpoon: already in the list: {label}"));
             }
             crate::state::harpoon::AppendResult::Full => {
                 self.state.flash_error(format!(
-                    "harpoon full ({} slots) — Hx to remove first",
+                    "harpoon is full ({} slots); Hx removes one",
                     crate::state::harpoon::MAX_SLOTS
                 ));
             }
@@ -175,7 +175,7 @@ impl App {
             }
             None => self
                 .state
-                .flash_info(format!("harpoon: not in list — {label}")),
+                .flash_info(format!("harpoon: not in the list: {label}")),
         }
     }
 
@@ -220,7 +220,8 @@ impl App {
         } else if let Some(parent) = target.parent() {
             (parent.to_path_buf(), Some(target))
         } else {
-            self.state.flash_error("harpoon: slot has no parent dir");
+            self.state
+                .flash_error("harpoon: that slot has no folder above it");
             return Vec::new();
         };
         vec![Effect::ChangeDir {
@@ -253,7 +254,7 @@ impl App {
         });
         let name = named(slot);
         Some(unopened.map_or_else(
-            || format!("{HARPOON}: gone — {name}"),
+            || format!("{HARPOON}: gone: {name}"),
             |at| {
                 let archive = named(at);
                 format!("{HARPOON}: {name} is in {archive}, which isn't open: open that first")
@@ -425,7 +426,7 @@ impl App {
         result
             .inspect_err(|e| {
                 self.state
-                    .flash_error(format!("harpoon save failed: {e:#}"));
+                    .flash_error(format!("harpoon: couldn't save: {e:#}"));
             })
             .ok()
     }

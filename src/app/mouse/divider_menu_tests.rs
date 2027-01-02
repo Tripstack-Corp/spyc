@@ -13,7 +13,7 @@ use crate::app::state::{Side, VsplitMode, ZoomTarget};
 use crate::pane::jar::test_dir::TestDir;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-const TABS_MENU: &str = "pane tabs";
+const TABS_MENU: &str = "tabs";
 const SPLIT_MENU: &str = "split";
 
 /// Run `body` over a fresh state root, with mouse reporting on, as a click
@@ -139,14 +139,14 @@ fn a_right_click_past_the_last_tab_opens_the_pane_tabs_menu() {
 
         let menu = menu_lines(&mut app, TABS_MENU);
         for row in [
-            "^a c  new pane tab",
+            "^a c  new tab",
             "^a z  zoom pane (toggle fullscreen)",
             "^a +  grow pane",
             "^a -  shrink pane",
         ] {
             assert!(offers(&menu, row), "{row:?}: {menu:#?}");
         }
-        for row in ["next pane tab", "prev pane tab"] {
+        for row in ["next tab", "prev tab"] {
             assert!(!offers(&menu, row), "{row:?} with one tab: {menu:#?}");
         }
         assert!(app.state.pane_focused(), "the pane has the keyboard");
@@ -167,8 +167,8 @@ fn with_two_tabs_the_divider_menu_steps_between_them() {
         right_click(&mut app, point);
 
         let menu = menu_lines(&mut app, TABS_MENU);
-        assert!(offers(&menu, "^a n  next pane tab"), "{menu:#?}");
-        assert!(offers(&menu, "^a p  prev pane tab"), "{menu:#?}");
+        assert!(offers(&menu, "^a n  next tab"), "{menu:#?}");
+        assert!(offers(&menu, "^a p  prev tab"), "{menu:#?}");
     });
 }
 
@@ -211,7 +211,7 @@ fn a_right_click_on_the_dividers_cwd_opens_the_pane_tabs_menu() {
         right_click(&mut app, point);
 
         let menu = menu_lines(&mut app, TABS_MENU);
-        assert!(offers(&menu, "^a c  new pane tab"), "{menu:#?}");
+        assert!(offers(&menu, "^a c  new tab"), "{menu:#?}");
     });
 }
 
@@ -224,12 +224,12 @@ fn a_divider_menu_row_names_its_key() {
         let before = active_tab(&app);
         let point = past_the_tabs(&mut app);
         right_click(&mut app, point);
-        let row = drawn_row(&mut app, TABS_MENU, "next pane tab");
+        let row = drawn_row(&mut app, TABS_MENU, "next tab");
 
         click(&mut app, row);
 
         assert_ne!(active_tab(&app), before, "the row stepped to the next tab");
-        assert_eq!(flash(&app).as_deref(), Some("^a n  next pane tab"));
+        assert_eq!(flash(&app).as_deref(), Some("^a n  next tab"));
     });
 }
 
@@ -258,7 +258,7 @@ fn a_right_click_on_the_split_opens_its_menu_and_f_flips_its_height() {
             assert!(offers(&menu, row), "{row:?}: {menu:#?}");
         }
         assert!(
-            !offers(&menu, "close the second file-commander"),
+            !offers(&menu, "close column b"),
             "no commander to close beside a preview: {menu:#?}"
         );
         assert!(!app.state.pane_focused(), "the list keeps the keyboard");
@@ -288,10 +288,7 @@ fn the_split_menu_closes_a_second_commander() {
         let point = on_the_split(&mut app);
         right_click(&mut app, point);
         let menu = menu_lines(&mut app, SPLIT_MENU);
-        assert!(
-            offers(&menu, "^s x (list)  close the second file-commander"),
-            "{menu:#?}"
-        );
+        assert!(offers(&menu, "^s x (list)  close column b"), "{menu:#?}");
         assert!(
             !offers(&menu, "vertical split: open / close"),
             "`^a |` refuses beside a commander: {menu:#?}"
@@ -300,7 +297,7 @@ fn the_split_menu_closes_a_second_commander() {
             offers(&menu, "^a f  vertical split: full-height / top-only"),
             "the other split rows stay: {menu:#?}"
         );
-        let row = drawn_row(&mut app, SPLIT_MENU, "close the second file-commander");
+        let row = drawn_row(&mut app, SPLIT_MENU, "close column b");
 
         click(&mut app, row);
 

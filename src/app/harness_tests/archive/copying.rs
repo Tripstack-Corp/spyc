@@ -548,7 +548,7 @@ fn copying_one_file_into_a_mount_under_a_new_name_names_it_so() {
 #[test]
 fn copying_several_files_into_a_mount_under_one_new_name_is_refused() {
     let both = copied_as_on_disk(&["a.txt", "b.txt"], "new");
-    assert_refused(&both, "several to one name", "copy into a directory");
+    assert_refused(&both, "several to one name", "copy into a folder");
 }
 
 /// A destination that is neither a directory nor a free name: a file the
@@ -558,8 +558,8 @@ fn copying_several_files_into_a_mount_under_one_new_name_is_refused() {
 fn copying_into_a_mount_where_a_copy_on_disk_fails_is_refused() {
     for (dest, because) in [
         ("notes.txt", "one file to a new name"),
-        ("nodir/new.txt", "no such directory"),
-        ("newdir/", "no such directory"),
+        ("nodir/new.txt", "no such folder"),
+        ("newdir/", "no such folder"),
     ] {
         let both = copied_as_on_disk(&["brought.txt"], dest);
         assert_refused(&both, dest, because);
@@ -732,11 +732,7 @@ fn copying_a_file_over_a_member_already_extracted_replaces_it() {
 #[test]
 fn copying_a_file_into_a_mount_over_a_directory_of_that_name_is_refused() {
     let both = copied_as_on_disk(&["src"], "");
-    assert_refused(
-        &both,
-        "a file over a directory",
-        "a directory has that name",
-    );
+    assert_refused(&both, "a file over a directory", "a folder has that name");
 }
 
 /// A file copied over a link writes, on disk, wherever the link points, which
@@ -891,7 +887,7 @@ fn copying_into_a_directory_of_a_mount_over_a_name_a_pending_change_holds_is_ref
             let said = told(&fx.app);
             assert!(
                 said.starts_with("archive:")
-                    && said.contains("a pending change holds that name — :archive write first"),
+                    && said.contains("a pending change holds that name; :archive write first"),
                 "{name}: {said}"
             );
             assert_eq!(journal(&fx), [made], "{name}");
@@ -1023,7 +1019,7 @@ fn putting_a_file_into_a_mount_under_a_deleted_members_name_is_refused() {
         put_into(&mut fx, "todo.txt", &archive);
         let said = told(&fx.app);
         assert!(
-            said.contains("a pending change holds that name — :archive write first"),
+            said.contains("a pending change holds that name; :archive write first"),
             "{said}"
         );
         assert_eq!(

@@ -27,7 +27,7 @@ fn words(command: &str) -> Result<Vec<Word<'_>>> {
     let mut chars = command.char_indices().peekable();
     while let Some((index, character)) = chars.next() {
         if matches!(character, '\0' | '\n' | '\r') {
-            bail!("multiline commands and NUL bytes cannot be reconstructed");
+            bail!("multiline commands and NUL bytes can't be reconstructed");
         }
         if escaped {
             escaped = false;
@@ -47,7 +47,7 @@ fn words(command: &str) -> Result<Vec<Word<'_>>> {
         if character == '`'
             || (character == '$' && chars.peek().is_some_and(|(_, next)| *next == '('))
         {
-            bail!("shell command substitutions cannot be reconstructed");
+            bail!("shell command substitutions can't be reconstructed");
         }
         if let Some(delimiter) = quote {
             if character == delimiter {
@@ -62,13 +62,13 @@ fn words(command: &str) -> Result<Vec<Word<'_>>> {
             }
         } else {
             if matches!(character, ';' | '|' | '&' | '<' | '>' | '(' | ')' | '#') {
-                bail!("shell operators and comments cannot be reconstructed");
+                bail!("shell operators and comments can't be reconstructed");
             }
             start.get_or_insert(index);
         }
     }
     if escaped || quote.is_some() {
-        bail!("incomplete shell quoting cannot be reconstructed");
+        bail!("incomplete shell quoting can't be reconstructed");
     }
     if let Some(begin) = start {
         spans.push(&command[begin..]);
@@ -192,7 +192,8 @@ fn parse(command: &str, strict: bool) -> Result<Invocation> {
                 && !options.insert(canonical)
             {
                 bail!(
-                    "repeated option {canonical} cannot be flattened safely; reopen this tab manually"
+                    "repeated option {canonical} can't be flattened safely; reopen this tab \
+                     manually"
                 );
             }
             if attached && !needs_value {
@@ -200,7 +201,8 @@ fn parse(command: &str, strict: bool) -> Result<Invocation> {
             }
             if strict && matches!(name, "-i" | "--image") {
                 bail!(
-                    "initial image inputs cannot be replayed automatically; reopen this tab manually"
+                    "initial image inputs can't be replayed automatically; reopen this tab \
+                     manually"
                 );
             }
             retained.push(word.raw);
@@ -217,17 +219,19 @@ fn parse(command: &str, strict: bool) -> Result<Invocation> {
         } else {
             if operation.is_none() {
                 bail!(
-                    "initial prompts and non-interactive subcommands cannot be replayed automatically; reopen this tab manually"
+                    "initial prompts and non-interactive subcommands can't be replayed \
+                     automatically; reopen this tab manually"
                 );
             }
             if selector.is_some() {
-                bail!("initial prompts cannot be replayed automatically; reopen this tab manually");
+                bail!("initial prompts can't be replayed automatically; reopen this tab manually");
             }
             let argument = if value == "--" {
                 index += 1;
                 if strict && tokens.len() > index + 1 {
                     bail!(
-                        "initial prompts after -- cannot be replayed automatically; reopen this tab manually"
+                        "initial prompts after -- can't be replayed automatically; reopen this \
+                         tab manually"
                     );
                 }
                 tokens

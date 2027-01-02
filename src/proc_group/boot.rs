@@ -67,7 +67,7 @@ pub(super) fn epoch() -> Option<u64> {
 #[cfg(target_os = "linux")]
 fn from_kept() -> Result<u64, String> {
     let dir = root()
-        .ok_or_else(|| ": no state directory".to_string())?
+        .ok_or_else(|| ": no state folder".to_string())?
         .join("boot");
     let id = boot_id().ok_or_else(|| format!(" at {}: no boot id", dir.display()))?;
     let path = dir.join(&id);
@@ -127,7 +127,7 @@ fn kept(dir: &Path, id: &str, read: impl Fn() -> Option<u64>) -> anyhow::Result<
         Err(_) => {}
     }
     let secs = read().context("the boot time can't be read")?;
-    crate::state::private::make_dir(dir).context("making its directory")?;
+    crate::state::private::make_dir(dir).context("making its folder")?;
     // Never replaces a file: another spyc's start, kept first, stays.
     if crate::state::private::write_new(&path, secs.to_string().as_bytes()).context("keeping it")? {
         prune(dir);

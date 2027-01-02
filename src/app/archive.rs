@@ -86,7 +86,7 @@ impl App {
         }
         let Some(staging_root) = staging_root_for(path) else {
             self.state
-                .flash_error("archive: no state directory to stage into");
+                .flash_error("archive: no state folder to copy into");
             return Vec::new();
         };
         self.free_place(&staging_root);
@@ -152,7 +152,7 @@ impl App {
         let max = self.state.active_project().config.archive.max_depth;
         if depth > max {
             self.state.flash_error(format!(
-                "archive: {} is {depth} archives deep — [archive] max_depth is {max}",
+                "archive: {} is {depth} archives deep; the most is {max} ([archive] max_depth)",
                 display_name(at)
             ));
             return Vec::new();
@@ -161,7 +161,7 @@ impl App {
         // the same tree rather than a second copy of it.
         let Some(staging_root) = staging_root_for(at) else {
             self.state
-                .flash_error("archive: no state directory to stage into");
+                .flash_error("archive: no state folder to copy into");
             return Vec::new();
         };
         self.free_place(&staging_root);
@@ -205,7 +205,7 @@ impl App {
     ) -> Vec<Effect> {
         let Some(staging_root) = staging_root_for(archive) else {
             self.state
-                .flash_error("archive: no state directory to stage into");
+                .flash_error("archive: no state folder to copy into");
             return Vec::new();
         };
         let depth = if nested_source.is_some() {
@@ -290,7 +290,7 @@ impl App {
                 return self.do_with_staged(then, &staged);
             }
             None => {
-                self.state.flash_error("archive: no such member");
+                self.state.flash_error("archive: no such item");
                 return Vec::new();
             }
         };
@@ -598,9 +598,9 @@ impl App {
             .as_ref()
             .map_or_else(String::new, |_| " (original in the graveyard)".to_string());
         self.state.flash_info(format!(
-            "wrote {} — {} member(s), {}{snapshot}",
+            "wrote {}: {}, {}{snapshot}",
             display_name(archive),
-            report.members,
+            crate::words::counted(report.members, "item"),
             crate::fs::ops::format_size(report.bytes),
         ));
     }
@@ -637,7 +637,7 @@ impl App {
         if let Some(note) = notes.first() {
             let extra = notes.len().saturating_sub(1);
             self.state.flash_info(if extra > 0 {
-                format!("{note} (+{extra} more — :archive info)")
+                format!("{note} (+{extra} more, :archive info)")
             } else {
                 note.clone()
             });
@@ -712,7 +712,7 @@ impl App {
             .map(|(outer, _)| display_name(outer.archive()));
         if let Some(outer) = outer {
             self.state.flash_info(format!(
-                "wrote {} into {outer} — :archive write there too",
+                "wrote {} into {outer}; :archive write there too",
                 display_name(&archive)
             ));
         }
@@ -753,7 +753,7 @@ impl App {
                     return Vec::new();
                 };
                 self.state
-                    .flash_info("editing the extracted copy — :archive write to put it back");
+                    .flash_info("editing the extracted copy; :archive write puts it back");
                 if in_pane {
                     let cmd = format!(
                         "{} {}",
@@ -975,7 +975,7 @@ const fn holds_back_work(then: &MaterializeThen) -> bool {
 /// What is said of a write of `archive` that didn't happen, for `why`.
 fn not_written(archive: &Path, why: &str) -> String {
     format!(
-        "{} NOT written: {why} — changes are still pending",
+        "{} not written: {why}; its changes are still pending",
         display_name(archive)
     )
 }

@@ -55,7 +55,7 @@ fn a_chord_that_opens_another_folder_takes_no_held_key_there() {
             err_prefix: "chdir",
         }]);
         on.settle();
-        assert!(on.said().contains("dropped"), "{:?}", on.said());
+        assert!(on.said().contains("wasn't done"), "{:?}", on.said());
         on.land();
         assert_eq!(on.dir(), other);
         assert_eq!(on.asked_to_delete(), None);

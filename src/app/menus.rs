@@ -335,7 +335,7 @@ impl App {
         [
             (changes && writable, "write", "write the changes back"),
             (changes, "discard", "discard the changes"),
-            (true, "unmount", "unmount the archive"),
+            (true, "unmount", "close the archive"),
         ]
         .into_iter()
         .filter(|(shown, ..)| *shown)
@@ -425,7 +425,9 @@ impl App {
     pub(super) fn open_tab_menu(&mut self) -> Vec<Effect> {
         match self.tab_target() {
             Some((target, title)) => return self.open_menu(target, title).into_iter().collect(),
-            None => self.state.flash_info("menu: no pane tab is open"),
+            None => self
+                .state
+                .flash_info("menu: no tab is open (^a c opens one)"),
         }
         Vec::new()
     }
@@ -440,7 +442,7 @@ impl App {
             .as_ref()
             .map_or(0, crate::pane::tabs::PaneTabs::len);
         let target = Target::Divider(DividerFacts { tabs });
-        self.open_menu(target, "pane tabs".to_string())
+        self.open_menu(target, "tabs".to_string())
             .into_iter()
             .collect()
     }

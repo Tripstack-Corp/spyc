@@ -36,8 +36,8 @@ impl ProjectAction {
     pub const fn describe(self) -> &'static str {
         match self {
             Self::JumpHome => "jump to PROJECT_HOME",
-            Self::SetHomeHere => "set PROJECT_HOME to current dir",
-            Self::Open => "open a directory as a project",
+            Self::SetHomeHere => "set PROJECT_HOME to current folder",
+            Self::Open => "open a folder as a project",
             Self::Close => "close the project in view",
             Self::List => "list the open projects",
             Self::Attention => "go to the agent that needs you",

@@ -90,7 +90,7 @@ fn a_copy_that_lands_where_it_started_reads_as_before() {
         assert!(app.state.cur().picks.is_empty(), "its picks are cleared");
         assert_eq!(
             app.flash_text(),
-            Some(format!("copied 1 item(s) to {}", dest.display()).as_str())
+            Some(format!("copied 1 item to {}", dest.display()).as_str())
         );
     });
 }
@@ -158,7 +158,7 @@ fn a_copy_finished_after_leaving_x_clears_xs_picks_and_names_x() {
         );
         assert_eq!(
             app.flash_text(),
-            Some(format!("xproj: copied 1 item(s) to {}", dest.display()).as_str())
+            Some(format!("xproj: copied 1 item to {}", dest.display()).as_str())
         );
     });
 }
@@ -443,7 +443,7 @@ fn a_failed_write_that_lands_after_its_project_closed_says_so() {
         app.remove_test_project(t.x);
         settle_archive(app);
         assert!(
-            app.flash_text().is_some_and(|f| f.contains("NOT written")),
+            app.flash_text().is_some_and(|f| f.contains("not written")),
             "{:?}",
             app.flash_text()
         );
@@ -805,7 +805,7 @@ fn a_closed_projects_write_is_named_for_it() {
         settle_archive(app);
         assert!(
             app.flash_text()
-                .is_some_and(|f| f.starts_with("xproj: pkg.zip NOT written")),
+                .is_some_and(|f| f.starts_with("xproj: pkg.zip not written")),
             "{:?}",
             app.flash_text()
         );
@@ -1435,7 +1435,7 @@ fn a_delete_finished_after_leaving_x_relists_xs_column_and_names_x() {
         app.make_active(t.y);
         app.apply_graveyard_outcomes();
         let flash = app.flash_text().unwrap_or_default().to_owned();
-        assert!(flash.starts_with("xproj: removed 1 item(s)"), "{flash}");
+        assert!(flash.starts_with("xproj: removed 1 item"), "{flash}");
         app.make_active(t.x);
         assert!(
             !lists(app, "one.txt"),
@@ -1458,7 +1458,7 @@ fn a_delete_finished_after_its_project_closed_still_says_so() {
         app.remove_test_project(t.x);
         app.apply_graveyard_outcomes();
         let flash = app.flash_text().unwrap_or_default().to_owned();
-        assert!(flash.starts_with("xproj: removed 1 item(s)"), "{flash}");
+        assert!(flash.starts_with("xproj: removed 1 item"), "{flash}");
         assert_eq!(app.state.cur().listing.dir, t.y_home, "Y's column moved");
     });
 }
@@ -1523,7 +1523,7 @@ fn a_put_finished_after_leaving_x_relists_xs_column_and_names_x() {
         app.make_active(t.y);
         app.apply_inventory_outcomes();
         let flash = app.flash_text().unwrap_or_default().to_owned();
-        assert!(flash.starts_with("xproj: put 1 file(s)"), "{flash}");
+        assert!(flash.starts_with("xproj: put 1 file"), "{flash}");
         app.make_active(t.x);
         assert!(
             lists(app, "two.txt"),

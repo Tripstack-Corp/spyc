@@ -351,8 +351,10 @@ impl App {
             .chain(&manifest.projects)
             .find(|p| self.runtime.disks.restores.places.has_a_place(p))
         else {
-            self.state
-                .flash_error(format!("session dir gone: {}", active.anchor().display()));
+            self.state.flash_error(format!(
+                "session folder gone: {}",
+                active.anchor().display()
+            ));
             return Vec::new();
         };
         let copy_of = copy_of(manifest, judged.taken);
@@ -667,7 +669,7 @@ impl App {
                         path: at,
                         focus: None,
                         on_ok: None,
-                        err_prefix: "session chdir failed",
+                        err_prefix: "couldn't go to the session's folder",
                     }]);
                 }
                 if let Some(beside) = beside
@@ -685,7 +687,7 @@ impl App {
             ColumnRead::Nowhere(why) => why,
         };
         self.state.flash_error(
-            failure.unwrap_or_else(|| format!("session dir gone: {}", anchor.display())),
+            failure.unwrap_or_else(|| format!("session folder gone: {}", anchor.display())),
         );
         None
     }
@@ -807,11 +809,10 @@ impl App {
                 }
             }
         } else {
-            let reason = self
-                .state
-                .flash
-                .as_ref()
-                .map_or_else(|| "pane could not start".into(), |flash| flash.text.clone());
+            let reason = self.state.flash.as_ref().map_or_else(
+                || "the tab couldn't start".into(),
+                |flash| flash.text.clone(),
+            );
             self.state
                 .active_project_mut()
                 .deferred_tabs

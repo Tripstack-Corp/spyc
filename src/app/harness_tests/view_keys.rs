@@ -97,7 +97,10 @@ fn the_idle_prompt_row_shows_the_views_keys() {
 
         app.state.open_graveyard_view();
         let graveyard = prompt_row(app);
-        assert!(graveyard.contains("Z purge all"), "{graveyard:?}");
+        assert!(
+            graveyard.contains("Z all to the system trash"),
+            "{graveyard:?}"
+        );
         press(app, &[esc()]);
 
         open_a_pane(app, dir);

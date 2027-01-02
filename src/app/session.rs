@@ -75,7 +75,7 @@ impl EditedHistory {
 }
 
 /// The quit's last line where the session's tasks were all it ever had.
-pub(super) const NOTHING_LEFT: &str = "no session saved — what it had to restore has ended";
+pub(super) const NOTHING_LEFT: &str = "no session saved: what it had to restore has ended";
 
 /// The most of an unopened tab's command `:session` shows, in columns.
 const COMMAND_SHOWN: usize = 200;
@@ -96,7 +96,7 @@ impl App {
                 .session_id
                 .is_some_and(crate::state::sessions::session_exists)
         {
-            self.exit_summary = Some("no session saved — no tabs or split to restore".into());
+            self.exit_summary = Some("no session saved: no tabs or split to restore".into());
             return;
         }
         let manifest = self.build_manifest();
@@ -311,12 +311,12 @@ impl App {
         let tab_count = tabs.len();
         let saved_ok = save_result.is_ok();
         let mut parts = match save_result {
-            Ok(()) => vec![format!("session saved — {place}")],
-            Err(e) => vec![format!("session NOT saved ({e}) — {place}")],
+            Ok(()) => vec![format!("session saved: {place}")],
+            Err(e) => vec![format!("session not saved: {e} ({place})")],
         };
         if tab_count > 0 {
             parts.push(format!(
-                "{tab_count} pane tab{}",
+                "{tab_count} tab{}",
                 if tab_count == 1 { "" } else { "s" }
             ));
         }
@@ -496,7 +496,7 @@ impl App {
         lines.push(format!("project  : {}", self.state.project_home_display()));
         lines.push(format!("user@host: {}", self.state.user_host));
         lines.push(format!(
-            "start dir: {}",
+            "start folder: {}",
             crate::paths::display_tilde(&self.state.active_project().start_dir)
         ));
         lines.push(format!("pid      : {}", std::process::id()));
@@ -530,7 +530,7 @@ impl App {
                     String::new()
                 };
                 lines.push(format!(
-                    "  {whose}saved tab {} ({}) — {}",
+                    "  {whose}saved tab {} ({}): {}",
                     deferred.saved_index + 1,
                     crate::pane::tabs::shown_label(&deferred.tab.label),
                     deferred.reason
@@ -676,7 +676,7 @@ impl App {
             self.state.quit_pending = Some(now);
             let said = self.what_quitting_ends().map_or_else(
                 || "press again to quit".to_string(),
-                |what| format!("{what} — press again to quit"),
+                |what| format!("{what}; press again to quit"),
             );
             self.state.flash_info(said);
         }

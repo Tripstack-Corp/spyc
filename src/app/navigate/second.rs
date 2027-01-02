@@ -20,7 +20,7 @@ use crate::state::sessions::{SavedColumn, SavedVsplit};
 use crate::ui::pager::PagerView;
 
 /// Said once a `b` the user asked for is open.
-pub(in crate::app) const USERS_B: &str = "second commander (^s x to close)";
+pub(in crate::app) const USERS_B: &str = "column b (^s x closes it)";
 
 /// What the right column held before the `b` that is opening.
 pub(in crate::app) struct BeforeB {
@@ -362,12 +362,12 @@ impl App {
         let before = view.before_b.as_ref();
         let has_list = before.map_or(has_b, |before| before.commander.is_some());
         if has_list && view.whose_b != WhoseB::Agents {
-            "second commander (^s x closes it, then ^s r opens your list)"
+            "column b (^s x closes it, then ^s r opens your list)"
         } else if view.displaced_preview.is_some()
             || view.right_pager.is_some()
             || view.before_b.as_ref().is_some_and(covers)
         {
-            "second commander (^s x closes it, restoring your preview)"
+            "column b (^s x closes it, restoring your preview)"
         } else {
             USERS_B
         }
@@ -473,7 +473,7 @@ impl App {
         archive: Option<&Path>,
         typed: bool,
     ) -> bool {
-        const TYPED: &str = "what you typed meanwhile was dropped";
+        const TYPED: &str = "what you typed meanwhile was ignored";
         if let Some(archive) = archive {
             self.say_beside(archive);
             return false;
@@ -500,7 +500,7 @@ impl App {
         let name = archive.file_name().unwrap_or(archive.as_os_str());
         let name = name.to_string_lossy();
         self.state
-            .flash_info(format!("b was inside {name} — reopened beside it"));
+            .flash_info(format!("b was inside {name}; reopened beside it"));
     }
 
     /// Open `list` as it was. A folder that has gone leaves no split, and one in

@@ -33,7 +33,7 @@ pub fn path(dir: &Path, id: u64) -> PathBuf {
 /// doesn't.
 pub fn hold(id: u64) -> io::Result<File> {
     let dir = crate::state::sessions::sessions_dir()
-        .ok_or_else(|| io::Error::other("no state directory to hold a handover in"))?;
+        .ok_or_else(|| io::Error::other("no state folder to hold a handover in"))?;
     let file = crate::state::private::open_file(&path(&dir, id), rustix::fs::OFlags::empty())?;
     flock(&file, FlockOperation::NonBlockingLockExclusive)?;
     Ok(file)

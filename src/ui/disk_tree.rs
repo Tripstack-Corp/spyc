@@ -109,7 +109,7 @@ pub fn title(
         || "every level (zm)".to_string(),
         |depth| format!("depth {depth} (zr / zm)"),
     );
-    format!("tree — {root} — {size}{unread} — {depth}")
+    format!("tree: {root}, {size}{unread}, {depth}")
 }
 
 /// A share in thousandths as a percentage: a decimal under 10%.
@@ -224,11 +224,11 @@ mod tests {
         };
         assert_eq!(
             title("~/src", total, 0, Some(2), false),
-            "tree — ~/src — scanning… 12,345 files — depth 2 (zr / zm)"
+            "tree: ~/src, scanning… 12,345 files, depth 2 (zr / zm)"
         );
         assert_eq!(
             title("~/src", total, 3, None, true),
-            "tree — ~/src — 2.0K on disk, 12,345 files, 3 unreadable — every level (zm)"
+            "tree: ~/src, 2.0K on disk, 12,345 files, 3 unreadable, every level (zm)"
         );
     }
 }

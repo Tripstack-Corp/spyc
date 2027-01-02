@@ -149,14 +149,14 @@ pub fn format_elapsed_hms(secs: u64) -> String {
 /// Build the EOF marker line appended to captures / finished tasks
 /// so the "command finished" indicator stays visible at the bottom
 /// of the pager even when content fills the viewport. `tail` is
-/// rendered after the literal `[EOF — `; pass the exit string
+/// rendered after the literal `[EOF: `; pass the exit string
 /// (`"exit 0"`, `"killed"`, `"error: ..."`) or any other short
 /// status the caller wants surfaced.
 pub fn eof_marker_line(tail: &str) -> ratatui::text::Line<'static> {
     use ratatui::style::{Modifier, Style};
     use ratatui::text::{Line, Span};
     Line::from(Span::styled(
-        format!("[EOF — {tail}]"),
+        format!("[EOF: {tail}]"),
         Style::default().add_modifier(Modifier::DIM),
     ))
 }

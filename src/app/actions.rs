@@ -137,7 +137,7 @@ impl App {
             )
         {
             self.state
-                .flash_info("pane commands paused while editing — quit the editor first");
+                .flash_info("tab commands wait while you edit; quit the editor first");
             return Ok(Vec::new());
         }
 
@@ -245,10 +245,10 @@ impl App {
                     'x' => 0o111,
                     _ => return Ok(Vec::new()),
                 };
-                let count = paths.len();
+                let items = crate::words::counted(paths.len(), "item");
                 self.run_and_flash(
                     fs::ops::chmod_add_bits(&paths, bits),
-                    format!("chmod +{mode_char} on {count} item(s)"),
+                    format!("chmod +{mode_char} on {items}"),
                 );
                 self.state.refresh_listing();
             }
@@ -385,8 +385,10 @@ impl App {
                 // out the restore chord from inside the view; the flash
                 // surfaces the two main ones plus `?` for the rest.
                 if matches!(self.state.cur().view, View::Graveyard) {
-                    self.state
-                        .flash_info("graveyard: p restore here · P original · dd/x purge · ? help");
+                    self.state.flash_info(
+                        "graveyard: p restore here · P original · dd/x system trash \
+                         · ? help",
+                    );
                 }
             }
             Action::HarpoonJump(n) => return Ok(self.harpoon_jump_key(*n)),
@@ -412,9 +414,9 @@ impl App {
             Action::ColorToggle => {
                 self.view.theme = self.view.theme.toggled();
                 self.state.flash_info(if self.view.theme.mono {
-                    "colors off"
+                    "colours off"
                 } else {
-                    "colors on"
+                    "colours on"
                 });
             }
 
@@ -598,7 +600,7 @@ mod tests {
             app.state
                 .flash
                 .as_ref()
-                .is_some_and(|f| f.text.contains("paused")),
+                .is_some_and(|f| f.text.contains("tab commands wait")),
             "a hint explains why the pane command did nothing"
         );
     }
@@ -614,7 +616,7 @@ mod tests {
             .state
             .flash
             .as_ref()
-            .is_some_and(|f| f.text.contains("paused"));
+            .is_some_and(|f| f.text.contains("tab commands wait"));
         assert!(!paused, "frame actions are not paused by the overlay guard");
     }
 }

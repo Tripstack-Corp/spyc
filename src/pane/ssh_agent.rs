@@ -139,7 +139,7 @@ pub fn point(link: &Path, agent: &Path) -> anyhow::Result<()> {
         link.display(),
         link.as_os_str().len()
     );
-    let dir = link.parent().context("the link's directory")?;
+    let dir = link.parent().context("the link's folder")?;
     prepare(dir)?;
     let name = link
         .file_name()

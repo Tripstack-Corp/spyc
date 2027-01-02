@@ -644,7 +644,7 @@ impl App {
         if row.kind == EntryKind::Dir
             || (row.kind == EntryKind::Symlink && crate::fs::target_is_dir(&path))
         {
-            self.state.flash_error("V: cannot edit a directory");
+            self.state.flash_error("V: can't edit a folder");
             return Vec::new();
         }
         // A member has no bytes on disk yet, so it is extracted first and the
@@ -695,7 +695,8 @@ impl App {
         };
         let path = row.path.clone();
         if row.kind == EntryKind::Dir {
-            self.state.flash_error("D: cannot page a directory");
+            self.state
+                .flash_error("D: can't show a folder in the pager");
             return Vec::new();
         }
         // A member has no bytes on disk yet, so it is extracted first and

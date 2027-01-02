@@ -422,7 +422,7 @@ fn one_file_onto_one_that_is_there_is_refused_in_words_of_one_file() {
         let two = Two::new();
         let (a, b) = (two.from("a"), two.from("b"));
         let why = bring(&[&a], &b).unwrap_err().to_string();
-        assert!(why.starts_with(&format!("cannot {verb} ")), "{why}");
+        assert!(why.starts_with(&format!("can't {verb} ")), "{why}");
         assert!(why.contains("is there already"), "{why}");
         assert!(!why.contains("multiple"), "{why}");
         let held = [&a, &b].map(|at| fs::read_to_string(at).unwrap());
@@ -446,7 +446,7 @@ fn a_move_onto_a_folder_with_something_in_it_says_which() {
         fs::write(at.join(name), name).unwrap();
     }
     let why = move_selection_to(&[&from], &to).unwrap_err().to_string();
-    assert!(why.starts_with("cannot move 'd': '"), "{why}");
+    assert!(why.starts_with("can't move 'd': '"), "{why}");
     assert!(why.ends_with("to/d' is there already, not empty"), "{why}");
 }
 

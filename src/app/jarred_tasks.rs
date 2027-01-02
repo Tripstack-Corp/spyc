@@ -208,13 +208,13 @@ impl App {
         self.view.needs_full_repaint = true;
         if task.status.let_go() {
             self.state.flash_info(format!(
-                "task #{id} dropped: its program may still run (see spyc --jars)"
+                "task #{id} is off the list; its program may still run (see spyc --jars)"
             ));
             // Its connection first, so ending the host ends nothing in the jar.
             task.host.sever_jar();
             self.end_capture(task.host);
         } else {
-            self.state.flash_info(format!("task #{id} dropped"));
+            self.state.flash_info(format!("task #{id} is off the list"));
         }
     }
 }

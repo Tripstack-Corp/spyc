@@ -176,7 +176,7 @@ fn assert_refused(app: &App, archive: &Path, source: &Path, theirs: &[u8], how: 
     let mount = app.state.mounts.get(archive).expect("still mounted");
     assert_eq!(mount.journal.counts().badge(), "~1", "{how}: {said:?}");
     assert!(
-        said.contains("NOT written") && said.contains(":archive unmount"),
+        said.contains("not written") && said.contains(":archive unmount"),
         "{how}: it doesn't say what to do: {said:?}"
     );
 }

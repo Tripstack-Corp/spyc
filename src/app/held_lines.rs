@@ -193,7 +193,7 @@ impl App {
 
     fn settle_held_lines(&mut self, chord: HeldChord) {
         let Some(tabs) = self.runtime.project_mut().pane_tabs.as_mut() else {
-            self.state.flash_error("no pane open");
+            self.state.flash_error("no tab is open (^a c opens one)");
             return;
         };
         let label = tabs.active_info().shown_label();
@@ -211,7 +211,7 @@ impl App {
                 format!("sent {held} to {label}; later pastes go straight in")
             }
             (Some(held), HeldChord::Drop) => {
-                format!("dropped {held}: {label} never got them")
+                format!("discarded {held}: {label} never got them")
             }
         });
     }

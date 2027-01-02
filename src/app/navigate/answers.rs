@@ -70,7 +70,7 @@ impl App {
         }
         let want = Want {
             agents: true,
-            ..navigation(path, "[mcp] navigate failed")
+            ..navigation(path, "[mcp] couldn't go there")
         };
         self.open_folder_in(side, want);
         self.answer_once_open(Asked::Navigate, reply);
@@ -127,7 +127,7 @@ impl App {
                 ok(format!("opened column b at {}", dir.display()))
             }
             (Asked::Navigate, Err(why)) => McpResponse::Error {
-                message: format!("navigate failed: {why}"),
+                message: format!("couldn't go there: {why}"),
             },
             (Asked::ColumnB(dir), Err(why)) => McpResponse::Error {
                 message: format!("open {}: {why}", dir.display()),

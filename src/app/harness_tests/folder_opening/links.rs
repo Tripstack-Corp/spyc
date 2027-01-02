@@ -80,7 +80,7 @@ fn a_column_stands_where_the_link_leads() {
                 path: door.to_path_buf(),
                 focus: None,
                 on_ok: None,
-                err_prefix: "jump failed",
+                err_prefix: "couldn't jump there",
             }]);
         }),
         ("navigate_to", |on, door| {

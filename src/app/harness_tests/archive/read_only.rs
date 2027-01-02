@@ -24,7 +24,7 @@ pub(super) fn build_tar_with_a_duplicate(path: &Path) {
 }
 
 /// The words the capability gives as its reason, which every refusal carries.
-const REASON: &str = "duplicate member name";
+const REASON: &str = "duplicate item name";
 
 /// What a mount fixture hands its test: the app with the column at the
 /// archive's root and the cursor on `README.md`, the archive, and its staging
@@ -433,7 +433,7 @@ fn a_zip_with_one_name_twice_says_so_and_is_not_written() {
         fx.app.cmd_archive("info");
         let view = fx.app.view.project().pager.as_ref().expect("the info");
         let info: Vec<String> = view.lines.iter().map(ToString::to_string).collect();
-        for line in ["write:   no — 1 duplicate", "  1 duplicate member name"] {
+        for line in ["write:   no: 1 duplicate", "  1 duplicate item name"] {
             assert!(info.iter().any(|l| l.starts_with(line)), "{info:#?}");
         }
     });

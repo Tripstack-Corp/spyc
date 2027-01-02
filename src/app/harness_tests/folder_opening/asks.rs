@@ -1087,7 +1087,7 @@ fn a_paste_leaves_the_question_up_and_is_said_to_be_dropped() {
         let left_out = drawn(&mut on.app);
         assert!(
             question(on).is_some()
-                && in_one_line(&pasted).contains("dropped: one key answers this")
+                && in_one_line(&pasted).contains("not pasted: one key answers")
                 && !pasted.contains("yolk")
                 && in_one_line(&left_out).contains("pause,"),
             "pasted:\n{pasted}\nthen a `y` too soon:\n{left_out}"

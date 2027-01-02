@@ -75,8 +75,13 @@ impl App {
                 }
             }
             Some(Err(error)) => {
-                self.state
-                    .flash_error(format!("{}: {error:#}", err_prefix.unwrap_or("pane input")));
+                self.state.flash_error(format!(
+                    "{}: {error:#}",
+                    err_prefix.unwrap_or(
+                        "couldn't send to \
+                         the tab"
+                    )
+                ));
             }
             None => {}
         }
@@ -309,7 +314,7 @@ impl App {
                 tab_id,
             },
             on_ok: Some(on_ok.into()),
-            err_prefix: Some("pipe failed"),
+            err_prefix: Some("couldn't send to the tab"),
         }]
     }
 }
@@ -667,7 +672,7 @@ mod tests {
                 .handle_key(KeyEvent::new(KeyCode::Char('Y'), KeyModifiers::SHIFT))
                 .unwrap();
             execute(&mut app, effects);
-            assert_eq!(app.flash_text(), Some("piped 1 file(s) to pane"));
+            assert_eq!(app.flash_text(), Some("sent 1 file to the tab"));
             // A pty moves the payload about a kilobyte per handoff, so its rate
             // is whatever CPU contention allows: guard on progress, not total
             // time. Delivery that stops is the failure.

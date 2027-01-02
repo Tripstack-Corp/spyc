@@ -162,7 +162,7 @@ fn ctrl_c_leaves_a_start_on_another_host_and_none_here() {
         lets_go.join().expect("the start here");
         let said = events(&mut app);
         assert!(
-            said.contains("2 tab(s) still starting, to end them (on silent; ^c leaves"),
+            said.contains("2 tabs still starting, to end them (on silent; ^c leaves"),
             "{said}"
         );
     });

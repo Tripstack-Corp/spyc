@@ -213,7 +213,9 @@ impl App {
                     failed.shutdown_detached(END_WAIT, A_CLOSED_TAB.into(), self.closes());
                 }
             }
-            Err(e) => self.state.flash_error(format!("pane: {e:#}")),
+            Err(e) => self
+                .state
+                .flash_error(format!("couldn't start the tab: {e:#}")),
         }
     }
 

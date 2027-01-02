@@ -251,12 +251,12 @@ fn do_as_told(t: &mut Many, said: &str) {
         let list = t.app.view.project_mut().pager.take().expect("the list");
         let lines: Vec<String> = list.lines.iter().map(ToString::to_string).collect();
         let named = |line: &&String| {
-            let (at, _) = line.split_once(" — ").expect("a path, then what it is");
+            let (at, _) = line.rsplit_once(": ").expect("a path, then what it is");
             said.contains(&*Path::new(at).file_name().unwrap().to_string_lossy())
         };
         let line = lines.iter().find(named);
         let line = line.unwrap_or_else(|| panic!("{said:?} names none of {lines:?}"));
-        let (at, _) = line.split_once(" — ").unwrap();
+        let (at, _) = line.rsplit_once(": ").unwrap();
         t.command(&format!("cd {at}"));
         t.command("archive unmount");
         return;

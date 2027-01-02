@@ -299,7 +299,7 @@ fn a_click_on_a_target_runs_it_as_a_capture() {
             .map(|y| text(&buf, y, 0, FRAME.width))
             .collect();
         assert!(
-            screen.contains("background the capture"),
+            screen.contains("send it to the background"),
             "the capture's menu backgrounds it"
         );
         app.land_unlanded_capture();

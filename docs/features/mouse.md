@@ -33,7 +33,7 @@ copy with no mouse, use `^a u` in the pane or `y` in the pager.
   no pane is open.
 - **`^a >` or `^a Del` on the pane's divider:** sends or drops the lines that spyc
   holds [for a shell](pane.md#paste-lines-into-a-shell), as the key does.
-- **The `y` or the `n` of a question's `[y/N]` or `(y/N)`:** answers it, as the
+- **The `y` or the `n` of a question's `[y/N]`:** answers it, as the
   key does. In a pop-up, click any key it shows, such as `[y]` or `[Esc]`. A
   click anywhere else leaves the question open, and the screen's border pulses so
   that you see it. A question you answer with `Enter`, such as removing a
@@ -149,10 +149,10 @@ right-click them.
 - **A pane tab's label:** goes to that tab and opens its menu. On a tab that a
   restore left unstarted or ended, the menu has `:start-held`. It starts all
   such tabs in the project, once you press `y`.
-- **The pane divider,** past the last tab or on the directory: the `pane tabs`
+- **The pane divider,** past the last tab or on the directory: the `tabs`
   menu. You can open a new tab, go to the next or previous one, zoom, grow and
   shrink.
-- **The background tasks' tags** (`[1●]`, or `bg:1●` with no pane open): the
+- **The background tasks' tags** (`[1●]`, or `bg:1●` with no tab open): the
   `tasks` menu. It has the task viewer (`gB`) and each task. Click a task to
   bring it back, as `:fg N` does. You see only the task viewer while a `!`
   command runs in the pager.
@@ -196,7 +196,7 @@ nothing with a right-click.
 - **A running `!` command:** move it to the background (`^Z`), interrupt it
   (`^C`) or kill it (`^\`). Right-click anywhere on the screen.
 - **The task viewer** (`gB`): what its task allows. You can interrupt it, bring
-  it back (`:fg N`), move it to a pane tab (`:task-to-pane N`), pause or
+  it back (`:fg N`), move it to a tab (`:task-to-pane N`), pause or
   continue it (`S`, `C`) and go to the next or previous task (`]t`, `[t`). If
   the task is detached, you can take it back (`C`) or drop it (`:task-drop N`).
   To type one of the `:` commands yourself, close the pager first, since `:` in
@@ -241,7 +241,7 @@ job, the row shows no key, even if a second key still works. A key with `(list)`
 works from the file list.
 
 After you click a row or press `Enter` on it, the prompt row names its key, such
-as `gg  top of column` or `^a n  next pane tab`. If the action has a message of
+as `gg  top of column` or `^a n  next tab`. If the action has a message of
 its own, the key comes first: `^a z · zoom: pane (^a z to exit)`. A click on a
 project or on the tasks' tags names its key too.
 

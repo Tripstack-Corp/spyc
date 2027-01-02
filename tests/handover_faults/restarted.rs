@@ -490,7 +490,7 @@ fn a_tab_quit_as_it_starts_starts_again(point: &str, ran: usize) {
     a.type_keys(b"y");
     eventually(
         "the quit waits for the start",
-        || says("stillstarting,toendthem"),
+        || says("stillstarting,toend"),
         || a.tail(),
     );
     drop(held);

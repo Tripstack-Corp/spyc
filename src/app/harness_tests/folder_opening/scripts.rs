@@ -155,7 +155,10 @@ fn a_script_ends_at_a_pattern_that_isnt_valid() {
         ended(on);
         assert!(!is_executable(on, "y.txt"), "{:?}", on.said());
         let said = on.said();
-        assert!(said.contains('[') && said.contains("dropped"), "{said:?}");
+        assert!(
+            said.contains('[') && said.contains("wasn't done"),
+            "{said:?}"
+        );
         let picks = on.app.state.cur().picks.sorted();
         assert_eq!(picks, [on.here.join("y.txt")]);
     });

@@ -535,16 +535,17 @@ pub(super) fn left_with(read: &Manifest, held: &HashSet<PathBuf>) -> Option<Stri
     };
     let tasks = read.tasks.iter().filter(|t| held.contains(&t.jar_socket));
     let counts = [
-        (read.projects.iter().map(tabs).sum(), "tab(s)"),
+        (read.projects.iter().map(tabs).sum(), "tab", "tabs"),
         (
             read.closed_projects.iter().map(|c| tabs(&c.project)).sum(),
-            "tab(s) of closed projects",
+            "tab of a closed project",
+            "tabs of closed projects",
         ),
-        (tasks.count(), "task(s)"),
+        (tasks.count(), "task", "tasks"),
     ];
     let what: Vec<String> = (counts.iter())
-        .filter(|(n, _)| *n > 0)
-        .map(|(n, what)| format!("{n} {what}"))
+        .filter(|(n, ..)| *n > 0)
+        .map(|(n, one, many)| format!("{n} {}", crate::words::plural(*n, one, many)))
         .collect();
     let is_held = |t: &&SavedTab| t.jar_socket.as_ref().is_some_and(|s| held.contains(s));
     let ids: HashSet<&str> = (every_tab(read).filter(is_held).filter(|t| itself(t)))

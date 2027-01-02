@@ -335,7 +335,7 @@ fn pick_jumps_with_no_picked_row_flash_and_stay() {
             .flash
             .as_ref()
             .unwrap_or_else(|| panic!("{chord} flashes"));
-        assert_eq!(flash.text, "no picks in this directory");
+        assert_eq!(flash.text, "no picks in this folder");
         assert!(matches!(flash.kind, FlashKind::Info));
     }
 }
