@@ -499,7 +499,7 @@ fn a_jar_held_for_a_while_is_taken_back(agent: &str, how: Move, held_for: Durati
     session.eventually(
         "the spyc the tab moved to takes the jar back, or says it left the tab as another spyc's",
         || {
-            shown = squeezed(&session.since_last_screen());
+            shown = session.sent_and_shown();
             shown.contains(LEFT_AS_ANOTHERS)
                 || described(&held.tab_socket, "owner_pid") == Some(moved.to_string())
         },

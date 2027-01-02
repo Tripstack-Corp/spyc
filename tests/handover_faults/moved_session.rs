@@ -201,15 +201,9 @@ fn an_upgrade_never_strands_a_tab_still_taken_back(asked: Asked) {
     assert_eq!(moved.len(), 1, "premise: one tab moved: {moved:?}");
     let terminal = Terminal::attach(&world, &socket);
     let waits = format!("thissessioncamefrom(pid{})", a.pid());
-    // The screen where the upgrade is typed: a frame skips each letter that
-    // the tab's line before it had at the same place.
-    let shown = || match asked {
-        Asked::Typed => squeezed(&screen::shown(&terminal.text(), (30, 120))),
-        Asked::ByAttach => squeezed(&terminal.text()),
-    };
     eventually(
         "the moved session's spyc waits for the spyc the tab left",
-        || shown().contains(&waits),
+        || on_screen(&terminal.text()).contains(&waits),
         || terminal.text(),
     );
     // A newer install: another file at the path spyc runs from.
@@ -219,7 +213,10 @@ fn an_upgrade_never_strands_a_tab_still_taken_back(asked: Asked) {
     let log = world.state().join(format!("spyc/events/{name}.log"));
     let logged = || std::fs::read_to_string(&log).unwrap_or_default();
     let anothers = format!("isrunninginanotherspyc(pid{})", a.pid());
-    let left = || shown().contains(&anothers) || squeezed(&terminal.text()).contains(&anothers);
+    let left = || {
+        let text = terminal.text();
+        on_screen(&text).contains(&anothers) || squeezed(&text).contains(&anothers)
+    };
     match asked {
         // The moved tab's session comes back with its pane focused.
         Asked::Typed => terminal.type_keys(b"\x01k:upgrade\r"),

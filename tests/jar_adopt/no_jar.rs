@@ -67,14 +67,13 @@ fn says_why_and_starts_once_mended(way: Way) {
     let env = [("XDG_RUNTIME_DIR", runtime.as_os_str())];
     let a = Spyc::start_from_env(&spyc, &dirs, &[], &env);
     left.0.push(a.pid());
-    let shows =
-        |what: &str| squeezed(&String::from_utf8_lossy(&a.seen.lock().unwrap())).contains(what);
+    let shows = |what: &str| squeezed(&a.screen()).contains(what);
     a.eventually("the tab says that it didn't start, and why", || {
         a.front_tab_is("not started") && way.said().into_iter().all(shows)
     });
     assert!(shows("^aRstartsitagain"), "{way:?}: it names no key");
     assert!(
-        !shows("withoutjars"),
+        !a.sent_and_shown().contains("withoutjars"),
         "{way:?}: it offers a tab outside a jar"
     );
     assert!(noted(&dirs.pidfile).is_empty(), "{way:?}: a program ran");
@@ -149,8 +148,7 @@ fn a_tab_opened_once_spycs_copy_of_spyc_jar_has_gone_starts() {
 
 /// The way a tab shows that its start failed: `says` in it, and nothing run.
 fn says_and_runs_nothing(a: &Spyc, dirs: &Dirs, says: &[&str]) {
-    let shows =
-        |what: &str| squeezed(&String::from_utf8_lossy(&a.seen.lock().unwrap())).contains(what);
+    let shows = |what: &str| squeezed(&a.screen()).contains(what);
     a.eventually(
         "the tab says that it didn't start, why and what to do",
         || a.front_tab_is("not started") && says.iter().all(|what| shows(what)),

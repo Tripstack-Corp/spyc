@@ -19,11 +19,14 @@ fn what_is_typed_in_the_wait_follows_the_paste() {
     let _turn = Turn::take();
     let p = detach_asks();
     waits(&p);
-    let at = p.seen();
     p.a.type_keys(b"\x01j");
-    // The terminal is sent only the cells that change. Before these the row had the
-    // reader's folder, whose name is any letters, so one can be there already.
-    p.says(at, "you were using spyc (^d to go now)");
+    // The screen, not the bytes: before these the row had the reader's folder, whose
+    // name is any letters, and a frame skips one already in its place.
+    eventually(
+        "spyc says that it stays, and how to go",
+        || on_screen(&p.a.text()).contains(&squeezed("you were using spyc (^d to go now)")),
+        || p.a.tail(),
+    );
     p.a.type_keys(b"after");
     p.lets_it_read();
     eventually(

@@ -256,7 +256,7 @@ fn a_program_that_outlives_a_failed_starts_jar_stays_named() {
     eventually(
         "the tab says that some of it runs, or a program starts",
         || {
-            squeezed(&r.text()).contains("wasstillrunningwhenthesessionwasrestored")
+            on_screen(&r.text()).contains("wasstillrunningwhenthesessionwasrestored")
                 || world.starts().len() > 1
         },
         || r.tail(),
@@ -351,7 +351,7 @@ fn a_restart_after_a_failed_start_starts_the_tab() {
     let mut f = failed(&mut world, PLAIN);
     drop(f.stands.take());
     eventually("its program ends", || !alive(f.program), || f.a.tail());
-    let said = squeezed(&f.a.text());
+    let said = on_screen(&f.a.text());
     assert!(said.contains("startsitagainonceithasended"), "{said}");
     // The next jar stands nowhere.
     std::fs::remove_file(world.root.join("p/owner-acts")).unwrap();
