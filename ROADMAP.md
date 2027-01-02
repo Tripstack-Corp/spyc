@@ -30,10 +30,11 @@ for anyone else; we remove the reason our user runs it.
 ## Where we are
 
 3.0 is out: agents and other programs outlive spyc, its terminal and a crash
-(see "The 3.0 horizon" below). 3.1 is being built:
-[`docs/drafts/PLAN_3_1.md`](docs/drafts/PLAN_3_1.md) says what it is for and in
-what order it comes. [`CHANGELOG.md`](CHANGELOG.md) has what each release
-brought. The rest of this section says how spyc got here.
+(see "The 3.0 horizon" below). 3.1 is out too: tabs, files and folders on other
+machines, and a board that the agents of a project share
+([plan](docs/drafts/PLAN_3_1.md)). 3.2 is being built.
+[`CHANGELOG.md`](CHANGELOG.md) has what each release brought. The rest of this
+section says how spyc got here.
 
 The structural foundation has been **done** for a while: the full MVU/Elm
 migration (Model/Runtime/ViewState split, effects-as-data, single message
@@ -320,7 +321,8 @@ labelled by `area:*` / `type:*` and organized on the **[roadmap board](https://g
 - **`2.3` milestone** — Projects, complete (see "The 2.3 horizon: Projects" above).
 - **2.4** — UX 2.0 (see "The 2.4 horizon: UX 2.0" above).
 - **3.0** — durable sessions (see "The 3.0 horizon" above).
-- **`3.1` milestone** — what is being built ([plan](docs/drafts/PLAN_3_1.md)).
+- **3.1** — other machines and the agents' board ([plan](docs/drafts/PLAN_3_1.md)).
+- **`3.2` milestone** — what is being built.
 - **`icebox`** — speculative / nice-to-have ideas.
 - **`needs-design`** — items with a design doc in `docs/drafts/` or needing a spike.
 - **`needs-repro`** — reported, not yet reproducible; evidence wanted before design.
