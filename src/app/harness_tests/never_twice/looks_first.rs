@@ -206,7 +206,7 @@ fn a_key_at_an_exited_tab_promises_no_restart_beside_what_may_run() {
             "a program that runs on reads as {earlier:?}"
         );
         assert!(
-            said.contains("once its program has ended"),
+            said.contains("once its program ends"),
             "above it: {shown}; the status line: {said:?}"
         );
         end_it(first);

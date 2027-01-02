@@ -139,8 +139,7 @@ impl App {
                 "this tab's terminal has closed and can't be restarted; `^a x` closes the tab"
             }
             Some(_) => {
-                "this tab's terminal has closed (`^a R` restarts it once its program has ended, \
-                 `^a x` closes the tab)"
+                "terminal closed; `^a R` restarts it once its program ends, `^a x` closes it"
             }
         }
     }
