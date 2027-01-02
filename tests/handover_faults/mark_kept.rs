@@ -349,10 +349,14 @@ fn a_restart_after_a_failed_start_starts_the_tab() {
     let _turn = Turn::take();
     let mut world = World::new().jars_pausing_at("owner-acts");
     let mut f = failed(&mut world, PLAIN);
+    // Before its program is let end: the screen has only what stands there now.
+    eventually(
+        "the tab says that ^a R starts it once its program has ended",
+        || on_screen(&f.a.text()).contains("startsitagainonceithasended"),
+        || f.a.tail(),
+    );
     drop(f.stands.take());
     eventually("its program ends", || !alive(f.program), || f.a.tail());
-    let said = on_screen(&f.a.text());
-    assert!(said.contains("startsitagainonceithasended"), "{said}");
     // The next jar stands nowhere.
     std::fs::remove_file(world.root.join("p/owner-acts")).unwrap();
     let before = f.a.seen.lock().unwrap().len();
