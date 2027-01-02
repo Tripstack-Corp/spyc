@@ -136,8 +136,7 @@ impl App {
             Some(Earlier::Unknown { .. } | Earlier::Starting { .. })
                 if tabs.is_some_and(|t| self.held_jar_of(t.active_index()).is_none()) =>
             {
-                "this tab's terminal has closed; spyc doesn't know what ran in it, so it can't \
-                 be restarted (`^a x` closes the tab)"
+                "this tab's terminal has closed and can't be restarted; `^a x` closes the tab"
             }
             Some(_) => {
                 "this tab's terminal has closed (`^a R` restarts it once its program has ended, \
