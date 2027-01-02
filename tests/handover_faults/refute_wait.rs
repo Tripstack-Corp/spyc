@@ -44,7 +44,9 @@ fn editor_showing(world: &World, a: &Spyc, typed: &str) -> i32 {
     a.type_keys(typed.as_bytes());
     eventually(
         "the editor shows what was typed",
-        || squeezed(&a.text()).contains(&squeezed(typed)),
+        // The screen, not the bytes: another part of it is drawn between two
+        // of the letters when they come in two frames.
+        || squeezed(&screen::shown(&a.text(), (30, 120))).contains(&squeezed(typed)),
         || a.tail(),
     );
     editor_pid(world).unwrap()
