@@ -61,6 +61,7 @@ fn answers_by_its_name(scene: &Scene, other: &SshHost) {
                 control_dir: scene.dir.path().join("ctl"),
                 alive: Alive::default(),
                 compression: true,
+                waits: crate::remote::Waits::default(),
             },
             alias: client.host.to_string(),
             sources: Arc::new(this_build),

@@ -103,6 +103,12 @@ pub(super) fn folder_of(place: &Place, tab: &str, host: &str) -> Option<String> 
     Mark::read(&path(place, tab)?, host).map(|mark| mark.cwd)
 }
 
+/// What `tab` was last sent to run, where that is in the jar at `socket`.
+pub(super) fn command_of(place: &Place, tab: &FarTab, socket: &str) -> Option<String> {
+    let mark = Mark::read(&path(place, &tab.id)?, &tab.host)?;
+    (mark.named.socket == socket).then_some(mark.command)
+}
+
 /// [`of`], the jars' tokens being in `tokens`.
 pub(super) fn beside(tokens: &Path, tab: &str, host: &str) -> Option<SavedRemote> {
     Mark::read(&path_beside(tokens, tab)?, host).map(|mark| mark.named)

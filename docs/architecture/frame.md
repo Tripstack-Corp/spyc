@@ -378,6 +378,16 @@ strip, a flash or a tab bar waits and the pty isn't resized mid-selection. A dra
 with no mouse event for `HELD_DRAG_LIMIT` (30 s) is dropped by
 `settle_held_drag`, since a release lost to a focus change never arrives.
 
+**`held_label.rs` — a label held to be dragged (#2871).** A project's or a tab's
+label is drawn as held from `HELD_LABEL_DELAY` (0.2 s) after its press, or from
+the drag's start. Whether it is shown is a flag on the `ProjectDrag` or `TabDrag`
+itself, so it goes with the drag whatever ends it, and the renderer reads it as
+data (`held_project`, `held_tab`). One deadline, `Deadline::HeldLabel`, armed only
+while a label is held, wakes the loop for the delay and then for
+`HELD_DRAG_LIMIT` after the drag's last mouse event, when `settle_held_label`
+drops it as `settle_held_drag` drops a pane drag. The frame either asks for has
+the draw reason `HELD_LABEL`.
+
 **`scroll.rs` — wheel for children that ignore mouse reports.** A tick becomes
 the agent's own verified scroll keybinding, and a sustained streak escalates to
 page keys. The agent is the rate limiter, not spyc. Also drives codex's `^T`

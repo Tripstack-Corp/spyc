@@ -88,23 +88,23 @@ fn fake_agent_script() -> std::path::PathBuf {
 
 /// The arguments [`fake_agent`] `name` was started with, once it has started.
 ///
-/// The wait only detects an agent that never starts, so it is generous: a
-/// loaded machine can take seconds to start a pty child.
+/// A loaded machine can take seconds to start a pty child, so only the hang
+/// guard ends the wait.
 fn agent_argv(dir: &std::path::Path, name: &str) -> Vec<String> {
     let path = dir.join(format!("{name}.argv"));
-    for _ in 0..1_000 {
-        if let Ok(text) = std::fs::read_to_string(&path)
-            && text.ends_with('\n')
-        {
-            return text
-                .lines()
-                .filter(|l| !l.is_empty())
-                .map(String::from)
-                .collect();
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    panic!("the fake {name} never started");
+    let mut text = String::new();
+    crate::patience::until(
+        &format!("the fake {name} to start"),
+        std::time::Duration::from_millis(10),
+        || {
+            text = std::fs::read_to_string(&path).unwrap_or_default();
+            text.ends_with('\n')
+        },
+    );
+    text.lines()
+        .filter(|l| !l.is_empty())
+        .map(String::from)
+        .collect()
 }
 
 /// Deliver `effects`' pane input to the active pane the way the executor does,
@@ -126,19 +126,19 @@ fn deliver(app: &mut App, effects: Vec<Effect>) {
 
 /// What a `cat > file` pane child wrote, once it has a whole line.
 fn received(app: &mut App, got: &std::path::Path) -> String {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while std::time::Instant::now() < deadline {
-        if let Ok(s) = std::fs::read_to_string(got)
-            && s.ends_with('\n')
-        {
-            return s;
-        }
-        if let Some(tabs) = app.runtime.project_mut().pane_tabs.as_mut() {
-            tabs.active_mut().drain_output();
-        }
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    panic!("the pane child never received a line");
+    let mut text = String::new();
+    crate::patience::until(
+        "the pane child to receive a line",
+        std::time::Duration::from_millis(20),
+        || {
+            text = std::fs::read_to_string(got).unwrap_or_default();
+            if let Some(tabs) = app.runtime.project_mut().pane_tabs.as_mut() {
+                tabs.active_mut().drain_output();
+            }
+            text.ends_with('\n')
+        },
+    );
+    text
 }
 
 /// Acceptance: a fresh harness starts with a deterministic cwd,
@@ -615,6 +615,7 @@ mod file_work;
 mod finder_batches;
 mod focused_column;
 mod folder_opening;
+mod full_history;
 mod git_looks;
 mod git_unread;
 mod git_view_parts;
@@ -708,6 +709,7 @@ mod prompt_templates;
 mod purge_flushed;
 #[cfg(target_os = "linux")]
 mod purge_trash;
+mod queued_keys;
 mod quick_select;
 mod remote_hosts;
 mod remote_tab;

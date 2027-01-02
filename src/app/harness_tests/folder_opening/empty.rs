@@ -1,5 +1,5 @@
-//! `<Empty>` is said of a folder that was read and holds nothing, never of one
-//! still to be read.
+//! A folder is said to be empty once it was read and holds nothing, never while
+//! it is still to be read or the column is on its way to another.
 
 use super::jumps::{land_all, open_b};
 use super::*;
@@ -12,7 +12,7 @@ fn says_empty(on: &mut Loop) -> bool {
     terminal.draw(|f| on.app.render(f)).unwrap();
     let cells = &terminal.backend().buffer().content;
     let text: String = cells.iter().map(ratatui::buffer::Cell::symbol).collect();
-    text.contains("<Empty>")
+    text.contains("This folder is empty")
 }
 
 /// `root/here/0dir`, which holds nothing.
@@ -94,5 +94,26 @@ fn a_folder_that_could_not_be_read_is_not_empty() {
         mode(&dir, 0o700);
         assert!(!said.is_empty(), "premise: the refusal is said");
         assert!(!empty, "said of a folder no one could read: {said}");
+    });
+}
+
+/// On the way from an empty folder to a slow one, the words are gone while the
+/// prompt row says `opening`, and back once `Esc` gives that up.
+#[test]
+fn a_folder_that_is_being_left_is_not_said_to_be_empty() {
+    with_loop(|on| {
+        let dir = nothing_in(on);
+        on.app.state.chdir(&dir).unwrap();
+        assert!(says_empty(on), "premise");
+        let slow = ReadWatch::holding(&on.sub);
+        on.keys(":cd ../sub\n");
+        slow.until_held();
+        let opening = on.app.state.cur_mut().opening.as_mut();
+        opening.expect("premise: it opens").shown = true;
+        assert!(!says_empty(on), "said as another opens");
+        on.press(KeyCode::Esc);
+        assert!(says_empty(on), "not said once that is given up");
+        slow.let_go();
+        on.land();
     });
 }

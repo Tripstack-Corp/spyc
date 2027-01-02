@@ -13,7 +13,7 @@
 //! reply budgets it published, and takes as a request's reply only a reply
 //! with that request's id, passing what the spyc sends unasked to the agent.
 
-use std::io::{self, BufReader};
+use std::io::{self, BufReader, Read as _};
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
@@ -23,6 +23,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
+use spyc_jar::awaited::AwaitedIdle;
 use spyc_jar::client::{Timeout, set_timeout_unless_closed};
 
 use super::deadline::{Budgets, budgets_in};
@@ -157,11 +158,14 @@ impl Upstream {
                 "proxy: no writer thread, so writes wait in turn: {e}"
             )),
         }
-        let Some(mut reader) = self.reader.take() else {
+        let Some(reader) = self.reader.take() else {
             return;
         };
-        // The proxy's loop times each request's wait; this read waits on.
+        // The proxy's loop times each request's wait; this reader waits on,
+        // but in no read, which can miss the spyc's end on macOS.
         let _ = reader.get_ref().set_read_timeout(None);
+        let ahead = io::Cursor::new(reader.buffer().to_vec());
+        let mut reader = BufReader::new(ahead.chain(AwaitedIdle(reader.into_inner())));
         std::thread::spawn(move || {
             loop {
                 match read_lsp_message(&mut reader) {
@@ -584,6 +588,7 @@ pub(super) fn bind(
 mod tests {
     use super::*;
     use serde_json::json;
+    use spyc_jar::awaited::Awaited;
     use spyc_jar::proto::{self, CRITICAL, Msg};
     use std::io::Write as _;
     use std::os::unix::fs::PermissionsExt;
@@ -593,6 +598,7 @@ mod tests {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     mod cancelled;
+    mod ends;
     mod given_up_initialize;
     mod last_messages;
     mod late_initialize;
@@ -961,7 +967,7 @@ mod tests {
             });
             let (agent_end, proxy_end) = UnixStream::pair().unwrap();
             let _ = agent_end.set_read_timeout(Some(HANG_GUARD));
-            let stdin = BufReader::new(proxy_end.try_clone().unwrap());
+            let stdin = BufReader::new(Awaited(proxy_end.try_clone().unwrap()));
             let (dir, socket) = (dir.to_path_buf(), jar.socket.clone());
             let proxy = std::thread::spawn(move || {
                 crate::state::with_state_root(&dir, || {
@@ -2296,7 +2302,7 @@ mod tests {
                 // A wait the second look at the jar falls well inside.
                 crate::state::with_state_root(&dir, || {
                     super::super::server::proxy_following(
-                        BufReader::new(stdin),
+                        BufReader::new(Awaited(stdin)),
                         stdout,
                         first,
                         (None, None, Some(&socket)),
@@ -2381,7 +2387,7 @@ mod tests {
                 let mut stdout = Vec::new();
                 crate::state::with_state_root(&dir, || {
                     super::super::server::proxy_following(
-                        BufReader::new(stdin),
+                        BufReader::new(Awaited(stdin)),
                         &mut stdout,
                         first,
                         (None, None, Some(&socket)),
@@ -2571,7 +2577,7 @@ mod tests {
             let proxy = std::thread::spawn(move || {
                 crate::state::with_state_root(&dir, || {
                     super::super::server::proxy_following(
-                        BufReader::new(proxy_in),
+                        BufReader::new(Awaited(proxy_in)),
                         proxy_out,
                         first,
                         (None, None, Some(&socket)),

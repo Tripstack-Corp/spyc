@@ -176,7 +176,9 @@ impl App {
                 active: p.id == self.state.active,
             })
             .collect();
-        (chips.len() > 1).then_some(ProjectChips { chips, pulse })
+        let held = self.held_project();
+        let held = held.and_then(|id| self.state.open_projects().position(|p| p.id == id));
+        (chips.len() > 1).then_some(ProjectChips { chips, pulse, held })
     }
 
     /// Each open project's [`rollup`], the tab in view counted as seen.

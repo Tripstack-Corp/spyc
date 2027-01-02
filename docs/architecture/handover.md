@@ -292,7 +292,8 @@ refused after a moment, while a tab or task is still being taken back from its
 jar and a spyc the session came from runs (`App::upgrade_too_soon`),
 or the new image would read a jar that spyc still names as another's and leave
 the tab detached (#2153). Once that spyc has gone the new image knows it for
-gone, so a jar that never answers holds no upgrade up.
+gone, so a jar that never answers holds no upgrade up. Until then closing the tab
+ends the wait, and the refusal says so (#2680).
 
 A `^d` or a `:detach` met while a program has a long paste to read waits for it in the loop,
 before `prepare_handover` (`app/detach/read_wait.rs`): nothing is saved or

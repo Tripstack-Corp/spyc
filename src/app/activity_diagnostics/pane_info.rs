@@ -11,6 +11,10 @@
 //! [`lines`]: the tab's facts are gathered on the loop, and a worker asks the
 //! jars, waits for them within a bound and answers the agent, a jar that
 //! hasn't answered by then reading "not known yet".
+//!
+//! Each process's version is read on the same worker ([`versions`]).
+
+pub mod versions;
 
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Sender};
@@ -19,9 +23,11 @@ use std::time::{Duration, Instant};
 use crate::app::mcp_routing::PaneInfoScope;
 use crate::app::{App, Effect, Wake};
 use crate::mcp_cmd::McpResponse;
+use crate::pane::tabs::TabEntry;
 use crate::state::sessions::AgentKind;
 use crate::threads;
 use crate::ui::pager::PagerView;
+use versions::Version;
 
 /// What spyc knows of a tab without asking anything.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,6 +50,9 @@ pub struct Facts {
     /// Seconds since the epoch when the view was asked for: a jar's age is
     /// its `created` from then.
     pub asked_epoch: u64,
+    /// spyc started an agent that hasn't ended: its version has a line from the
+    /// start, whatever is known of it.
+    pub agent_runs: bool,
 }
 
 /// What a worker is asked to read.
@@ -60,7 +69,14 @@ pub enum Probe {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PaneInfoRead {
     pub request: u64,
+    pub look: Inquiry,
+}
+
+/// A probe, and what tells the versions of the processes it finds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Inquiry {
     pub probe: Probe,
+    pub asks: versions::Asks,
 }
 
 /// What a worker read. Each field is empty when it couldn't be read.
@@ -73,10 +89,23 @@ pub struct Found {
     pub fg_pid: String,
     pub fg_command: String,
     pub fg_cwd: String,
+    /// The program has ended: its pid may be another process's by now.
+    pub ended: bool,
+    /// The jar's version and build, as spyc's are said.
+    pub jar_version: String,
+    /// The name of the store's entry the jar runs; empty for one outside it.
+    pub jar_build: String,
+    /// The jar is of another build than this spyc.
+    pub jar_other: bool,
+    /// The version of the program spyc started, and of the one in front.
+    pub program_version: Version,
+    pub fg_version: Version,
 }
 
 /// Where the asked part stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
+// One for each tab asked about, and soon dropped: no gap worth a box.
+#[allow(clippy::large_enum_variant)]
 pub enum Answer {
     Pending,
     Found(Found),
@@ -118,6 +147,10 @@ pub fn found_in_describe(fields: &[(String, String)]) -> Found {
         fg_pid: field("foreground_pid"),
         fg_command: field("foreground_command"),
         fg_cwd: field("foreground_cwd"),
+        ended: fields.iter().any(|(k, _)| k == "exit"),
+        jar_version: versions::of_jar(&field("jar"), &field("commit")),
+        jar_build: field("build"),
+        ..Found::default()
     }
 }
 
@@ -135,6 +168,7 @@ pub fn lines(facts: &Facts, answer: &Answer) -> Vec<String> {
     let mut out = vec![
         format!("pane-info @ {}", facts.asked_at),
         String::new(),
+        format!("spyc:       {}", versions::ours()),
         format!(
             "tab:        [{}] \"{}\"{}",
             facts.number,
@@ -153,7 +187,7 @@ pub fn lines(facts: &Facts, answer: &Answer) -> Vec<String> {
     // A jar knows its program's pid and its own start; a taken-back tab's
     // spawn is only when this spyc took it.
     let pid = found
-        .map(|f| f.program_pid.clone())
+        .map(|f| spyc_jar::clean::seen(&f.program_pid))
         .filter(|p| !p.is_empty())
         .or_else(|| facts.pid.map(|p| p.to_string()));
     let age = found
@@ -166,6 +200,14 @@ pub fn lines(facts: &Facts, answer: &Answer) -> Vec<String> {
         pid.as_deref().unwrap_or("unknown"),
         ago(age)
     ));
+    let version = match (answer, found) {
+        (_, Some(f)) => f.program_version.words(),
+        _ if !facts.agent_runs => None,
+        (Answer::Pending, _) => Some("(reading)".to_string()),
+        (Answer::Late(_), _) => Some("not known yet".to_string()),
+        _ => Some("unknown".to_string()),
+    };
+    out.extend(version.map(|version| format!("  version {version}")));
     out.push(String::new());
     match &facts.jar {
         Some(socket) => {
@@ -173,18 +215,35 @@ pub fn lines(facts: &Facts, answer: &Answer) -> Vec<String> {
                 "jar:        {}",
                 spyc_jar::clean::seen(&socket.display().to_string())
             ));
-            out.push(match (answer, found) {
-                (_, Some(f)) => format!("  pid {}", or_unknown(&f.jar_pid)),
-                (Answer::Pending, _) => "  pid (asking the jar)".to_string(),
-                (Answer::Late(_), _) => "  pid not known yet".to_string(),
-                _ => "  pid unknown".to_string(),
-            });
+            out.extend(jar_lines(answer));
         }
         None => out.push("jar:        none".to_string()),
     }
     out.push(String::new());
     out.extend(foreground_lines(answer));
     out
+}
+
+/// What the jar says of itself: its pid, its version and build.
+fn jar_lines(answer: &Answer) -> [String; 2] {
+    let (pid, version) = match answer {
+        Answer::Found(f) => {
+            let other = if f.jar_other {
+                ", not spyc's build"
+            } else {
+                ""
+            };
+            let version = or_unknown(&f.jar_version);
+            return [
+                format!("  pid {}", or_unknown(&spyc_jar::clean::seen(&f.jar_pid))),
+                format!("  version {version}{other}"),
+            ];
+        }
+        Answer::Pending => ("(asking the jar)", "(asking the jar)"),
+        Answer::Late(_) => ("not known yet", "not known yet"),
+        Answer::Unknown | Answer::Failed(_) => ("unknown", "unknown"),
+    };
+    [format!("  pid {pid}"), format!("  version {version}")]
 }
 
 /// The foreground process's lines.
@@ -200,17 +259,25 @@ fn foreground_lines(answer: &Answer) -> Vec<String> {
             "foreground: unknown ({})",
             spyc_jar::clean::seen(why)
         )],
-        Answer::Found(f) => vec![
-            format!("foreground: pid {}", or_unknown(&f.fg_pid)),
-            format!(
-                "  command:  {}",
-                or_unknown(&spyc_jar::clean::seen(&f.fg_command))
-            ),
-            format!(
-                "  cwd:      {}",
-                or_unknown(&spyc_jar::clean::seen(&f.fg_cwd))
-            ),
-        ],
+        Answer::Found(f) => {
+            let mut out = vec![
+                format!(
+                    "foreground: pid {}",
+                    or_unknown(&spyc_jar::clean::seen(&f.fg_pid))
+                ),
+                format!(
+                    "  command:  {}",
+                    or_unknown(&spyc_jar::clean::seen(&f.fg_command))
+                ),
+                format!(
+                    "  cwd:      {}",
+                    or_unknown(&spyc_jar::clean::seen(&f.fg_cwd))
+                ),
+            ];
+            let version = f.fg_version.words();
+            out.extend(version.map(|version| format!("  version:  {version}")));
+            out
+        }
     }
 }
 
@@ -223,8 +290,55 @@ fn ago(secs: u64) -> String {
     }
 }
 
-/// What the worker reads for `probe`. Blocking: run off the loop.
-fn read(probe: &Probe) -> Answer {
+/// What the worker reads for `look`. Blocking: run off the loop.
+fn read(look: &Inquiry) -> Answer {
+    match read_probe(&look.probe) {
+        Answer::Found(found) => Answer::Found(with_versions(
+            found,
+            look.asks.clone(),
+            VERSIONS_WAIT,
+            versions::fill,
+        )),
+        answer => answer,
+    }
+}
+
+/// How long the processes are kept back for their versions: less than
+/// [`crate::mcp_cmd::PANE_INFO_WAIT`], so an agent is told of them too.
+const VERSIONS_WAIT: Duration = Duration::from_secs(if cfg!(test) { 600 } else { 2 });
+
+/// `found` with the versions that `fill` reads from the agents' files, on a
+/// thread of its own: a disk that doesn't answer within `wait` keeps back only
+/// them, and they are then said not to be known yet.
+fn with_versions(
+    found: Found,
+    asks: versions::Asks,
+    wait: Duration,
+    fill: impl FnOnce(&versions::Asks, &mut Found) + Send + 'static,
+) -> Found {
+    let (tx, rx) = mpsc::channel();
+    let mut filled = found.clone();
+    let started = threads::refusable(std::thread::Builder::new()).spawn(move || {
+        fill(&asks, &mut filled);
+        let _ = tx.send(filled);
+    });
+    let unread = match started.map(|_| rx.recv_timeout(wait)) {
+        Ok(Ok(filled)) => return filled,
+        Ok(Err(mpsc::RecvTimeoutError::Timeout)) => Version::NotYet,
+        Ok(Err(mpsc::RecvTimeoutError::Disconnected)) | Err(_) => Version::Unknown(None),
+    };
+    Found {
+        program_version: if found.ended {
+            Version::Unsaid
+        } else {
+            unread.clone()
+        },
+        fg_version: unread,
+        ..found
+    }
+}
+
+fn read_probe(probe: &Probe) -> Answer {
     match probe {
         Probe::Jar(socket) => match crate::pane::jar::place::describe(socket) {
             Ok(fields) => Answer::Found(found_in_describe(&fields)),
@@ -264,19 +378,19 @@ fn mcp_answer(facts: &[Facts], answers: &[Answer]) -> String {
     serde_json::to_string(&tabs).unwrap_or_else(|_| "[]".to_string())
 }
 
-/// Each probe read on its own thread, until every one has answered or `wait`
+/// Each look read on its own thread, until every one has answered or `wait`
 /// has passed: one not heard from by then is [`Answer::Late`], never a guess.
 /// `None` asks nothing and reads [`Answer::Unknown`].
-fn read_within(probes: Vec<Option<Probe>>, wait: Duration) -> Vec<Answer> {
+fn read_within(looks: Vec<Option<Inquiry>>, wait: Duration) -> Vec<Answer> {
     let (tx, rx) = mpsc::channel();
-    let mut answers = Vec::with_capacity(probes.len());
-    for (index, probe) in probes.into_iter().enumerate() {
-        answers.push(match probe {
-            Some(probe) => {
+    let mut answers = Vec::with_capacity(looks.len());
+    for (index, look) in looks.into_iter().enumerate() {
+        answers.push(match look {
+            Some(look) => {
                 let tx = tx.clone();
                 let thread = threads::refusable(std::thread::Builder::new());
                 let asked = thread.spawn(move || {
-                    let _ = tx.send((index, read(&probe)));
+                    let _ = tx.send((index, read(&look)));
                 });
                 match asked {
                     Ok(_) => Answer::Late(wait),
@@ -321,7 +435,7 @@ pub(in crate::app) fn cmd_pane_info(app: &mut App, _args: &str) -> Vec<Effect> {
 impl App {
     /// The active tab's view in the pager, and the read that fills it in.
     pub(in crate::app) fn open_pane_info(&mut self) -> Vec<Effect> {
-        let Some((facts, probe)) = self.active_tab_facts() else {
+        let Some((facts, look)) = self.active_tab_facts() else {
             self.state
                 .flash_info("pane-info: no tab is open (^a c opens one)");
             return Vec::new();
@@ -329,7 +443,7 @@ impl App {
         let flight = &mut self.runtime.project_mut().pane_info;
         flight.request += 1;
         let request = flight.request;
-        let answer = if probe.is_some() {
+        let answer = if look.is_some() {
             Answer::Pending
         } else {
             Answer::Unknown
@@ -339,20 +453,19 @@ impl App {
         view.pane_info = Some(request);
         self.runtime.project_mut().pane_info.facts = Some((request, facts));
         self.set_pager(view);
-        probe
-            .map(|probe| Effect::ReadPaneInfo(PaneInfoRead { request, probe }))
+        look.map(|look| Effect::ReadPaneInfo(PaneInfoRead { request, look }))
             .into_iter()
             .collect()
     }
 
     /// The active tab's facts, and what to ask about it.
-    fn active_tab_facts(&self) -> Option<(Facts, Option<Probe>)> {
+    fn active_tab_facts(&self) -> Option<(Facts, Option<Inquiry>)> {
         let tabs = self.runtime.project().pane_tabs.as_ref()?;
         self.tab_facts(tabs.active_index())
     }
 
     /// The facts of the project's tab at `index`, and what to ask about it.
-    fn tab_facts(&self, index: usize) -> Option<(Facts, Option<Probe>)> {
+    fn tab_facts(&self, index: usize) -> Option<(Facts, Option<Inquiry>)> {
         let tabs = self.runtime.project().pane_tabs.as_ref()?;
         let entry = tabs.tabs().get(index)?;
         let info = &entry.info;
@@ -375,13 +488,44 @@ impl App {
             jar,
             asked_at: crate::sysinfo::format_now(),
             asked_epoch: crate::sysinfo::epoch_secs(),
+            agent_runs: info.end_words().is_none() && info.named_agent().kind() != AgentKind::Other,
         };
-        Some((facts, probe))
+        let look = probe.map(|probe| Inquiry {
+            probe,
+            asks: self.version_asks(entry),
+        });
+        Some((facts, look))
+    }
+
+    /// What tells the versions of `entry`'s processes, gathered without a read.
+    fn version_asks(&self, entry: &TabEntry) -> versions::Asks {
+        use crate::pane::jar::store;
+        let info = &entry.info;
+        let statusline = info.statusline.as_ref().and_then(|(line, at)| {
+            let version = line.agy.as_ref()?.version.clone()?;
+            Some((version, u64::try_from(at.as_second()).ok()?))
+        });
+        versions::Asks {
+            far: info.far.is_some(),
+            program: entry
+                .pane
+                .process_id()
+                .filter(|_| info.end_words().is_none()),
+            launched: info.named_agent().kind(),
+            claude_home: self.claude_home_lookup(entry),
+            codex: info.codex_home.clone().zip(info.codex_session_id.clone()),
+            statusline,
+            jar: entry.pane.jar_socket().map(std::path::Path::to_path_buf),
+            entry: match store::ready() {
+                Some(store::Binary::Entry(at)) => Some(at),
+                _ => None,
+            },
+        }
     }
 
     /// `Effect::ReadPaneInfo`'s executor half: the read, on a detached worker.
     pub(in crate::app) fn spawn_pane_info_read(&self, read_it: PaneInfoRead) {
-        let PaneInfoRead { request, probe } = read_it;
+        let PaneInfoRead { request, look } = read_it;
         let sender = self
             .runtime
             .project()
@@ -395,7 +539,7 @@ impl App {
                 let _cooking = cooking;
                 PaneInfoLanded {
                     request,
-                    answer: read(&probe),
+                    answer: read(&look),
                 }
             },
             move |message| PaneInfoLanded {
@@ -427,7 +571,7 @@ impl App {
             PaneInfoScope::All => (0..ids.len()).collect(),
             PaneInfoScope::Tab(id) => ids.iter().position(|t| t == id).into_iter().collect(),
         };
-        let asked: Vec<(Facts, Option<Probe>)> = indexes
+        let asked: Vec<(Facts, Option<Inquiry>)> = indexes
             .into_iter()
             .filter_map(|index| self.tab_facts(index))
             .collect();
@@ -444,8 +588,8 @@ impl App {
         let thread = threads::refusable(std::thread::Builder::new());
         let started = thread.spawn(move || {
             let _cooking = cooking;
-            let (facts, probes): (Vec<Facts>, Vec<Option<Probe>>) = asked.into_iter().unzip();
-            let answers = read_within(probes, crate::mcp_cmd::PANE_INFO_WAIT);
+            let (facts, looks): (Vec<Facts>, Vec<Option<Inquiry>>) = asked.into_iter().unzip();
+            let answers = read_within(looks, crate::mcp_cmd::PANE_INFO_WAIT);
             let _ = reply.send(McpResponse::Ok {
                 message: mcp_answer(&facts, &answers),
             });
@@ -501,6 +645,24 @@ mod tests {
             jar: jar.map(PathBuf::from),
             asked_at: "2026-01-02 03:04:05 UTC".into(),
             asked_epoch: 10_000,
+            agent_runs: false,
+        }
+    }
+
+    /// An agent's tab, its command that agent's.
+    fn agent_facts(jar: Option<&str>) -> Facts {
+        Facts {
+            agent: Some("claude"),
+            command: "claude".into(),
+            agent_runs: true,
+            ..facts(jar)
+        }
+    }
+
+    fn look(probe: Probe) -> Inquiry {
+        Inquiry {
+            probe,
+            asks: versions::Asks::default(),
         }
     }
 
@@ -536,6 +698,9 @@ mod tests {
             ("foreground_pid", "950"),
             ("foreground_command", "vim notes.md"),
             ("foreground_cwd", "/work"),
+            ("jar", "3.0.1 /store/a b/spyc-jar"),
+            ("build", "3.0.1-0123456789ab"),
+            ("commit", "0123abc"),
         ]
         .into_iter()
         .map(|(k, v)| (k.to_string(), v.to_string()))
@@ -549,8 +714,13 @@ mod tests {
                 fg_pid: "950".into(),
                 fg_command: "vim notes.md".into(),
                 fg_cwd: "/work".into(),
+                jar_version: "3.0.1 (0123abc)".into(),
+                jar_build: "3.0.1-0123456789ab".into(),
+                ..Found::default()
             }
         );
+        let ended = found_in_describe(&[("exit".into(), "0".into())]);
+        assert!(ended.ended, "its program's pid may be anyone's");
         assert_eq!(found_in_describe(&[]), Found::default(), "an old jar's");
     }
 
@@ -625,12 +795,101 @@ mod tests {
         assert!(none.contains("foreground: unknown"), "{none}");
     }
 
+    /// The line after the one that starts with `start`, and the `more` after it.
+    fn below<'a>(shown: &'a str, start: &str, more: usize) -> Vec<&'a str> {
+        let mut lines = shown.lines().skip_while(|l| !l.starts_with(start));
+        assert!(lines.next().is_some(), "no {start:?} line in:\n{shown}");
+        lines.take(1 + more).collect()
+    }
+
+    /// Each version is on a line of its own under the process it is of, and
+    /// spyc's at the top.
+    #[test]
+    fn each_process_is_shown_with_its_version() {
+        let answered = Answer::Found(Found {
+            jar_pid: "900".into(),
+            jar_version: "3.0.1 (0123abc)".into(),
+            program_version: Version::Known("2.1.354".into()),
+            fg_version: Version::Known("node 22.1.0".into()),
+            ..found()
+        });
+        let shown = text(&agent_facts(Some("/j.sock")), &answered);
+        let spyc = format!("spyc:       {}", crate::VERSION);
+        assert!(shown.lines().any(|l| l == spyc), "{shown}");
+        assert_eq!(
+            below(&shown, "started:", 1)[1],
+            "  version 2.1.354",
+            "{shown}"
+        );
+        assert_eq!(
+            below(&shown, "jar:", 1),
+            ["  pid 900", "  version 3.0.1 (0123abc)"],
+            "{shown}"
+        );
+        assert_eq!(
+            below(&shown, "foreground:", 2)[2],
+            "  version:  node 22.1.0",
+            "{shown}"
+        );
+    }
+
+    #[test]
+    fn a_jar_of_another_build_is_said_to_be() {
+        let other = Answer::Found(Found {
+            jar_version: "3.0.1 (0123abc)".into(),
+            jar_other: true,
+            ..found()
+        });
+        let shown = text(&facts(Some("/j.sock")), &other);
+        let want = "  version 3.0.1 (0123abc), not spyc's build";
+        assert!(shown.lines().any(|l| l == want), "{shown}");
+    }
+
+    /// An agent's version that nothing tells is said to be unknown; an ordinary
+    /// program has no line.
+    #[test]
+    fn an_unknown_version_is_said_only_of_an_agent() {
+        let unknown = Answer::Found(Found {
+            program_version: Version::Unknown(Some("codex")),
+            fg_version: Version::Unknown(None),
+            ..found()
+        });
+        let shown = text(&agent_facts(None), &unknown);
+        assert!(shown.contains("\n  version unknown (codex)\n"), "{shown}");
+        assert!(shown.ends_with("\n  version:  unknown"), "{shown}");
+        let ordinary = text(&facts(None), &Answer::Found(found()));
+        assert!(!ordinary.contains("version"), "{ordinary}");
+    }
+
+    /// Before the answer, and without one, an agent's version and the jar's are
+    /// said not to be known, in the words of the lines beside them.
+    #[test]
+    fn a_version_not_read_says_so() {
+        for (answer, program, jar) in [
+            (Answer::Pending, "(reading)", "(asking the jar)"),
+            (
+                Answer::Late(Duration::from_secs(3)),
+                "not known yet",
+                "not known yet",
+            ),
+            (Answer::Failed("no answer".into()), "unknown", "unknown"),
+        ] {
+            let shown = text(&agent_facts(Some("/j.sock")), &answer);
+            let started = below(&shown, "started:", 1)[1];
+            assert_eq!(started, format!("  version {program}"), "{shown}");
+            let jar_says = below(&shown, "jar:", 1)[1];
+            assert_eq!(jar_says, format!("  version {jar}"), "{shown}");
+            let shell = text(&facts(None), &answer);
+            assert!(!shell.contains("version"), "{shell}");
+        }
+    }
+
     /// A jar whose socket has gone is said to have gone, not to have failed
     /// to answer.
     #[test]
     fn a_jar_whose_socket_has_gone_reads_as_gone() {
         let tmp = tempfile::tempdir().unwrap();
-        let read = read(&Probe::Jar(tmp.path().join("gone.sock")));
+        let read = read(&look(Probe::Jar(tmp.path().join("gone.sock"))));
         assert_eq!(read, Answer::Failed("the jar has gone".into()));
     }
 
@@ -669,11 +928,52 @@ mod tests {
         drop(tx);
     }
 
+    /// A disk that doesn't answer keeps back the versions that are read from it,
+    /// and nothing else: the processes are shown, as they were without them.
+    #[test]
+    fn versions_slow_to_read_dont_keep_the_processes_back() {
+        let (answer, held) = mpsc::channel::<()>();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let asks = versions::Asks::default();
+            let shown = with_versions(found(), asks, Duration::ZERO, move |_, _| {
+                let _ = held.recv();
+            });
+            let _ = tx.send(shown);
+        });
+        let mut patience = crate::patience::Patience::new("the processes, without versions");
+        let shown = loop {
+            if let Ok(shown) = rx.try_recv() {
+                break text(&agent_facts(None), &Answer::Found(shown));
+            }
+            patience.tick(|| "the versions keep them back".to_owned());
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        drop(answer);
+        assert!(shown.contains("foreground: pid 4200\n"), "{shown}");
+        assert!(shown.contains("\n  version not known yet\n"), "{shown}");
+        assert!(shown.ends_with("\n  version:  not known yet"), "{shown}");
+    }
+
+    /// What a jar says is another program's text, its pids too.
+    #[test]
+    fn no_pid_a_jar_says_breaks_a_line() {
+        let hostile = Answer::Found(Found {
+            jar_pid: "1\n\u{1b}[2Ja".into(),
+            program_pid: "2\n\u{1b}[2Jb".into(),
+            fg_pid: "3\n\u{1b}[2Jc".into(),
+            ..found()
+        });
+        for line in lines(&facts(Some("/j.sock")), &hostile) {
+            assert!(!line.contains(char::is_control), "{line:?}");
+        }
+    }
+
     /// A probe is read, off the caller's thread, into its own slot.
     #[test]
     fn each_probe_is_read_into_its_slot() {
         let answers = read_within(
-            vec![None, Some(Probe::Local(std::process::id()))],
+            vec![None, Some(look(Probe::Local(std::process::id())))],
             Duration::from_secs(600),
         );
         assert_eq!(answers[0], Answer::Unknown);

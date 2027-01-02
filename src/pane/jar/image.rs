@@ -49,11 +49,22 @@ impl Image {
 /// directory it is in, when that is no store's; a deleted file keeps its own.
 pub fn entry_of(jar: Option<JarProcess>) -> Option<String> {
     let jar = jar?;
-    let exe = exe(jar.pid)?;
-    // Linux's is a link to the file; macOS's is the file's own path.
-    let file = exe.read_link().unwrap_or(exe);
+    let file = path_of(jar.pid)?;
     let entry = file.parent()?.file_name()?.to_string_lossy().into_owned();
     super::runs(jar).then_some(entry)
+}
+
+/// The path of the file process `pid` runs, every link resolved; on Linux a
+/// deleted one's ends in ` (deleted)`. Blocks no longer than the kernel does.
+pub fn path_of(pid: u32) -> Option<PathBuf> {
+    let exe = exe(pid)?;
+    // Linux's is a link to the file. macOS's is the file's own path, where a
+    // link found now was put since and leads to another file.
+    if cfg!(target_os = "linux") {
+        exe.read_link().ok()
+    } else {
+        Some(exe)
+    }
 }
 
 /// What the jar's process runs now, `before` being what it ran when it was

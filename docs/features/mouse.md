@@ -53,6 +53,16 @@ where you want it. Drag it back to undo. You can't drag the count.
 To move a tab, drag its label along the divider in the same way, as
 [`:tab-order`](pane.md#put-the-tabs-in-order) does. It stays in its project.
 
+While you hold a label, it is underlined and changes colour, a project's to
+amber and a tab's to teal: as soon as you start to drag, or after a fifth of a
+second if you hold it still, so a quick click shows nothing new. It goes back
+when you let go, press another button, or after 30 seconds without the mouse
+moving, in case spyc never heard you let go. With colours off (`C`) the
+underline still shows it, and a tab's label is no longer in reverse video. With
+only one project or one tab open, or room on the status bar for only one
+project's label, there's nothing to drag past, and a label you hold doesn't
+change.
+
 ## Scroll
 
 Over a file list the wheel moves the cursor, and over a pager it scrolls the
@@ -242,7 +252,8 @@ again.
 
 Until you open your first menu, spyc shows the key for it: on the prompt row, or
 as `. menu` at the end of the status bar when the prompt row has no room or a
-zoomed pane covers it.
+zoomed pane covers it. From the pane it is `^a . menu`, and with a key of your own
+it names that one.
 
 `[ui] menu_hints` keeps the hints for good, turns them off or changes the three
 ([configuration](../../CONFIGURATION.md)). `:hints off` turns them off until

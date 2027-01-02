@@ -5,9 +5,10 @@
 //! ends its program as a closed terminal would and goes. So does a jar whose
 //! FIFO nothing held when it looked, or that it can't open or read: a test
 //! that names a lifeline wants its jar tied, and a tie the jar can't keep
-//! would leave it running for ever. A test whose jar must outlive it leaves
-//! the variable unset, or empty; a release build reads no environment for
-//! it.
+//! would leave it running for ever. A program that is stopped is killed at
+//! once instead, with all its group: what ignores the hangup there would
+//! stand still for good. A test whose jar must outlive it leaves the variable
+//! unset, or empty; a release build reads no environment for it.
 //!
 //! The FIFO is opened as the jar starts, before any of its threads begins
 //! its work ([`tie`]), and only read on a thread of its own ([`watch`]): a
@@ -57,6 +58,7 @@ pub(super) fn watch(shared: &Arc<Shared>, tie: Tie) {
         if let Tie::Held(fifo) = &tie {
             its_test_went(fifo);
         }
+        super::life::kill_if_stopped(&shared);
         super::life::end_program(&shared);
         super::end::end(&shared.cfg.socket, 1, "the test that started it has gone");
     });

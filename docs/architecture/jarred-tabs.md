@@ -321,6 +321,8 @@ decides what a build does by its version (`src/version_guard.rs`).
   later session started again, whose own program has ended, is read with the
   program the later save names while that runs and the later spyc doesn't, since
   that save took the start's mark (`started_since::follow_each_other`, #2571).
+  A later save that has the tab as a background task names no program, so it
+  leaves the mark (`restarts-mark-outlives-its-save`).
   A tab `^a R` gave a new id is linked to its old one by its mark alone, which a
   save leaves while another session's file names that one
   (`restarts-mark-outlives-its-save`, #2540). Only a
@@ -553,7 +555,9 @@ decides what a build does by its version (`src/version_guard.rs`).
   counts as listed too. No wait and no number of looks concludes it: after 64 that
   each list another, the start is refused, as it is when the processes can't be
   listed or read at all, with no file left to open: what a look didn't see isn't
-  known to have gone. A signal 0 to the group wouldn't do
+  known to have gone. The refusal then says that spyc couldn't tell, never that
+  something runs, and that `^a R` looks again (`proc_group::Untied::Unsure`).
+  A signal 0 to the group wouldn't do
   alone, as it answers for a zombie and says nothing of the session's other
   groups; on Linux, whose `/proc` is listed a part at a time, one that finds the
   group while the look listed none of it asks for another look.
@@ -655,7 +659,13 @@ that.
   settles. An `:upgrade` in place waits for that too, from when the tab's earlier
   program is known to have ended, its jar still going
   (`Watch::waits_for_its_jar`, #2763). A Claude not known yet to start again is
-  named instead, with the `/resume` to type if it does.
+  named instead, with the `/resume` to type if it does. The `/resume` is in the
+  memory of the spyc that is to type it, so a spyc killed first leaves a Claude in
+  no conversation, which the next takes back. It reads what Claude's own record
+  says, and names the `/resume` to type where that is another conversation with
+  nothing in it yet (`resumes::taken_back_outside`). It doesn't type it: a line may
+  wait in the prompt, or the user may have cleared it. A Claude with no record yet
+  isn't named.
 - **A tab whose jar ended its lease is taken back** (S2b, decision G). A spyc
   stopped past the jar's deadline finds its connection ended with the jar
   still holding the program; the tab stays `detached` on a stand-in while

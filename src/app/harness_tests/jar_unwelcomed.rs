@@ -69,7 +69,8 @@ fn a_jar_that_ends_without_welcoming_spyc_is_said_lost_not_unstarted() {
 
 /// A refusal says that nothing ran only where it is the jar's own word that it
 /// couldn't start the program: a jar that refuses for any other reason, one
-/// spyc doesn't know among them, may run it for another.
+/// spyc doesn't know among them, may run it. One that says it has an owner runs
+/// it for that one (`jar::taken_first`), which this stand-in can't name.
 #[test]
 fn only_a_jars_word_that_it_couldnt_start_the_program_is_said_unstarted() {
     let label = |reason| {
@@ -78,12 +79,7 @@ fn only_a_jars_word_that_it_couldnt_start_the_program_is_said_unstarted() {
             write_msg(hello, &Msg::Refused { reason, why }).unwrap();
         })
     };
-    for other in [
-        reason::WRONG_TOKEN,
-        reason::OWNER_PRESENT,
-        reason::UPGRADE_FAILED,
-        999,
-    ] {
+    for other in [reason::WRONG_TOKEN, reason::UPGRADE_FAILED, 999] {
         let label = label(other);
         assert!(label.ends_with("(jar lost)"), "reason {other}: {label:?}");
     }

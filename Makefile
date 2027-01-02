@@ -554,6 +554,13 @@ dist-sign: dist-checksums ## GPG-sign the checksums file (set GPG_KEY=<id> to ch
 		gpg --detach-sign --armor $(if $(GPG_KEY),--local-user $(GPG_KEY),) checksums-sha256.txt
 	@echo "✓ signature written to $(DIST_DIR)/checksums-sha256.txt.asc"
 
+# The notices of everything built into the programs of every target, which each
+# release archive and .deb carries. Without the network: it needs every crate's
+# source in cargo's registry, where `cargo fetch --locked` puts them.
+.PHONY: licences
+licences: ## Write the licence notices of what is built in → dist/THIRD-PARTY-LICENSES
+	python3 scripts/licence_notices.py --out $(DIST_DIR)/THIRD-PARTY-LICENSES
+
 # ---------- Debian packages --------------------------------------------------
 
 # Wrap an already-built static-musl binary in a .deb. `dpkg-deb` is Linux-only
@@ -568,6 +575,30 @@ DEB_MAINTAINER ?= Derek Marshall <derek.marshall@tripstack.com>
 # sorts a prerelease correctly BELOW `2.0.0`, so rc debs never block the stable
 # upgrade. `-` → `~` (a no-op for a final `X.Y.Z`, which has no `-`).
 DEB_VERSION := $(subst -,~,$(VERSION))
+
+# Where THIRD-PARTY-LICENSES is: `make licences` writes it to dist/, where one
+# of another Cargo.lock is refused, and apt.yml names the folder it unpacked the
+# release's own into.
+NOTICES ?= $(DIST_DIR)
+
+# A package's licences go in its copyright file, uncompressed (Debian policy
+# 12.5): spyc's own, then those of what is built in. $(1) is the package's tree,
+# $(2) its name. A release from before 3.1.0 carries no notices, and apt.yml
+# rebuilds its deb with spyc's own licence alone.
+define deb_copyright
+doc="$(1)/usr/share/doc/$(2)"; mkdir -p "$$doc"; \
+{ printf 'spyc, from https://github.com/Tripstack-Corp/spyc\n\n'; cat LICENSE; } > "$$doc/copyright"; \
+if [ -s "$(NOTICES)/THIRD-PARTY-LICENSES" ]; then \
+	python3 scripts/release_archives.py notices "$(NOTICES)" $(if $(filter file,$(origin NOTICES)),,--of-a-release) || exit 1; \
+	{ echo; cat "$(NOTICES)/THIRD-PARTY-LICENSES"; } >> "$$doc/copyright"; \
+else \
+	case "$(VERSION)" in \
+		0.*|1.*|2.*|3.0.*) ;; \
+		*) echo "missing or empty: $(NOTICES)/THIRD-PARTY-LICENSES: run make licences first"; exit 1 ;; \
+	esac; \
+fi; \
+chmod 0644 "$$doc/copyright"
+endef
 
 .PHONY: deb-x86
 deb-x86: ## Package the built Linux x86_64 spyc and spyc-jar → dist/spyc_<version>_amd64.deb
@@ -617,6 +648,7 @@ _deb-targets:
 		install -m 0644 "$$from/build-info" "$$to/"; found=$$((found + 1)); \
 	done; \
 	test "$$found" -eq 2 || { echo "$(TARGETS) holds $$found targets, not the other two"; exit 1; }; \
+	$(call deb_copyright,$$tree,$(BINARY)-targets); \
 	printf 'Package: %s\nVersion: %s\nArchitecture: %s\nMaintainer: %s\nDepends: spyc (= %s)\nSection: utils\nPriority: optional\nHomepage: https://github.com/Tripstack-Corp/spyc\nDescription: spyc for remote hosts of another system\n The spyc and spyc-jar that spyc puts on a remote host whose system or\n processor is not this machine'"'"'s.\n' \
 		"$(BINARY)-targets" "$(DEB_VERSION)" "$(ARCH)" "$(DEB_MAINTAINER)" "$(DEB_VERSION)" > "$$tree/DEBIAN/control"; \
 	dpkg-deb -Zxz --build --root-owner-group "$$tree" "$(DIST_DIR)/$(BINARY)-targets_$(DEB_VERSION)_$(ARCH).deb"; \
@@ -649,6 +681,7 @@ _deb:
 	@if [ -f "$(dir $(SRC))$(JAR)" ]; then \
 		install -m 0755 "$(dir $(SRC))$(JAR)" "$(DIST_DIR)/deb-$(ARCH)/usr/bin/$(JAR)"; \
 	fi
+	@$(call deb_copyright,$(DIST_DIR)/deb-$(ARCH),$(BINARY))
 	@printf 'Package: %s\nVersion: %s\nArchitecture: %s\nMaintainer: %s\nSection: utils\nPriority: optional\nSuggests: spyc-targets\nHomepage: https://github.com/Tripstack-Corp/spyc\nDescription: Terminal workspace for coding agents, built around a shared file commander\n' \
 		"$(BINARY)" "$(DEB_VERSION)" "$(ARCH)" "$(DEB_MAINTAINER)" \
 		> "$(DIST_DIR)/deb-$(ARCH)/DEBIAN/control"

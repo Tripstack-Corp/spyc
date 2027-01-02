@@ -227,7 +227,9 @@ spyc refuses these until the write finishes:
 - `:archive discard` and `:archive unmount`
 - entering an archive inside it
 
-It also refuses a write while a file is still being copied into the archive.
+It also refuses a write while a file is still being copied into the archive. If that copy
+doesn't end, as from a disk that no longer answers, take the file out again with `R`. The
+write then goes without it.
 
 ### Discard or unmount
 

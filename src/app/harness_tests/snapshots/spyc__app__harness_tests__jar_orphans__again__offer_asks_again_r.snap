@@ -1,0 +1,10 @@
+---
+source: src/app/harness_tests/jar_orphans_again.rs
+expression: rows
+---
+┌ spyc: jars no spyc owns ───────────────────────────────────────────────────────────────┐
+│ Asking 1 jar again before spyc takes it back. One that doesn't answer holds this up.   │
+│ Esc leaves them as they are.                                                           │
+│                                                                                        │
+│ [Esc] leave them                                                                       │
+└────────────────────────────────────────────────────────────────────────────────────────┘

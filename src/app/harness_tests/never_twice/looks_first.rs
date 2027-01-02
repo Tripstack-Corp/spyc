@@ -5,6 +5,7 @@
 //! that program while it runs and never starts beside what another spyc
 //! started there meanwhile (#2025).
 
+use super::super::unseen_ends::unseen_tab;
 use super::saved::{restored, saved_now};
 use super::survivors::{end_it, gives_its_kill, refuses_beside, restart_shows, saved_and_crashed};
 use super::*;
@@ -224,6 +225,40 @@ fn a_key_at_an_exited_tab_promises_no_restart_beside_what_may_run() {
             "it never had a program: {said:?}"
         );
         app.open_tab_outside_a_jar("true", dir.path());
+        its_end_is_seen(&mut app);
+        let said = said_at_a_key(&mut app);
+        assert!(
+            said.contains("`^a R` restarts it,"),
+            "its end was seen: {said:?}"
+        );
+    });
+}
+
+/// A tab's terminal can close before its program ends (#2311), for a moment as
+/// any program exits and for as long as one that lets go of it likes. A key
+/// meanwhile promises a restart once the program has ended, and one typed once
+/// that end was seen promises it outright.
+#[test]
+fn a_key_at_a_tab_whose_program_outlives_its_terminal_promises_a_restart_at_its_end() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let held = dir.path().join("held");
+        std::fs::create_dir(&held).unwrap();
+        let program = unseen_tab(&mut app, &held);
+        let said = said_at_a_key(&mut app);
+        let earlier = tabs(&mut app).active().earlier();
+        assert!(
+            matches!(earlier, Earlier::Ran { program: p, .. } if p.pid == program),
+            "premise: its program runs on: {earlier:?}"
+        );
+        assert!(
+            said.contains("once its program has ended"),
+            "its program runs on: {said:?}"
+        );
+        // The program ends as its directory goes.
+        std::fs::remove_dir_all(&held).unwrap();
+        its_end_is_seen(&mut app);
         let said = said_at_a_key(&mut app);
         assert!(
             said.contains("`^a R` restarts it,"),
@@ -256,6 +291,15 @@ fn a_key_at_a_tab_that_cant_be_restarted_promises_no_restart() {
             said.contains("can't be restarted") && said.contains("`^a x`"),
             "above it: {shown}; the status line: {said:?}; the restart: {refused}"
         );
+    });
+}
+
+/// The active tab has its program's exit, which can come after its terminal's
+/// close.
+fn its_end_is_seen(app: &mut App) {
+    eventually("the tab to have its program's exit", || {
+        app.drain_pane_output();
+        tabs(app).active().exit_status().is_some()
     });
 }
 

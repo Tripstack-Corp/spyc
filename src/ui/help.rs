@@ -111,7 +111,10 @@ const SECTIONS: &[Section] = &[
                 "menu for the entry under the cursor (↑↓←→ Enter pick a row, Esc closes; or right-click it)",
             ),
             ("u  -", "climb to parent"),
-            ("Esc", "give up on a folder that is slow to open"),
+            (
+                "Esc",
+                "give up on a folder that is slow to open, or on connecting to a host",
+            ),
             (
                 "~  Home",
                 "go to home folder ($HOME; in a list on a host, there)",

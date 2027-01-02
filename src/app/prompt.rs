@@ -72,7 +72,7 @@ impl Prompt {
     pub(super) fn hold_until_drawn(&mut self) {
         if !matches!(
             self.kind,
-            PromptKind::OrphanJars | PromptKind::OrphanJarsDiscard { .. }
+            PromptKind::OrphanJars { .. } | PromptKind::OrphanJarsDiscard { .. }
         ) {
             self.answered_by.hold_until_drawn();
         }
@@ -263,8 +263,12 @@ pub enum PromptKind {
     /// Jars no spyc owns were found at the start (`app::orphan_jars`): `r`
     /// restores them, a lowercase `d` asks [`Self::OrphanJarsDiscard`], `Esc` leaves
     /// them running; any other key re-raises it. A letter with `Ctrl` or
-    /// `Alt` held is no answer, here as at every single-key confirm.
-    OrphanJars,
+    /// `Alt` held is no answer, here as at every single-key confirm. While
+    /// `asking`, each jar is asked again for the key typed, and only `Esc`
+    /// answers.
+    OrphanJars {
+        asking: bool,
+    },
     /// The `-r` picker's choice of a session saved on another machine
     /// (#1848), with the claims of other machines' spycs on it the question
     /// showed: `t` takes it over past those, `c` restores a copy here;
@@ -307,7 +311,7 @@ impl PromptKind {
                 | Self::TakeSession
                 | Self::DisconnectHost(_)
                 | Self::StartHeld { .. }
-                | Self::OrphanJars
+                | Self::OrphanJars { .. }
                 | Self::OrphanJarsDiscard { .. }
         )
     }

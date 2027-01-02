@@ -219,7 +219,7 @@ fn read_start(out: &str) -> Began {
         return Began::Refused(said.to_string());
     }
     if line == "nohash" {
-        return Began::Refused("it has no sha256sum, shasum or openssl now".into());
+        return Began::Refused("it has no sha256sum, shasum or openssl that works now".into());
     }
     let mut words = line.split_whitespace();
     match (words.next(), words.next(), words.next(), words.next()) {

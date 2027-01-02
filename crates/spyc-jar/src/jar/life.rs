@@ -469,6 +469,23 @@ pub(super) fn end_program(shared: &Shared) {
     st.exit_acked = true;
 }
 
+/// Kill the program and its group, and the job in front, if the program is
+/// stopped: it can do nothing with a hangup, and a hangup that ended it alone
+/// would leave those of its group that ignore one stopped for good. A debug
+/// build's alone, for its `lifeline`.
+#[cfg(debug_assertions)]
+pub(super) fn kill_if_stopped(shared: &Shared) {
+    let program = i32::try_from(shared.child_pid())
+        .ok()
+        .and_then(Pid::from_raw);
+    // Its members are read from files, so not under the lock.
+    let front = Group::in_front(&shared.master);
+    let st = shared.lock();
+    if st.exit.is_none() && program.is_some_and(crate::child_end::is_stopped) {
+        deliver(shared, &st, JarSignal::Kill, front.as_ref());
+    }
+}
+
 /// What became of a signal an owner sent ([`deliver_for`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Sent {

@@ -42,7 +42,7 @@ fn starting_engine(
 ) -> PaneEngine {
     let mut engine = match snapshot {
         Some(snapshot) => jar::snapshots::engine_from(snapshot, (rows, cols)),
-        None => <PaneEngine as engine::Engine>::new(rows, cols, 10_000),
+        None => <PaneEngine as engine::Engine>::new(rows, cols, engine::HISTORY_ROWS),
     };
     if let Some(on) = marked {
         engine::Engine::process(&mut engine, super::paste::mode(on));
@@ -285,7 +285,7 @@ impl Pane {
     ) -> anyhow::Result<Self> {
         let parses = Parses::around(&jar)?;
         let host = PtyHost::around_jar(jar, (rows, cols))?;
-        let parser = <PaneEngine as engine::Engine>::new(rows, cols, 10_000);
+        let parser = <PaneEngine as engine::Engine>::new(rows, cols, engine::HISTORY_ROWS);
         let mut pane = Self::adopt_parsing(parses, host, parser, wake);
         pane.starting = starting;
         Ok(pane)

@@ -286,9 +286,30 @@ fn the_menu_key_is_named_in_one_place() {
 
 /// Whether the status bar, on the top row, names the menu's key.
 fn bar_names_menu(app: &mut App) -> bool {
+    status_bar(app).contains(". menu")
+}
+
+fn status_bar(app: &mut App) -> String {
     let buf = drawn(app);
-    let bar: String = (0..buf.area.width).map(|x| buf[(x, 0)].symbol()).collect();
-    bar.contains(". menu")
+    (0..buf.area.width).map(|x| buf[(x, 0)].symbol()).collect()
+}
+
+/// The status bar names the key that opens a menu from where the user is, as
+/// they have it bound: `.` typed in the pane goes to its program (#2685).
+#[test]
+fn the_status_bar_names_the_menu_key_of_the_view() {
+    with_app(|app, dir| {
+        app.view.term_size = (34, 24);
+        let bar = status_bar(app);
+        assert!(bar.contains(" . menu"), "the list: {bar}");
+        bind(app, &["map K context_menu", "map . down"]);
+        let bar = status_bar(app);
+        assert!(bar.contains(" K menu"), "the user's key: {bar}");
+        app.view.term_size = (60, 24);
+        open_a_pane(app, dir);
+        let bar = status_bar(app);
+        assert!(bar.contains(" ^a . menu"), "the pane: {bar}");
+    });
 }
 
 /// `:hints off` clears the row, and the status bar's `. menu` with it, and

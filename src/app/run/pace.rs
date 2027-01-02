@@ -22,11 +22,16 @@ const PACE: Duration = Duration::from_millis(8);
 /// was drawn just before it.
 const ECHO: Duration = Duration::from_millis(250);
 
+/// The `reason` of the frame that draws a pressed label as held once it has
+/// been held long enough, or puts it back when its drag is dropped (#2871).
+/// The activity overlay counts it with the others.
+pub(in crate::app) const HELD_LABEL: u8 = 4;
+
 /// The frame owed, if any, and what paces it.
 ///
 /// `reason` codes: 0 = none, 1 = pane output, 2 = input/git, 3 = other
-/// (refresh / config / repaint / activity). Last writer wins; the activity
-/// overlay counts frames by it.
+/// (refresh / config / repaint / activity), [`HELD_LABEL`]. Last writer wins;
+/// the activity overlay counts frames by it.
 #[derive(Default)]
 pub(in crate::app) struct Draw {
     dirty: bool,
@@ -129,7 +134,7 @@ impl RunCtx {
     /// With a frame held, a pane's wake is let by: the pass that draws the
     /// frame drains every pane first. Its edge stays set until then, so a
     /// program at full speed wakes the loop once a frame and not once a chunk.
-    pub(super) fn receive(
+    pub(in crate::app) fn receive(
         &mut self,
         rx: &Receiver<Message>,
         wait: Option<Duration>,

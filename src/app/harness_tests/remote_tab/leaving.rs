@@ -140,7 +140,7 @@ fn ctrl_c_leaves_a_start_on_another_host_and_none_here() {
     let jar = super::super::jar_start::gated_jar(dir.path());
     let root = dir.path().to_path_buf();
     crate::state::with_state_root(&root, || {
-        let mut app = jar_app(&root, jar, Duration::from_secs(5));
+        let mut app = jar_app(&root, jar, HOLD);
         assert!(app.open_pane_tab_in("cat", &root));
         eventually("the start here to be under way", || {
             root.join("began").exists()

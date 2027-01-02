@@ -52,6 +52,11 @@ fn jobs(dir: &Path) -> Vec<i32> {
     text.lines().filter_map(|l| l.trim().parse().ok()).collect()
 }
 
+/// Whether `pid` is `runs`, past the shell that starts it.
+fn runs_as(pid: i32, runs: &str) -> bool {
+    (crate::proc_group::argv_of(pid.unsigned_abs())).is_some_and(|argv| argv.join(" ") == runs)
+}
+
 /// `^a R`: no question, and what the flash says once the program has started
 /// again and `done` holds of it.
 fn restarts(app: &mut App, dir: &Path, done: impl Fn(&str) -> bool) -> String {
@@ -70,8 +75,13 @@ fn restarts(app: &mut App, dir: &Path, done: impl Fn(&str) -> bool) -> String {
     app.flash_text().unwrap_or_default().to_owned()
 }
 
-/// The jobs end with their input; the tab with it.
-fn over(app: &mut App, dir: &Path, inputs: Inputs) {
+/// The jobs, each `runs`, end with their input; the tab with it. A job is named
+/// before its shell has opened that input, which waits for ever once nothing
+/// writes to it: so each is first seen to run as itself, its input open.
+fn over(app: &mut App, dir: &Path, inputs: Inputs, runs: &str) {
+    eventually("both jobs to run as themselves", || {
+        jobs(dir).len() == 2 && jobs(dir).iter().all(|pid| runs_as(*pid, runs))
+    });
     drop(inputs);
     eventually("both jobs to end", || {
         jobs(dir).len() == 2 && jobs(dir).iter().all(|pid| !alive(*pid))
@@ -86,10 +96,7 @@ fn a_restart_names_what_its_ended_program_left_running() {
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
         let words = crate::pane::jar::test_dir::waits_for_its_input().join(" ");
         let (left, inputs) = exited_leaving(&mut app, dir.path(), &words);
-        eventually("the job to run as itself", || {
-            let pid = left.unsigned_abs();
-            (crate::proc_group::argv_of(pid)).is_some_and(|argv| argv.join(" ") == words)
-        });
+        eventually("the job to run as itself", || runs_as(left, &words));
         let said = restarts(&mut app, dir.path(), |said| said.contains("left running"));
         assert!(said.contains("restarted"), "{said}");
         assert!(
@@ -102,7 +109,7 @@ fn a_restart_names_what_its_ended_program_left_running() {
             "the new program's own job is named: {said}; {again:?}"
         );
         assert!(alive(left), "the restart ended it");
-        over(&mut app, dir.path(), inputs);
+        over(&mut app, dir.path(), inputs, &words);
     });
 }
 
@@ -122,6 +129,6 @@ fn a_restart_names_nothing_it_cant_tie_to_its_ended_program() {
         });
         let after = app.flash_text().unwrap_or_default().to_owned();
         assert_eq!(after, said, "something was said of pid {left}");
-        over(&mut app, dir.path(), inputs);
+        over(&mut app, dir.path(), inputs, "cat");
     });
 }

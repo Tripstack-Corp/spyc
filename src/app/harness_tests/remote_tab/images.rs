@@ -282,6 +282,41 @@ fn a_link_that_drops_half_way_leaves_nothing_and_says_so() {
     });
 }
 
+/// An image that comes whole once the user has disconnected the host goes with the
+/// connection, so the agent isn't given its path.
+#[test]
+fn an_image_that_comes_after_a_disconnect_isnt_pasted() {
+    let Some(scene) = Scene::new("ri-cut") else {
+        return;
+    };
+    scene.run(|scene| {
+        let mut app = scene.app();
+        let hosts = crate::remote::ssh::hosts();
+        let got = agent(scene, &mut app, 1);
+        let held = scene.ssh.hold_far_back("head");
+        with_image(Some((bytes(30_000), (200, 100))), || {
+            ctrl_v(&mut app);
+            eventually("the image to be on its way", || {
+                round(&mut app);
+                app.image_notice().is_some()
+            });
+            held.wait_began(|| scene.ssh.said());
+            hosts.cut_off("ri-cut");
+            held.go();
+            held.remove();
+            eventually("the image to have come", || {
+                round(&mut app);
+                app.image_notice().is_none()
+            });
+        });
+        let said = app.flash_text().unwrap_or_default().to_string();
+        assert!(said.contains("you disconnected it"), "{said}");
+        hosts.ask_for("ri-cut");
+        had_nothing(&mut app, &got);
+        scene.close(&mut app);
+    });
+}
+
 /// While it is on its way spyc says its size, its host and that `Esc` gives it
 /// up. That `Esc` isn't the agent's, nothing of the image stays, and the next
 /// one goes as ever.

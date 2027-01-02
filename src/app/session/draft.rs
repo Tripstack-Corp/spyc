@@ -301,7 +301,7 @@ pub(super) fn draft_tab(
         codex_home_unresolved: kind == AgentKind::Codex && t.info.codex_home.is_none(),
         claude_home: None,
         claim_owner: t.info.claim_owner.clone(),
-        pane_id: t.info.id.clone(),
+        pane_id: t.pane.host.forget.saved_id(&t.info.id).to_owned(),
         agent_hint: t.info.agent_hint,
         unopened: false,
         jar_socket: listed_jar(t).map(Path::to_path_buf),

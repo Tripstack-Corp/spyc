@@ -220,7 +220,7 @@ impl App {
         p.answered_by.note_drawn(inputs_seen);
         if matches!(
             p.kind,
-            PromptKind::OrphanJars | PromptKind::OrphanJarsDiscard { .. }
+            PromptKind::OrphanJars { .. } | PromptKind::OrphanJarsDiscard { .. }
         ) {
             let shown_after = &mut self.runtime.orphan_jars.shown_after;
             shown_after.get_or_insert(inputs_seen);

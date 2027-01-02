@@ -202,6 +202,76 @@ fn a_key_sent_to_a_program_redraws_what_it_takes_down() {
     });
 }
 
+/// Each thing spyc shows that the next input may take down or change counts
+/// as shown, one at a time: else a key sent on quietly leaves it standing.
+#[test]
+fn each_thing_shown_over_a_program_may_redraw() {
+    use crate::app::mouse::{ChromeSelection, ListSelection};
+    use crate::app::{ChordHint, Mode, Prompt, PromptKind};
+    /// What is shown, and how it is put up or taken down.
+    type Show = (&'static str, fn(&mut App, bool));
+    let shows: [Show; 6] = [
+        ("a list selection", |app, on| {
+            app.view.list_selection = on.then_some(ListSelection {
+                side: crate::app::state::Side::Left,
+                anchor: 0,
+                focus: 1,
+                full_path: false,
+                on_mark: false,
+                pressed: (0, 0),
+            });
+        }),
+        ("a chrome selection", |app, on| {
+            app.view.chrome_selection = on.then_some(ChromeSelection {
+                y: 0,
+                anchor_col: 0,
+                focus_col: 3,
+                whole_row: false,
+            });
+        }),
+        ("the which-key popup", |app, on| {
+            app.view.chord_hint = on.then(|| ChordHint {
+                title: "g".into(),
+                entries: Vec::new(),
+                rows: Vec::new(),
+                headings: Vec::new(),
+                head: Vec::new(),
+                prefix: "g",
+                menu: None,
+            });
+        }),
+        ("the activity overlay", |app, on| {
+            app.view.show_activity = on;
+        }),
+        ("a pending chord", |app, on| {
+            if on {
+                app.state.resolver.enter_leader();
+            } else {
+                app.state.resolver.cancel();
+            }
+        }),
+        ("an open prompt", |app, on| {
+            app.state.mode = if on {
+                Mode::Prompting(Prompt::simple(PromptKind::RemoveConfirm, "asked"))
+            } else {
+                Mode::Normal
+            };
+        }),
+    ];
+    with_pane("cat", |app| {
+        let mut missed = Vec::new();
+        for (what, show) in shows {
+            assert!(!app.input_may_redraw(), "premise, before {what}");
+            show(app, true);
+            if !app.input_may_redraw() {
+                missed.push(what);
+            }
+            show(app, false);
+        }
+        assert!(missed.is_empty(), "not counted as shown: {missed:?}");
+    });
+}
+
 /// The keys that answer an agent also change its dot.
 #[test]
 fn a_key_that_settles_a_tab_s_dot_redraws_it() {

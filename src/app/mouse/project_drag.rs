@@ -6,11 +6,13 @@
 //! after a short one passes a long one the pointer is over the long one
 //! again, which must not send it back.
 
+use std::time::Instant;
+
 use crossterm::event::MouseEvent;
 
 use super::super::Effect;
 use super::tab_drag::in_one_order;
-use super::{MouseDragTarget, MouseSink, ProjectDrag, Pull};
+use super::{Held, MouseDragTarget, MouseSink, ProjectDrag, Pull};
 use crate::keymap::ProjectAction;
 use crate::ui::status_segments::StatusSegment;
 
@@ -20,16 +22,17 @@ impl super::super::App {
         &mut self,
         ev: MouseEvent,
         action: ProjectAction,
+        now: Instant,
     ) -> Vec<Effect> {
         let effects = self.click_project(action);
-        self.begin_project_drag(ev, action);
+        self.begin_project_drag(ev, action, now);
         effects
     }
 
     /// Hold the project a press on its label went to. A press that didn't
     /// go there (refused, or a label past the ninth) holds nothing, nor does
     /// one with a single project open.
-    fn begin_project_drag(&mut self, ev: MouseEvent, action: ProjectAction) {
+    fn begin_project_drag(&mut self, ev: MouseEvent, action: ProjectAction, now: Instant) {
         let ProjectAction::ByIndex(n) = action else {
             return;
         };
@@ -43,6 +46,7 @@ impl super::super::App {
             id,
             order: self.state.open_projects().map(|p| p.id).collect(),
             pull: Pull::from(ev.column),
+            held: Held::new(ev.column, now),
         });
         self.view.mouse_selection = Some(MouseDragTarget::Project);
     }
@@ -61,7 +65,10 @@ impl super::super::App {
 
     /// Move the held project to the place of the label under the pointer,
     /// when the pointer is moving towards it, from the last label it was on.
-    pub(super) fn extend_project_drag(&mut self, ev: MouseEvent) -> Vec<Effect> {
+    pub(super) fn extend_project_drag(&mut self, ev: MouseEvent, now: Instant) -> Vec<Effect> {
+        if let Some(drag) = self.view.project_drag.as_mut() {
+            drag.held.moved(ev.column, now);
+        }
         let Some(to) = self.project_label_under(ev) else {
             return Vec::new();
         };

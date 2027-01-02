@@ -108,6 +108,10 @@ pub enum Deadline {
     /// #1098: wake `HELD_DRAG_LIMIT` after a live pane drag's last mouse event
     /// to drop it. Armed only while one is live. PRE-recv (`settle_held_drag`).
     HeldDrag,
+    /// #2871: wake when a held label is to be drawn as held, then
+    /// `HELD_DRAG_LIMIT` after its drag's last mouse event to drop it. Armed only
+    /// while a label is held. PRE-recv (`settle_held_label`).
+    HeldLabel,
     /// #2644: when a pane has kept a smaller size long enough for its program to be told
     /// (`Pane::fit`). Armed only while one is held. PRE-recv (`settle_pane_sizes`).
     PaneSize,

@@ -114,6 +114,9 @@ pub struct Listing {
     /// items and we stopped early. Caller surfaces this as a flash
     /// so the user knows the listing isn't the full picture.
     pub truncated: bool,
+    /// The read met names it couldn't look at, or couldn't go on, so some are
+    /// missing ([`LeftOut`]).
+    pub unseen: bool,
     /// The folder's own time before it was read, which a name that comes or
     /// goes moves on. `None` where it can't be relied on to
     /// ([`time_to_go_by`]).
@@ -162,6 +165,7 @@ impl Listing {
             dir,
             entries: Vec::new(),
             truncated: false,
+            unseen: false,
             as_of: None,
         }
     }
@@ -238,6 +242,7 @@ impl Listing {
             dir,
             entries,
             truncated,
+            unseen: left_out.entry.is_some() || left_out.rest.is_some(),
             as_of,
         };
         listing.sort(SortMode::Name, false);
@@ -389,6 +394,7 @@ mod tests {
                 mk("cherry.rs", EntryKind::File, 20, 500),
             ],
             truncated: false,
+            unseen: false,
             as_of: None,
         }
     }

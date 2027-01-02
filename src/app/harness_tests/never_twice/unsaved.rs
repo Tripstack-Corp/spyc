@@ -82,9 +82,9 @@ fn a_tab_restarted_twice_since_its_save_is_marked_as_both() {
     });
 }
 
-/// A restart that failed started nothing, so it leaves nothing to follow; the
+/// A restart that failed started nothing, so it leaves no start to follow; the
 /// tab knows still what the save on disk calls it, for a restart that starts
-/// something to say.
+/// something to say. The mark that links the two goes with the next save.
 #[test]
 fn a_restart_that_failed_leaves_no_mark_and_the_saved_id_known() {
     let dir = short_dir();

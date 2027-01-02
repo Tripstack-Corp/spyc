@@ -302,7 +302,8 @@ fn a_key_that_would_act_on_the_file_is_refused() {
             on.app.state.flash = None;
             on.go(keys);
             let said = on.said();
-            assert!(said.contains("fc-refuse:"), "{keys:?} said {said:?}");
+            let refused = said.contains("can't ") && said.contains(" fc-refuse");
+            assert!(refused, "{keys:?} said {said:?}");
             assert!(matches!(on.app.state.mode, Mode::Normal), "{keys:?} asks");
             assert_eq!(on.title(), on.named("srv"), "{keys:?} moved");
             assert_eq!(col(on), 0, "{keys:?} picked");
@@ -418,6 +419,37 @@ fn a_slow_a_lost_and_an_odd_folder_each_say_so() {
     });
 }
 
+/// A host's folder is said to be empty once it came and holds nothing, and not
+/// the one here that is left while it is on its way.
+#[test]
+fn a_far_folder_is_empty_only_once_it_came() {
+    let says = |on: &mut Column| {
+        let drawn = crate::app::harness_tests::clicks::drawn(&mut on.app);
+        let cells = drawn.content.iter().map(ratatui::buffer::Cell::symbol);
+        cells.collect::<String>().contains("This folder is empty")
+    };
+    with_column("fc-empty", |on| {
+        // A first time there, which connects the host.
+        on.far();
+        std::fs::create_dir(on.srv.join("bare")).unwrap();
+        std::fs::create_dir(on.here.join("bare-here")).unwrap();
+        on.app.state.chdir(&on.here.join("bare-here")).unwrap();
+        assert!(says(on), "premise: a folder here");
+        let to = format!(":cd {}:{}/bare\n", on.scene.name, on.srv.display());
+        let held = on.scene.ssh.hold_far_back("id");
+        on.keys(&to);
+        held.wait_began(|| on.scene.ssh.said());
+        let opening = on.app.state.cur_mut().opening.as_mut();
+        opening.expect("premise: it opens").shown = true;
+        assert!(!says(on), "said before it came");
+        held.go();
+        held.remove();
+        on.app.land_open_folders();
+        assert_eq!(on.title(), on.named("srv/bare"), "{}", on.said());
+        assert!(says(on), "not said once it came");
+    });
+}
+
 /// Names are the host's to choose: each shows harmlessly on one row, is entered
 /// as the bytes it is, and none leads out of the folder.
 #[test]
@@ -517,7 +549,9 @@ fn a_binding_and_an_agent_are_refused_there() {
             on.app.state.flash = None;
             let effects = on.app.apply_user(&bound).unwrap();
             assert!(effects.is_empty(), "{bound:?}");
-            assert!(on.said().contains("fc-others:"), "{bound:?}: {}", on.said());
+            let said = on.said();
+            let refused = said.contains("can't ") && said.contains(" fc-others");
+            assert!(refused, "{bound:?}: {said}");
         }
         assert!(on.app.state.cur().picks.is_empty());
 

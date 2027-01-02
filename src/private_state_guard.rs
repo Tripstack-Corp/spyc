@@ -388,8 +388,8 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "src/mcp/server.rs",
-        "UnixListener::bind(crate::state::private::held_path(&sock))",
-        "the MCP socket, bound at umask 077 in the state directory state::private::make_dir walked to and checked, by a path through the root's held handle on Linux (state::private::held_path); a socket is bound only by a path, and a client's connect checks its directory, the socket's owner and the listener's uid",
+        "UnixListener::bind(&at)",
+        "the MCP socket, bound in the state directory state::private::make_dir walked to and checked, 0700, then made 0600, by a path through the root's held handle on Linux (state::private::held_path); a socket is bound only by a path, and a client's connect checks its directory, the socket's owner and the listener's uid",
     ),
 ];
 

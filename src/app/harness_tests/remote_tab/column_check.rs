@@ -302,7 +302,7 @@ fn two_columns_with_the_same_names_are_told_apart() {
 }
 
 /// The `ssh`s this process runs for `scene`.
-fn sshs(scene: &Scene) -> usize {
+pub(super) fn sshs(scene: &Scene) -> usize {
     let mine = std::process::id().to_string();
     let of_it = scene.dir.path().display().to_string();
     let out = std::process::Command::new("pgrep")
@@ -358,6 +358,34 @@ fn a_host_being_disconnected_is_asked_for_no_folder() {
         on.on("sub/");
         on.go("\n");
         assert_eq!(on.title(), on.named("srv/sub"), "{}", on.said());
+    });
+}
+
+/// A host disconnected as the user took it off is one spyc doesn't know, not one to
+/// connect again.
+#[test]
+fn a_host_taken_off_is_said_to_be_unknown() {
+    with_column("fk-gone", |on| {
+        on.far();
+        crate::remote::ssh::hosts().cut_off("fk-gone");
+        let hosts = &mut on.app.state.active_project_mut().config.remote.hosts;
+        hosts.clear();
+        // Its list is still open.
+        for (name, keys) in [
+            ("sub/", "\n"),
+            ("a.rs", "\n"),
+            ("a.rs", "L"),
+            ("a.rs", ":cd fk-gone:/srv\n"),
+        ] {
+            on.on(name);
+            on.go(keys);
+            let said = on.said();
+            assert!(
+                said.contains("knows no host named fk-gone"),
+                "{keys:?} on {name}: {said}"
+            );
+            assert_eq!(on.title(), on.named("srv"), "{keys:?} on {name}");
+        }
     });
 }
 

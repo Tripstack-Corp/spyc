@@ -543,6 +543,8 @@ fn a_stopped_tab_whose_jar_is_killed_is_named_and_can_be_ended() {
         let body = crate::test_programs::notes_its_starts_and_lines();
         crate::fork_lock::write_program(&tool, format!("#!/bin/sh\n{body}\n")).unwrap();
         let (first, socket) = tab_noting_its_pid(&mut app, dir.path(), &tool.display().to_string());
+        // All it started stands still with it, and `end_it` ends it alone.
+        let _ends = Ends(vec![first]);
         let z = KeyEvent::new(KeyCode::Char('z'), KeyModifiers::CONTROL);
         app.set_pane_focus(true);
         app.snapshot_pane_routing();

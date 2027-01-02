@@ -367,7 +367,8 @@ pub(super) fn agent_tab_in(
     app.as_project(id, |app| {
         let focus = app.state.active_project().focus;
         let flash = app.state.flash.take();
-        assert!(app.open_landed_tab_in("cat", dir), "the tab opens");
+        let opens = app.open_landed_tab_in("cat", dir);
+        assert!(opens, "the tab opens: {:?}", app.flash_text());
         app.state.active_project_mut().focus = focus;
         app.state.flash = flash;
         let tabs = app.runtime.project_mut().pane_tabs.as_mut().expect("a tab");

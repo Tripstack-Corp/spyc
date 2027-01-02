@@ -7,8 +7,13 @@
 //! [`App::apply_remote_outcomes`], in the loop's drain phase, drains every
 //! project's and flashes each in the project that asked, which
 //! `:events` keeps. A host a project is connecting already is asked once.
+//! The user may give a connect up ([`App::gives_up_connects`]), as its project's
+//! close does: its worker then ends what it waits for, and what it lands is ignored,
+//! as the host may be connecting anew by then.
 //! The masters are the process's (`crate::remote::ssh::hosts`) and end with
 //! spyc ([`App::end_remote_hosts`]).
+
+use std::sync::{Arc, Weak};
 
 use super::landing::spawn_worker;
 use super::{App, Effect, Wake};
@@ -36,10 +41,12 @@ pub enum Work {
     Image(super::far_images::ImageWork),
 }
 
-/// What a connect's worker lands: the host's name and how it went.
+/// What a connect's worker lands: the host's name, which of its connects this was
+/// (`ProjectRuntime::remote_connecting`) and how it went.
 #[derive(Debug)]
 pub struct RemoteLanded {
     pub name: String,
+    pub asked: Weak<()>,
     pub outcome: Result<Ready, Failure>,
 }
 
@@ -56,23 +63,38 @@ impl App {
         // The address the name stands for at this moment: a connect to one
         // it no longer does is refused (#2861).
         super::remote_tabs::note_way(name, &alias, compression);
-        if !self
-            .runtime
-            .project_mut()
-            .remote_connecting
-            .insert(name.to_string())
-        {
+        let connecting = &mut self.runtime.project_mut().remote_connecting;
+        if connecting.contains_key(name) {
             self.state
                 .flash_info(format!("remote {name}: already connecting"));
             return Vec::new();
         }
-        self.state
-            .flash_info(format!("remote {name}: connecting to {alias}"));
+        connecting.insert(name.to_string(), Arc::new(()));
+        self.state.flash_info(format!(
+            "remote {name}: connecting to {alias} (Esc gives up)"
+        ));
         vec![Effect::Remote(Work::Connect(RemoteConnect {
             name: name.to_string(),
             alias,
             compression,
         }))]
+    }
+
+    /// Give up this project's connects under way, or the one of the host `only`. A
+    /// login that another project or a tab waits for too goes on for them. Whether
+    /// there was any.
+    pub(super) fn gives_up_connects(&mut self, only: Option<&str>) -> bool {
+        let connecting = &mut self.runtime.project_mut().remote_connecting;
+        let given_up = connecting.extract_if(|name, _| only.is_none_or(|only| only == name));
+        let mut names: Vec<String> = given_up.map(|(name, _)| name).collect();
+        names.sort();
+        if names.is_empty() {
+            return false;
+        }
+        let names = names.join(", ");
+        self.state
+            .flash_info(format!("remote: cancelled connecting to {names}"));
+        true
     }
 
     /// `Effect::Remote`'s executor half.
@@ -98,11 +120,17 @@ impl App {
             alias,
             compression,
         } = op;
-        let stopped = name.clone();
+        let connecting = &self.runtime.project().remote_connecting;
+        let asked = connecting.get(&name).map(Arc::downgrade);
+        let asked = asked.unwrap_or_default();
+        let stopped = (name.clone(), Weak::clone(&asked));
         spawn_worker(
             sender,
             move || {
                 let _cooking = cooking;
+                let wanted = Weak::clone(&asked);
+                let _asking =
+                    spyc_jar::client::rest::while_wanted(move || wanted.strong_count() > 0);
                 let ssh = Ssh {
                     compression,
                     ..Ssh::system(Ssh::this_users_control_dir())
@@ -114,10 +142,15 @@ impl App {
                     &alias,
                     &crate::remote::binaries::for_target,
                 );
-                RemoteLanded { name, outcome }
+                RemoteLanded {
+                    name,
+                    asked,
+                    outcome,
+                }
             },
             move |message| RemoteLanded {
-                name: stopped,
+                name: stopped.0,
+                asked: stopped.1,
                 outcome: Err(Failure::Other(format!("the connect stopped: {message}"))),
             },
         );
@@ -138,8 +171,18 @@ impl App {
         any
     }
 
-    fn apply_remote_outcome(&mut self, RemoteLanded { name, outcome }: RemoteLanded) {
-        self.runtime.project_mut().remote_connecting.remove(&name);
+    fn apply_remote_outcome(&mut self, landed: RemoteLanded) {
+        let RemoteLanded {
+            name,
+            asked,
+            outcome,
+        } = landed;
+        let connecting = &mut self.runtime.project_mut().remote_connecting;
+        let under_way = connecting.get(&name);
+        if !under_way.is_some_and(|this| asked.ptr_eq(&Arc::downgrade(this))) {
+            return;
+        }
+        connecting.remove(&name);
         match outcome {
             Ok(ready) => {
                 let mut line = ready_line(&name, &ready);
@@ -153,10 +196,10 @@ impl App {
     }
 
     /// End every remote host's connection, each by its own pid, and every `ssh` that
-    /// is still being asked for an address.
+    /// is still being asked something by itself.
     pub fn end_remote_hosts(&self) {
         crate::remote::ssh::hosts().end_all();
-        crate::remote::address::end_all();
+        crate::remote::alone::end_all();
     }
 }
 
@@ -173,6 +216,8 @@ pub(super) fn ready_line(name: &str, ready: &Ready) -> String {
 /// a landed connect.
 #[cfg(test)]
 mod tests {
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
     use super::*;
     use crate::remote::Target;
 
@@ -211,6 +256,11 @@ mod tests {
             alias: "buildbox".into(),
             compression: true,
         }
+    }
+
+    /// What tells the connect of `build` under way from its next.
+    fn asked(app: &App) -> Weak<()> {
+        Arc::downgrade(&app.runtime.project().remote_connecting["build"])
     }
 
     /// `compression = false` for a host reaches its connection, by
@@ -261,6 +311,55 @@ mod tests {
         });
     }
 
+    /// `Esc` in the list gives up each connect of this project's under way, and the
+    /// host can be connected at once. What the first then comes to is neither said
+    /// nor taken for the second's.
+    #[test]
+    fn esc_gives_a_connect_up_and_its_late_end_is_not_the_next_ones() {
+        with_app(|app| {
+            let esc = || KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
+            app.dispatch_command("remote connect build");
+            let asked = asked(app);
+            app.handle_key(KeyEvent::new(KeyCode::Char('5'), KeyModifiers::NONE))
+                .expect("a count");
+            app.handle_key(esc()).expect("Esc");
+            assert!(app.runtime.connects_to("build"), "it was the count's");
+            app.handle_key(esc()).expect("Esc");
+            assert_eq!(flash(app), "remote: cancelled connecting to build");
+            assert_eq!(asked.strong_count(), 0, "its worker goes on");
+            app.dispatch_command("remote connect build");
+            app.runtime.project().remote_results.land(RemoteLanded {
+                name: "build".into(),
+                outcome: Err(Failure::Other("the first".into())),
+                asked,
+            });
+            app.apply_remote_outcomes();
+            assert!(!flash(app).contains("the first"), "{}", flash(app));
+            assert!(app.runtime.connects_to("build"), "the second was dropped");
+            app.handle_key(esc()).expect("Esc");
+            assert!(!app.runtime.connects_to("build"));
+            app.state.flash = None;
+            app.handle_key(esc()).expect("Esc");
+            assert_eq!(flash(app), "", "nothing was left to give up");
+        });
+    }
+
+    /// `Esc` in `Space h` gives up the connect of the host it is on, and the list
+    /// stays; with none under way it closes the list.
+    #[test]
+    fn esc_in_the_picker_gives_up_its_hosts_connect() {
+        with_app(|app| {
+            let esc = || KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
+            app.dispatch_command("remote connect build");
+            app.open_remote_hosts();
+            app.handle_key(esc()).expect("Esc");
+            assert!(!app.runtime.connects_to("build"));
+            assert!(app.view.project().pager.is_some(), "the list closed");
+            app.handle_key(esc()).expect("Esc");
+            assert!(app.view.project().pager.is_none(), "the list stayed");
+        });
+    }
+
     /// A name `[remote.hosts]` doesn't hold, or a command that isn't
     /// `connect <host>`, starts nothing and says why.
     #[test]
@@ -296,6 +395,7 @@ mod tests {
             app.dispatch_command("remote connect build");
             app.runtime.project().remote_results.land(RemoteLanded {
                 name: "build".into(),
+                asked: asked(app),
                 outcome: Ok(Ready {
                     target: Target::LinuxX86_64,
                     runtime: "/run/user/1000/spyc".into(),
@@ -324,6 +424,7 @@ mod tests {
             );
             app.runtime.project().remote_results.land(RemoteLanded {
                 name: "build".into(),
+                asked: asked(app),
                 outcome: Err(Failure::Lost {
                     step: "sending spyc's build",
                     said: String::new(),

@@ -19,11 +19,16 @@ use super::{Failure, FarStart, FarTab, Jarred, Link, Lost, Pace, Reached, Ready,
 use crate::remote::Telling;
 
 /// Whether trying a host again may mend `failure`: a connection that couldn't
-/// be made, or went, or that the user ended, or a command the host ended.
+/// be made, or went, or that the user ended, or a command the host ended or didn't
+/// answer.
 pub(super) const fn passing(failure: &Failure) -> bool {
     matches!(
         failure,
-        Failure::CantConnect(_) | Failure::Lost { .. } | Failure::Ended { .. } | Failure::CutOff
+        Failure::CantConnect(_)
+            | Failure::Lost { .. }
+            | Failure::Ended { .. }
+            | Failure::NoAnswer { .. }
+            | Failure::CutOff
     )
 }
 

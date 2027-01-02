@@ -74,7 +74,7 @@ fn saved_by(world: &World, r: &Spyc) -> Option<serde_json::Value> {
 /// Wait until nothing that spyc `r` restored can still start a program: its
 /// session, saved since, has each tab running, held or refused. One left with
 /// no tab saves nothing, so it is asked, and says that it has none.
-fn settles(world: &World, r: &Spyc) {
+pub fn settles(world: &World, r: &Spyc) {
     let said = restore_noted(world, r);
     // Each is of the project in front: of all there is, when that is one.
     let one = said.contains("session restored") && !said.contains("projects");

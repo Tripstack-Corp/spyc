@@ -65,8 +65,7 @@ pub(super) struct Slot {
     pub told: bool,
     /// The program that outlived its jar: nothing ends it but the user.
     pub outlived: Option<i32>,
-    /// The start that may be in no conversation: its `/resume` went with a killed
-    /// spyc, or spyc left it and said so.
+    /// The start that is in no conversation, or may be, and that spyc said so of.
     pub adrift: Option<usize>,
 }
 
@@ -139,6 +138,8 @@ pub(super) struct World {
     pub closed: Option<(Option<u64>, Vec<usize>)>,
     /// Another session whose file names the tabs.
     pub copy: Option<u64>,
+    /// A third session's, which takes its turn after that one.
+    pub third: Option<u64>,
     /// The tabs there were as a session was handed over or saved.
     pub same: Option<Roll>,
     /// What a move typed that is none of the lines is on its way.
@@ -155,6 +156,8 @@ pub(super) struct World {
     pub words: usize,
     pub sessions: usize,
     pub said: Vec<String>,
+    /// What the spyc has noted since the last report.
+    noted: Vec<String>,
     pub dir: PathBuf,
 }
 
@@ -349,6 +352,7 @@ impl World {
             cut: None,
             closed: None,
             copy: None,
+            third: None,
             same: None,
             other_input: false,
             resumed: Vec::new(),
@@ -358,11 +362,13 @@ impl World {
             words: 0,
             sessions: 0,
             said: Vec::new(),
+            noted: Vec::new(),
             dir: dir.to_path_buf(),
         };
         let mut app = world.fresh();
         app.state.session_name = Some("OTTER".into());
         app.add_test_project(&world.place("two"));
+        world.has_its_claude_home(&mut app);
         world.app = Some(app);
         world.save();
         world
@@ -372,12 +378,20 @@ impl World {
         std::fs::canonicalize(self.dir.join(name)).unwrap()
     }
 
+    /// Each project of `app` has the order's Claude home, never the developer's.
+    fn has_its_claude_home(&self, app: &mut App) {
+        for project in &mut app.state.projects {
+            project.pane.agent_hud.claude_home = Some(self.dir.join("claude-home"));
+        }
+    }
+
     /// A spyc just started.
     pub fn fresh(&self) -> App {
         let one = self.place("one");
         let mut app = App::test_app(one.clone());
         app.ready_test_project(app.state.active, &one);
         app.state.session_id = Some(crate::state::sessions::new_id());
+        self.has_its_claude_home(&mut app);
         let jar = self.dir.join("jar");
         jar_start::jars_in(&mut app, &self.dir, jar, crate::pane::jar::place::HOLD);
         // Beside the sessions, where a restore reads the marks.
@@ -429,12 +443,22 @@ impl World {
         match mv {
             Open | OpenStubborn | OpenClaude => self.slots.len() < 5,
             OpenFails => seen && self.slots.len() < 5,
-            Type | Paste | CtrlZ | Restart | RestartNo | Close | CloseNo | ToTask => {
-                front.is_some()
-            }
+            Type
+            | Paste
+            | CtrlZ
+            | Restart
+            | RestartNo
+            | Close
+            | CloseNo
+            | ToTask
+            | TaskAndBack
+            | TaskAndBackOverACrash
+            | LateStart => front.is_some(),
             DetachTab => front.is_some() && self.other.is_none(),
             Exits => reads && runs.is_some(),
-            RestartFails | RestartRefused | RestartStops => front.is_some() && seen,
+            RestartFails | RestartRefused | RestartWithThreads(_) | RestartStops => {
+                front.is_some() && seen
+            }
             RestartJarDies => live && seen,
             Lapse | JarKilled => live && !self.unseen,
             Killed => runs.is_some(),
@@ -452,11 +476,16 @@ impl World {
             }
             Detach | Upgrade | SpycKilled => !self.slots.is_empty(),
             Copied => front.is_some() && self.copy.is_none() && self.other.is_none(),
+            CopiedAgain => {
+                front.is_some()
+                    && self.copy.is_some()
+                    && self.third.is_none()
+                    && self.other.is_none()
+            }
             CopyRestored => self.copy_has_every_tab(),
             Attach | SwitchSpyc => self.other.is_some(),
             Hold => !self.held,
             Release => self.held,
-            LateStart => front.is_some(),
         }
     }
 
@@ -470,6 +499,7 @@ impl World {
             Restart
                 | RestartStops
                 | RestartJarDies
+                | TaskAndBackOverACrash
                 | Reopen
                 | Detach
                 | Upgrade
@@ -502,9 +532,11 @@ impl World {
     pub fn listen(&mut self, mv: Move) {
         let app = self.app();
         let mut said = format!("{mv:?}: {}", app.flash_text().unwrap_or_default());
-        for event in app.state.events.take_pending() {
+        let later = app.state.events.take_pending().into_iter().map(|e| e.text);
+        let later: Vec<String> = later.collect();
+        for event in std::mem::take(&mut self.noted).into_iter().chain(later) {
             said.push_str("\n      ");
-            said.push_str(&event.text);
+            said.push_str(&event);
         }
         self.said.push(said);
     }
@@ -548,6 +580,17 @@ impl World {
                     .map(str::to_string),
             );
             waits = waits.or_else(|| unsettled(app, &self.slots, self.held));
+            let noted = app.state.events.take_pending().into_iter().map(|e| e.text);
+            let noted: Vec<String> = noted.collect();
+            for n in tabs_said_adrift(app, &noted) {
+                let slot = &mut self.slots[n];
+                assert!(
+                    !promises::in_its_conversation(slot, n),
+                    "slot {n}'s claude is in its conversation: {noted:?}"
+                );
+                slot.adrift = Some(slot.starts().len());
+            }
+            self.noted.extend(noted);
         }
         for said in said {
             self.loss_said(said);
@@ -666,6 +709,40 @@ impl World {
         }
     }
 
+    /// As claude does: each that runs as `app` goes has a record of the conversation
+    /// it is in, a new one where it was given none.
+    fn claudes_record_where_they_are(&self, app: &App) {
+        let sessions = self.dir.join("claude-home/sessions");
+        let spoken = self.dir.join("claude-home/projects/one");
+        std::fs::create_dir_all(&sessions).unwrap();
+        std::fs::create_dir_all(&spoken).unwrap();
+        for e in app.runtime.every_tab_set().flat_map(|(_, t)| t.tabs()) {
+            let Some(n) = entry_slot(e).filter(|&n| self.slots[n].kind == Kind::Claude) else {
+                continue;
+            };
+            let slot = &self.slots[n];
+            let transcript = spoken.join(format!("{}.jsonl", Slot::conversation(n)));
+            std::fs::write(transcript, "").unwrap();
+            let pid = e.pane.process_id().and_then(|p| i32::try_from(p).ok());
+            let Some(pid) = pid.filter(|&p| runs(p)) else {
+                continue;
+            };
+            wait("a claude to note its start", || {
+                !runs(pid) || slot.starts().contains(&pid)
+            });
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+            let record = serde_json::json!({
+                "startedAt": u64::try_from(now.unwrap().as_millis()).unwrap(),
+                "sessionId": if promises::in_its_conversation(slot, n) {
+                    Slot::conversation(n)
+                } else {
+                    format!("f4e50000-0000-4000-8000-{pid:012}")
+                },
+            });
+            std::fs::write(sessions.join(format!("{pid}.json")), record.to_string()).unwrap();
+        }
+    }
+
     /// What has settled has started all it will.
     fn may_start_no_more(&mut self) {
         let mut starting = Vec::new();
@@ -715,6 +792,7 @@ impl World {
         wait("the closes of a spyc that goes to be over", || {
             app.closes().going().is_empty()
         });
+        self.claudes_record_where_they_are(&app);
         let mut sockets = Vec::new();
         for (_, host) in app.jar_hosts() {
             host.sever_jar();
@@ -789,19 +867,20 @@ impl World {
         self.restores(id);
     }
 
-    /// The session's file again, as another session's, its tabs unopened.
-    pub fn copied(&mut self) {
+    /// The session's file again, as another session's, its tabs unopened: that
+    /// one's id.
+    pub fn copied(&mut self) -> u64 {
         let mut copy = self.app().build_manifest();
         left_by_a_gone_spyc(&mut copy);
         copy.id = crate::state::sessions::new_id();
-        copy.name = "COPY".into();
+        copy.name = if self.copy.is_none() { "COPY" } else { "THIRD" }.into();
         copy.tasks.clear();
         copy.closed_projects.clear();
         for tab in copy.projects.iter_mut().flat_map(|p| &mut p.tabs) {
             tab.unopened = true;
         }
         crate::state::sessions::save_session(&copy).unwrap();
-        self.copy = Some(copy.id);
+        copy.id
     }
 
     /// Whether the other session names every tab and task spyc has.
@@ -823,7 +902,14 @@ impl World {
     /// spyc is killed, and `spyc -r` takes the other session's file.
     pub fn killed_and_copy_restored(&mut self) {
         let own = self.app().state.session_id;
-        let copy = std::mem::replace(&mut self.copy, own);
+        let next = self.third.take();
+        let copy = match next {
+            Some(_) => {
+                self.third = own;
+                std::mem::replace(&mut self.copy, next)
+            }
+            None => std::mem::replace(&mut self.copy, own),
+        };
         self.killed();
         if let Some(mut saved) = own.and_then(crate::state::sessions::saved) {
             left_by_a_gone_spyc(&mut saved);
@@ -838,15 +924,6 @@ impl World {
             t.owed = Owed::AtMostOnce;
         }
         let gone = self.app.take().expect("a spyc runs");
-        for (_, tabs) in gone.runtime.every_tab_set() {
-            for e in tabs.tabs() {
-                if let Some(n) = entry_slot(e)
-                    && e.info.pending_resume_send.is_some()
-                {
-                    self.slots[n].adrift = Some(self.slots[n].may);
-                }
-            }
-        }
         // No save has a task's conversation: `^a R` says that it starts fresh.
         for n in waiting_tasks(&gone) {
             self.slots[n].told = false;

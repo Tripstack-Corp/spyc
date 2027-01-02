@@ -550,6 +550,15 @@ impl PaneInput {
         }
     }
 
+    /// Whether the key typed after this one waits for the loop's next pass: an
+    /// `Esc`, `^[` among them, or a `^c`.
+    pub(super) fn ends_a_burst(&self) -> bool {
+        use crossterm::event::{KeyCode, KeyModifiers};
+        let bracket = matches!(self, Self::Key(key) if key.code == KeyCode::Char('[')
+            && key.modifiers == KeyModifiers::CONTROL);
+        bracket || self.interrupts_agent()
+    }
+
     /// Whether this input, which settles nothing by itself, may have answered a
     /// question: a digit or a letter, `Shift-Tab`, which allows edits, or a
     /// paste. An arrow, a page key or a `^` chord only moves, and the mouse and
@@ -623,9 +632,9 @@ pub enum SigOk {
 /// count could only reconstruct `MultiPath`.
 #[derive(Debug)]
 pub enum ClipMsg {
-    /// `"yanked {n} lines from pane"` — `n = text.lines().count()`.
+    /// `"yanked {n} lines from pane"`, or `1 line` — `n = text.lines().count()`.
     PaneLines,
-    /// `"yanked {n} lines (full scrollback)"` — `n = text.lines().count()`.
+    /// `"yanked {n} lines (full scrollback)"`, or `1 line` — `n = text.lines().count()`.
     Scrollback,
     /// `"yanked path: {preview}{…}"` — preview = `text.chars().take(80)`,
     /// `…` iff `text.len() > 80` (byte length).
@@ -675,6 +684,14 @@ pub fn strip_copy_marker(text: &str) -> &str {
     text.trim_suffix(COPY_MARKER)
 }
 
+/// How many lines `text` has, in words.
+fn counted_lines(text: &str) -> String {
+    match text.lines().count() {
+        1 => "1 line".to_owned(),
+        n => format!("{n} lines"),
+    }
+}
+
 impl ClipMsg {
     /// Render the success flash for a completed copy of `text`.
     ///
@@ -684,8 +701,8 @@ impl ClipMsg {
     /// user never sees.
     pub(in crate::app) fn success(&self, text: &str) -> String {
         match self {
-            Self::PaneLines => format!("yanked {} lines from the tab", text.lines().count()),
-            Self::Scrollback => format!("yanked {} lines (full scrollback)", text.lines().count()),
+            Self::PaneLines => format!("yanked {} from the tab", counted_lines(text)),
+            Self::Scrollback => format!("yanked {} (full scrollback)", counted_lines(text)),
             Self::SinglePath => {
                 let preview: String = text.chars().take(80).collect();
                 let ellipsis = if text.len() > 80 { "…" } else { "" };
@@ -1103,7 +1120,7 @@ mod tests {
         );
         assert_eq!(
             ClipMsg::PaneLines.success("solo"),
-            "yanked 1 lines from the tab"
+            "yanked 1 line from the tab"
         );
     }
 
@@ -1112,6 +1129,10 @@ mod tests {
         assert_eq!(
             ClipMsg::Scrollback.success("x\ny"),
             "yanked 2 lines (full scrollback)"
+        );
+        assert_eq!(
+            ClipMsg::Scrollback.success("x"),
+            "yanked 1 line (full scrollback)"
         );
     }
 

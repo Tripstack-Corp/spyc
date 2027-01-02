@@ -293,6 +293,12 @@ pub(super) const NAMES_NOT_WRITES: &[(&str, &str, &str, &str)] = &[
         "publish",
         "`publish` is its own closure that wakes the loop, not `tail::watch::publish`",
     ),
+    (
+        "src/remote/standing.rs",
+        "cuts",
+        "look",
+        "`self.away.look(name)` is `Away::look`, which reads how a host stands, not `WhoAsked::look`",
+    ),
 ];
 
 /// Every function in `src/` that starts a thread itself, other than
@@ -364,6 +370,12 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
         "read_within",
         false,
         "asks one jar what its tab runs and sends the answer on a channel: no file",
+    ),
+    (
+        "src/app/activity_diagnostics/pane_info.rs",
+        "with_versions",
+        false,
+        "reads the versions of one tab's processes and sends them on a channel: no file written",
     ),
     (
         "src/app/activity_diagnostics/pane_info.rs",
@@ -797,6 +809,12 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
 /// reaches; what it runs for a caller is this table's claim, read by a
 /// reviewer against the callers.
 pub(super) const HANDED_WORK: &[(&str, &str, &str, &str)] = &[
+    (
+        "src/app/activity_diagnostics/pane_info.rs",
+        "with_versions",
+        "fill",
+        "`versions::fill`: reads the records and paths that tell a tab's versions",
+    ),
     (
         "src/app/process_cwd.rs",
         "on_a_thread",
@@ -1741,6 +1759,11 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     (
         "src/mcp/server.rs",
         "start_socket_server",
+        "the MCP socket and its root marker, which every spyc makes for itself",
+    ),
+    (
+        "src/mcp/server.rs",
+        "bind_owners_alone",
         "the MCP socket and its root marker, which every spyc makes for itself",
     ),
     (

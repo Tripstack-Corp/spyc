@@ -118,6 +118,8 @@ pub struct BackgroundTasks {
     pub resumes: std::collections::BTreeMap<u32, resumes::Kept>,
     /// By a task's id, the tab it was, while its program runs.
     pub was_tabs: std::collections::BTreeMap<u32, was_tab::WasTab>,
+    /// By the id of a task taken back from its jar, that of the tab it was.
+    pub tab_ids: std::collections::BTreeMap<u32, String>,
     /// By a task's id, the screen of the tab it was, while its program runs.
     pub screens: std::collections::BTreeMap<u32, kept_screen::KeptScreen>,
 }
@@ -129,6 +131,7 @@ impl BackgroundTasks {
             next_id: 1,
             resumes: std::collections::BTreeMap::new(),
             was_tabs: std::collections::BTreeMap::new(),
+            tab_ids: std::collections::BTreeMap::new(),
             screens: std::collections::BTreeMap::new(),
         }
     }

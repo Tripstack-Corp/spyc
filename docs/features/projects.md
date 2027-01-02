@@ -753,6 +753,10 @@ and the message counts such tabs. So you can restore a session twice without two
 in one conversation. A tab whose agent still runs in its jar, as after a crash, comes
 back with that agent.
 
+If spyc crashed just after it restarted a Claude, before it typed the `/resume`, that
+Claude is in a new, empty conversation. `spyc -r` says which tab it is and which
+`/resume` to type there.
+
 spyc goes by the other one's save. That is a couple of seconds behind, and names a
 conversation only once that spyc has matched it to the tab. So a restore at the very
 moment an agent starts can miss it. spyc doesn't see an agent that was started inside a
@@ -774,6 +778,17 @@ takes the jar back.
 
 When it is the session's own jar that doesn't answer, spyc can't tell whether a spyc
 still runs there. It then leaves every tab out in the same way.
+
+### Sessions on a disk that doesn't answer
+
+If a folder of the session is on a disk that doesn't answer, spyc names the folder and
+waits. The session comes back by itself once the disk answers. `Esc` or `^C` restores it
+without that folder: a list there fills later, and a tab there stays saved, unopened. `q`
+gives up the restore, and the session stays saved.
+
+If the session was saved again during the wait, you get what was saved last. spyc may have
+to ask its jars first. Another `Esc` doesn't stop it then, so pressing it twice loses
+nothing. `q` gives up the restore there too.
 
 ### A session saved on another machine
 

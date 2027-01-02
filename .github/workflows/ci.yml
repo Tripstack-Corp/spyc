@@ -169,7 +169,13 @@ jobs:
       - name: Build-directory script tests
         run: make test-scripts
       # The scripts' tests read the docs and the workflows; no doc changes what
-      # the two steps below check.
+      # the steps below check.
+      # A crate built in with no licence text fails here, before a release does.
+      - name: The licence notices of what is built in
+        if: needs.changes.outputs.docs_only != 'true'
+        run: |
+          cargo fetch --locked
+          make licences
       - name: The parts hold every test once
         if: needs.changes.outputs.docs_only != 'true'
         run: make test-shards-check

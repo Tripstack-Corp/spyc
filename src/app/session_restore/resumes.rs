@@ -7,7 +7,8 @@ use super::super::{App, RESTORE_BANNER_SETTLE, RESTORE_RESUME_ENTER_DELAY};
 use super::super::{RESTORE_RESUME_VERIFY_DELAY, RESTORE_RESUME_VERIFY_TAIL};
 use crate::pane::Pane;
 use crate::pane::tabs::{PendingResumeSend, TabInfo, resume_still_unsubmitted};
-use std::path::PathBuf;
+use crate::state::sessions::SavedTab;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 /// What a background task keeps of the tab it was, beside what its agent said
@@ -97,6 +98,50 @@ pub(in crate::app) fn settle(
     (retake && pane.detached()).then(|| untyped(&format!("tab {}", info.shown_label()), &send))
 }
 
+/// The conversation that the tab of `saved` is saved in, when `pane` has taken its
+/// claude back from its jar and that claude, by its own record, is in another one
+/// with nothing said in it yet: the spyc that restarted it ended before it typed
+/// the `/resume`. A claude with no record, or one that spyc can't read, isn't
+/// known to be. `own_home` is spyc's own Claude home. Reads the disk: on a start's
+/// worker.
+pub(in crate::app) fn taken_back_outside(
+    saved: &SavedTab,
+    pane: &Pane,
+    own_home: Option<&Path>,
+) -> Option<String> {
+    use crate::state::sessions::{AgentKind, running_claude_session};
+    if !pane.adopted() || saved.effective_kind() != AgentKind::Claude {
+        return None;
+    }
+    let sid = saved.agent_session_id.as_ref()?;
+    let home = saved.claude_home.as_deref().or(own_home)?;
+    let program = pane.host.jar_facts().program()?;
+    let now = running_claude_session(home, program.pid, program.started)?;
+    is_outside(home, sid, &now).then(|| sid.clone())
+}
+
+/// Whether a claude in the conversation `now` has nothing there and something to go
+/// back to in `saved`: with no transcript of that one, `/resume` would find none.
+fn is_outside(home: &Path, saved: &str, now: &str) -> bool {
+    now != saved && !has_a_transcript(home, now) && has_a_transcript(home, saved)
+}
+
+/// Whether the conversation `sid` has a transcript under `home`, whichever folder
+/// its claude keeps it for.
+fn has_a_transcript(home: &Path, sid: &str) -> bool {
+    crate::reads_here::reading();
+    let kept_for = std::fs::read_dir(home.join("projects"));
+    (kept_for.into_iter().flatten().flatten())
+        .any(|folder| folder.path().join(format!("{sid}.jsonl")).exists())
+}
+
+/// What to say of a tab [`taken_back_outside`] its conversation `sid`. It is said,
+/// not typed: a line may wait in its prompt, or its user may have cleared it.
+pub(in crate::app) fn outside(info: &TabInfo, sid: &str) -> String {
+    let tab = info.shown_label();
+    format!("tab {tab} isn't in the conversation it was saved in: type /resume {sid} there")
+}
+
 /// What the task that the tab `info`, shown by `pane`, becomes keeps of it: no
 /// line to type that Claude has taken.
 pub(in crate::app) fn kept(info: &mut TabInfo, pane: &Pane) -> Kept {
@@ -173,5 +218,34 @@ impl App {
             self.state.note_event(&said);
         }
         self.flush_events();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_outside;
+
+    /// A claude is said to be outside its saved conversation only where that one has
+    /// something to go back to and the one it is in has nothing.
+    #[test]
+    fn a_claude_is_outside_only_a_conversation_it_can_go_back_to() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = home.path().join("projects/one");
+        std::fs::create_dir_all(&folder).unwrap();
+        for spoken in ["saved", "other"] {
+            std::fs::write(folder.join(format!("{spoken}.jsonl")), "").unwrap();
+        }
+        for (saved, now, outside) in [
+            ("saved", "new", true),
+            ("saved", "saved", false),
+            ("saved", "other", false),
+            ("never-spoken", "new", false),
+        ] {
+            assert_eq!(
+                is_outside(home.path(), saved, now),
+                outside,
+                "{saved} {now}"
+            );
+        }
     }
 }

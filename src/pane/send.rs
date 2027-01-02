@@ -472,6 +472,7 @@ impl Pane {
                     preview_bytes(&bytes),
                 ));
             }
+            self.say_if_a_key_cuts(&bytes);
             self.note_sent(&bytes);
             self.host.write_all(&bytes)?;
         }

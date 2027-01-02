@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::time::Duration;
 
-use spyc::remote::{Alive, Hosts, Ssh, connect};
+use spyc::remote::{Alive, Hosts, Ssh, Waits, connect};
 
 use super::{NAME, fork_lock, this_build};
 
@@ -54,6 +54,7 @@ fn the_librarys_ssh_starts_while_no_test_writes_a_program() {
             count: 2,
         },
         compression: true,
+        waits: Waits::default(),
     };
     let (go, gone) = std::sync::mpsc::channel();
     let connects = std::thread::spawn(move || {

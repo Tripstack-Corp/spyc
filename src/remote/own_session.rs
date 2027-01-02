@@ -127,6 +127,11 @@ pub enum NoPlace {
     Ending,
 }
 
+/// What is said of [`NoPlace::Full`].
+pub(super) fn full() -> String {
+    format!("spyc keeps {MOST} connections at most")
+}
+
 /// A place in [`LEADERS`] for a master about to start, given back when
 /// dropped unused.
 pub struct Place {
@@ -287,6 +292,14 @@ impl Leader {
             rustix::process::waitid(WaitId::Pid(self.group), look),
             Ok(None)
         )
+    }
+
+    /// Its exit code, if it has ended by itself; it is left unreaped, as by
+    /// [`Self::alive`].
+    pub fn exited(&self) -> Option<i32> {
+        let look = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+        let ended = rustix::process::waitid(WaitId::Pid(self.group), look);
+        ended.ok().flatten()?.exit_status()
     }
 
     /// The signal that ended it, if one did; it is left unreaped, as by [`Self::alive`].

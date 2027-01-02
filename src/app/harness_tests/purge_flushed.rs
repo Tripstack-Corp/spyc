@@ -13,6 +13,8 @@ struct Purged {
     steps: Vec<Step>,
     /// How many entries the graveyard has.
     stay: usize,
+    /// The trash has it.
+    in_trash: bool,
     /// One of its syncs was made to fail.
     failed: bool,
 }
@@ -55,6 +57,7 @@ fn purged(keys: &str, n: usize) -> Purged {
             said,
             steps,
             stay,
+            in_trash,
             failed,
         }
     })
@@ -73,9 +76,16 @@ fn a_purge_whose_flush_fails_keeps_the_entry_and_says_so() {
             }
             failures += 1;
             assert_eq!(done.stay, 1, "{how}");
-            // Before the trash has it, and once it is there.
-            let whys = ["can't be flushed", "may not be on the disk yet"];
-            assert!(whys.iter().any(|why| done.said.contains(why)), "{how}");
+            let why = if done.in_trash {
+                "may not be on the disk yet"
+            } else {
+                "can't be flushed"
+            };
+            assert!(
+                done.said.contains(why),
+                "in the trash {}: {how}",
+                done.in_trash
+            );
         }
         assert!(
             failures >= 2,

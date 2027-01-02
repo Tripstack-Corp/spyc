@@ -182,6 +182,39 @@ fn a_copy_with_no_room_names_the_file_it_was_making() {
     assert!(!why.to_string().contains(".spyc-copy"), "{why}");
 }
 
+/// Why comes first, and the folder once, as much of its end as there is room for: the line
+/// has room for little more.
+#[test]
+fn a_folder_that_takes_no_file_is_named_once_and_after_the_cause() {
+    for deeper in ["", &"d/".repeat(60)] {
+        let two = Two::new();
+        let to = two.at("to").join(deeper).join("last");
+        fs::create_dir_all(&to).unwrap();
+        set_mode(&to, 0o555);
+        let copied = copy_selection_to(&[&two.from("b")], &to);
+        set_mode(&to, 0o755);
+        let why = copied.unwrap_err();
+        assert_eq!(why.kind(), io::ErrorKind::PermissionDenied);
+        let said = why.to_string();
+        let cause = "Permission denied (os error 13): no file can be made in '";
+        assert!(said.starts_with(cause), "{said}");
+        assert!(said.ends_with("/last'"), "{said}");
+        assert_eq!(said.matches("last").count(), 1, "{said}");
+        assert!(!said.contains(".spyc-copy"), "{said}");
+        assert!(said.chars().count() <= cause.len() + 81, "{said}");
+    }
+}
+
+/// What Linux says of a file with another mounted on it, as a container's `/etc/hosts` is.
+#[test]
+fn a_file_with_another_mounted_on_it_is_named_with_what_may_keep_it() {
+    let why = failed_at(rustix::io::Errno::BUSY.into(), Path::new("/etc/hosts"));
+    assert_eq!(why.kind(), io::ErrorKind::ResourceBusy);
+    let said = why.to_string();
+    assert!(said.contains("'/etc/hosts'"), "{said}");
+    assert!(said.contains("mounted"), "{said}");
+}
+
 /// A file, or a folder.
 #[test]
 fn a_copy_of_what_cant_be_read_names_it() {

@@ -221,3 +221,73 @@ fn esc_after_r_takes_nothing_back() {
         assert!(ran, "its program ended");
     });
 }
+
+/// #2680: once `r` or `d` is typed the offer says that it asks the jars again,
+/// so that one that doesn't answer isn't taken for a spyc that has hung.
+#[test]
+fn the_offer_says_that_it_asks_the_jars_again() {
+    for answer in ['r', 'd'] {
+        let dir = short_dir();
+        crate::state::with_state_root(dir.path(), || {
+            let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+            let found = vec![reported(dir.path(), "test", false)];
+            app.runtime.orphan_results.land(found);
+            assert!(app.apply_orphan_jars());
+            drawn(&mut app);
+            typed(&mut app, answer);
+            assert!(offering(&app), "premise: no jar has answered yet");
+            let rows = popup_rows(&on_screen(&mut app));
+            assert!(rows.contains("Asking"), "after `{answer}`:\n{rows}");
+            let dead = rows.contains("[r]") || rows.contains("[d]");
+            assert!(!dead, "keys that do nothing are offered:\n{rows}");
+            insta::assert_snapshot!(format!("offer_asks_again_{answer}"), rows);
+        });
+    }
+}
+
+/// The rows of `screen` a pop-up is on.
+fn popup_rows(screen: &str) -> String {
+    let rows = screen.lines().filter(|l| l.contains(['│', '┌', '└']));
+    rows.map(str::trim).collect::<Vec<_>>().join("\n")
+}
+
+/// #2680: an offer another prompt holds back still names the jars other spycs
+/// hold once it closes, though this spyc has taken every jar it was to offer.
+#[test]
+fn what_other_spycs_hold_is_said_though_nothing_is_left_to_offer() {
+    for taken in [true, false] {
+        let dir = short_dir();
+        crate::state::with_state_root(dir.path(), || {
+            let (_, socket) = left_by_a_crash(dir.path());
+            let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+            app.state.mode = Mode::Prompting(Prompt::simple(PromptKind::RemoveConfirm, "asked"));
+            let found = crate::pane::jar::orphans::Orphan {
+                socket: socket.clone(),
+                ..reported(dir.path(), "found", false)
+            };
+            let theirs = crate::pane::jar::orphans::Orphan {
+                held_by: Some(crate::pane::jar::orphans::Lister::Here(4242)),
+                ..reported(dir.path(), "theirs", false)
+            };
+            app.runtime.orphan_results.land(vec![found, theirs]);
+            app.apply_orphan_jars();
+            assert!(!offering(&app), "premise: the offer waits on the prompt");
+            if taken {
+                takes_back(&mut app, dir.path(), &socket);
+            }
+            app.state.flash = None;
+            app.state.mode = Mode::Normal;
+            assert!(app.offer_orphan_jars(), "nothing to draw");
+            let shown = on_screen(&mut app);
+            let said = app.flash_text().unwrap_or_default().to_owned();
+            assert_eq!(offering(&app), !taken, "{shown}");
+            app.state.mode = Mode::Normal;
+            if !taken {
+                takes_back(&mut app, dir.path(), &socket);
+            }
+            end(&mut app);
+            let where_said = if taken { &said } else { &shown };
+            assert!(where_said.contains("held by spyc 4242"), "{where_said}");
+        });
+    }
+}

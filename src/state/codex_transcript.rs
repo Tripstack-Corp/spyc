@@ -223,15 +223,43 @@ struct SessionMeta {
     /// Whether another conversation began it (`/review`, an agent it spawned),
     /// or codex itself. A `source` spyc doesn't know is an ordinary conversation's.
     sub_agent: bool,
+    /// The conversation's id, as the line gives it.
+    id: Option<String>,
+    /// The version of the codex that began it.
+    version: Option<String>,
+}
+
+/// The version of the codex that began conversation `id` of `home`, unchecked
+/// text, when that is the process that started at `started` (epoch seconds):
+/// one that began as the process did, within a minute. A conversation resumed
+/// since keeps the first record it had, and no later record gives a version;
+/// one begun later (`/new`) may have been begun by another codex and resumed in
+/// this one. Reads the disk: call it off the loop.
+pub fn version_begun_with(home: &Path, id: &str, started: u64) -> Option<String> {
+    /// The two clocks are read in whole seconds.
+    const SKEW_SECS: u64 = 2;
+    const WITHIN_SECS: u64 = 60;
+    let path = find_rollout_by_uuid(&crate::agent::codex_home::sessions(home), id)?;
+    let meta = read_session_meta(&path).filter(|meta| meta.id.as_deref() == Some(id))?;
+    let began_with_it =
+        (started..=started + SKEW_SECS + WITHIN_SECS).contains(&(meta.started_secs + SKEW_SECS));
+    began_with_it.then_some(meta.version)?
 }
 
 /// Read the first line of a rollout file (the `session_meta`). `None` if the
 /// file is empty, unreadable, or the first line isn't a session_meta.
 fn read_session_meta(path: &Path) -> Option<SessionMeta> {
-    use std::io::BufRead;
-    let file = std::fs::File::open(path).ok()?;
+    use std::io::{BufRead, Read};
+    /// Far more than the line holds, codex's instructions included.
+    const MAX_BYTES: u64 = 4 * 1024 * 1024;
+    let file = super::agy_transcript::open_regular_file(path)?;
     let mut first = String::new();
-    std::io::BufReader::new(file).read_line(&mut first).ok()?;
+    std::io::BufReader::new(file.take(MAX_BYTES))
+        .read_line(&mut first)
+        .ok()?;
+    if !first.ends_with('\n') && first.len() as u64 == MAX_BYTES {
+        return None;
+    }
     let val: serde_json::Value = serde_json::from_str(first.trim()).ok()?;
     if val["type"].as_str() != Some("session_meta") {
         return None;
@@ -248,6 +276,8 @@ fn read_session_meta(path: &Path) -> Option<SessionMeta> {
         sub_agent: ["subagent", "internal"]
             .iter()
             .any(|kind| payload["source"].get(kind).is_some()),
+        id: payload["id"].as_str().map(str::to_owned),
+        version: payload["cli_version"].as_str().map(str::to_owned),
     })
 }
 

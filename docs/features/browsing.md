@@ -365,6 +365,8 @@ In the inventory view:
 - **`x`** or **`d`** sends the item under the cursor to the graveyard.
 - **`Esc`** goes back to the directory.
 
+An empty inventory says so, with the key that takes files into it and the one that goes back.
+
 If you yank a file again while `x`, `d`, `Y` or `z` still sends its older copy to the
 graveyard, the item stays, with the newer text.
 
@@ -566,6 +568,13 @@ leaves the old file as it was and no part of the new one.
 - A read-only file, another user's file and a file in a folder you can't write to are not
   replaced, and spyc says why. But a read-only file of yours that is already the same is
   left as it is. So when a `c` or an `M` fails partway, you can make it again.
+- On Linux, a file that is mounted by itself can't be replaced, as `/etc/hosts` often is in a
+  container: `Resource busy (os error 16): '/etc/hosts' (is something mounted there?)`. Use
+  `cp`, which writes into it.
+- The disk needs room for the new file while the old one is still there. A file on the same
+  Mac disk (APFS) takes none, as the two share it.
+- The new file has the mode of the one you copied, not that of the old one. So a copy of a
+  file that all can read is one that all can read, also where the old one was yours alone.
 - The file's other hard links keep the old text.
 - If a link there leads back to what you copy, nothing is copied. spyc says
   `are the same file` or `can't copy onto its own source`, with both paths.
@@ -702,6 +711,8 @@ In the graveyard view:
 - **`Z`** moves all of them there, after a `y`.
 - **`Esc`** closes the view.
 
+An empty graveyard says so.
+
 When spyc starts and the graveyard is over 500 MB, the oldest entries go to the system
 trash until it is under that. spyc says how many. They are uncompressed there, so you can
 look through them in Finder or your file manager.
@@ -810,6 +821,9 @@ Two masks hide files you seldom want to see. Both are on when spyc starts.
 A file that a mask hides still has its name: a `c`, an `M` or a `p` that is refused for one
 says [which key shows it](#when-a-file-of-the-same-name-is-there).
 
+When the masks hide everything in a directory, the list says how many entries are hidden and
+which key shows them. When nothing matches a filter, it says that too.
+
 You can choose the patterns of each in `.spycrc.toml`
 ([CONFIGURATION.md](../../CONFIGURATION.md)).
 
@@ -859,7 +873,7 @@ on the folder you are in, and after a moment the prompt row says `opening`.
 This holds however you get there: `Enter`, `e`, `u`, `:cd`, `~`, `` ` ``, `gw`, `Space p`,
 marks, `J` and its history, harpoon, `gf`, the `F` and worktree lists, another project, an
 agent's `navigate_to` and the folder spyc starts in. That last one shows an empty list until
-it opens. spyc says `<Empty>` only of a folder it has read that holds nothing.
+it opens. spyc says `This folder is empty` only of a folder it has read that holds nothing.
 
 ### In the second column, and from the pane
 
@@ -903,7 +917,9 @@ can be like that too. The mark never moves the list.
   download it. `gd`, and an agent's `git_status` or `git_diff`, read a file that may have
   changed, and so can download it.
 
-A link to such a file has no mark. On Linux there are none.
+A link to such a file has no mark. On Linux there are none. In a
+[list on another host](pane.md#folders-on-a-host) that is a Mac, the mark says that the file isn't
+on that Mac.
 
 ### When a file is slow to come
 

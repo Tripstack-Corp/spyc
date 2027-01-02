@@ -176,40 +176,75 @@ pub(super) fn reads_to(owner: &mut Client, all: u64) {
     assert_eq!(end, all, "it printed what it was asked for");
 }
 
+/// A stop in the output: what is sent before it, as it is cut, and where the
+/// output then ends.
+struct Stop {
+    pieces: Vec<Vec<u8>>,
+    end: usize,
+}
+
 /// Output cut anywhere, a frame's header included, with other frames between,
-/// is acknowledged to its last byte each time it stops.
+/// is acknowledged to its last byte each time it stops. The last of it is
+/// answered a second or two after the answer before it, so the 300 stops are
+/// shared out over connections that wait side by side.
 #[test]
 fn output_that_stops_anywhere_is_acknowledged_to_its_end() {
-    let (mut jar, mut host) = host_in_fake_jar(std::process::id());
-    let output = host.event_rx.take().expect("the output");
-    std::thread::spawn(move || while output.recv().is_ok() {});
+    const CONNECTIONS: usize = 30;
+    const STOPS_ON_EACH: usize = 10;
     // Any numbers do, the same each run.
     let mut seed = 2834_u64;
     let mut any = move |below: usize| {
         seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
         usize::try_from(seed >> 33).unwrap() % below
     };
-    let mut end = 0;
-    for _ in 0..300 {
-        let mut wire = Vec::new();
-        for _ in 0..=any(12) {
-            let most = if any(4) == 0 { 70_000 } else { 200 };
-            let len = 1 + any(most);
-            wire.extend(proto::encode(&Msg::Output {
-                offset: end as u64,
-                bytes: vec![b'x'; len],
-            }));
-            end += len;
-            if any(3) == 0 {
-                wire.extend(proto::encode(&Msg::Foreground { pgid: 7 }));
+    let mut connections = Vec::new();
+    for _ in 0..CONNECTIONS {
+        // After the one byte that takes the answer a connection gives at once.
+        let mut end = 1;
+        let mut stops = Vec::new();
+        for _ in 0..STOPS_ON_EACH {
+            let mut wire = Vec::new();
+            for _ in 0..=any(12) {
+                let most = if any(4) == 0 { 70_000 } else { 200 };
+                let len = 1 + any(most);
+                wire.extend(proto::encode(&Msg::Output {
+                    offset: end as u64,
+                    bytes: vec![b'x'; len],
+                }));
+                end += len;
+                if any(3) == 0 {
+                    wire.extend(proto::encode(&Msg::Foreground { pgid: 7 }));
+                }
             }
+            let mut pieces = Vec::new();
+            let mut left = wire.as_slice();
+            while !left.is_empty() {
+                let (now, later) = left.split_at((1 + any(20_000)).min(left.len()));
+                pieces.push(now.to_vec());
+                left = later;
+            }
+            stops.push(Stop { pieces, end });
         }
-        let mut left = wire.as_slice();
-        while !left.is_empty() {
-            let (now, later) = left.split_at((1 + any(20_000)).min(left.len()));
-            jar.send_raw(now);
-            left = later;
-        }
-        acks_to(&jar, end);
+        connections.push((host_in_fake_jar(std::process::id()), stops));
     }
+    std::thread::scope(|s| {
+        for ((mut jar, mut host), stops) in connections {
+            let output = host.event_rx.take().expect("the output");
+            std::thread::spawn(move || while output.recv().is_ok() {});
+            s.spawn(move || {
+                let _host = host;
+                jar.send_raw(&proto::encode(&Msg::Output {
+                    offset: 0,
+                    bytes: vec![b'x'],
+                }));
+                acks_to(&jar, 1);
+                for stop in stops {
+                    for piece in &stop.pieces {
+                        jar.send_raw(piece);
+                    }
+                    acks_to(&jar, stop.end);
+                }
+            });
+        }
+    });
 }

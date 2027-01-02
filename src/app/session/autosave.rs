@@ -93,7 +93,7 @@ struct Failing {
 impl Autosave {
     /// Whether a session whose fingerprint is `fp` is neither on disk nor
     /// being written.
-    fn lacks(&self, fp: u64) -> bool {
+    pub(super) fn lacks(&self, fp: u64) -> bool {
         match self.writing {
             Some(writing) => writing != fp,
             None => self.failing.is_some() || self.last_saved_fp != Some(fp),
@@ -239,6 +239,21 @@ impl App {
         Some(failing.why.clone())
     }
 
+    /// The session's fingerprint, when it is worth saving and is neither on
+    /// disk nor being written.
+    ///
+    /// A bare launch (no tabs, split or scope claims) never writes an empty
+    /// session, which would take a picker slot. Once this spyc has saved
+    /// its file, every change is saved, as quitting would save it, so the
+    /// file never lists tabs or projects closed since.
+    pub(super) fn unsaved(&mut self) -> Option<u64> {
+        let worth_saving =
+            self.has_restorable_state() || self.runtime.autosave.last_saved_fp.is_some();
+        worth_saving
+            .then(|| self.session_fingerprint())
+            .filter(|fp| self.runtime.autosave.lacks(*fp))
+    }
+
     /// Crash-sufficient autosave (PRE-recv settle). Debounce: a
     /// session-relevant change arms `Deadline::Autosave` `AUTOSAVE_DEBOUNCE`
     /// out; when it has passed, persist, on a worker (`autosave_worker`). A
@@ -247,15 +262,7 @@ impl App {
     /// while there is something to save ⇒ a clean/idle session wakes nothing (0
     /// dps). Needs a redraw only when it flashes a failure.
     pub(crate) fn settle_autosave(&mut self, now: Instant, ctx: &mut RunCtx) {
-        // A bare launch (no tabs, split or scope claims) never writes an empty
-        // session, which would take a picker slot. Once this spyc has saved
-        // its file, every change is saved, as quitting would save it, so the
-        // file never lists tabs or projects closed since.
-        let worth_saving =
-            self.has_restorable_state() || self.runtime.autosave.last_saved_fp.is_some();
-        let unsaved = worth_saving
-            .then(|| self.session_fingerprint())
-            .filter(|fp| self.runtime.autosave.lacks(*fp));
+        let unsaved = self.unsaved();
         let next = self.runtime.autosave.next.take();
         if let Some(fp) = unsaved {
             // Once the last start under way has landed, a burst of them is one

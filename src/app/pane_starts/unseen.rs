@@ -8,6 +8,7 @@ use std::path::Path;
 
 use crate::pane::earlier::{Earlier, Forget};
 use crate::pane::jar;
+use crate::proc_group::Untied;
 
 use super::super::Pane;
 use super::Record;
@@ -92,10 +93,18 @@ const UNSEEN_SAVED: &str =
 const UNTIED: &str = "something may still be running from this tab's program, but spyc can't tell \
                       which process";
 
-/// What a restart says beside what can't be tied to the program
-/// ([`UNTIED`]).
-fn untied() -> String {
-    format!("can't restart: {UNTIED}. ^a x closes the tab")
+/// Why nothing was started when no look found anything of the program, and none
+/// could say that nothing runs (`proc_group::Untied::Unsure`): the next may.
+const UNSURE: &str = "spyc couldn't tell whether this tab's program still runs";
+
+/// What a restart says beside what can't be named ([`UNTIED`], [`UNSURE`]).
+fn untied(why: Untied) -> String {
+    match why {
+        Untied::Runs => format!("can't restart: {UNTIED}. ^a x closes the tab"),
+        Untied::Unsure => {
+            format!("can't restart: {UNSURE}. ^a R looks again, ^a x closes the tab")
+        }
+    }
 }
 
 /// What a restart says when its tab was still starting: what that start began,
@@ -131,7 +140,7 @@ impl std::error::Error for UnseenEnd {}
 pub(super) fn unseen_refusal(program: Option<jar::JarProcess>, jar: LastJar) -> Option<String> {
     match program {
         Some(program) => survivors(program).map(|left| match left {
-            Outlived::Untied => naming(&untied(), jar),
+            Outlived::Untied(why) => naming(&untied(why), jar),
             Outlived::Named(left) => refusal(&left, jar),
         }),
         None => Some(naming(UNSEEN, jar)),
@@ -202,8 +211,8 @@ pub(super) fn said(e: anyhow::Error, jar: LastJar) -> anyhow::Error {
         naming(UNSEEN_STARTING, jar)
     } else if refused.saved && !refused.told {
         naming(UNSEEN_SAVED, jar)
-    } else if refused.untied {
-        naming(&untied(), jar)
+    } else if let Some(why) = refused.untied {
+        naming(&untied(why), jar)
     } else if refused.left.is_empty() {
         let jar = if refused.jarred {
             jar
@@ -286,7 +295,7 @@ enum Outlived {
     /// Tied to the program by its start, so named, with its `kill`.
     Named(Survivors),
     /// Counted but not tied, so named by no pid (#2048).
-    Untied,
+    Untied(Untied),
 }
 
 /// What still runs of the program `program` names, whose jar is gone
@@ -298,12 +307,12 @@ fn survivors(program: jar::JarProcess) -> Option<Outlived> {
     if left.is_empty() {
         return None;
     }
-    Some(if left.tied {
+    Some(if let Some(why) = left.untied() {
+        Outlived::Untied(why)
+    } else {
         let mut said = say_survivors(crate::proc_group::commands(left.named()));
         said.anothers = left.named_is_anothers();
         Outlived::Named(said)
-    } else {
-        Outlived::Untied
     })
 }
 
@@ -377,7 +386,7 @@ pub(super) fn unended_refusal(unended: jar::JarProcess, jar: LastJar) -> String 
             "this tab can't be restarted even then: another spyc may have started its program. ^a \
              x closes it",
         ),
-        Some(Outlived::Untied) | None => naming(UNSEEN, jar),
+        Some(Outlived::Untied(_)) | None => naming(UNSEEN, jar),
     }
 }
 
@@ -414,13 +423,20 @@ fn unreached_note(starts: bool) -> String {
 }
 
 /// The screen of a restored tab left `detached` beside what can't be tied
-/// to its program ([`UNTIED`]): the program may have gone, so the screen
-/// never says it ran on (#2048).
-fn untied_note(starts: bool) -> String {
-    format!(
-        "Not started: {UNTIED}; {} and leaves that running.",
-        restart_then(starts)
-    )
+/// to its program ([`UNTIED`]), or as no look could tell ([`UNSURE`]): the
+/// program may have gone, so the screen never says it ran on (#2048).
+fn untied_note(why: Untied, starts: bool) -> String {
+    let then = match why {
+        Untied::Runs => restart_then(starts),
+        Untied::Unsure if starts => "^a R looks again; ^a x closes the tab",
+        Untied::Unsure => "this tab can't be restarted: ^a x closes the tab",
+    };
+    match why {
+        Untied::Runs => format!("Not started: {UNTIED}; {then} and leaves that running."),
+        Untied::Unsure => {
+            format!("Not started: {UNSURE}; {then} and leaves anything still running.")
+        }
+    }
 }
 
 /// Whether [`restored_beside_survivors`] leaves `saved` beside its program.
@@ -449,7 +465,7 @@ pub(super) fn restored_beside_survivors(
     let note = match survivors(program)? {
         Outlived::Named(_) if jar::shown_ended(socket, saved.jar_process) => detached_note(starts),
         Outlived::Named(_) => unreached_note(starts),
-        Outlived::Untied => untied_note(starts),
+        Outlived::Untied(why) => untied_note(why, starts),
     };
     let left = jar::detached(socket, &note, size).or_process(saved.jar_process);
     Some(
@@ -737,6 +753,10 @@ fn ended_reading(e: &anyhow::Error, found: Option<jar::Lost>, next: Next) -> (St
         None if e.downcast_ref::<jar::Unwelcomed>().is_some() => jar::Lost::Gone,
         None => jar::Lost::Unstarted,
     };
+    // It says itself when `^a R` starts the tab.
+    if e.downcast_ref::<jar::start_mark::RunElsewhere>().is_some() {
+        return (format!("spyc: {e:#}\n"), lost);
+    }
     let then = match next {
         _ if found.is_some() && !matches!(next, Next::Looks) => {
             "spyc doesn't know this tab's program, so it can't be restarted. ^a x closes the tab."
@@ -1008,12 +1028,13 @@ mod tests {
     /// jars or without.
     #[test]
     fn an_untied_refusal_names_no_pid_and_says_the_way_out() {
+        use crate::proc_group::Untied;
         for jarred in [true, false] {
             let refused = crate::pane::earlier::Refused {
                 program: None,
                 left: Vec::new(),
                 anothers: false,
-                untied: true,
+                untied: Some(Untied::Runs),
                 told: false,
                 jarred,
                 saved: false,
@@ -1030,6 +1051,39 @@ mod tests {
         }
     }
 
+    /// A start refused since no look could tell whether anything of the program runs
+    /// says that, never that something does, and that the next `^a R` looks again.
+    #[test]
+    fn a_refusal_that_cant_tell_never_says_that_something_runs() {
+        use crate::fork_lock::Fork;
+        let mut ended = std::process::Command::new("cat")
+            .stdin(std::process::Stdio::piped())
+            .fork_spawn()
+            .unwrap();
+        let program = crate::pane::jar::process_of(ended.id()).expect("premise: it runs");
+        ended.kill().unwrap();
+        ended.wait().unwrap();
+        let earlier = crate::pane::earlier::Earlier::Ran {
+            program,
+            told: true,
+            jarred: true,
+        };
+        assert!(earlier.shown_ended().is_ok(), "premise: nothing of it runs");
+        crate::proc_group::NONE_LISTED.set(true);
+        let refused = earlier.shown_ended();
+        crate::proc_group::NONE_LISTED.set(false);
+        let refused = refused.expect_err("a look that lists nothing says that nothing runs");
+        let carried = refused.to_string();
+        let why = super::said(refused.into(), super::LastJar::Unnamed).to_string();
+        for text in [&carried, &why] {
+            assert!(text.starts_with("can't restart: "), "{text}");
+            assert!(!text.contains("may still be running"), "{text}");
+            assert!(text.contains("couldn't tell whether"), "{text}");
+            assert!(text.contains("^a R looks again"), "{text}");
+            assert!(!text.contains("kill"), "{text}");
+        }
+    }
+
     /// A restored tab whose save names no program says how to get out of it
     /// (#1869): close the tab.
     #[test]
@@ -1038,7 +1092,7 @@ mod tests {
             program: None,
             left: Vec::new(),
             anothers: false,
-            untied: false,
+            untied: None,
             told: false,
             jarred: true,
             saved: true,
@@ -1064,7 +1118,7 @@ mod tests {
                 program: None,
                 left: Vec::new(),
                 anothers: false,
-                untied: false,
+                untied: None,
                 told: true,
                 jarred,
                 saved: true,
@@ -1094,7 +1148,7 @@ mod tests {
                 program: None,
                 left,
                 anothers: false,
-                untied: false,
+                untied: None,
                 told,
                 jarred,
                 saved,
@@ -1167,7 +1221,7 @@ mod tests {
                 program: None,
                 left,
                 anothers: false,
-                untied: false,
+                untied: None,
                 told,
                 jarred,
                 saved,

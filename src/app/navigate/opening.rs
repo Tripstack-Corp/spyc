@@ -31,9 +31,9 @@ use crate::app::state::folder::{
 };
 use crate::app::state::{Focus, Side};
 use crate::app::{ActivateIntent, App, Effect, ForegroundExec, RunCtx};
-use crate::fs::ops::format_size;
 use crate::mcp_cmd::McpResponse;
 use crate::pane::pathref::PathRef;
+use crate::remote::files::Progress;
 
 /// How long a folder may take before the prompt row says it is opening
 /// (DESIGN.md → "No spinners on the hot path").
@@ -87,6 +87,9 @@ fn refused_for(opening: &Opening) -> McpResponse {
         message: format!("{what} is opening, {shown}: try again once it has"),
     }
 }
+
+/// Whether a notice shows, the size it gives and how far a host's file is.
+type NoticeShown = (bool, Option<u64>, Option<Progress>);
 
 impl App {
     /// Move the focused column to a folder, or the one the prompt being answered
@@ -954,11 +957,8 @@ impl App {
                 return waits_for(&opening.want.path, opening.to_download);
             }
             let folder = opening.shown_as();
-            let so_far = opening.coming.map_or_else(String::new, |of| {
-                let (came, size) = (format_size(of.came), format_size(of.size));
-                format!(", {came} of {size} so far")
-            });
-            format!("opening{so_far} (Esc gives up): {folder}")
+            let doing = (opening.coming).map_or_else(|| "opening".into(), Progress::doing);
+            format!("{doing} (Esc gives up): {folder}")
         })
     }
 
@@ -970,13 +970,13 @@ impl App {
     }
 
     /// What tells whether a notice, the prompt row's or a table's, has changed.
-    pub(in crate::app) fn notice_shown(&self) -> [Option<(bool, Option<u64>)>; 2] {
+    pub(in crate::app) fn notice_shown(&self) -> [Option<NoticeShown>; 2] {
         let opening = self.opening_with_the_keys();
         let project = self.view.project();
-        let of = |beside: &Beside| (beside.shown, beside.to_download);
+        let of = |beside: &Beside| (beside.shown, beside.to_download, None);
         let row = opening
-            .map(|o| (o.shown, o.to_download.or(o.coming.map(|of| of.came))))
+            .map(|o| (o.shown, o.to_download, o.coming))
             .or_else(|| project.beside.as_ref().map(of));
-        [row, project.turning.as_ref().map(of)].map(|notice| notice.filter(|(shown, _)| *shown))
+        [row, project.turning.as_ref().map(of)].map(|notice| notice.filter(|(shown, ..)| *shown))
     }
 }

@@ -2,10 +2,13 @@
 """The release archives: each holds its own target's spyc and spyc-jar, and
 carries every other target's under lib/spyc/targets/<triple>, where spyc looks
 for what to put on a remote host of that target (src/remote/binaries.rs).
+LICENSE, README.md and THIRD-PARTY-LICENSES, the notices of what is built into
+all of those programs (scripts/licence_notices.py), go beside them.
 
     release_archives.py stage NAME --spyc FILE --jar FILE --commit SHA --out DIR
     release_archives.py pack  --tag TAG --commit SHA --staged DIR --out DIR
     release_archives.py check --tag TAG --commit SHA --dir DIR
+    release_archives.py notices DIR [--of-a-release]
 
 `stage` runs where NAME's programs can run: it copies the two into
 DIR/<triple>, writes what that spyc-jar's own `build-info` printed beside them,
@@ -13,8 +16,10 @@ and a SHA256SUMS of the three. `pack` builds nothing: it takes every target's
 staged directory, checks each file against that SHA256SUMS, and packs the
 archives. `check` reads the archives back, and fails unless there is one for
 each target in scripts/release-targets.toml, each holds exactly the files it should,
-a target's programs are the same bytes in all of them, and every build-info
-names the commit SHA. `pack` ends with it too.
+a target's programs are the same bytes in all of them, every build-info names
+the commit SHA, and the notices are for every target. `pack` ends with it too.
+`notices` checks DIR/THIRD-PARTY-LICENSES as `pack` does, for `make deb`; with
+`--of-a-release`, for apt.yml, only that the file is whole.
 
 `stage --read-build-info` is for a local build (`make install-targets`): the
 build of a spyc-jar that can't run here is read out of the file. A release
@@ -37,7 +42,8 @@ CARRIED = "lib/spyc/targets"
 PROGRAMS = ("spyc", "spyc-jar")
 # What a target's directory holds, and each file's mode.
 FILES = {"spyc": 0o755, "spyc-jar": 0o755, "build-info": 0o644}
-BESIDE = ("LICENSE", "README.md")
+NOTICES = "THIRD-PARTY-LICENSES"
+BESIDE = ("LICENSE", "README.md", NOTICES)
 SUMS = "SHA256SUMS"
 
 
@@ -69,6 +75,22 @@ def checked_build(said, commit, whose):
     if len(lines[0]) < 7 or not commit.startswith(lines[0]):
         fail(f"{whose}: build-info names the commit {lines[0]}, not {commit}")
     return said
+
+
+def checked_notices(data, whose, of_a_release=False):
+    """Fails unless the notices are whole, made from this checkout's Cargo.lock
+    and for every target, as an archive's programs are. Those `of_a_release`
+    are of its own Cargo.lock and targets."""
+    head, _, rest = data.decode(errors="replace").partition("\nPARTS\n")
+    if "\nTEXTS\n" not in "\n" + rest or not rest.endswith("\nEND\n"):
+        fail(f"{whose}: {NOTICES} is cut short: it lacks its PARTS, its TEXTS or its END")
+    if of_a_release:
+        return
+    if f"Cargo.lock {sha256((ROOT / 'Cargo.lock').read_bytes())}\n" not in head:
+        fail(f"{whose}: {NOTICES} is of another Cargo.lock: run `make licences` again")
+    left_out = [triple for triple in targets().values() if triple not in head]
+    if left_out:
+        fail(f"{whose}: {NOTICES} isn't for {', '.join(left_out)}")
 
 
 def read_build(jar, commit):
@@ -131,7 +153,11 @@ def staged(directory, triple, commit):
 def pack(args):
     known = targets()
     files = {target: staged(args.staged, triple, args.commit) for target, triple in known.items()}
-    beside = {name: (Path(args.beside) / name).read_bytes() for name in BESIDE}
+    try:
+        beside = {name: (Path(args.beside) / name).read_bytes() for name in BESIDE}
+    except OSError as e:
+        fail(f"{e} (`make licences` makes {NOTICES})")
+    checked_notices(beside[NOTICES], args.beside)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     now = int(time.time())
@@ -182,6 +208,7 @@ def check(args):
         if found.keys() != modes.keys():
             fail(f"{name}: missing {sorted(modes.keys() - found.keys())}, "
                  f"not wanted {sorted(found.keys() - modes.keys())}")
+        checked_notices(found[NOTICES][0], name)
         for path, (data, mode) in found.items():
             if mode != modes[path]:
                 fail(f"{name}: {path} has the mode {mode:o}, not {modes[path]:o}")
@@ -205,12 +232,16 @@ def main():
     p = commands.add_parser("pack")
     for option in ("--tag", "--commit", "--staged", "--out"):
         p.add_argument(option, required=True)
-    p.add_argument("--beside", default=ROOT, help="where LICENSE and README.md are (the checkout)")
+    p.add_argument("--beside", default=ROOT, help=f"where {', '.join(BESIDE)} are (the checkout)")
     p.set_defaults(run=pack)
     p = commands.add_parser("check")
     for option in ("--tag", "--commit", "--dir"):
         p.add_argument(option, required=True)
     p.set_defaults(run=check)
+    p = commands.add_parser("notices")
+    p.add_argument("dir")
+    p.add_argument("--of-a-release", action="store_true")
+    p.set_defaults(run=lambda a: checked_notices((Path(a.dir) / NOTICES).read_bytes(), a.dir, a.of_a_release))
     args = parser.parse_args()
     args.run(args)
 

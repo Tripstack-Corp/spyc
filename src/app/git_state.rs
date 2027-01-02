@@ -135,6 +135,9 @@ impl App {
         let (Some(index_mtime), Some(head_mtime)) = (result.index_mtime, result.head_mtime) else {
             return false;
         };
+        // An empty `=git` list says so only once a walk landed, whatever it found.
+        let first = self.state.col(side).git_cache.git_status_cache.is_none();
+        let first_answer = first && self.state.col(side).rows.is_empty();
         self.state.col_mut(side).git_cache.git_status_cache = Some(state::GitStatusCache {
             repo_root: result.repo_root.clone(),
             index_mtime,
@@ -183,7 +186,7 @@ impl App {
         }
         // The rows this walk lists are the ones a restored cursor waited for.
         self.state.col_mut(side).restored_cursor = None;
-        changed || had_pending
+        changed || had_pending || first_answer
     }
 
     /// `git show <sha>` into the pager. Uppercase action for a

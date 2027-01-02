@@ -799,6 +799,7 @@ impl App {
                 Vec::new()
             }
             (KeyCode::Char('c'), Some(host)) => self.remote_connect(&host),
+            (KeyCode::Esc, Some(host)) if self.gives_up_connects(Some(&host)) => Vec::new(),
             (KeyCode::Char('D'), Some(host)) => self.disconnect_host(&host),
             (KeyCode::Char('x'), Some(host)) => self.remove_host(&host),
             (KeyCode::Char('P'), Some(host)) => {

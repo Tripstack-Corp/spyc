@@ -44,6 +44,16 @@ pub(in crate::app) fn disconnected<T>(host: &str) -> Result<T> {
     bail!("{host} is disconnected; :remote connect {host} first")
 }
 
+/// What a look on `host` came to, unless the user has disconnected it meanwhile. Its
+/// connection is there for a while yet, so a whole answer may still come, which opens
+/// nothing; and one lost by that isn't one the link lost.
+pub(super) fn unless_disconnected<T>(host: &str, led: Result<T>) -> Result<T> {
+    if ssh::hosts().is_cut_off(host) {
+        return disconnected(host);
+    }
+    led
+}
+
 /// What `host` tells of the names in `question`, to be shown. Blocks.
 pub(super) fn told(
     (host, link, ready): (&str, &Link, &Ready),
@@ -101,12 +111,10 @@ pub(in crate::app) fn sizes_there(
         names: vec![name.to_owned()],
     };
     let (link, ready) = standing(host)?;
-    match far_tell::ask(&link, &ready, host, &question, wanted, hear) {
-        Ok(Said::Sizes(sizes)) => Ok(*sizes),
-        Ok(_) => bail!("{host} told of something else than sizes"),
-        // An answer lost by the user's own disconnect isn't one the link lost.
-        Err(_) if ssh::hosts().is_cut_off(host) => disconnected(host),
-        Err(why) => Err(why),
+    let said = far_tell::ask(&link, &ready, host, &question, wanted, hear);
+    match unless_disconnected(host, said)? {
+        Said::Sizes(sizes) => Ok(*sizes),
+        _ => bail!("{host} told of something else than sizes"),
     }
 }
 

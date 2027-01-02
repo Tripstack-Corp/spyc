@@ -489,7 +489,7 @@ impl App {
         let agent_info = self.active_agent_status();
         let chips = self.project_chips(self.spicy_pulse_color(self.view.agent_anim_frame));
         let stderr_notice = crate::ui::status::stderr_notice(self.state.stderr.unread());
-        let teach_menu = self.bar_names_the_menu_key(layout.prompt.width);
+        let menu_key = self.menu_key_on_the_bar(layout.prompt.width);
         let bar = |suffix: &crate::ui::status_flags::Suffix| {
             StatusBar {
                 project_home: project_label.as_deref(),
@@ -508,7 +508,7 @@ impl App {
                     .view
                     .cooking_frame
                     .map(|frame| self.spicy_pulse_color(frame)),
-                teach_menu,
+                teach_menu: menu_key.as_deref(),
             }
             .build(rect)
         };
@@ -619,13 +619,14 @@ impl App {
         // in `b` — which makes focus `Pager`/`Overlay`, not `FileList` — still
         // dims `a`. (Regression: `a` un-dimmed the moment `b` opened a pager.)
         let list_focused = !self.view.dim_inactive || self.column_focused(state::Side::Left);
+        let no_rows = self.no_rows_said(state::Side::Left);
         frame.render_widget(
             ListView {
                 rows: &self.view.project().cached_rows,
                 claims: self.view.project().claims_of(state::Side::Left),
                 cursor: self.state.active_project().left.cursor.index,
                 view_top: self.state.active_project().left.cursor.view_top,
-                empty_marker: self.state.active_project().left.lists_a_read_folder(),
+                no_rows: &no_rows,
                 focused: list_focused,
                 theme: &self.view.theme,
                 selection: self.list_selection_for(state::Side::Left),
@@ -695,13 +696,14 @@ impl App {
                 // settled in `prepare_frame` against the right caches. The
                 // ListView fades itself on `!focused`, so no separate dim pass.
                 let focused = !self.view.dim_inactive || self.right_column_focused();
+                let no_rows = self.no_rows_said(state::Side::Right);
                 frame.render_widget(
                     ListView {
                         rows: &self.view.project().right_cached_rows,
                         claims: self.view.project().claims_of(state::Side::Right),
                         cursor: right.cursor.index,
                         view_top: right.cursor.view_top,
-                        empty_marker: right.lists_a_read_folder(),
+                        no_rows: &no_rows,
                         focused,
                         theme: &self.view.theme,
                         selection: self.list_selection_for(state::Side::Right),

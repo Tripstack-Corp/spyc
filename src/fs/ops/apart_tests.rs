@@ -1,10 +1,13 @@
 //! What a copy leaves of the folder its files are made in, and which of them it
 //! may remove; and files that a flag or an ACL keeps from being moved.
 
+use super::apart::meanwhile;
 use super::tests::{NEW, OLD, names, over_another};
 use super::*;
 use crate::fs::atomic::{Step, steps_of};
-use std::cell::RefCell;
+use rustix::fs::{FlockOperation, flock};
+use std::cell::{Cell, RefCell};
+use std::fs::File;
 use std::rc::Rc;
 use tempfile::tempdir;
 
@@ -205,6 +208,52 @@ fn a_folder_that_cant_go_keeps_its_mark() {
     fs::remove_dir(left.join("new")).unwrap();
     copy_selection_to(&[&from], &dest).unwrap();
     assert_eq!(names(&dest), ["a.txt"]);
+}
+
+/// Have the next folder of spyc's own to go hold what NFS makes of a file that is removed
+/// and still open, spyc's mark here: another name, there until the last who has it open
+/// lets it go. Whether it has gone.
+fn as_on_nfs(folder: impl FnOnce() -> PathBuf + 'static) -> Rc<Cell<bool>> {
+    let gone = Rc::new(Cell::new(false));
+    let went = Rc::clone(&gone);
+    meanwhile("copy.folder-going", move || {
+        let at = folder();
+        let mark = File::open(at.join("spyc-copies-here")).unwrap();
+        let other = at.join(".nfs0001");
+        fs::write(&other, "").unwrap();
+        meanwhile("copy.mark-closed", move || {
+            let free = flock(&mark, FlockOperation::NonBlockingLockExclusive);
+            assert_eq!(free, Ok(()), "the mark is held still");
+            fs::remove_file(other).unwrap();
+            went.set(true);
+        });
+    });
+    gone
+}
+
+/// Every copy to NFS would leave its folder there else.
+#[test]
+fn a_copys_folder_goes_where_an_open_file_keeps_a_name() {
+    let tmp = tempdir().unwrap();
+    let (from, dest) = over_another(tmp.path());
+    let gone = as_on_nfs({
+        let dest = dest.clone();
+        move || apart_in(&dest).unwrap()
+    });
+    copy_selection_to(&[&from], &dest).unwrap();
+    assert_eq!(names(&dest), ["a.txt"]);
+    assert!(gone.get(), "premise: it was in the folder");
+}
+
+#[test]
+fn what_a_killed_spyc_left_goes_where_an_open_file_keeps_a_name() {
+    let tmp = tempdir().unwrap();
+    let (from, dest) = over_another(tmp.path());
+    let left = left_by_a_killed_spyc(tmp.path(), &from, &dest);
+    let gone = as_on_nfs(move || left);
+    copy_selection_to(&[&from], &dest).unwrap();
+    assert_eq!(names(&dest), ["a.txt"]);
+    assert!(gone.get(), "premise: it was in the folder");
 }
 
 /// Another copy's, that still runs, stays, and so does its file.
@@ -495,6 +544,59 @@ mod kept_in_place {
             let at = dest.join(name);
             assert_eq!(fs::read_to_string(&at).unwrap(), NEW);
             assert_eq!(fs::read_to_string(fork(&at)).unwrap(), "its fork\n");
+        }
+    }
+}
+
+/// Several spycs that copy one tree over another at the same time: each file there is
+/// the old one or the new one at every moment, whole, and none of their folders stays.
+#[test]
+fn copies_of_one_tree_at_once_leave_it_whole_and_nothing_else() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    const FILES: usize = 12;
+    let long = |c: &str| c.repeat(200_000);
+    let (old, new) = (long("o"), long("n"));
+    let tmp = tempdir().unwrap();
+    let (tree, dest) = (tmp.path().join("tree"), tmp.path().join("dest"));
+    let there = dest.join("tree");
+    for (at, text) in [(&tree, &new), (&there, &old)] {
+        fs::create_dir_all(at.join("under")).unwrap();
+        for n in 0..FILES {
+            fs::write(at.join(format!("{n}")), text).unwrap();
+            fs::write(at.join(format!("under/{n}")), text).unwrap();
+        }
+    }
+    let done = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let reader = scope.spawn(|| {
+            while !done.load(Ordering::Relaxed) {
+                for n in 0..FILES {
+                    let read = fs::read_to_string(there.join(format!("{n}"))).unwrap();
+                    assert!(read == old || read == new, "a part of {n}");
+                }
+            }
+        });
+        let copy = || {
+            for _ in 0..5 {
+                // On a disk that gives a freed inode number again, a copy can take a
+                // file of another for its own, and skips it (#2920).
+                if let Err(e) = copy_selection_to(&[&tree], &dest) {
+                    assert!(e.to_string().contains("is in its place"), "{e}");
+                }
+            }
+        };
+        let copies = [(); 4].map(|()| scope.spawn(copy));
+        let copied = copies.map(std::thread::ScopedJoinHandle::join);
+        done.store(true, Ordering::Relaxed);
+        reader.join().unwrap();
+        assert!(copied.iter().all(Result::is_ok), "a copy failed");
+    });
+    assert_eq!(names(&dest), ["tree"]);
+    assert_eq!(names(&there), names(&tree));
+    assert_eq!(names(&there.join("under")), names(&tree.join("under")));
+    for n in 0..FILES {
+        for at in [format!("{n}"), format!("under/{n}")] {
+            assert!(fs::read_to_string(there.join(&at)).unwrap() == new, "{at}");
         }
     }
 }

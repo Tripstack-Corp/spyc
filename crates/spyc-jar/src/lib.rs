@@ -63,7 +63,7 @@
 pub const PACKAGE_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub mod attach;
-mod awaited;
+pub mod awaited;
 pub mod child_end;
 pub mod clean;
 mod clean_slate;

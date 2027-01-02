@@ -1,0 +1,36 @@
+---
+source: src/app/mouse/held_label_tests.rs
+expression: looks
+---
+60 columns, colour, in view
+─[1]  aa ─[2]  bb ─[3]  cc
+          AAAAAAAA
+
+60 columns, colour, held
+─[1]  aa ─[2]  bb ─[3]  cc
+          TTTTTTTT
+          ________
+60 columns, no colour, in view
+─[1]  aa ─[2]  bb ─[3]  cc
+          RRRRRRRR
+
+60 columns, no colour, held
+─[1]  aa ─[2]  bb ─[3]  cc
+
+          ________
+100 columns, colour, in view
+─[1]  aa ─[2]  bb ─[3]  cc
+          AAAAAAAA
+
+100 columns, colour, held
+─[1]  aa ─[2]  bb ─[3]  cc
+          TTTTTTTT
+          ________
+100 columns, no colour, in view
+─[1]  aa ─[2]  bb ─[3]  cc
+          RRRRRRRR
+
+100 columns, no colour, held
+─[1]  aa ─[2]  bb ─[3]  cc
+
+          ________

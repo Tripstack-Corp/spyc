@@ -62,8 +62,8 @@ impl super::super::App {
                         MouseDragTarget::List(side) => self.extend_row_selection(ev, side),
                         MouseDragTarget::Pane => self.extend_pane_selection(ev),
                         MouseDragTarget::Chrome => self.extend_chrome_selection(ev),
-                        MouseDragTarget::Project => self.extend_project_drag(ev),
-                        MouseDragTarget::Tab => self.extend_tab_drag(ev),
+                        MouseDragTarget::Project => self.extend_project_drag(ev, now),
+                        MouseDragTarget::Tab => self.extend_tab_drag(ev, now),
                         MouseDragTarget::OutlineEdge(slot) => {
                             self.drag_outline_edge(ev, slot);
                             Vec::new()
@@ -561,7 +561,8 @@ impl super::super::App {
         (true, None)
     }
 
-    /// [`Self::expire_held_drag`] on the loop's clock, arming its wake.
+    /// [`Self::expire_held_drag`] on the loop's clock, arming its wake, then the
+    /// label a drag holds (`held_label.rs`).
     pub(in crate::app) fn settle_held_drag(
         &mut self,
         now: Instant,
@@ -573,6 +574,7 @@ impl super::super::App {
             Some(due) => ctx.scheduler.arm(Deadline::HeldDrag, due),
             None => ctx.scheduler.disarm(Deadline::HeldDrag),
         }
+        self.settle_held_label(now, ctx);
         dropped
     }
 
@@ -640,7 +642,7 @@ impl super::super::App {
             claims: self.view.project().claims_of(side),
             cursor: commander.cursor.index,
             view_top: commander.cursor.view_top,
-            empty_marker: false,
+            no_rows: &[],
             focused: true,
             theme: &self.view.theme,
             selection: None,

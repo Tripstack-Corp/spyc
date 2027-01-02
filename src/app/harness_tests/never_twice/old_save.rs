@@ -5,7 +5,7 @@
 use super::saved::restored;
 use super::survivors::{end_it, outlived_its_spyc_and_jar, restart_shows};
 use super::*;
-use crate::state::sessions::{Manifest, SavedTab};
+use crate::state::sessions::{Manifest, SavedProgramState, SavedTab};
 
 /// `jar_app`, its tokens where a restore reads the marks: beside the sessions.
 fn app_marking(dir: &Path) -> App {
@@ -45,9 +45,14 @@ fn crashed_with_its_jar(app: &mut App, program: i32) {
     let socket = tabs(app).active().jar_socket().unwrap().to_path_buf();
     let jar: i32 = jar_says(&socket, "pid").unwrap().parse().unwrap();
     crash_away(app, &socket);
-    killed(&socket, rustix::process::Pid::from_raw(jar).unwrap());
+    the_jar_dies(&socket, jar, program);
+}
+
+/// The jar `jar` at `socket`, its spyc gone, dies, `program` running on.
+fn the_jar_dies(socket: &Path, jar: i32, program: i32) {
+    killed(socket, rustix::process::Pid::from_raw(jar).unwrap());
     eventually("the jar to have gone", || {
-        !runs(jar) && crate::pane::jar::held(Some(&socket), None).is_none()
+        !runs(jar) && crate::pane::jar::held(Some(socket), None).is_none()
     });
     assert!(runs(program), "premise: the program outlived its jar");
 }
@@ -84,6 +89,174 @@ fn an_old_save_starts_nothing_beside_the_program_a_later_session_started() {
         let shown = restart_shows(&mut app, dir.path(), 2);
         let _third = Ends(starts(dir.path()));
         assert_eq!(starts(dir.path()).len(), 3, "once it had ended: {shown}");
+    });
+}
+
+/// The same with the tab made a background task, before that session was first
+/// saved or after: its record of a task names no program, so the start's mark is
+/// all that does.
+#[test]
+fn an_old_save_starts_nothing_beside_a_program_saved_as_a_task() {
+    for saved_as_a_tab in [false, true] {
+        old_save_beside_a_task(saved_as_a_tab);
+    }
+}
+
+fn old_save_beside_a_task(saved_as_a_tab: bool) {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = app_marking(dir.path());
+        let program = hup_ignoring(dir.path());
+        let (first, old) = outlived_its_spyc_and_jar(&mut app, dir.path(), &program);
+        end_it(first);
+        save_as(&mut app, 7, Some(&old));
+        let shown = restored(&mut app, dir.path(), &old, 1);
+        let _second = Ends(starts(dir.path()));
+        assert_eq!(starts(dir.path()).len(), 2, "premise: it started: {shown}");
+        let second = starts(dir.path())[1];
+        lands(&mut app);
+        if saved_as_a_tab {
+            save_as(&mut app, 8, None);
+        }
+        app.demote_pane_to_task();
+        // Twice, as spyc saves again and again.
+        save_as(&mut app, 8, None);
+        let later = save_as(&mut app, 8, None);
+        assert_eq!(later.tasks.len(), 1, "premise: {:?}", app.flash_text());
+        let socket = &later.tasks[0].jar_socket;
+        let jar: i32 = jar_says(socket, "pid").unwrap().parse().unwrap();
+        for task in std::mem::take(&mut app.runtime.background_tasks.tasks) {
+            task.host.sever_jar();
+        }
+        eventually("the jar to have no owner", || owner_none(socket));
+        the_jar_dies(socket, jar, second);
+
+        let shown = restored(&mut app, dir.path(), &tab_of(7), 2);
+        let _started = Ends(starts(dir.path()));
+        let copies = starts(dir.path()).len();
+        assert_eq!(copies, 2, "started beside {second}: {shown}");
+        end_it(second);
+        let shown = restart_shows(&mut app, dir.path(), 2);
+        let _third = Ends(starts(dir.path()));
+        assert_eq!(starts(dir.path()).len(), 3, "once it had ended: {shown}");
+    });
+}
+
+/// The same with that tab closed in the later session, once its jar had died:
+/// its save lists no tab, and the start's mark stays for the old one.
+#[test]
+fn an_old_save_starts_nothing_beside_a_program_whose_tab_was_closed() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = app_marking(dir.path());
+        let program = hup_ignoring(dir.path());
+        let (first, old) = outlived_its_spyc_and_jar(&mut app, dir.path(), &program);
+        end_it(first);
+        save_as(&mut app, 7, Some(&old));
+        let shown = restored(&mut app, dir.path(), &old, 1);
+        let _second = Ends(starts(dir.path()));
+        assert_eq!(starts(dir.path()).len(), 2, "premise: it started: {shown}");
+        let second = starts(dir.path())[1];
+        lands(&mut app);
+        save_as(&mut app, 8, None);
+        let socket = tabs(&mut app).active().jar_socket().unwrap().to_path_buf();
+        let jar: i32 = jar_says(&socket, "pid").unwrap().parse().unwrap();
+        the_jar_dies(&socket, jar, second);
+        close_tab(&mut app);
+        assert!(app.runtime.project().pane_tabs.is_none(), "premise: closed");
+        // Twice, as spyc saves again and again.
+        save_as(&mut app, 8, None);
+        let later = save_as(&mut app, 8, None);
+        assert!(later.projects[0].tabs.is_empty(), "premise: none is saved");
+
+        let shown = restored(&mut app, dir.path(), &tab_of(7), 2);
+        let _started = Ends(starts(dir.path()));
+        let copies = starts(dir.path()).len();
+        assert_eq!(copies, 2, "started beside {second}: {shown}");
+    });
+}
+
+/// Another spyc runs the tab the old save names, in a folder for its jars that
+/// isn't this spyc's, as one started from another login has. The old save's
+/// restore finds no jar at the path it names, and leaves the tab to that spyc.
+#[test]
+fn an_old_save_leaves_a_tab_a_running_spyc_has_in_another_folder() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = app_marking(dir.path());
+        let program = hup_ignoring(dir.path());
+        let (first, old) = outlived_its_spyc_and_jar(&mut app, dir.path(), &program);
+        end_it(first);
+        let mut seven = save_as(&mut app, 7, Some(&old));
+        left_by_a_gone_spyc(&mut seven);
+        // As a quit saves it: `spyc -r` starts its command again (#2788).
+        seven.projects[0].tabs[0].program_state = SavedProgramState::ToldToEnd;
+        crate::state::sessions::save_session(&seven).unwrap();
+
+        let place = |app: &mut App, dirs| {
+            std::mem::replace(&mut app.runtime.jar_place.as_mut().unwrap().dirs, dirs)
+        };
+        let elsewhere = vec![dir.path().join("o"), dir.path().join("o").join("jars")];
+        let here = place(&mut app, elsewhere);
+        let shown = restored(&mut app, dir.path(), &old, 1);
+        let _second = Ends(starts(dir.path()));
+        assert_eq!(starts(dir.path()).len(), 2, "premise: it started: {shown}");
+        lands(&mut app);
+        let mut theirs = save_as(&mut app, 8, None);
+        let tab = &theirs.projects[0].tabs[0];
+        assert_eq!(tab.pane_id, old.pane_id, "premise: the one tab");
+        assert_ne!(tab.jar_socket, old.jar_socket, "premise: another folder");
+        let mut other = std::process::Command::new("sleep")
+            .arg("600")
+            .fork_spawn()
+            .unwrap();
+        theirs.pid = Some(other.id());
+        theirs.process_started = None;
+        theirs.process_exact = crate::state::sessions::ProcessExact::default();
+        crate::state::sessions::save_session(&theirs).unwrap();
+        // A spyc before this one takes the start's mark at its save, so that the
+        // tab's id is all that says the two are one.
+        let tokens = app.runtime.jar_place.as_ref().unwrap().tokens.clone();
+        for file in std::fs::read_dir(tokens).unwrap() {
+            let path = file.unwrap().path();
+            if path.to_string_lossy().ends_with(".starting") {
+                std::fs::remove_file(path).unwrap();
+            }
+        }
+        let their_tabs = app.runtime.project_mut().pane_tabs.take();
+        place(&mut app, here);
+
+        let read = (crate::state::sessions::load_manifests().into_iter())
+            .find(|m| m.id == 7)
+            .expect("saved");
+        app.restore_session(&read);
+        let settled = |app: &mut App| {
+            let _ = app.apply_sessions_judged();
+            app.apply_pane_starts();
+            let left = app
+                .flash_text()
+                .is_some_and(|said| said.contains("left to"));
+            let tabs = app.runtime.project_mut().pane_tabs.as_ref();
+            starts(dir.path()).len() > 2 || tabs.is_none_or(|t| !t.active().starting()) && left
+        };
+        let shared = std::cell::RefCell::new(&mut app);
+        crate::patience::until_seen(
+            "the restore to start the tab or leave it",
+            Duration::from_millis(20),
+            || settled(&mut shared.borrow_mut()),
+            || shared.borrow().flash_text().unwrap_or_default().to_owned(),
+        );
+        let copies = starts(dir.path());
+        let _all = Ends(copies.clone());
+        let said = app.flash_text().unwrap_or_default().to_owned();
+        app.runtime.project_mut().pane_tabs = their_tabs;
+        end(&mut app);
+        other.kill().unwrap();
+        other.wait().unwrap();
+        assert_eq!(copies.len(), 2, "started beside {}: {said}", copies[1]);
+        let whose = format!("(pid {})", other.id());
+        assert!(said.contains("1 tab left to"), "{said}");
+        assert!(said.contains(&whose), "it doesn't name that spyc: {said}");
     });
 }
 

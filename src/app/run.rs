@@ -16,7 +16,7 @@ mod preview_tests;
 
 use crate::spyc_debug;
 
-pub(super) use pace::Draw;
+pub(super) use pace::{Draw, HELD_LABEL};
 
 use super::closes::{AtQuit, end_each_at_quit};
 use super::proc::Ending;
@@ -109,6 +109,8 @@ pub struct RunCtx {
     pub(super) draw: Draw,
     /// The input that ended a burst (`burst.rs`), the next to be taken.
     next_input: Option<Event>,
+    /// The key just taken was typed at a program and did no more.
+    typed_on: bool,
     /// Input kept while a handover began (`App::take_kept_input`), taken
     /// before any other.
     kept_input: std::collections::VecDeque<Event>,
@@ -139,6 +141,7 @@ impl RunCtx {
             question_up: None,
             draw: Draw::default(),
             next_input: None,
+            typed_on: false,
             kept_input: std::collections::VecDeque::new(),
         }
     }
@@ -270,6 +273,7 @@ impl App {
                 Draw::first()
             },
             next_input: None,
+            typed_on: false,
             kept_input: std::collections::VecDeque::new(),
         };
         self.sync_watch(&mut ctx);
@@ -329,6 +333,7 @@ impl App {
             // program that asked for releases.
             Ok(Message::Input(Event::Key(key))) if key.kind == KeyEventKind::Release => {
                 let effects = self.handle_key_release(key);
+                ctx.typed_on = input::only_sent_on(&effects);
                 self.run_effects(effects, terminal, foreground_exec);
             }
             Ok(Message::Input(ev)) => {
@@ -670,6 +675,7 @@ impl App {
             Ending::TerminalLost => "the terminal closed",
         };
         self.leave_unwritten_noted();
+        let unsaved = self.take_unsaved();
         for (_, host) in self.jar_hosts() {
             host.sever_jar();
         }
@@ -682,7 +688,7 @@ impl App {
             )
         };
         self.state.note_event(&format!("{crash}: {runs_on}"));
-        self.finish_autosave_within(Duration::from_secs(5));
+        self.finish_saving_within(unsaved, Duration::from_secs(5));
         self.finish_visits_within(Duration::from_secs(5));
         self.flush_boards();
         // A tab closed just before ends all the same (#2559), and a `^c` leaves
@@ -854,12 +860,9 @@ impl App {
             // DispatchFlow keeps control flow loop-side: Continue is the
             // scroll-throttle early-out, Exit is reader death. Inputs that
             // queued up behind one like them are dispatched with it.
-            let flow = ctx.take_burst(effective, &msg_rx, |ctx, message, follows| {
-                if follows {
-                    self.snapshot_pane_routing();
-                }
+            let flow = self.take_pass(&mut ctx, effective, &msg_rx, &mut |app, ctx, message| {
                 let exec = &foreground_exec;
-                self.dispatch_effective(message, terminal, exec, &reader_done, read_err, ctx)
+                app.dispatch_effective(message, terminal, exec, &reader_done, read_err, ctx)
             });
             match flow {
                 Ok(DispatchFlow::Continue) => {

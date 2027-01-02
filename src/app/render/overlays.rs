@@ -76,7 +76,12 @@ const fn consent_frame(kind: &PromptKind) -> Option<ConsentFrame> {
                 ("[Esc] ", "not now", KeyCode::Esc),
             ],
         ),
-        PromptKind::OrphanJars => (
+        PromptKind::OrphanJars { asking: true } => (
+            " spyc: jars no spyc owns ",
+            90,
+            &[("[Esc] ", "leave them", KeyCode::Esc)],
+        ),
+        PromptKind::OrphanJars { asking: false } => (
             " spyc: jars no spyc owns ",
             90,
             &[

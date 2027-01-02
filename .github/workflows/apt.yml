@@ -213,7 +213,7 @@ jobs:
             # packages it, and fails for a release from 3.0.0 on whose
             # tarball has none, which fails this publish.
             for arch in x86_64 aarch64; do
-              rm -rf unpacked "targets-$arch" && mkdir unpacked
+              rm -rf unpacked notices "targets-$arch" && mkdir unpacked notices
               tar xzf tarballs/spyc-*-linux-${arch}.tar.gz -C unpacked
               for bin in spyc spyc-jar; do
                 if [ -f "unpacked/$bin" ]; then
@@ -225,9 +225,15 @@ jobs:
               if [ -d unpacked/lib/spyc/targets ]; then
                 mv unpacked/lib/spyc/targets "targets-$arch"
               fi
+              # The notices of what is built in, from 3.1.0 on too: `make deb`
+              # fails for one of those without them. Both archives' are the same.
+              if [ -f unpacked/THIRD-PARTY-LICENSES ]; then
+                mv unpacked/THIRD-PARTY-LICENSES notices/
+              fi
             done
             rm -rf unpacked
-            make deb deb-targets VERSION="$ver" TARGETS_AMD64=targets-x86_64 TARGETS_ARM64=targets-aarch64
+            make deb deb-targets VERSION="$ver" NOTICES=notices \
+              TARGETS_AMD64=targets-x86_64 TARGETS_ARM64=targets-aarch64
             cp dist/spyc*_*.deb aptrepo/
             rm -f dist/spyc*_*.deb
           done < build-tags.txt

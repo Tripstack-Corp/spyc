@@ -632,14 +632,16 @@ the bump gate. `.config/deny.toml` records the same.
   requires Apple Developer enrollment and is out of scope; the
   provenance attestation is the origin proof instead.
 - **The MCP socket serves your user only, and that is the whole boundary.**
-  `start_socket_server` wraps the bind in `umask(0o077)` so the socket
-  lands 0700, and refuses to serve at all rather than fall back to a
-  world-writable `/tmp`. Each connection is then checked against the
-  kernel's record of who opened it (`SO_PEERCRED` on Linux,
-  `getpeereid` on macOS), as `spyc-jar`'s sockets are, and another
-  user's, or one the kernel can't name, is closed before a byte of it is
-  read. But anyone running as your user on the same machine can still open
-  it and exercise the MCP tool surface: we rely on user-process isolation,
+  `start_socket_server` binds the socket in spyc's state directory,
+  which it has made yours alone (`0700`) first, then sets the socket
+  itself to `0600`, so no other user can reach it even as it is bound.
+  It refuses to serve at all rather than fall back to a world-writable
+  `/tmp`. Each connection is then checked against the kernel's record
+  of who opened it (`SO_PEERCRED` on Linux, `getpeereid` on macOS), as
+  `spyc-jar`'s sockets are, and another user's, or one the kernel
+  can't name, is closed before a byte of it is read. But anyone
+  running as your user on the same machine can still open it and
+  exercise the MCP tool surface: we rely on user-process isolation,
   not on stricter ACLs. Only the three control requests also need the
   session's token.
 - **Wiring an agent puts spyc in every session of it,** not only those spyc

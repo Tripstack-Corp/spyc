@@ -1,7 +1,7 @@
 //! What spyc keeps of the input Antigravity (`agy`) gives its `statusLine`
 //! command: the model and effort, context flags, multi-bucket quota windows,
 //! plan tier, approval mode, sandbox state, live subagents, background task
-//! count and queued prompt count. The email, cwd, transcript path, title, cost
+//! count, queued prompt count and agy's own version. The email, cwd, transcript path, title, cost
 //! and subagent role text stay behind; only this bounded projection travels to
 //! spyc.
 
@@ -110,6 +110,9 @@ pub struct AgySubagent {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgyStatusline {
+    /// The version of the agy that gave it, for `:pane-info`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -135,6 +138,7 @@ pub struct AgyStatusline {
 }
 
 impl AgyStatusline {
+    /// Whether it holds nothing for the agent strip, which shows no version.
     #[must_use]
     pub const fn is_empty(&self) -> bool {
         self.model.is_none()
@@ -177,6 +181,7 @@ impl AgyStatusline {
         subagents.sort_by_key(|s| !s.running);
         subagents.truncate(MAX_SUBAGENTS);
         Self {
+            version: self.version.as_deref().and_then(version),
             model: self.model.and_then(|s| label(&s, 80)),
             effort: self.effort.and_then(|s| label(&s, 16)),
             exceeds_200k: self.exceeds_200k,
@@ -271,6 +276,7 @@ pub fn project_at(payload: &Value, now_secs: i64) -> Option<AgyStatusline> {
     let task_count = bounded_count(&payload["task_count"]);
     let pending_input_count = bounded_count(&payload["pending_input_count"]);
     let projected = AgyStatusline {
+        version: payload["version"].as_str().and_then(version),
         model,
         effort,
         exceeds_200k,
@@ -284,6 +290,11 @@ pub fn project_at(payload: &Value, now_secs: i64) -> Option<AgyStatusline> {
         pending_input_count,
     };
     (!projected.is_empty()).then_some(projected)
+}
+
+/// `text` as a version, when it is one.
+fn version(text: &str) -> Option<String> {
+    super::running_version::plain(text).map(str::to_owned)
 }
 
 fn project_quotas(value: &Value, now_secs: i64) -> Vec<QuotaBucket> {
@@ -499,6 +510,7 @@ mod tests {
     #[test]
     fn projects_agy_fields_and_keeps_private_ones_out() {
         let agy = project_at(&sample_payload(), 1_795_000_000).expect("agy payload");
+        assert_eq!(agy.version.as_deref(), Some("1.5.14"));
         assert_eq!(agy.model.as_deref(), Some("Gemini 4 Hydrogen (High)"));
         assert_eq!(agy.effort.as_deref(), Some("high"));
         assert_eq!(agy.plan_tier.as_deref(), Some("Google AI Pro"));
@@ -531,6 +543,21 @@ mod tests {
         assert!(!wire.contains("SENTINEL"), "{wire}");
         assert!(!wire.contains("PRIVATE_EMAIL"), "{wire}");
         assert!(!wire.contains("1.23"), "{wire}");
+    }
+
+    /// Nothing but a version passes for one, from agy or from the wire.
+    #[test]
+    fn a_version_that_isnt_one_is_left_out() {
+        let mut payload = sample_payload();
+        payload["version"] = json!("1.5\u{1b}[2J");
+        let agy = project_at(&payload, 1_795_000_000).expect("the rest is kept");
+        assert_eq!(agy.version, None);
+        let sent = AgyStatusline {
+            version: Some("1".repeat(500)),
+            task_count: 1,
+            ..AgyStatusline::default()
+        };
+        assert_eq!(sent.bounded().version, None);
     }
 
     #[test]

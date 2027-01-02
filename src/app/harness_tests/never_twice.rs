@@ -305,8 +305,8 @@ impl Drop for OtherSpyc {
 }
 
 /// Run by the tests here as another spyc, in a process of its own: own the
-/// jar at `$JAR_TEST_OWN` with the token in `$JAR_TEST_TOKEN`, say so, and
-/// hold it until standard input closes.
+/// jar at `$JAR_TEST_OWN` with the token in `$JAR_TEST_TOKEN`, name itself to
+/// it, say so, and hold it until standard input closes.
 #[test]
 #[ignore = "run by the tests here as another spyc, in a process of its own"]
 fn own_a_jar_as_another_spyc() {
@@ -318,6 +318,17 @@ fn own_a_jar_as_another_spyc() {
         return;
     };
     let owner = own(Path::new(&socket), Path::new(&token));
+    // As a spyc does: once it has ended, its word alone says that the owner its
+    // jar names still is gone.
+    let (key, word) = ("owner_spyc", crate::pane::jar::own_spyc());
+    let says = spyc_jar::proto::Msg::SetInfo {
+        key: key.into(),
+        value: word.into(),
+    };
+    owner.1.send(&says).unwrap();
+    eventually("the jar to have this spyc's word", || {
+        jar_says(Path::new(&socket), key).as_deref() == Some(word)
+    });
     println!("owning the jar");
     std::io::stdout().flush().unwrap();
     // A byte lets go of the jar; the end of standard input ends the process.

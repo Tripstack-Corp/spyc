@@ -420,6 +420,7 @@ impl App {
         use ratatui::text::Span;
         let tab_layout = self.tab_cells(tabs, is_scrolling, bar_width);
         let in_view = self.in_view_tab();
+        let held = self.held_tab();
         let mut used = 0usize;
         let mut active_shown = false;
         let fitted = tabs.tabs().iter().enumerate().zip(tab_layout);
@@ -489,6 +490,12 @@ impl App {
                 styles.unseen
             } else {
                 styles.inactive
+            };
+            let style = if held == Some(entry.info.id.as_str()) {
+                // #2871: as wide, so the bar doesn't move; the dot keeps its own.
+                self.view.theme.held_tab()
+            } else {
+                style
             };
             spans.push(Span::styled(bracket, style));
             if let Some(dot) = dot {

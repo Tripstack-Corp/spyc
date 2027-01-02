@@ -114,7 +114,7 @@ fn page_cols(app: &App, view_top: usize, (w, h): (u16, u16)) -> u16 {
         claims: None,
         cursor: 0,
         view_top,
-        empty_marker: false,
+        no_rows: &[],
         focused: true,
         theme: &app.view.theme,
         selection: None,

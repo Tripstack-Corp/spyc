@@ -85,7 +85,11 @@ impl ListKeys {
                 "Lists the programs on a connected host, to open one in a tab.",
             ),
             key("t", "shell tab", "Opens a tab on the host with your shell."),
-            key("c", "connect", "Connects to the host."),
+            key(
+                "c",
+                "connect",
+                "Connects to the host. Esc gives up while it connects.",
+            ),
             key(
                 "D",
                 "disconnect",
@@ -292,6 +296,19 @@ impl ListKeys {
             ),
         ]],
         &list_help::SESSION_COMING,
+    );
+
+    /// The same after a wait for a disk, where `Esc` is no way out.
+    pub const SESSION_GOES_ON: Self = Self::one(
+        &[&[
+            HELP,
+            key(
+                "q",
+                "drop it",
+                "Gives up the restore. The session stays saved.",
+            ),
+        ]],
+        &list_help::SESSION_GOES_ON,
     );
 
     /// The one session a restore shows while a disk doesn't answer.
@@ -610,7 +627,7 @@ impl PagerView {
 
 /// Each list's keys, by every row they change with.
 #[cfg(test)]
-pub(super) const ALL: [ListKeys; 17] = [
+pub(super) const ALL: [ListKeys; 18] = [
     ListKeys::HOSTS,
     ListKeys::PROGRAMS,
     ListKeys::PROJECTS,
@@ -625,6 +642,7 @@ pub(super) const ALL: [ListKeys; 17] = [
     ListKeys::WORKTREES_UNSORTED,
     ListKeys::SESSIONS,
     ListKeys::SESSION_COMING,
+    ListKeys::SESSION_GOES_ON,
     ListKeys::SESSION_WAITS,
     ListKeys::HISTORY,
     ListKeys::JUMPS,

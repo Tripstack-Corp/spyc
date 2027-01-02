@@ -36,6 +36,10 @@ impl World {
             RestartNo => self.restart('n'),
             RestartFails => self.restart_with_no_jar(),
             RestartRefused => self.restart_refused(),
+            RestartWithThreads(left) => {
+                crate::threads::with_threads(left, || self.restart('y'));
+                self.settle();
+            }
             RestartStops => self.restart_that_stops(),
             RestartJarDies => self.restart_whose_jar_dies(),
             ResumeTyped => self.resume_typed(),
@@ -51,6 +55,8 @@ impl World {
                 self.app().promote_task_to_pane(None);
                 self.signals_arrive();
             }
+            TaskAndBack => self.task_and_back(false),
+            TaskAndBackOverACrash => self.task_and_back(true),
             Pause | Resume => {
                 let app = self.app();
                 let fx = match mv {
@@ -81,7 +87,8 @@ impl World {
             LateStart => self.next_start_is_late(),
             Lapse => self.lapse(),
             SpycKilled => self.killed_and_restored(),
-            Copied => self.copied(),
+            Copied => self.copy = Some(self.copied()),
+            CopiedAgain => self.third = Some(self.copied()),
             CopyRestored => self.killed_and_copy_restored(),
             JarKilled => self.jar_killed(),
             Killed => {
@@ -331,6 +338,21 @@ impl World {
     fn active_socket(&mut self) -> PathBuf {
         let tab = jar_start::tabs(self.app()).active();
         tab.jar_socket().expect("a tab in a jar").to_path_buf()
+    }
+
+    /// The tab made a task, and the last task a tab again. A spyc `killed` in
+    /// between has saved the task, whose record doesn't say which tab it was.
+    fn task_and_back(&mut self, killed: bool) {
+        self.make(ToTask);
+        self.settle();
+        if killed {
+            self.save();
+            self.killed_and_restored();
+            self.settle();
+            // `SpycKilled` by itself looks at the tabs that came back.
+            self.same = None;
+        }
+        self.make(ToPane);
     }
 
     fn resume_typed(&mut self) {

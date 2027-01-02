@@ -401,31 +401,6 @@ fn codex_approval_scan_has_a_deadline_despite_continuous_redraws() {
         assert!(
             app.open_landed_tab_in("sh -c 'stty raw -echo; printf READY; exec cat'", tmp.path())
         );
-        let wait_screen = |app: &mut App, expected: &str| {
-            // Startup is not the approval deadline under test. Parallel PTY
-            // launches can take seconds; keep the same budget as agent_argv.
-            let deadline = Instant::now() + Duration::from_secs(10);
-            loop {
-                let pane = &mut app
-                    .runtime
-                    .project_mut()
-                    .pane_tabs
-                    .as_mut()
-                    .unwrap()
-                    .tabs_mut()[0]
-                    .pane;
-                pane.drain_output();
-                let visible = pane.visible_lines().join("\n");
-                if visible.contains(expected) {
-                    break;
-                }
-                assert!(
-                    Instant::now() < deadline,
-                    "screen did not contain {expected}: {visible}"
-                );
-                std::thread::sleep(Duration::from_millis(5));
-            }
-        };
         wait_screen(&mut app, "READY");
         let fixture = include_str!("../../../tests/fixtures/codex-approval-exec.txt");
         {

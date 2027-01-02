@@ -82,7 +82,7 @@ impl App {
         // the view under it is the one that gets to close.
         let exit_scrollback = self.pager_in_slot_mut(slot).is_some_and(|view| {
             // It has yet to go to the place to scroll from.
-            if view.holds_keys() {
+            if view.holds_keys() || view.waits_for_its_first_lines() {
                 return false;
             }
             // Prefer the height the renderer recorded for THIS pager; `pager_viewport`

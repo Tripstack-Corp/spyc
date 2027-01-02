@@ -279,13 +279,17 @@ impl App {
 
     /// Why a handover, which would end it, is refused for an editor, or any
     /// program, open in the top pane or column `b` of a project: to close it. Or
-    /// for a restore that waits for a disk: what spyc has until then is saved
-    /// nowhere, and would be handed over as the session.
+    /// for a restore that waits for a disk, or asks its jars after that: what
+    /// spyc has until then is saved nowhere, and would be handed over as the
+    /// session.
     pub(in crate::app) fn open_in_front(&self) -> Option<String> {
         if self.runtime.disks.restores.waits() {
             return Some(
                 "its session waits for a disk to be restored; Esc there goes on without it".into(),
             );
+        }
+        if self.restore_goes_on() {
+            return Some("its session is being restored; try again in a moment".into());
         }
         (self.state.open_projects()).find_map(|p| self.open_in_front_of(p.id))
     }

@@ -54,6 +54,8 @@ pub mod words;
 
 use back::passing;
 pub use doubt::{Doubt, PROGRAM_NOT_TOLD, held_for_its_prompt};
+#[cfg(test)]
+pub use end::GRACES;
 pub use end::end_there;
 pub use images::GivenUp;
 use pace::{Pace, wanted};
@@ -924,7 +926,7 @@ impl Reached<'_> {
             signals.close_and_wait(Instant::now() + WRITE_STALL);
             return Ok(Next::Ask);
         }
-        let mut host = PtyHost::around_jar(*jarred, self.start.size)?;
+        let mut host = self.to_end(*jarred)?;
         self.start.tab.lock().ended_from_here = true;
         let steps = self.start.steps();
         let ends = steps.begin("ending its program there", None);

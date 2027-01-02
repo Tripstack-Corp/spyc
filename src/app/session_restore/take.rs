@@ -466,6 +466,9 @@ fn taken_as(taken: Taken, judged: &Judged) -> Judged {
 /// spyc in its own jar is still named by the spyc that hands it over, and is
 /// this one's to take.
 ///
+/// A tab goes by its id as well as by its jar's path: a running spyc whose jars
+/// are in another folder has it at another one (#2571).
+///
 /// A task one of them kept for a later restore has no mark there (#2339), so
 /// a task is theirs only when its jar said a live spyc owns it: a restore
 /// never starts a task again, and a jar with an owner refuses a second.
@@ -477,9 +480,15 @@ fn less_what_others_have(read: &Manifest, judged: &Judged) -> Judged {
     let owned = |jar: &Path| judged.held.contains(jar) || judged.on_its_way.contains(jar);
     let runs = |t: &&SavedTab| !t.unopened && t.program_state != SavedProgramState::Ended;
     let projects = theirs.iter().flat_map(|m| &m.projects);
-    let tabs = projects.flat_map(|p| &p.tabs).filter(runs);
+    let tabs: Vec<&SavedTab> = projects.flat_map(|p| &p.tabs).filter(runs).collect();
     let tasks = theirs.iter().flat_map(|m| &m.tasks);
-    let jars: HashSet<&Path> = (tabs.filter_map(|t| t.jar_socket.as_deref()))
+    let ids: HashSet<&str> = (tabs.iter().copied().filter(|t| itself(t)))
+        .map(|t| t.pane_id.as_str())
+        .collect();
+    let of_ids =
+        (every_tab(read).filter(|t| itself(t))).filter(|t| ids.contains(t.pane_id.as_str()));
+    let jars: HashSet<&Path> = (tabs.iter().copied().chain(of_ids))
+        .filter_map(|t| t.jar_socket.as_deref())
         .chain(tasks.map(|t| t.jar_socket.as_path()).filter(|s| owned(s)))
         .collect();
     let held: HashSet<PathBuf> = (read.jar_sockets())
@@ -491,6 +500,19 @@ fn less_what_others_have(read: &Manifest, judged: &Judged) -> Judged {
         held,
         ..judged.clone()
     }
+}
+
+/// Whether `tab` is the tab its id names, not a copy of it, which runs nothing or
+/// a program of its own.
+fn itself(tab: &SavedTab) -> bool {
+    let copy = tab.copy_of.is_some() || tab.program_state == SavedProgramState::Fresh;
+    !tab.pane_id.is_empty() && !copy
+}
+
+/// The tabs of `session`, its closed projects' too.
+fn every_tab(session: &Manifest) -> impl Iterator<Item = &SavedTab> {
+    let closed = session.closed_projects.iter().map(|c| &c.project);
+    (session.projects.iter().chain(closed)).flat_map(|p| &p.tabs)
 }
 
 /// The saved sessions of the spycs that run, but `read`.
@@ -525,8 +547,16 @@ pub(super) fn left_with(read: &Manifest, held: &HashSet<PathBuf>) -> Option<Stri
         .filter(|(n, ..)| *n > 0)
         .map(|(n, one, many)| format!("{n} {}", crate::words::plural(*n, one, many)))
         .collect();
+    let is_held = |t: &&SavedTab| t.jar_socket.as_ref().is_some_and(|s| held.contains(s));
+    let ids: HashSet<&str> = (every_tab(read).filter(is_held).filter(|t| itself(t)))
+        .map(|t| t.pane_id.as_str())
+        .collect();
+    let has_one = |m: &Manifest| {
+        let mut tabs = every_tab(m).filter(|t| itself(t));
+        tabs.any(|t| !t.unopened && ids.contains(t.pane_id.as_str()))
+    };
     let whose: Vec<String> = (running_beside(read).iter())
-        .filter(|m| theirs(m))
+        .filter(|m| theirs(m) || has_one(m))
         .map(|m| match m.pid {
             Some(pid) => format!("{} (pid {pid})", shown_name(m)),
             None => shown_name(m),

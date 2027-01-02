@@ -262,6 +262,10 @@ pub struct TabInfo {
     /// Its program had ended when a restore brought the tab back, and hasn't
     /// been started here. Never saved: its record says as much.
     pub came_back_ended: bool,
+    /// The save this tab came back from said that its program had ended, and
+    /// its end hasn't been marked here yet: the log had it then (#2680). Never
+    /// saved.
+    pub end_was_saved: bool,
     /// A restore doesn't start it again (#2788): once its program has ended,
     /// the tab stays so. Never saved: its record says as much.
     pub left_if_ended: bool,
@@ -481,6 +485,7 @@ impl TabInfo {
             far: None,
             held_for_its_prompt: false,
             came_back_ended: false,
+            end_was_saved: false,
             left_if_ended: false,
             built_by_spyc: false,
             start_env: StartEnv::Project,
@@ -539,7 +544,8 @@ pub struct Marked {
     pub ended: Vec<(String, String)>,
     /// Whether a tab marked [`TabEnd::Unseen`] took the status known since. The
     /// mark goes up at the terminal's close, which can come before the
-    /// program's end (#2311), and its end has been told already.
+    /// program's end (#2311), and its end has been told already. Or whether one
+    /// was marked whose end its save had ([`TabInfo::end_was_saved`]).
     pub late: bool,
 }
 
@@ -742,7 +748,8 @@ impl PaneTabs {
                     entry.info.suspended = false;
                 }
                 entry.info.ended = Some(TabEnd::of(entry.pane.exit_status()));
-                if late {
+                let known = std::mem::take(&mut entry.info.end_was_saved);
+                if late || known {
                     marked.late = true;
                 } else {
                     let shown = entry.info.shown_with_end();

@@ -1,6 +1,6 @@
 //! Per-column browser Model and its constructor.
 
-use super::{GitCache, GitState, RowData, View};
+use super::{GitCache, GitState, KeptOff, RowData, View};
 use crate::config::Config;
 use crate::fs::Listing;
 use crate::state::{Cursor, IgnoreMasks, Picks};
@@ -41,6 +41,8 @@ pub struct Commander {
     pub list_place: Option<ListPlace>,
     /// The rendered display rows (derived from `listing` + filter + sort).
     pub rows: Vec<RowData>,
+    /// Why `rows` has none of the folder's entries, where it has no row.
+    pub kept_off: KeptOff,
     /// The geometry slice of this browser's last rendered grid (cols ×
     /// rows-per-col), written by render and read by cursor/page-math.
     pub grid_dims: GridDims,
@@ -167,12 +169,6 @@ impl Commander {
         }
     }
 
-    /// Whether a list with no rows is a folder's that holds nothing: one still
-    /// to be read, or that can't be, isn't known to.
-    pub fn lists_a_read_folder(&self) -> bool {
-        self.view == View::Dir && !self.unread
-    }
-
     /// A column that shows `listing`, with nothing else about it known.
     pub fn showing(listing: Listing, config: &Config) -> Self {
         let sort_order = crate::fs::listing::SortMode::Name;
@@ -188,6 +184,7 @@ impl Commander {
             cursor: Cursor::new(),
             list_place: None,
             rows: Vec::new(),
+            kept_off: KeptOff::default(),
             grid_dims: GridDims::new(1, 1),
             page: PageSpan::default(),
             list_generation: 0,

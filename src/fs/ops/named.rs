@@ -28,7 +28,13 @@ pub fn failed_at(e: io::Error, path: &Path) -> io::Error {
     if !is_bare(&e) {
         return e;
     }
-    io::Error::new(e.kind(), format!("{e}: '{}'", brief(path)))
+    // Linux says it of a file or a folder with another mounted on it, and a container has
+    // its own `/etc/hosts` so.
+    let mounted = match e.kind() {
+        ErrorKind::ResourceBusy => " (is something mounted there?)",
+        _ => "",
+    };
+    io::Error::new(e.kind(), format!("{e}: '{}'{mounted}", brief(path)))
 }
 
 /// `e`, of copying the bytes of the file `src` to `dst`. Both are named by one that may

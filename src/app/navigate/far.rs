@@ -31,7 +31,7 @@ use crate::pane::jar::remote::FarTab;
 use crate::pane::jar::remote::folder::{FarFolder, whole_there};
 use crate::pane::pathref::{PathRef, every_path_ref, named_refs};
 use crate::remote::files::{self, Answer, Ask, Tell};
-use crate::remote::{Link, far_path, ssh};
+use crate::remote::{Link, Target, far_path, ssh};
 use crate::shell::PanePath;
 
 /// What is looked for.
@@ -164,11 +164,12 @@ impl FarSeek {
     fn look_for(&self, ask: Ask) -> Result<Led> {
         let host = &self.host;
         // A host the user has disconnected may be connected for a while yet: it
-        // isn't asked, and an answer lost by that isn't one the link lost.
+        // isn't asked, an answer that still comes isn't taken, and one lost by that
+        // isn't one the link lost.
         let cut_off = || ssh::hosts().is_cut_off(host);
         let led = (!cut_off()).then(|| self.look_there(ask));
         match led {
-            Some(led) if led.is_ok() || !cut_off() => led,
+            Some(led) if !cut_off() => led,
             _ => bail!("{host} is disconnected; :remote connect {host} first"),
         }
     }
@@ -187,7 +188,8 @@ impl FarSeek {
                 line: at.line,
             })
         };
-        if let Some(folder) = self.exact_folder(&link, &refs)? {
+        let at = (&link, ready.target);
+        if let Some(folder) = self.exact_folder(at, &refs)? {
             let to = Leads::Into(folder);
             return Ok(Led { to, passed: None });
         }
@@ -198,7 +200,7 @@ impl FarSeek {
         let newer = &refs[..file_here.as_ref().map_or(refs.len(), |(i, _)| *i)];
         let paths: Vec<&Path> = newer.iter().map(|at| at.path.as_path()).collect();
         let files::Reply { answer, unreadable } =
-            files::ask(&link, host, &paths, ask, &self.wanted, &self.tell)?;
+            files::ask(at, host, &paths, ask, &self.wanted, &self.tell)?;
         // What was picked or typed names one file, so nothing is passed by.
         let shut = unreadable.filter(|_| matches!(self.sought, Sought::Newest(_)));
         let shut_path = shut.map(|at| newer[at].path.display());
@@ -244,14 +246,14 @@ impl FarSeek {
 
     /// The folder there that is named by all that was typed at `J`, so that `a:12`
     /// isn't taken for line 12 of a file `a` beside it.
-    fn exact_folder(&self, link: &Link, refs: &[PathRef]) -> Result<Option<PathRef>> {
+    fn exact_folder(&self, at: (&Link, Target), refs: &[PathRef]) -> Result<Option<PathRef>> {
         let [all, _, ..] = refs else { return Ok(None) };
         if !self.goes_in {
             return Ok(None);
         }
         let (host, path) = (&self.host, [all.path.as_path()]);
         let ask = Ask::WhatIsThere;
-        let reply = files::ask(link, host, &path, ask, &self.wanted, &self.tell)?;
+        let reply = files::ask(at, host, &path, ask, &self.wanted, &self.tell)?;
         Ok(matches!(reply.answer, Answer::Folder(_)).then(|| all.clone()))
     }
 
@@ -348,7 +350,7 @@ impl FarSeek {
         )
     }
 
-    /// Have the read `tell` how much of a picture has come.
+    /// Have the read `tell` how far it is.
     pub(in crate::app) fn tells(&mut self, tell: Tell) {
         self.tell = tell;
     }

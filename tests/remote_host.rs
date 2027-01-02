@@ -17,7 +17,7 @@ use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 
-use spyc::remote::{Alive, Failure, Hosts, Ready, Source, Sources, Ssh, Target};
+use spyc::remote::{Alive, Failure, Hosts, Ready, Source, Sources, Ssh, Target, Waits};
 
 #[path = "../src/patience.rs"]
 mod patience;
@@ -70,6 +70,9 @@ mod lost;
 #[path = "remote_host/jar_first.rs"]
 mod jar_first;
 
+#[path = "remote_host/hangs.rs"]
+mod hangs;
+
 use patience::Patience;
 
 /// The name the tests give the host, as `[remote.hosts]` would.
@@ -112,6 +115,7 @@ impl Far {
             control_dir: control,
             alive: Alive::default(),
             compression: true,
+            waits: Waits::default(),
         };
         Some(Self {
             host,
@@ -167,8 +171,24 @@ fn connect(
     Ok(ready)
 }
 
-/// This test build's binaries, for this machine's own target; no other.
+/// What stands in for `spyc` where a test only connects: no test runs the one on the
+/// far side, and each connect waits for it. A debug build's is a thousand times this,
+/// and goes at the pace that leaves room for keys. Nothing of `spyc-jar`'s, so that one
+/// put in the other's place is seen.
+const SMALL_SPYC: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.lock");
+
+/// This test build's `spyc-jar` and [`SMALL_SPYC`], for this machine's own target; no
+/// other.
 fn this_build(target: Target) -> Result<Sources, Failure> {
+    build_with(target, SMALL_SPYC)
+}
+
+/// This test build's two binaries: for a test of the copy itself, which is to last.
+fn this_build_whole(target: Target) -> Result<Sources, Failure> {
+    build_with(target, env!("CARGO_BIN_EXE_spyc"))
+}
+
+fn build_with(target: Target, spyc: &str) -> Result<Sources, Failure> {
     let own = Target::own().expect("premise: the tests run on a target spyc ships for");
     if target != own {
         return Err(Failure::NotCarried {
@@ -180,7 +200,7 @@ fn this_build(target: Target) -> Result<Sources, Failure> {
     let build = build_info(&jar).expect("the test's spyc-jar says its build");
     Ok(Sources {
         jar: Source::open(jar)?,
-        spyc: Source::open(PathBuf::from(env!("CARGO_BIN_EXE_spyc")))?,
+        spyc: Source::open(PathBuf::from(spyc))?,
         build,
     })
 }
@@ -627,11 +647,22 @@ fn mode_of(path: &Path) -> u32 {
         & 0o7777
 }
 
-/// Whether the far entry holds this build's two binaries, byte for byte.
+/// Whether the far entry holds the two files of [`this_build`], byte for byte.
 fn holds_this_build(entry: &Path) -> bool {
-    let same =
-        |name: &str, ours: &str| std::fs::read(entry.join(name)).ok() == std::fs::read(ours).ok();
-    same("spyc-jar", env!("CARGO_BIN_EXE_spyc-jar")) && same("spyc", env!("CARGO_BIN_EXE_spyc"))
+    holds(entry, SMALL_SPYC)
+}
+
+/// Whether the far entry holds the two binaries of [`this_build_whole`], byte for byte.
+fn holds_this_build_whole(entry: &Path) -> bool {
+    holds(entry, env!("CARGO_BIN_EXE_spyc"))
+}
+
+fn holds(entry: &Path, spyc: &str) -> bool {
+    let same = |name: &str, ours: &str| {
+        let ours = std::fs::read(ours).unwrap_or_else(|e| panic!("read {ours}: {e}"));
+        std::fs::read(entry.join(name)).is_ok_and(|there| there == ours)
+    };
+    same("spyc-jar", env!("CARGO_BIN_EXE_spyc-jar")) && same("spyc", spyc)
 }
 
 /// An entry others can write, its `spyc-jar` a planted program that says
@@ -718,6 +749,22 @@ fn a_spyc_jar_that_is_a_link_is_never_run_and_is_replaced() {
     );
 }
 
+/// The far files are this build's, and yet the `spyc-jar` there says another build than
+/// the one spyc takes them for: the host isn't readied, and the connect says so.
+#[test]
+fn a_far_jar_that_says_another_build_readies_no_host() {
+    let Some(far) = Far::start() else { return };
+    far.connect().unwrap_or_else(|f| panic!("first: {f}"));
+    let another = |target| {
+        let mut sources = this_build(target)?;
+        sources.build.0 = "another".into();
+        Ok(sources)
+    };
+    let alias = far.host.client().host;
+    let got = connect(&far.hosts, &far.ssh, NAME, alias, &another);
+    assert!(matches!(got, Err(Failure::NotThisBuild { .. })), "{got:?}");
+}
+
 /// The entry's `spyc-jar` this build's but its `spyc` another file:
 /// spyc checks the far `spyc` too, and replaces it.
 #[test]
@@ -774,8 +821,7 @@ fn an_entry_that_is_a_link_is_refused_and_nothing_in_it_runs() {
     let elsewhere = far.host.local_dir().join("elsewhere");
     std::fs::create_dir(&elsewhere).expect("a directory elsewhere");
     plant(&elsewhere.join("spyc-jar"), &ran, &this_builds_info());
-    fork_lock::copy_program(env!("CARGO_BIN_EXE_spyc"), elsewhere.join("spyc"))
-        .expect("a spyc beside it");
+    fork_lock::copy_program(SMALL_SPYC, elsewhere.join("spyc")).expect("a spyc beside it");
     std::fs::remove_dir_all(&entry).expect("take the far entry away");
     std::os::unix::fs::symlink(&elsewhere, &entry).expect("link the entry elsewhere");
     let got = far.connect();

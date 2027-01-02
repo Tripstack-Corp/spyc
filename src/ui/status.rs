@@ -51,9 +51,10 @@ pub struct StatusBar<'a> {
     /// The simmer's colour this frame while spyc cooks: the pepper glows in
     /// it. `None` draws the pepper still.
     pub cooking: Option<Color>,
-    /// Draw [`MENU_KEY`] after the suffix: the key that opens an object's menu,
-    /// until the first menu ever opens, unless the prompt row names it.
-    pub teach_menu: bool,
+    /// Draw this key and `menu` after the suffix: the key that opens an object's
+    /// menu in the view with the keyboard, until the first menu ever opens,
+    /// unless the prompt row names it.
+    pub teach_menu: Option<&'a str>,
 }
 
 /// The bar as drawn, and where each of its segments is.
@@ -158,15 +159,13 @@ impl Bar {
     }
 }
 
-/// The status bar's lesson until a menu first opens: `.` opens one.
-const MENU_KEY: &str = ". menu";
-
-/// `suffix` with [`MENU_KEY`] after it.
-fn with_menu_key(suffix: &str) -> String {
+/// `suffix` with the status bar's lesson after it, until a menu first opens:
+/// `key` opens one.
+fn with_menu_key(suffix: &str, key: &str) -> String {
     if suffix.is_empty() {
-        MENU_KEY.to_owned()
+        format!("{key} menu")
     } else {
-        format!("{suffix} {MENU_KEY}")
+        format!("{suffix} {key} menu")
     }
 }
 
@@ -338,13 +337,13 @@ impl StatusBar<'_> {
     /// maps screen COLUMNS back to characters, and a click a column to a
     /// segment, which only works against the drawn line.
     pub fn build(&self, area: Rect) -> StatusLine {
-        if self.teach_menu {
-            let full = with_menu_key(self.suffix);
-            let short = self.suffix_short.map(with_menu_key);
+        if let Some(key) = self.teach_menu {
+            let full = with_menu_key(self.suffix, key);
+            let short = self.suffix_short.map(|short| with_menu_key(short, key));
             let bar = StatusBar {
                 suffix: &full,
                 suffix_short: short.as_deref(),
-                teach_menu: false,
+                teach_menu: None,
                 ..*self
             };
             return bar.build(area);
@@ -785,7 +784,7 @@ mod tests {
                     plain_logo,
                     stderr_notice: None,
                     cooking: None,
-                    teach_menu: false,
+                    teach_menu: None,
                 };
                 f.render_widget(Paragraph::new(bar.build_line(area)), area);
             })
@@ -817,7 +816,7 @@ mod tests {
             plain_logo: true,
             stderr_notice: None,
             cooking: None,
-            teach_menu: false,
+            teach_menu: None,
         };
         bar.build_line(Rect::new(0, 0, width, 1))
             .spans
@@ -872,7 +871,7 @@ mod tests {
                     plain_logo: true,
                     stderr_notice: None,
                     cooking: None,
-                    teach_menu: true,
+                    teach_menu: Some("."),
                 };
                 bar.build_line(Rect::new(0, 0, width, 1))
                     .spans
@@ -917,7 +916,7 @@ mod tests {
             plain_logo: true,
             stderr_notice: None,
             cooking: None,
-            teach_menu: false,
+            teach_menu: None,
         };
         let text: String = bar
             .build_line(Rect::new(0, 0, 58, 1))
@@ -1026,6 +1025,7 @@ mod tests {
                 },
             ],
             pulse: Color::Red,
+            held: None,
         };
         let bar = StatusBar {
             project_home: Some("spyc"),
@@ -1040,7 +1040,7 @@ mod tests {
             plain_logo: true,
             stderr_notice: None,
             cooking: None,
-            teach_menu: false,
+            teach_menu: None,
         };
         let line = bar.build_line(Rect::new(0, 0, 120, 1));
         let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
@@ -1101,7 +1101,7 @@ mod tests {
             plain_logo: true,
             stderr_notice: None,
             cooking: None,
-            teach_menu: false,
+            teach_menu: None,
         }
         .build_line(Rect::new(0, 0, width, 1))
     }
@@ -1122,6 +1122,7 @@ mod tests {
                 },
             ],
             pulse: Color::Red,
+            held: None,
         }
     }
 
@@ -1198,6 +1199,7 @@ mod tests {
         ProjectChips {
             chips: (0..3).map(chip).collect(),
             pulse: Color::Red,
+            held: None,
         }
     }
 
@@ -1222,7 +1224,7 @@ mod tests {
             plain_logo: true,
             stderr_notice: None,
             cooking: None,
-            teach_menu: false,
+            teach_menu: None,
         }
         .build(Rect::new(0, 0, width, 1))
     }
@@ -1296,7 +1298,7 @@ mod tests {
                     plain_logo: true,
                     stderr_notice: None,
                     cooking: None,
-                    teach_menu: false,
+                    teach_menu: None,
                 }
                 .build(Rect::new(0, 0, width, 1));
                 let text = line_text(&bar.line);
@@ -1366,7 +1368,7 @@ mod tests {
             plain_logo: true,
             stderr_notice: None,
             cooking: None,
-            teach_menu: false,
+            teach_menu: None,
         };
         let text = line_text(&bar.build_line(Rect::new(0, 0, 120, 1)));
         assert!(text.starts_with("SAFFRON_CUMIN web"), "{text}");
@@ -1391,6 +1393,7 @@ mod tests {
                 },
             ],
             pulse: Color::Red,
+            held: None,
         };
         for mono in [false, true] {
             let theme = Theme {
@@ -1412,7 +1415,7 @@ mod tests {
                     plain_logo: true,
                     stderr_notice: None,
                     cooking: None,
-                    teach_menu: false,
+                    teach_menu: None,
                 };
                 let line = bar.build_line(Rect::new(0, 0, w, 1));
                 let mut col = 0;
@@ -1460,6 +1463,7 @@ mod tests {
                             },
                         ],
                         pulse: Color::Red,
+                        held: None,
                     };
                     let bar = StatusBar {
                         project_home: None,
@@ -1474,7 +1478,7 @@ mod tests {
                         plain_logo: true,
                         stderr_notice: None,
                         cooking: None,
-                        teach_menu: false,
+                        teach_menu: None,
                     };
                     let line = bar.build_line(Rect::new(0, 0, w, 1));
                     let path = line
@@ -1518,6 +1522,7 @@ mod tests {
                 },
             ],
             pulse: Color::Red,
+            held: None,
         };
         let bar = StatusBar {
             project_home: None,
@@ -1532,7 +1537,7 @@ mod tests {
             plain_logo: true,
             stderr_notice: None,
             cooking: None,
-            teach_menu: false,
+            teach_menu: None,
         };
         let line = bar.build_line(Rect::new(0, 0, 120, 1));
         let parting = line
@@ -1593,7 +1598,7 @@ mod tests {
                     plain_logo,
                     stderr_notice: None,
                     cooking,
-                    teach_menu: false,
+                    teach_menu: None,
                 }
                 .build_line(area)
             };
@@ -1654,7 +1659,7 @@ mod tests {
                 plain_logo,
                 stderr_notice: Some("\u{26a0}3"),
                 cooking: None,
-                teach_menu: false,
+                teach_menu: None,
             };
             let line = bar.build_line(area);
             let mut terminal = Terminal::new(TestBackend::new(area.width, 1)).unwrap();

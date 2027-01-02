@@ -719,7 +719,7 @@ mod checks {
             host.write_confirmed_pipe(paste.to_vec()).expect("taken");
             reader
         };
-        if paste.len() < 1 << 10 {
+        if paste.len() < 8000 {
             written();
         }
         fifo(&at("owner-read-ended"));
@@ -813,6 +813,43 @@ mod checks {
             read.len(),
             String::from_utf8_lossy(&read[read.len().saturating_sub(20)..])
         );
+    }
+
+    /// The same with input that ends at the edge of what macOS's socket holds
+    /// (8 KiB), so that none, all but the last byte, or all of it is in the
+    /// connection as a real jar lets go: the program reads it once if it goes
+    /// again, and the tab says so if it doesn't.
+    #[test]
+    fn input_at_the_edge_of_a_real_jars_socket_is_read_once_or_said() {
+        let marks = bracketed(b"").len();
+        let ahead =
+            proto::encode(&proto::Msg::Ping { n: 0 }).len() + proto::encode(&input(b"")).len();
+        for end in [8000, 8164, 8165, 8178, 8179, 8180, 8193, 8207] {
+            let paste = bracketed(&vec![b'e'; end - ahead - marks]);
+            let LetGo { read, again, said } = let_go_with_input_on_its_way(&paste, false);
+            if again.is_empty() {
+                assert!(read == b"END", "ending at {end}: {} bytes read", read.len());
+                assert!(
+                    matches!(&said[..], [note] if note.contains("may not have reached")),
+                    "ending at {end}: the tab said {said:?}"
+                );
+            } else {
+                assert!(again == paste, "ending at {end}: part of it goes again");
+                assert!(
+                    read == [&paste[..], b"END"].concat(),
+                    "ending at {end}: {} bytes read of a paste of {}",
+                    read.len(),
+                    paste.len()
+                );
+                assert_eq!(said, Vec::<String>::new(), "ending at {end}");
+            }
+            if end == 8000 || !cfg!(target_os = "macos") {
+                assert!(again.is_empty(), "ending at {end}: it went, and goes again");
+            } else if end > 8192 {
+                assert!(!again.is_empty(), "ending at {end}: it never went whole");
+            }
+            eprintln!("ending at {end}: goes again: {}", !again.is_empty());
+        }
     }
 
     /// What goes again never reached the jar. A frame can be in the socket

@@ -167,9 +167,9 @@ fn a_login_given_up_says_what_ssh_said() {
     );
 }
 
-/// An `ssh` that warned and ended: the warning isn't given as the reason.
+/// An `ssh` that warned and ended: its warning is all there is to show.
 #[test]
-fn an_ssh_that_only_warned_gave_no_reason() {
+fn an_ssh_that_only_warned_is_shown_with_its_warning() {
     let Some(mut far) = Far::start() else { return };
     let ssh = far.host.local_dir().join("ssh-that-warns");
     fork_lock::write_program(
@@ -182,7 +182,7 @@ fn an_ssh_that_only_warned_gave_no_reason() {
     let alias = far.host.client().host;
     let got = connect(&far.hosts, &far.ssh, NAME, alias, &this_build);
     assert!(
-        matches!(&got, Err(Failure::CantConnect(said)) if said == "ssh ended and gave no reason"),
+        matches!(&got, Err(Failure::CantConnect(said)) if said.starts_with("Warning: Permanently added")),
         "{got:?}"
     );
 }

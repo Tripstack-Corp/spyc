@@ -12,7 +12,8 @@
 #   spyc-<tag>-linux-aarch64.tar.gz     static, musl
 #   SHA256SUMS                          checksums over all three tarballs
 # Each tarball holds `spyc` and `spyc-jar`, which runs beside it, with the
-# LICENSE and README, and carries the other two targets' under
+# LICENSE, the README and THIRD-PARTY-LICENSES, the notices of what is built in
+# (scripts/licence_notices.py), and carries the other two targets' under
 # lib/spyc/targets, for a remote host of theirs (scripts/release_archives.py).
 #
 # The build jobs hand on each target's programs with the build its spyc-jar
@@ -46,16 +47,44 @@ permissions:
   contents: read
 
 jobs:
-  macos:
-    name: Build macOS (Apple Silicon)
-    runs-on: macos-latest
+  # First, as every program holds the notices, for `spyc --licenses`, and every
+  # archive does. One file for all: each archive carries every target's programs.
+  licences:
+    name: Write the licence notices of what is built in
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      # rust-toolchain.toml brings every target's standard library, and the
+      # fetch the sources of every target's crates.
+      - name: Write the notices
+        run: |
+          cargo fetch --locked
+          make licences
+      - uses: actions/upload-artifact@v7
+        with:
+          name: licence-notices
+          path: dist/THIRD-PARTY-LICENSES*
+          if-no-files-found: error
+
+  macos:
+    name: Build macOS (Apple Silicon)
+    needs: licences
+    runs-on: macos-latest
+    env:
+      SPYC_LICENCES: ${{ github.workspace }}/notices/THIRD-PARTY-LICENSES.gz
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: licence-notices
+          path: notices
       - name: Toolchain (auto from rust-toolchain.toml)
         run: rustc --version && cc --version
       - uses: Swatinem/rust-cache@v2
       - name: Build the arm64 binary
         run: make release-macos
+      - name: Check that it prints the notices
+        run: dist/spyc-macos-aarch64 --licenses | cmp - notices/THIRD-PARTY-LICENSES
       # The binary takes the C library functions in vendor/LIBC_SYMBOLS from
       # libSystem, none from the vendored archive (docs/architecture/build.md,
       # vendored-libc-symbols).
@@ -76,9 +105,16 @@ jobs:
 
   linux:
     name: Build Linux musl (x86_64 + aarch64)
+    needs: licences
     runs-on: ubuntu-latest
+    env:
+      SPYC_LICENCES: ${{ github.workspace }}/notices/THIRD-PARTY-LICENSES.gz
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: licence-notices
+          path: notices
       # zig is cargo-zigbuild's cross-linker; the Makefile's musl targets shell
       # out to `cargo zigbuild`. Pin an explicit stable — the unpinned default
       # resolves to an unreleased Zig (0.16.0) that 404s on every mirror.
@@ -98,6 +134,8 @@ jobs:
         run: |
           make release-linux-x86
           make release-linux-arm
+      - name: Check that the x86_64 one prints the notices
+        run: target/x86_64-unknown-linux-musl/release/spyc --licenses | cmp - notices/THIRD-PARTY-LICENSES
       # Each binary under its size budget before anything ships (#933).
       - name: Check the binaries' sizes
         run: |
@@ -135,10 +173,17 @@ jobs:
         with:
           name: programs-linux-aarch64
           path: programs
+      - uses: actions/download-artifact@v8
+        with:
+          name: licence-notices
+          path: notices
       - name: Stage the programs and the build they say they are
         run: |
           scripts/release_archives.py stage linux-aarch64 --commit "$GITHUB_SHA" --out staged \
             --spyc programs/spyc --jar programs/spyc-jar
+      # The staged one: an artifact keeps no file's mode, and `stage` sets it.
+      - name: Check that it prints the notices
+        run: staged/aarch64-unknown-linux-musl/spyc --licenses | cmp - notices/THIRD-PARTY-LICENSES
       - uses: actions/upload-artifact@v7
         with:
           name: target-linux-aarch64
@@ -157,6 +202,11 @@ jobs:
           pattern: target-*
           merge-multiple: true
           path: staged
+      - name: Collect the licence notices, beside LICENSE and README.md
+        uses: actions/download-artifact@v8
+        with:
+          name: licence-notices
+          path: .
       - name: Pack the archives
         run: |
           scripts/release_archives.py pack --tag "$GITHUB_REF_NAME" --commit "$GITHUB_SHA" \

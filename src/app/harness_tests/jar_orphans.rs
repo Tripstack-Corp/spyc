@@ -72,7 +72,7 @@ pub(super) fn look(app: &mut App) {
 }
 
 pub(super) fn offering(app: &App) -> bool {
-    matches!(&app.state.mode, Mode::Prompting(p) if matches!(p.kind, PromptKind::OrphanJars))
+    matches!(&app.state.mode, Mode::Prompting(p) if matches!(p.kind, PromptKind::OrphanJars { .. }))
 }
 
 fn asking_to_end(app: &App) -> bool {

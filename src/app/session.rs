@@ -124,11 +124,13 @@ impl App {
     /// another spyc, or saved for `^d`'s session jar while it starts, whose
     /// spyc restores the session as saved. A save then would name this spyc
     /// as the session's again, and the spyc in the jar would restore nothing.
-    /// Nor is it before a restore that waits for a disk (#2675) has made it.
-    pub(super) const fn session_out_of_hand(&self) -> bool {
+    /// Nor is it before a restore that waits for a disk (#2675), or asks its
+    /// jars after that, has made it.
+    pub(super) fn session_out_of_hand(&self) -> bool {
         self.runtime.released
             || self.runtime.handover_state.held()
             || self.runtime.disks.restores.waits()
+            || self.restore_goes_on()
     }
 
     /// Build the [`Manifest`] from live state: every open project, in switcher
@@ -142,6 +144,12 @@ impl App {
     /// [`Self::build_manifest`], but for what is read of the tabs off the loop.
     fn draft_manifest(&mut self) -> draft::Draft {
         self.finish_autosave();
+        self.draft_unwaited()
+    }
+
+    /// [`Self::draft_manifest`], the autosave in flight not waited for: what is
+    /// made of it is written only once that has landed.
+    fn draft_unwaited(&mut self) -> draft::Draft {
         // Stable per-process session id (see `AppState::session_id`) so every
         // save overwrites one `<id>.json`; a fresh one only if it was
         // somehow never assigned.
@@ -398,7 +406,7 @@ impl App {
                 t.info.codex_home.hash(h);
                 t.info.claude_home.hash(h);
                 // `^a R` respawns in place with the same command and a new id.
-                t.info.id.hash(h);
+                t.pane.host.forget.saved_id(&t.info.id).hash(h);
                 // A tab's jar lands after the save its opening made.
                 t.pane.host.jar_socket().hash(h);
                 t.pane.host.jar_facts().process.hash(h);

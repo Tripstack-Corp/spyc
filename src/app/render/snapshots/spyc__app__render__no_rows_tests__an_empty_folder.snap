@@ -1,0 +1,40 @@
+---
+source: src/app/render/no_rows_tests.rs
+expression: both_sizes(app)
+---
+80 x 24
+ 🌶️   /projects/demo 
+
+
+
+
+
+
+
+
+
+
+                              This folder is empty
+
+
+
+
+
+
+
+
+
+
+
+ Enter open  t pick  . menu  / search  F find  ! run  ^a c new tab  ? help
+40 x 10
+ 🌶️   /projects/demo 
+
+
+
+          This folder is empty
+
+
+
+
+ Enter open  t pick  . menu  ? help

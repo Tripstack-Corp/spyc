@@ -1,6 +1,7 @@
 //! The fault points' tests, and the static guard that keeps a fault point
 //! after each write and release of a handover (#1423), over every function in
 //! `src/`.
+#![cfg(debug_assertions)]
 
 use super::*;
 use std::collections::{HashMap, HashSet};

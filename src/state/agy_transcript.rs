@@ -441,7 +441,7 @@ const MAX_IMAGE_SCAN_BYTES: u64 = 256 * 1024 * 1024;
 /// Maximum number of images returned for the `^a g` gallery.
 const MAX_GALLERY_IMAGES: usize = 4096;
 /// Open `path` as a regular file without blocking if `path` is a named pipe.
-fn open_regular_file(path: &Path) -> Option<std::fs::File> {
+pub(in crate::state) fn open_regular_file(path: &Path) -> Option<std::fs::File> {
     #[cfg(unix)]
     let file = {
         use std::os::unix::fs::OpenOptionsExt;

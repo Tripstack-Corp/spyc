@@ -26,6 +26,20 @@ one that ran, and its outcome is unknown. To count, the proxy shuts the
 connection first, so a write that a spyc reading nothing holds up ends with it:
 each way by itself, as macOS shuts neither of both once the spyc's side has
 ended. A writer that still doesn't end counts as having written all it was given.
+Neither the proxy nor the server waits in a read. On macOS a read that waits as
+either side shuts the connection down can miss that and wait for good, and a
+proxy that missed its spyc's end would leave each call to run out its wait, one
+that missed its agent's would outlive it. So the proxy, the server and a remote
+tab's door read only what a `poll` found (`spyc_jar::awaited`), which
+`the_proxy_waits_for_its_spyc_in_no_read`,
+`the_server_waits_for_its_agent_in_no_read`,
+`the_proxy_waits_for_its_agent_in_no_read` and
+`a_far_connection_waits_in_no_read` hold them to. An agent's input that is no
+socket is read plainly: it ends only by closing, which a read hears, and macOS's
+`poll` never says a FIFO's end (`a_proxy_ends_with_an_input_that_is_a_fifo`). An agent idles for hours and
+spyc wakes for nothing, so that poll has no end on Linux. On macOS, where only
+reads were seen to miss an end, it begins again once a minute
+(`a_connection_that_idles_is_looked_at_once`).
 Guarded by `no_order_of_calls_and_ends_runs_a_call_twice_or_tells_the_agent_wrong`,
 `a_call_taken_up_just_after_its_spyc_went_reaches_the_next_one_once`,
 `a_call_its_spyc_had_part_of_reaches_the_next_one_once`,

@@ -5,6 +5,10 @@
 //! would end, and nothing is saved, since the session is still the one in the
 //! file. `Esc` or `^C` restores what has answered. What the disk says after
 //! that starts nothing: it only brings the project's own config.
+//!
+//! A session saved again during the wait has its jars asked before it comes
+//! back, in a picker like the wait's. A second `Esc` was meant for the wait, so
+//! it doesn't close that picker, which would drop the restore.
 
 use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
@@ -251,7 +255,8 @@ impl App {
             return Vec::new();
         };
         waiting.stop();
-        if self.wait_is_shown() {
+        let shown = self.wait_is_shown();
+        if shown {
             self.state.pending_sessions = None;
             self.state.session_verdicts.clear();
             self.clear_pager();
@@ -262,7 +267,26 @@ impl App {
         if let Some(name) = named {
             self.name_once_restored(name);
         }
+        if shown {
+            self.keep_through_a_late_esc();
+        }
         effects
+    }
+
+    /// Have the picker in which a restore that waited now asks its session's
+    /// jars stay at a key meant for the wait.
+    fn keep_through_a_late_esc(&mut self) {
+        let view = self.view.project_mut().pager.as_mut();
+        if let Some(view) = view.filter(|v| v.list_keys == Some(ListKeys::SESSION_COMING)) {
+            view.list_keys = Some(ListKeys::SESSION_GOES_ON);
+        }
+    }
+
+    /// Whether the picker that [`Self::keep_through_a_late_esc`] kept is open, in
+    /// view or under its help: a restore that waited asks its session's jars.
+    pub(in crate::app) fn restore_goes_on(&self) -> bool {
+        self.state.pending_sessions.is_some()
+            && self.is_open_under(|view| view.list_keys == Some(ListKeys::SESSION_GOES_ON))
     }
 
     /// Run `restore` with `places` for what the disks say.
@@ -340,18 +364,36 @@ impl App {
     }
 
     /// A key while a restore waits for a disk: `Esc` and `^C` go on without it,
-    /// and what picks a session does nothing. `None` for any other key.
+    /// and what picks a session does nothing. Once it has gone on and asks the
+    /// session's jars, the first two only say which key drops it. `None` for any
+    /// other key, and for one typed into a search.
     pub(in crate::app) fn handle_waiting_restore(&mut self, key: KeyEvent) -> Option<Vec<Effect>> {
-        if !self.runtime.disks.restores.waits() || !self.picker_in_view(PickerKind::Sessions) {
+        let waits = self.runtime.disks.restores.waits();
+        if !(waits || self.restore_goes_on()) || !self.picker_in_view(PickerKind::Sessions) {
+            return None;
+        }
+        let view = self.view.project_mut().pager.as_mut()?;
+        if view.is_typing_search() {
             return None;
         }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-        match key.code {
-            KeyCode::Esc => Some(self.restore_what_answered()),
-            KeyCode::Char('c') if ctrl => Some(self.restore_what_answered()),
-            KeyCode::Enter | KeyCode::Char('n' | 'N' | '1'..='9') => Some(Vec::new()),
-            _ => None,
+        let goes_on = match key.code {
+            KeyCode::Esc => true,
+            KeyCode::Char('c') => ctrl,
+            _ => false,
+        };
+        if goes_on && waits {
+            return Some(self.restore_what_answered());
         }
+        if goes_on {
+            view.flash = Some("still checking its jars: q drops the restore".into());
+            return Some(Vec::new());
+        }
+        matches!(
+            key.code,
+            KeyCode::Enter | KeyCode::Char('n' | 'N' | '1'..='9')
+        )
+        .then(Vec::new)
     }
 
     /// Give up a restore that waits for a disk, its session left as saved.

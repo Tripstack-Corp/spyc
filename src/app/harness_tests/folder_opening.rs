@@ -547,8 +547,14 @@ fn the_indicator_shows_once_for_a_slow_folder_only() {
 
 /// The frame's text.
 fn drawn(app: &mut App) -> String {
-    app.view.term_size = (100, 32);
-    let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(100, 32)).unwrap();
+    drawn_at(app, (100, 32))
+}
+
+/// [`drawn`], in a terminal of this size.
+fn drawn_at(app: &mut App, size: (u16, u16)) -> String {
+    app.view.term_size = size;
+    let backend = ratatui::backend::TestBackend::new(size.0, size.1);
+    let mut terminal = Terminal::new(backend).unwrap();
     terminal.draw(|frame| app.render(frame)).unwrap();
     let buffer = terminal.backend().buffer();
     buffer

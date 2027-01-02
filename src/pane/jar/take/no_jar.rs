@@ -1,4 +1,5 @@
-//! What a take-back says when no jar is where its record names one.
+//! What a take-back says when no jar is where its record names one, and a
+//! restart when this spyc has no token for the jar there.
 
 use std::path::{Path, PathBuf};
 
@@ -57,3 +58,21 @@ impl std::fmt::Display for NoJarToTake {
 }
 
 impl std::error::Error for NoJarToTake {}
+
+/// This spyc has no token for the jar at the path it names, so can't end
+/// its program there.
+#[derive(Debug)]
+pub struct NoToken(pub PathBuf);
+
+impl std::fmt::Display for NoToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "spyc has lost its token for the jar at {}, so can't end its program; nothing was \
+             started",
+            self.0.display()
+        )
+    }
+}
+
+impl std::error::Error for NoToken {}

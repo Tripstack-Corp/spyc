@@ -163,6 +163,12 @@ pub fn tool(name: &str) -> std::path::PathBuf {
         .unwrap_or_else(|| name.into())
 }
 
+/// Return once every start under way has returned.
+#[cfg(test)]
+pub fn starts_over() {
+    writing(|| ());
+}
+
 /// Drop `held` while no process is started. A child whose start has just
 /// returned may keep a copy of a descriptor in it a moment longer:
 /// [`close_unforked`] and [`hang_up`] are for one that must be gone.

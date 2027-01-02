@@ -33,7 +33,7 @@ const AT_ONCE: usize = 2;
 /// Queued bytes past which the jar isn't keeping up, and a snapshot waits.
 const BACKLOG: usize = 4 << 20;
 /// The scrollback a portable form is built with: a pane's own.
-const SCROLLBACK_ROWS: usize = 10_000;
+const SCROLLBACK_ROWS: usize = crate::pane::engine::HISTORY_ROWS;
 /// The most a program on another host prints after its last snapshot before
 /// the next is due, whatever that one held.
 const FAR_BEHIND: u64 = 2 << 20;

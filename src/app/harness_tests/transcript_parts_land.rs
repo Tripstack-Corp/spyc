@@ -385,3 +385,157 @@ fn a_page_up_goes_on_in_the_older_parts_of_a_transcript() {
         });
     }
 }
+
+/// Keys that move or select, typed before the first part has come, wait for it
+/// and then do what they do in a view at rest: none closes the view, so none of
+/// those after it reaches the agent (#2683).
+#[test]
+fn keys_typed_before_anything_has_come_wait_for_it() {
+    loading(|app, _, _| {
+        let parts = app.hand_fed_transcript();
+        screen(app);
+        for c in "kgVVjjy".chars() {
+            let effects = app.handle_key(key(c)).unwrap();
+            let to_pane = |effect: &Effect| matches!(effect, Effect::SendToPane { .. });
+            assert!(!effects.iter().any(to_pane), "{c}: {effects:?}");
+        }
+        assert!(app.view.project().scroll_pager.is_some());
+        land(app, &parts, part(2400, 3000, None));
+        let effects = app.land_due_copies().1;
+        let lines = [line(2400), line(2401), line(2402)].join("\n");
+        let want = format!("# {}\n\n{lines}", view(app).title);
+        assert_eq!(copied(&effects), want);
+    });
+}
+
+/// `j` and `PgDn` there no longer leave the view, and `Esc` still does, with what
+/// was typed before it dropped.
+#[test]
+fn only_esc_leaves_a_view_before_anything_has_come() {
+    for code in [KeyCode::Char('j'), KeyCode::PageDown, KeyCode::Down] {
+        loading(|app, _, _| {
+            let _parts = app.hand_fed_transcript();
+            screen(app);
+            press(app, code);
+            assert!(app.view.project().scroll_pager.is_some(), "{code:?}");
+            press(app, KeyCode::Esc);
+            assert!(app.view.project().scroll_pager.is_none(), "{code:?}");
+        });
+    }
+}
+
+/// Past the oldest hit there is, a step up stays there and says that more may
+/// come, and goes on once it has. With all there it goes round (#2683).
+#[test]
+fn a_step_past_the_oldest_hit_waits_for_older_lines() {
+    let at = [100, 2100, 2300];
+    loading(|app, parts, _| {
+        land(app, parts, part_with(2000, 2400, None, &at));
+        let hit = |app: &App| {
+            let line = view(app).current_match_line().expect("a hit");
+            view(app).lines[line].to_string()
+        };
+        let needle = |i: usize| format!("{} needle", line(i));
+        search(app, "?needle\n");
+        assert_eq!(hit(app), needle(2300));
+        search(app, "n");
+        assert_eq!(hit(app), needle(2100));
+        search(app, "n");
+        assert_eq!(hit(app), needle(2100), "not round to the newest");
+        let said = view(app).flash.as_deref();
+        assert_eq!(
+            said,
+            Some("the oldest match so far: older lines are still loading")
+        );
+        land(app, parts, part_with(0, 2000, Some(0), &at));
+        search(app, "n");
+        assert_eq!(hit(app), needle(100));
+        search(app, "n");
+        assert_eq!(hit(app), needle(2300), "round, with all there");
+    });
+}
+
+/// Keys that wait are dropped once the user leaves the view: pressed when they
+/// are back, a `y` would take the place of what they copied since.
+#[test]
+fn keys_that_wait_are_dropped_as_the_view_is_left() {
+    for to_a_tab in [false, true] {
+        loading(|app, _, _| {
+            let parts = app.hand_fed_transcript();
+            screen(app);
+            for c in "gVVjjy".chars() {
+                app.handle_key(key(c)).unwrap();
+            }
+            if to_a_tab {
+                app.go_to_tab(|tabs| tabs.switch_to(1));
+            } else {
+                app.state.active_project_mut().focus = state::Focus::FileList;
+            }
+            app.land_due_copies();
+            if to_a_tab {
+                app.go_to_tab(|tabs| tabs.switch_to(0));
+            } else {
+                app.state.active_project_mut().focus = state::Focus::Pane;
+            }
+            land(app, &parts, part(2400, 3000, None));
+            let effects = app.land_due_copies().1;
+            assert!(effects.is_empty(), "to a tab {to_a_tab}: {effects:?}");
+            assert!(!view(app).is_visual() && !view(app).is_placement());
+        });
+    }
+}
+
+/// From elsewhere, the step up that has no older hit goes back to the oldest.
+#[test]
+fn a_step_from_elsewhere_goes_back_to_the_oldest_hit() {
+    loading(|app, parts, _| {
+        land(app, parts, part_with(2000, 2400, None, &[2100]));
+        let on_screen = |app: &mut App| screen(app).contains(&format!("{} needle", line(2100)));
+        search(app, "?needle\n");
+        assert!(on_screen(app));
+        search(app, "G");
+        assert!(!on_screen(app));
+        search(app, "n");
+        assert!(on_screen(app));
+    });
+}
+
+/// The wheel turned down over a history with nothing in it yet doesn't close it,
+/// as `j` doesn't: what is typed next would reach the agent (#2683).
+#[test]
+fn the_wheel_doesnt_leave_a_view_before_anything_has_come() {
+    loading(|app, _, _| {
+        let _parts = app.hand_fed_transcript();
+        screen(app);
+        let wheel = MouseEvent {
+            kind: MouseEventKind::ScrollDown,
+            column: 10,
+            row: 20,
+            modifiers: KeyModifiers::NONE,
+        };
+        app.wheel_over_pager(wheel, crate::app::pager_handler::PagerSlot::Scrollback, 3);
+        assert!(app.view.project().scroll_pager.is_some());
+    });
+}
+
+/// What the view says of keys that wait, and of the oldest hit so far, is whole
+/// on one row of 80 columns.
+#[test]
+fn what_it_says_of_waiting_fits_a_row() {
+    loading(|app, parts, _| {
+        app.view.term_size = (80, 24);
+        let row_with = |app: &mut App, text: &str| {
+            let shown = screen(app);
+            let row = shown.lines().find(|row| row.contains(text));
+            row.unwrap_or_else(|| panic!("{text}: {shown}"))
+                .trim()
+                .to_owned()
+        };
+        land(app, parts, part_with(2000, 2400, None, &[2100]));
+        search(app, "?needle\nn");
+        insta::assert_snapshot!(row_with(app, "the oldest match so far: older lines are still loading"), @"the oldest match so far: older lines are still loading");
+        let _parts = app.hand_fed_transcript();
+        press(app, KeyCode::Char('j'));
+        insta::assert_snapshot!(row_with(app, "the keys wait: the history is still being read"), @"the keys wait: the history is still being read");
+    });
+}

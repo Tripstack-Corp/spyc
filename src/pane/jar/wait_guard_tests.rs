@@ -48,7 +48,7 @@ mod checks {
     ];
 
     /// The rest, by file and name, with what running out costs.
-    const SHORTER: [(&str, &str, &str); 79] = [
+    const SHORTER: [(&str, &str, &str); 80] = [
         (
             "src/pane/jar/end_held.rs",
             "HUNG_UP_WAIT",
@@ -409,6 +409,11 @@ mod checks {
             "crates/spyc-jar/src/attach.rs",
             "ATTACH_WAIT",
             "a terminal's wait to attach: running out attaches nothing, leaves the session as it is and says so, and the user can attach again",
+        ),
+        (
+            "crates/spyc-jar/src/attach.rs",
+            "ANSWER_REST",
+            "an attached client's wait on its terminal, never on its jar: running out takes an answer's start for typed",
         ),
         (
             "crates/spyc-jar/src/attach.rs",

@@ -24,8 +24,16 @@ mod handed_states;
 mod mid_start;
 #[path = "not_begun.rs"]
 mod not_begun;
+#[path = "restart_never_began.rs"]
+mod restart_never_began;
 #[path = "restored_in_part_twice.rs"]
 mod restored_in_part_twice;
+#[path = "run_elsewhere.rs"]
+mod run_elsewhere;
+#[path = "run_elsewhere_doubt.rs"]
+mod run_elsewhere_doubt;
+#[path = "taken_as_it_starts.rs"]
+mod taken_as_it_starts;
 #[path = "waiting_starts.rs"]
 mod waiting_starts;
 #[path = "waits_for_its_jar.rs"]
@@ -152,16 +160,10 @@ fn start_ended(s: &Spyc) {
 
 /// `^a R` on the tab in front, and its `y`.
 fn restart(s: &Spyc) {
-    let at = s.seen.lock().unwrap().len();
+    let asks = || on_screen(&s.text()).contains("restartrunningtab");
+    assert!(!asks(), "premise: it asks nothing yet: {}", s.tail());
     s.type_keys(b"\x01R");
-    eventually(
-        "spyc asks whether to restart the tab",
-        || {
-            let seen = s.seen.lock().unwrap();
-            squeezed(&String::from_utf8_lossy(&seen[at..])).contains("restartrunningtab")
-        },
-        || s.tail(),
-    );
+    eventually("spyc asks whether to restart the tab", asks, || s.tail());
     s.type_keys(b"y");
 }
 

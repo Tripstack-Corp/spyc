@@ -6,7 +6,8 @@
 //! ([`super::held_paste`]), waits until that has its terminal raw. A shell like
 //! `dash` never does, so the tab says what waits, and the same two chords settle
 //! it. Any other program gets it at once, as in any terminal, and it is said that
-//! the terminal may have cut it.
+//! the terminal may have cut it. So it is of a line typed too long key by key, which
+//! no program is made to wait for.
 //!
 //! What a job in front reads key by key, as a pager does, is on no line that the
 //! shell gets.
@@ -98,6 +99,14 @@ impl Pane {
     pub(super) fn say_if_cut(&mut self, text: &[u8]) {
         if is_text(text) && self.is_long(text) && self.host.reads_by_the_line() {
             self.say_cut();
+        }
+    }
+
+    /// Say that the line which `key`, about to be sent, makes too long may be cut, if it
+    /// may: once, not for each key after it.
+    pub(super) fn say_if_a_key_cuts(&mut self, key: &[u8]) {
+        if self.line.so_far <= MOST {
+            self.say_if_cut(key);
         }
     }
 

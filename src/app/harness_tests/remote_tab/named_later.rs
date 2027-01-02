@@ -24,7 +24,7 @@ fn quit_with_a_tab(scene: &Scene) -> Manifest {
 /// An App whose settings name no host, with `manifest` restored.
 fn restored_unnamed(scene: &Scene, manifest: &Manifest) -> App {
     crate::remote::ssh::hosts().forget_way(scene.name);
-    let mut app = jar_app(scene.dir.path(), built_jar(), Duration::from_secs(5));
+    let mut app = jar_app(scene.dir.path(), built_jar(), HOLD);
     app.restore_session(manifest);
     app
 }
