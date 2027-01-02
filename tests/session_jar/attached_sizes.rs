@@ -72,6 +72,15 @@ fn screen_from(term: &Attached, from: usize, (rows, cols): (u16, u16)) -> String
     screen::shown(&text[from..], (rows.into(), cols.into()))
 }
 
+/// Whether `screen` has a whole frame of [`noting_tab`]'s: the top line, the
+/// divider from side to side and what the tab's program printed below it.
+fn laid_out(screen: &str) -> bool {
+    let mut rows = screen.lines();
+    rows.any(|row| row.contains(NAME))
+        && rows.any(|row| row.contains("[1]") && row.ends_with('─'))
+        && rows.any(|row| row.starts_with("ready"))
+}
+
 /// The last size a tab's program noted in `log`, as `stty` says it.
 fn last_told(log: &Path) -> Option<(u16, u16)> {
     let told = std::fs::read_to_string(log).ok()?;
@@ -106,6 +115,13 @@ fn a_window_resized_through_the_client_is_laid_out_as_one_of_that_size() {
             last_told(&log).is_some_and(|told| Some(told) != told_before && told.1 <= size.1)
         });
         let told = last_told(&log).unwrap();
+        // The program is told before spyc draws, and `^\` leaves at once.
+        patience::until_seen(
+            &format!("the window to show its whole layout at {size:?}"),
+            Duration::from_millis(50),
+            || laid_out(&screen_from(&term, from, size)),
+            || screen_from(&term, from, size),
+        );
         assert!(
             told.0 > 0 && told.0 < size.0 && told.1 + 2 >= size.1,
             "{told:?} in {size:?}"
