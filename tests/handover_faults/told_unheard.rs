@@ -400,7 +400,7 @@ fn an_end_a_restore_doesnt_see(closes: bool) {
     eventually(
         "the tab says its program's end wasn't seen, or a program starts",
         || {
-            shown_since(&r, 0).contains("butspycdidn'tseeitend")
+            on_screen(&r.text()).contains("butspycdidn'tseeitend")
                 || left.world.starts().len() > left.ran
         },
         || r.tail(),

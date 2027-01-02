@@ -1275,7 +1275,7 @@ fn jars_a_running_session_names_and_no_spyc_owns_are_offered() {
     );
     eventually(
         "premise: the moved session's spyc says its tabs run for another spyc",
-        || squeezed(&term.text()).contains("isrunninginanotherspyc"),
+        || on_screen(&term.text()).contains("isrunninginanotherspyc"),
         || term.text(),
     );
     let d_pid = d.pid();

@@ -2,7 +2,6 @@
 //! go: it waits for that tab, and whatever comes meanwhile, every program runs
 //! on, none twice, and none is left that no session names.
 
-use super::super::screen::shown;
 use super::*;
 
 const DETACH_WAITS: &str = "detach(Escstops):waitingforthetab";
@@ -36,7 +35,7 @@ fn one_waits(world: &World, spyc: &Path) -> (Spyc, Gate) {
     a.type_keys(b" j");
     shows("[2]kbeta", || squeezed(&a.text()));
     a.type_keys(b"2");
-    shows(WAITS, || squeezed(&a.text()));
+    shows(WAITS, || on_screen(&a.text()));
     to_files(&a.seen, |keys| a.type_keys(keys));
     (a, going)
 }
@@ -175,12 +174,6 @@ fn quits_after(world: &World, terminal: &Terminal, n: usize) {
     );
     assert_eq!(world.starts().len(), n, "{:?}", world.starts());
     no_check_fired(world, "after the quit");
-}
-
-/// What a terminal sent `text` shows, words run together: what is drawn over other
-/// words is whole only there.
-fn on_screen(text: &str) -> String {
-    squeezed(&shown(text, (30, 120)))
 }
 
 /// `^d` then goes: the spyc of the session's own jar has the `runs` programs that run,

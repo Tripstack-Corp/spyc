@@ -75,20 +75,20 @@ fn a_tab_restored_as_a_quits_jar_goes_starts_once() {
     assert!(a.exit().success(), "the quit failed: {}", a.tail());
 
     let mut r = restored_as(&world, &name);
-    shows(WAITS, || squeezed(&r.text()));
+    shows(WAITS, || on_screen(&r.text()));
     to_files(&r.seen, |keys| r.type_keys(keys));
     r.type_keys(b"\x04\x04");
     shows("detach(Escstops):waitingforthetab", || squeezed(&r.text()));
     r.type_keys(b"\x1b");
     shows("detach:stoppedwaiting", || squeezed(&r.text()));
     r.type_keys(b"\x01R");
-    shows(LEFT_TO_IT, || squeezed(&r.text()));
+    shows(LEFT_TO_IT, || on_screen(&r.text()));
     saved_as(&world, "starting_told", &r);
     crash(&mut r);
 
     let (r, _, number) = spyc_r_row_in(&world, &name, "hr2");
     r.type_keys(&[number]);
-    shows(WAITS, || squeezed(&r.text()));
+    shows(WAITS, || on_screen(&r.text()));
     eventually(
         "the session is saved as the -r spyc's",
         || world.saved().iter().any(|m| m.pid == Some(r.pid())),
@@ -99,7 +99,7 @@ fn a_tab_restored_as_a_quits_jar_goes_starts_once() {
     copy.type_keys(&[number]);
     shows("restoredacopyof", || squeezed(&copy.text()));
     r.type_keys(b"\x01R");
-    shows(LEFT_TO_IT, || squeezed(&r.text()));
+    shows(LEFT_TO_IT, || on_screen(&r.text()));
     assert_eq!(world.starts().len(), 1, "started beside its last jar");
 
     starts_once(&world, going, &r, 2, 1);
@@ -185,16 +185,20 @@ fn an_upgrade_as_a_tab_waits_for_its_jar_starts_it_once() {
     terminal.type_keys(b" j");
     shows("[2]kbeta", || squeezed(&terminal.text()));
     terminal.type_keys(b"2");
-    shows(WAITS, || squeezed(&terminal.text()));
+    shows(WAITS, || on_screen(&terminal.text()));
     terminal.type_keys(b"\x01R");
-    shows(LEFT_TO_IT, || squeezed(&terminal.text()));
+    shows(LEFT_TO_IT, || on_screen(&terminal.text()));
 
     newer_install(&installed);
     to_files(&terminal.seen, |keys| terminal.type_keys(keys));
     let from = terminal.seen.lock().unwrap().len();
     terminal.type_keys(b":upgrade\r");
     upgraded_there(&world, &socket, own, &terminal);
-    shows(WAITS, || drawn_since(&terminal.seen, from));
+    shows(WAITS, || {
+        on_screen(&String::from_utf8_lossy(
+            &terminal.seen.lock().unwrap()[from..],
+        ))
+    });
     assert_eq!(world.starts().len(), 2, "started beside its last jar");
     starts_once(&world, going, &a, 3, 2);
     no_check_fired(&world, "after the upgrade");

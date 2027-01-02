@@ -284,6 +284,13 @@ impl Spyc {
             .map_or_else(String::new, |at| seen[at..].to_string())
     }
 
+    /// What its terminal was sent since the last screen it opened, then what that
+    /// shows, squeezed: words drawn over others are whole only on the screen, and
+    /// ones gone again only in what was sent.
+    fn sent_and_shown(&self) -> String {
+        squeezed(&self.since_last_screen()) + "\n" + &squeezed(&self.screen())
+    }
+
     /// How much it has printed so far.
     fn printed(&self) -> usize {
         self.seen.lock().unwrap().len()
@@ -1230,15 +1237,15 @@ fn ctrl_d_leaves_no_tab_detached_and_runs_no_program_twice() {
             .all(|s| described(s, "owner_pid").as_deref() == Some(pid))
     };
     back.eventually("the session's spyc decides about its tabs", || {
-        let shown = squeezed(&back.since_last_screen());
+        let shown = back.sent_and_shown();
         shown.contains("camefrom")
             || shown.contains("isrunninginanotherspyc")
             || owned_by(&jar_spyc)
     });
     assert!(
-        !squeezed(&back.since_last_screen()).contains("isrunninginanotherspyc"),
+        !back.sent_and_shown().contains("isrunninginanotherspyc"),
         "a tab was given up as another spyc's: {:?}",
-        squeezed(&back.since_last_screen())
+        back.sent_and_shown()
     );
 
     // This spyc goes on, lets its jars go, and ends.
