@@ -50,5 +50,6 @@ fn a_link_put_where_the_running_file_was_isnt_followed() {
     let _ = child.kill();
     let _ = child.wait();
     assert_eq!(before.as_deref(), Some(at.as_path()));
-    assert_eq!(after.as_deref(), Some(at.as_path()));
+    // macOS may also say that the file has gone.
+    assert!(after.as_ref().is_none_or(|now| *now == at), "{after:?}");
 }
