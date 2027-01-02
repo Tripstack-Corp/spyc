@@ -273,6 +273,6 @@ fn said_at_a_key(app: &mut App) -> String {
     app.state.flash = None;
     app.handle_key(key('x')).unwrap();
     let said = app.flash_text().unwrap_or_default().to_string();
-    assert!(said.contains("this tab's"), "premise: {said:?}");
+    assert!(said.contains("`^a x` closes"), "premise: {said:?}");
     said
 }
