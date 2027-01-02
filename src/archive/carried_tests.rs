@@ -839,13 +839,13 @@ fn refused_tars() -> Vec<(&'static str, Vec<u8>, &'static str)> {
         (
             "a header for all members",
             with(entry("g", b'g', b"13 comment=x\n")),
-            "other kinds",
+            "another kind",
         ),
-        ("a sparse file", with(sparse), "other kinds"),
+        ("a sparse file", with(sparse), "another kind"),
         (
             "a sparse file, its map in a pax header",
             with(pax_sparse),
-            "other kinds",
+            "another kind",
         ),
         ("a damaged header", damaged, "damaged"),
         (

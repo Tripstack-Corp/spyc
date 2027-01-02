@@ -92,6 +92,18 @@ impl Suffix {
     }
 }
 
+/// The graveyard's suffix, for a list of `count` items.
+pub fn graveyard(count: usize) -> Suffix {
+    let count = crate::words::counted(count, "item");
+    Suffix {
+        full: format!(
+            "[{count}]  (p: put cwd, P: restore orig, dd/x: system trash, Z: all to the \
+             system trash, ESC: return)"
+        ),
+        short: Some(format!("[{count}]  (p: put, P: restore, x: trash, Z: all)")),
+    }
+}
+
 /// Write `state`'s suffix in `mode`.
 pub fn suffix(state: &FlagState<'_>, mode: FlagsMode) -> Suffix {
     let flags = news(state);
@@ -188,6 +200,17 @@ fn legacy(s: &FlagState<'_>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_narrow_bar_still_has_the_graveyards_count_and_keys() {
+        let Suffix { full, short } = graveyard(1);
+        let short = short.expect("a shorter form");
+        assert!(full.starts_with("[1 item]"), "{full}");
+        for part in ["[1 item]", "p:", "P:", "x:", "Z:"] {
+            assert!(short.contains(part), "{part}: {short}");
+        }
+        assert!(short.len() < full.len() / 2 + 10, "{short}");
+    }
 
     const MASKS_AT_DEFAULT: [MaskFlag; 2] = [
         MaskFlag {

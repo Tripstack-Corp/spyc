@@ -15,7 +15,8 @@ const REPORTS: &[&str] = &[
     "src/app/mcp_routing.rs",
 ];
 
-/// A literal on a line after one of these, or on its own line, is no message.
+/// A literal among the arguments of one of these, begun on its line or the two before,
+/// is no message.
 const NOT_SAID: &[&str] = &[
     "debug!(",
     "mcp_log(",
@@ -35,6 +36,23 @@ const EXCEPT: &[(&str, &str)] = &[
     ("{named} — {}", "a row of the scope dump"),
     (" — agents @ ", "the agent list's first line"),
 ];
+
+/// Whether code that reads `before` up to a literal is still inside one of [`NOT_SAID`].
+fn not_said(before: &str) -> bool {
+    NOT_SAID.iter().any(|call| {
+        before.match_indices(call).any(|(at, _)| {
+            let mut open = 1;
+            before[at + call.len()..].chars().all(|c| {
+                open += match c {
+                    '(' => 1,
+                    ')' => -1,
+                    _ => 0,
+                };
+                open > 0
+            })
+        })
+    })
+}
 
 /// Which rule `text` breaks.
 fn broken(text: &str) -> Option<&'static str> {
@@ -103,9 +121,14 @@ fn messages_keep_the_simple_rules() {
         let code = production_half(text);
         let lines: Vec<&str> = code.lines().collect();
         for (line, said) in string_literals(&code) {
-            let from = line.saturating_sub(3);
-            let before = &lines[from..line.min(lines.len())];
-            if (before.iter()).any(|l| NOT_SAID.iter().any(|not| l.contains(not))) {
+            let (own, above) = (lines[line - 1], &lines[line.saturating_sub(3)..line - 1]);
+            let starts = said.lines().next().and_then(|first| own.rfind(first));
+            let before = format!(
+                "{}\n{}",
+                above.join("\n"),
+                &own[..starts.unwrap_or(own.len())]
+            );
+            if not_said(&before) {
                 continue;
             }
             looked_at += 1;
@@ -123,6 +146,25 @@ fn messages_keep_the_simple_rules() {
         "a message breaks a rule of CONTRIBUTING.md, \"Messages\":\n{}",
         wrong.join("\n")
     );
+}
+
+#[test]
+fn a_call_passes_its_own_text_and_not_its_neighbours() {
+    for inside in [
+        "debug!(",
+        "x.expect(",
+        "debug!(\n  (a, b),\n  ",
+        "#[expect(x, reason = ",
+    ] {
+        assert!(not_said(inside), "{inside}");
+    }
+    for after in [
+        "held.expect(\"present\");\nself.flash_info(",
+        "debug!(\"{}\", at(1));\nself.flash_info(",
+        "self.flash_info(",
+    ] {
+        assert!(!not_said(after), "{after}");
+    }
 }
 
 #[test]

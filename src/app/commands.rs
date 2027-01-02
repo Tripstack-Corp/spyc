@@ -471,7 +471,10 @@ fn agent_registry_lines(app: &App) -> Vec<String> {
     let waiting = app.runtime.scope_waiters.len();
     if waiting > 0 {
         out.push(String::new());
-        out.push(format!("{waiting} agent(s) parked in wait_for_scope_clear"));
+        out.push(format!(
+            "{} parked in wait_for_scope_clear",
+            crate::words::counted(waiting, "agent")
+        ));
     }
     out
 }

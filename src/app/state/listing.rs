@@ -560,10 +560,9 @@ impl AppState {
         self.col_mut(side).view = View::Dir;
         self.rebuild_rows_for(side);
         if truncated {
-            self.flash_info(format!(
-                "the list stops at {} items; the archive has more",
-                self.col(side).listing.entries.len()
-            ));
+            self.flash_info(
+                "the archive has more items than spyc lists ([archive] max_entries)".to_string(),
+            );
         }
         true
     }

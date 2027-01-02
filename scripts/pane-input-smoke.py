@@ -147,14 +147,14 @@ def main():
             cli("type", ":limit large.txt")
             key("Enter")
             key("Ctrl+a", "P")
-            wait("Pipe 9.0 MiB")
+            wait("Send 9.0 MiB")
             capture("confirmation")
             assert not (root / "received.bin").exists(), "content sent before confirmation"
             key("Enter")
             wait("pipe cancelled")
             assert not (root / "received.bin").exists(), "cancelled pipe sent content"
             key("Ctrl+a", "P")
-            wait("Pipe 9.0 MiB")
+            wait("Send 9.0 MiB")
             key("y")
             wait("PIPE_RECEIVED", 15000)
             assert (root / "received.bin").read_bytes() == expected_pipe, "pipe was truncated or reordered"
