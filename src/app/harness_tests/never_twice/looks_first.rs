@@ -253,7 +253,7 @@ fn a_key_at_a_tab_whose_program_outlives_its_terminal_promises_a_restart_at_its_
             "premise: its program runs on: {earlier:?}"
         );
         assert!(
-            said.contains("once its program has ended"),
+            said.contains("once its program ends"),
             "its program runs on: {said:?}"
         );
         // The program ends as its directory goes.
