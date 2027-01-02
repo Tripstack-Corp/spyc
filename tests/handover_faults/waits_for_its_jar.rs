@@ -82,7 +82,7 @@ fn a_tab_restored_as_a_quits_jar_goes_starts_once() {
     r.type_keys(b"\x1b");
     shows("detach:stoppedwaiting", || squeezed(&r.text()));
     r.type_keys(b"\x01R");
-    shows(LEFT_TO_IT, || squeezed(&r.text()));
+    shows(LEFT_TO_IT, || on_screen(&r.text()));
     saved_as(&world, "starting_told", &r);
     crash(&mut r);
 
@@ -99,7 +99,7 @@ fn a_tab_restored_as_a_quits_jar_goes_starts_once() {
     copy.type_keys(&[number]);
     shows("restoredacopyof", || squeezed(&copy.text()));
     r.type_keys(b"\x01R");
-    shows(LEFT_TO_IT, || squeezed(&r.text()));
+    shows(LEFT_TO_IT, || on_screen(&r.text()));
     assert_eq!(world.starts().len(), 1, "started beside its last jar");
 
     starts_once(&world, going, &r, 2, 1);
@@ -187,7 +187,7 @@ fn an_upgrade_as_a_tab_waits_for_its_jar_starts_it_once() {
     terminal.type_keys(b"2");
     shows(WAITS, || on_screen(&terminal.text()));
     terminal.type_keys(b"\x01R");
-    shows(LEFT_TO_IT, || squeezed(&terminal.text()));
+    shows(LEFT_TO_IT, || on_screen(&terminal.text()));
 
     newer_install(&installed);
     to_files(&terminal.seen, |keys| terminal.type_keys(keys));
