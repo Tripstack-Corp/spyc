@@ -658,7 +658,8 @@ the bump gate. `.config/deny.toml` records the same.
 
 | Version | Security fixes |
 |---|---|
-| 3.0.x | yes |
+| 3.1.x | yes |
+| 3.0.x | yes, for three months after 3.1.0: fixes for security and serious faults only |
 | 2.x | no: 2.4.1 is the last 2.x release |
 | older | no |
 | release candidates | no, they are for testing |
