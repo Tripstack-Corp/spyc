@@ -595,6 +595,8 @@ fn copies_of_one_tree_at_once_leave_it_whole_and_nothing_else() {
     assert_eq!(names(&there), names(&tree));
     assert_eq!(names(&there.join("under")), names(&tree.join("under")));
     for n in 0..FILES {
-        assert_eq!(fs::read_to_string(there.join(format!("{n}"))).unwrap(), new);
+        for at in [format!("{n}"), format!("under/{n}")] {
+            assert!(fs::read_to_string(there.join(&at)).unwrap() == new, "{at}");
+        }
     }
 }
