@@ -1053,7 +1053,7 @@ fn relay(
 /// the tap's open owner connection, which only the spyc under test makes. The
 /// direct tests above compare the owner's pid; these can't.
 fn owned_through(socket: &Path, tap: &Tap) -> bool {
-    described(socket, "owner_pid") == Some(std::process::id().to_string()) && tap.owners() > 0
+    answered(socket, "owner_pid") == Some(std::process::id().to_string()) && tap.owners() > 0
 }
 
 /// Ask the jar at `socket` to describe itself, as a lookup, reading every
