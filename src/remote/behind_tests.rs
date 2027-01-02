@@ -5,6 +5,7 @@ use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
+use super::super::far_shells;
 use super::*;
 use crate::fork_lock::Fork as _;
 
@@ -135,30 +136,6 @@ impl Store {
     }
 }
 
-/// The far shells there are here.
-fn shells() -> Vec<PathBuf> {
-    let shells = ["sh", "dash", "bash", "busybox", "zsh"].map(crate::fork_lock::tool);
-    assert!(shells[0].is_file(), "every system has one");
-    shells.into_iter().filter(|shell| shell.is_file()).collect()
-}
-
-/// Those of [`shells`] that run a [`Store::tool`]: Ubuntu's busybox runs its own
-/// `cat`, whatever the `PATH` holds.
-fn shells_that_run_tools() -> Vec<PathBuf> {
-    let store = Store::new();
-    store.tool("cat", "echo ours");
-    let all = shells();
-    let run: Vec<PathBuf> = (all.iter())
-        .filter(|shell| {
-            let out = store.runs(shell, "cat").wait_with_output();
-            out.expect("its end").stdout == b"ours\n"
-        })
-        .cloned()
-        .collect();
-    assert_eq!(run.first(), all.first(), "the system's own `sh` does");
-    run
-}
-
 #[test]
 fn the_script_holds_nothing_a_login_shell_would_read() {
     let script = script(&Store::new().wanted, 42);
@@ -171,7 +148,7 @@ fn the_script_holds_nothing_a_login_shell_would_read() {
 /// from it.
 #[test]
 fn a_copy_that_was_cut_goes_on_where_it_was() {
-    for shell in shells() {
+    for shell in far_shells::all() {
         let store = Store::new();
         let (status, said) = store.takes(&shell, &WHOLE[..7]);
         assert_eq!(status, Some(6), "{shell:?}: {said}");
@@ -196,7 +173,7 @@ fn a_copy_that_was_cut_goes_on_where_it_was() {
 /// copy sends all of it.
 #[test]
 fn a_part_of_something_else_is_never_named_spyc() {
-    let sh = &shells()[0];
+    let sh = &far_shells::all()[0];
     let store = Store::new();
     std::fs::write(store.entry.join(".spyc.part"), b"another").unwrap();
     let (status, said) = store.takes(sh, &WHOLE[7..]);
@@ -235,7 +212,7 @@ fn a_part_of_something_else_is_never_named_spyc() {
 #[test]
 fn one_that_others_can_write_is_replaced() {
     for name in ["spyc", ".spyc.part"] {
-        for shell in shells() {
+        for shell in far_shells::all() {
             let store = Store::new();
             let there = store.entry.join(name);
             std::fs::write(&there, WHOLE).unwrap();
@@ -254,7 +231,7 @@ fn one_that_others_can_write_is_replaced() {
 /// there; it takes over a part that stands still.
 #[test]
 fn a_second_copy_waits_for_the_first_and_takes_over_one_that_stands_still() {
-    let sh = shells().remove(0);
+    let sh = far_shells::all().remove(0);
     let store = Arc::new(Store::new());
     let sends = store.entry.join(".spyc.sends");
     std::fs::create_dir(&sends).unwrap();
@@ -290,7 +267,7 @@ fn a_second_copy_waits_for_the_first_and_takes_over_one_that_stands_still() {
 /// goes by how long that takes and not by its size.
 #[test]
 fn one_program_takes_all_of_a_copy() {
-    for shell in shells_that_run_tools() {
+    for shell in far_shells::that_run_stand_ins() {
         let store = Store::new();
         let noted = store.dir.path().join("noted");
         store.tool(
@@ -321,7 +298,7 @@ fn one_program_takes_all_of_a_copy() {
 #[test]
 fn one_whose_part_was_taken_over_writes_no_more_of_it() {
     use std::io::BufRead as _;
-    for shell in shells() {
+    for shell in far_shells::all() {
         let store = Store::new();
         let sends = store.entry.join(".spyc.sends");
         let mut child = store.begins(&shell, WHOLE.len());
@@ -355,7 +332,7 @@ fn one_whose_part_was_taken_over_writes_no_more_of_it() {
 /// just after has no half of one under it.
 #[test]
 fn it_is_on_the_disk_before_it_has_its_name() {
-    for shell in shells_that_run_tools() {
+    for shell in far_shells::that_run_stand_ins() {
         let store = Store::new();
         let noted = store.dir.path().join("noted");
         store.tool(
@@ -378,7 +355,7 @@ fn it_is_on_the_disk_before_it_has_its_name() {
 /// can't write all of it keeps no part.
 #[test]
 fn a_host_with_other_programs_has_it_or_says_why() {
-    for shell in shells_that_run_tools() {
+    for shell in far_shells::that_run_stand_ins() {
         let store = Store::new();
         store.tool(
             "sleep",
@@ -401,7 +378,7 @@ fn a_host_with_other_programs_has_it_or_says_why() {
 #[test]
 fn a_part_that_is_gone_on_with_is_a_file_of_its_own() {
     use std::io::BufRead as _;
-    for shell in shells() {
+    for shell in far_shells::all() {
         let store = Store::new();
         let part = store.entry.join(".spyc.part");
         std::fs::write(&part, &WHOLE[..7]).unwrap();
@@ -424,7 +401,7 @@ fn a_part_that_is_gone_on_with_is_a_file_of_its_own() {
 /// One that found its part wrong after another had taken it over leaves the other's.
 #[test]
 fn one_whose_part_was_taken_over_as_it_was_checked_removes_nothing() {
-    for shell in shells_that_run_tools() {
+    for shell in far_shells::that_run_stand_ins() {
         let store = Store::new();
         let (began, go) = (store.dir.path().join("began"), store.dir.path().join("go"));
         store.tool(
@@ -458,7 +435,7 @@ fn one_whose_part_was_taken_over_as_it_was_checked_removes_nothing() {
 fn a_host_whose_sleep_takes_no_fraction_still_pauses() {
     use std::io::BufRead as _;
     let hosts = [("usleep 20000\n", 0), ("1\n", 127)];
-    for (shell, (pause, usleep)) in shells_that_run_tools()
+    for (shell, (pause, usleep)) in far_shells::that_run_stand_ins()
         .into_iter()
         .flat_map(|s| hosts.map(|h| (s.clone(), h)))
     {
@@ -498,7 +475,7 @@ fn a_host_whose_sleep_takes_no_fraction_still_pauses() {
 #[test]
 fn a_part_that_grows_or_is_checked_is_left_to_its_writer() {
     for (checked, looks) in [(false, 20 + STANDS), (true, 20 + CHECKS)] {
-        for shell in shells_that_run_tools() {
+        for shell in far_shells::that_run_stand_ins() {
             let mut store = Store::new();
             store.watches = false;
             let (part, sends) = (
@@ -536,7 +513,7 @@ fn an_entry_that_cant_be_written_is_no_lock() {
         eprintln!("skipped: root writes a 0555 directory");
         return;
     }
-    for shell in shells() {
+    for shell in far_shells::all() {
         let store = Store::new();
         let mode = |mode| {
             let mode = std::fs::Permissions::from_mode(mode);
@@ -556,7 +533,7 @@ fn an_entry_that_cant_be_written_is_no_lock() {
 #[test]
 fn a_script_that_was_killed_leaves_no_loop() {
     use std::io::BufRead as _;
-    for shell in shells() {
+    for shell in far_shells::all() {
         let store = Store::new();
         let mut child = store.begins(&shell, WHOLE.len());
         let to = child.stdin.take().expect("its input");
@@ -621,7 +598,7 @@ fn a_copy_that_goes_on_is_not_given_up() {
 /// nobody reads what that says. The part is whole, for the next one.
 #[test]
 fn what_hangs_as_spyc_is_placed_ends_with_the_link() {
-    for shell in shells() {
+    for shell in far_shells::that_run_stand_ins() {
         let store = Store::new();
         let [noted, began, go] = ["pid", "began", "go"].map(|name| store.dir.path().join(name));
         let note = format!("echo $$ > '{}' || exit 1", noted.display());
@@ -774,7 +751,7 @@ fn who_needs_it_waits_for_it() {
 /// word: that comes before.
 #[test]
 fn its_first_word_waits_for_no_copy_of_the_part() {
-    for shell in shells() {
+    for shell in far_shells::that_run_stand_ins() {
         let store = Store::new();
         std::fs::write(store.entry.join(".spyc.part"), &WHOLE[..7]).unwrap();
         store.tool("cp", "echo copies; exec \"$real\" \"$@\"");
@@ -790,7 +767,7 @@ fn its_first_word_waits_for_no_copy_of_the_part() {
 #[test]
 fn a_copy_of_the_part_that_failed_takes_no_room() {
     use std::io::BufRead as _;
-    for shell in shells() {
+    for shell in far_shells::that_run_stand_ins() {
         let store = Store::new();
         std::fs::write(store.entry.join(".spyc.part"), &WHOLE[..7]).unwrap();
         store.tool("cp", "head -c 3 \"$1\" > \"$2\"; exit 1");
@@ -820,7 +797,7 @@ fn a_copy_of_the_part_that_failed_takes_no_room() {
 #[test]
 fn one_whose_part_was_taken_over_as_it_copied_it_changes_nothing() {
     let ends = ["exec \"$real\" \"$@\"", "exit 1"];
-    for (shell, end) in shells()
+    for (shell, end) in far_shells::that_run_stand_ins()
         .into_iter()
         .flat_map(|s| ends.map(|end| (s.clone(), end)))
     {
@@ -867,7 +844,7 @@ fn one_whose_part_was_taken_over_as_it_copied_it_changes_nothing() {
 #[test]
 fn a_program_that_speaks_as_it_pauses_is_not_heard() {
     use std::io::BufRead as _;
-    for shell in shells() {
+    for shell in far_shells::that_run_stand_ins() {
         let store = Store::new();
         store.tool("sleep", "echo spoke; exec \"$real\" \"$@\"");
         let mut child = store.begins(&shell, WHOLE.len());

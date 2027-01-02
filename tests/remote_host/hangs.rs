@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use super::quit::{ENDED, EndsMasters, Spyc, scratch};
 use super::ssh_host::{Held, SshHost};
-use super::{Far, connect_bounded, patience, running, settled_entry};
+use super::{Far, connect_bounded, connect_through, patience, running, settled_entry};
 
 /// The far side's `name` held, its pid noted in the file this gives.
 fn hangs_there(far: &Far, name: &str) -> (Held, PathBuf) {
@@ -59,6 +59,23 @@ fn a_host_that_hangs_as_it_is_asked_what_it_is_is_given_up() {
 fn a_host_that_hangs_during_a_push_is_given_up() {
     let says = "the host didn't answer within 10 s while sending spyc's build";
     ends_and_goes_on("sync", Duration::from_secs(10), says);
+}
+
+/// A host too busy to take its temporary file away within a second of the link's end
+/// takes it away all the same.
+#[test]
+fn a_slow_host_still_takes_its_temporary_file_away() {
+    let Some(mut far) = Far::start() else { return };
+    let held = far.host.hold_far("sync", ":");
+    // The clean-up names two files; the sweep before it, one at a time.
+    let slow = far.host.hold_far_back_when("rm", "test $# -eq 3");
+    let got = connect_through(&mut far, &held, SshHost::kill_link);
+    assert!(got.is_err(), "the link was cut: {got:?}");
+    slow.wait_began(|| far.host.said());
+    // Longer than a hung program is given to end by itself once asked.
+    std::thread::sleep(Duration::from_secs(3));
+    slow.go();
+    assert_eq!(settled_entry(&far), [] as [String; 0]);
 }
 
 /// The `ssh` here hangs on `-V`. `Esc` gives the connect up, the host can be

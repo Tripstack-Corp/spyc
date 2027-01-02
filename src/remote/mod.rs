@@ -37,6 +37,8 @@ pub mod far_jar;
 pub mod far_list;
 pub mod far_path;
 mod far_script;
+#[cfg(test)]
+mod far_shells;
 pub mod far_tell;
 pub mod files;
 pub mod first_folder;

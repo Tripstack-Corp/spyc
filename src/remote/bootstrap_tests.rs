@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+use super::super::far_shells;
 use super::*;
 
 const LINUX: &str = "uname=Linux x86_64\nuid=1000\nruntime=/run/user/1000\ntmpdir=\nstate=\nhome=/home/me\nboot=b1 pid:[1]\n";
@@ -199,20 +200,6 @@ fn a_far_side_with_openssl_alone_checks_the_entry() {
     assert_eq!(found(&wanted), Found::Untrusted, "another jar");
 }
 
-/// Each `sh` a far side may have, of those here.
-fn shells() -> Vec<std::path::PathBuf> {
-    let mut shells = vec![crate::fork_lock::tool("sh")];
-    for name in ["dash", "bash", "busybox", "zsh"] {
-        let shell = crate::fork_lock::tool(name);
-        if shell.is_file() {
-            shells.push(shell);
-        } else {
-            eprintln!("skipped: no {name} on PATH");
-        }
-    }
-    shells
-}
-
 /// A hash program that is there and doesn't work, `shasum` without its Perl say, is
 /// passed over for the next that does: one that fails, and one that says another sum.
 /// With none that works the script says so.
@@ -236,7 +223,7 @@ fn a_hash_program_that_doesnt_work_is_passed_over() {
         } else {
             std::fs::remove_file(bin.join("openssl")).expect("take openssl away");
         }
-        for shell in shells() {
+        for shell in far_shells::that_run_stand_ins() {
             let out = std::process::Command::new(&shell)
                 .arg0("sh")
                 .args(["-c", &format!("{HASHER}; echo \"$H\"")])
@@ -267,7 +254,9 @@ fn what_hangs_on_the_far_side_ends_with_the_link() {
     use std::process::{Command, Stdio};
     use std::time::Duration;
     let sh = crate::fork_lock::tool("sh");
-    let leads = shells().into_iter().map(|shell| (shell, false));
+    let leads = far_shells::that_run_stand_ins()
+        .into_iter()
+        .map(|shell| (shell, false));
     for (shell, led) in leads.chain([(sh, true)]) {
         let dir = tempfile::tempdir().expect("a directory");
         let [noted, began, go] = ["pid", "began", "go"].map(|name| dir.path().join(name));
@@ -556,11 +545,7 @@ fn a_push_that_ends_as_it_sweeps_leaves_no_lock() {
     use crate::fork_lock::Fork as _;
     use std::os::unix::process::CommandExt as _;
     use std::time::Duration;
-    for name in ["sh", "dash", "bash", "busybox", "zsh"] {
-        let shell = crate::fork_lock::tool(name);
-        if !shell.is_file() {
-            continue;
-        }
+    for shell in far_shells::that_run_stand_ins() {
         let dir = tempfile::tempdir().expect("a directory");
         let root = std::fs::canonicalize(dir.path()).expect("its real path");
         let (store, tools) = (root.join("state/jar-bin"), root.join("tools"));
@@ -600,16 +585,16 @@ fn a_push_that_ends_as_it_sweeps_leaves_no_lock() {
         let mut child = command.fork_spawn().expect("run the script");
         let mut patience = crate::patience::Patience::new("the sweep to look at the part");
         while !began.exists() {
-            patience.tick(|| name.to_string());
+            patience.tick(|| format!("{shell:?}"));
             std::thread::sleep(Duration::from_millis(5));
         }
         let lock = other.join(".spyc.sends");
-        assert!(lock.exists(), "premise: {name} holds the lock");
+        assert!(lock.exists(), "premise: {shell:?} holds the lock");
         let group = rustix::process::Pid::from_child(&child);
         rustix::process::kill_process_group(group, rustix::process::Signal::TERM).unwrap();
         child.wait().unwrap();
-        assert!(!lock.exists(), "{name}: the lock was left");
-        assert!(other.join(".spyc.part").exists(), "{name}");
+        assert!(!lock.exists(), "{shell:?}: the lock was left");
+        assert!(other.join(".spyc.part").exists(), "{shell:?}");
     }
 }
 

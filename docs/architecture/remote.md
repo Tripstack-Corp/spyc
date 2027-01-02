@@ -259,7 +259,8 @@ reaches its `cat`. `sshd` closes that output
 once the `ssh` that asked has gone, where a host's OpenSSH is told so; another server may
 do it only as the connection ends. It doesn't close the standard error while the connection
 stands. When the write fails, the process ends its process group, which `sshd` made for
-that command. A program that the start-up files of the
+that command: it asks first, and kills what is left once the script's shell has ended, or after
+30 s, as a busy host may take its time to remove a half-sent file. A program that the start-up files of the
 login's shell left in that group goes too. It can't end a program stuck in the kernel, and
 a start-up file that itself hangs comes before the script does.
 

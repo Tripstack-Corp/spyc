@@ -345,7 +345,8 @@ pub(super) struct Wanted {
 /// A process beside the script writes an empty line to its standard output each second,
 /// which [`heard`] leaves out. `sshd` closes that output once the `ssh` here has gone,
 /// though not the standard error while the connection stands. The write then fails, and
-/// the process ends the script's process group, asked first and killed a second later.
+/// the process ends the script's process group: asked first, and killed once the script's
+/// shell has ended or 30 s have passed. A host may be slow to clean up after the script.
 /// That is `sshd`'s own for the command, whether or not the script's shell leads it. It
 /// holds the output of `ssh` open, so `dn`, which the script runs at its `EXIT`, ends it;
 /// a shell killed outright leaves it a second at most.
@@ -353,7 +354,8 @@ pub(super) struct Wanted {
 // for each connect that was given up.
 pub(super) const ENDS_WITH_ITS_LINK: &str = "wd() { sh -c \"echo $\"PPID; exec >/dev/null </dev/null; \
     trap \"\" PIPE TERM; while sleep 1 3>&-; do kill -0 $$ || exit; \
-    echo >&3 || { kill -TERM -$$ || kill -TERM 0; sleep 1; \
+    echo >&3 || { kill -TERM -$$ || kill -TERM 0; i=0; \
+    while sleep 1; i=$((i+1)); test $i -lt 30 && kill -0 $$; do :; done; \
     kill -KILL $$; kill -KILL -$$ || kill -KILL 0; exit; }; \
     done; }; { wp=$(wd &); } 3>&1 2>/dev/null; dn() { kill -KILL $wp 2>/dev/null; }; trap dn EXIT; ";
 
